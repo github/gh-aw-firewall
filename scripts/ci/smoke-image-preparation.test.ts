@@ -57,7 +57,7 @@ describe.each([
     fs.rmSync(directory, { recursive: true, force: true });
   });
 
-  const runPreparation = (failure = '') => {
+  const runPreparation = (failure = '', command = preparation.run) => {
     const calls: string[][] = [];
     // Stub Docker at the process boundary; real build commands must never run in this fixture.
     const script = `
@@ -66,7 +66,7 @@ docker() {
   case "$*" in *"$FAILURE"*) if [ -n "$FAILURE" ]; then return 7; fi ;; esac
 }
 export -f docker
-${preparation.run}
+${command}
 `;
     const result = spawnSync('bash', ['-c', script], {
       cwd: root,
@@ -99,12 +99,14 @@ ${preparation.run}
     const config = {
       ...baseConfig, workDir: directory, enableApiProxy: true, copilotGithubToken: 'fixture',
       imageRegistry: 'awf-smoke', imageTag: 'run-12345-2', skipPull: true,
+      ...(workflow === 'codex' ? { difcProxyHost: 'awmg-cli-proxy:18443' } : {}),
     };
-    const network = { ...mockNetworkConfig, proxyIp: '172.30.0.30' };
+    const network = { ...mockNetworkConfig, proxyIp: '172.30.0.30', cliProxyIp: '172.30.0.50' };
     const execution = generateDockerCompose(config, network);
     const localBuild = generateDockerCompose({ ...config, buildLocal: true }, network);
     const roles = [
       ['squid', 'squid-proxy'], ['agent', 'agent'], ['api-proxy', 'api-proxy'],
+      ...(workflow === 'codex' ? [['cli-proxy', 'cli-proxy']] : []),
     ];
     for (const [image, service] of roles) {
       const build = localBuild.services[service].build!;
@@ -121,20 +123,55 @@ ${preparation.run}
       }
       expect(calls).toContainEqual(['image', 'inspect', execution.services[service].image!]);
     }
-    const router = buildRouterService({
-      imageConfig: {
-        useGHCR: false, registry: 'awf-smoke',
-        parsedTag: parseImageTag('run-12345-2'), projectRoot: root,
-      },
-    });
-    expect(calls).toContainEqual([
-      'build', '--build-arg', `OPENAPI_SHA256=${router.build.args.OPENAPI_SHA256}`,
-      '--tag', 'awf-smoke/router:run-12345-2', path.relative(root, router.build.context),
-    ]);
-    expect(calls).toContainEqual(['image', 'inspect', 'awf-smoke/router:run-12345-2']);
+    if (workflow !== 'codex') {
+      const router = buildRouterService({
+        imageConfig: {
+          useGHCR: false, registry: 'awf-smoke',
+          parsedTag: parseImageTag('run-12345-2'), projectRoot: root,
+        },
+      });
+      expect(calls).toContainEqual([
+        'build', '--build-arg', `OPENAPI_SHA256=${router.build.args.OPENAPI_SHA256}`,
+        '--tag', 'awf-smoke/router:run-12345-2', path.relative(root, router.build.context),
+      ]);
+      expect(calls).toContainEqual(['image', 'inspect', 'awf-smoke/router:run-12345-2']);
+    }
     expect(calls).toHaveLength(8);
-    for (const service of Object.values(execution.services)) expect(service.build).toBeUndefined();
+    for (const service of Object.values(execution.services)) {
+      expect(service.build).toBeUndefined();
+      expect(calls).toContainEqual(['image', 'inspect', service.image!]);
+    }
   });
+
+  if (workflow === 'codex') {
+    it('prepares only the images required by the trusted browser Compose services', () => {
+      const browser = yaml.load(source.split('---')[1]) as {
+        jobs: { verify_playwright: { steps: Step[] } };
+      };
+      const command = browser.jobs.verify_playwright.steps.find(step => step.name === 'Build trusted AWF smoke images')!.run!;
+      const { result, calls } = runPreparation('', command);
+      expect(result.status).toBe(0);
+      const compose = generateDockerCompose({
+        ...baseConfig, workDir: directory, imageRegistry: 'awf-smoke',
+        imageTag: 'run-12345-2', skipPull: true,
+      }, mockNetworkConfig);
+      for (const service of Object.values(compose.services)) {
+        expect(service.build).toBeUndefined();
+        expect(calls).toContainEqual(['image', 'inspect', service.image!]);
+      }
+      expect(calls.filter(call => call[0] === 'build').map(call => call[call.length - 1]))
+        .toEqual(['containers/squid', 'containers/agent']);
+      expect(calls).toHaveLength(4);
+    });
+
+    it('rejects unknown image selections before building or publishing a tag', () => {
+      const { result, calls } = runPreparation('', 'bash scripts/ci/build-smoke-images.sh squid ../invalid');
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('Unknown smoke image: ../invalid');
+      expect(calls).toEqual([]);
+      expect(fs.existsSync(path.join(directory, 'env'))).toBe(false);
+    });
+  }
 
   if (workflow === 'services') {
     it('passes the prepared run-specific tag to the probe and reaches every service check', () => {
@@ -191,8 +228,9 @@ ${preparation.run}
     'image inspect awf-smoke/squid',
     'image inspect awf-smoke/agent',
     'image inspect awf-smoke/api-proxy',
-    'build --build-arg OPENAPI_SHA256=',
-    'image inspect awf-smoke/router',
+    ...(workflow === 'codex'
+      ? ['build --tag awf-smoke/cli-proxy', 'image inspect awf-smoke/cli-proxy']
+      : ['build --build-arg OPENAPI_SHA256=', 'image inspect awf-smoke/router']),
   ])(
     'fails closed before publishing image selection on %s failure', failure => {
       const { result } = runPreparation(failure);
@@ -254,6 +292,7 @@ ${preparation.run}
         enableApiProxy: true, copilotGithubToken: 'fixture',
         imageRegistry: 'awf-smoke', imageTag: 'run-12345-2', skipPull,
         experimentalModelRouting: config.experimental?.modelRouting,
+        ...(workflow === 'codex' ? { difcProxyHost: args[args.indexOf('--difc-proxy-host') + 1] } : {}),
         modelRouting: config.apiProxy.routing && {
           ...config.apiProxy.routing,
           task: { conversationFile: path.join(directory, 'conversation.json') },
@@ -289,11 +328,20 @@ ${preparation.run}
         continue;
       }
       const compose = generateDockerCompose(runtimeConfig, {
-        ...mockNetworkConfig, proxyIp: '172.30.0.30',
+        ...mockNetworkConfig, proxyIp: '172.30.0.30', cliProxyIp: '172.30.0.50',
       });
       expect(compose.services['squid-proxy'].image).toBe('awf-smoke/squid:run-12345-2');
       expect(compose.services.agent.image).toBe('awf-smoke/agent:run-12345-2');
       expect(compose.services['api-proxy'].image).toBe('awf-smoke/api-proxy:run-12345-2');
+      if (workflow === 'codex') {
+        expect(args).toContain('--difc-proxy-host');
+        expect(runtimeConfig.difcProxyHost).toBe('awmg-cli-proxy:18443');
+        expect(compose.services['cli-proxy'].image).toBe('awf-smoke/cli-proxy:run-12345-2');
+        const { calls } = runPreparation();
+        for (const service of Object.values(compose.services)) {
+          expect(calls).toContainEqual(['image', 'inspect', service.image!]);
+        }
+      }
     }
   });
 

@@ -43,7 +43,7 @@ jobs:
         run: npm ci && npm run build
       - name: Build trusted AWF smoke images
         timeout-minutes: 35
-        run: bash scripts/ci/build-smoke-images.sh
+        run: bash scripts/ci/build-smoke-images.sh squid agent
       - name: Locate trusted browser check
         id: browser_check_source
         run: |
@@ -142,7 +142,7 @@ timeout-minutes: 20
 steps:
   - name: Build local AWF smoke images
     timeout-minutes: 35
-    run: bash "${RUNNER_TEMP}/awf-smoke/build-smoke-images.sh"
+    run: bash "${RUNNER_TEMP}/awf-smoke/build-smoke-images.sh" squid agent api-proxy cli-proxy
 post-steps:
   - name: Validate safe outputs were invoked
     env:

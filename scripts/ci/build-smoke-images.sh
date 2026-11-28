@@ -2,9 +2,18 @@
 set -euo pipefail
 
 AWF_SMOKE_IMAGE_TAG="run-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
+if [ "$#" -eq 0 ]; then
+  set -- squid agent api-proxy router
+fi
+for image in "$@"; do
+  case "$image" in
+    squid|agent|api-proxy|router|cli-proxy) ;;
+    *) echo "Unknown smoke image: $image" >&2; exit 1 ;;
+  esac
+done
 HOST_UID="$(node -p "require('./dist/host-identity').getSafeHostUid()")"
 HOST_GID="$(node -p "require('./dist/host-identity').getSafeHostGid()")"
-for image in squid agent api-proxy router; do
+for image in "$@"; do
   build_args=()
   if [ "$image" = agent ]; then
     build_args+=(--build-arg "USER_UID=$HOST_UID" --build-arg "USER_GID=$HOST_GID")

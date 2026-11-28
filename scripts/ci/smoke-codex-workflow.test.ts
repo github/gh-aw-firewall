@@ -61,7 +61,7 @@ describe('smoke codex workflow output requirements', () => {
       expect(browser.steps[prepareIndex]).toEqual({
         name: 'Build trusted AWF smoke images',
         'timeout-minutes': 35,
-        run: 'bash scripts/ci/build-smoke-images.sh',
+        run: 'bash scripts/ci/build-smoke-images.sh squid agent',
       });
       expect(browser['timeout-minutes']).toBe(35 + 15);
       const check = browser.steps.find(step => step.name === 'Check GitHub title through AWF')!;
