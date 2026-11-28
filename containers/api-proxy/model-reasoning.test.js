@@ -131,25 +131,24 @@ describe('shared direct and routing reasoning adapters', () => {
   });
 
   it.each([
-    ['gpt-5.4', 'openai', 'supported'],
-    ['gpt-5.4-mini', 'openai', 'supported'],
-    ['gpt-5.5-pro', 'openai', 'absent'],
-    ['gpt-5.6-sol', 'openai', 'absent'],
-    ['claude-opus-4-6', 'anthropic', 'supported'],
-    ['claude-opus-4-7', 'anthropic', 'supported'],
-    ['claude-opus-4-8', 'anthropic', 'supported'],
-    ['claude-fable-5-1', 'anthropic', 'supported'],
-    ['claude-mythos-5-1', 'anthropic', 'supported'],
-    ['claude-mythos-preview', 'anthropic', 'supported'],
-    ['claude-haiku-5-5', 'anthropic', 'absent'],
-    ['gpt-5.4', 'copilot', 'absent'],
-  ])('uses only reviewed active evidence for specialized %s on %s', (model, provider, support) => {
+    ['gpt-5.4', 'openai', 'supported', 'unknown', undefined],
+    ['gpt-5.4-mini', 'openai', 'supported', 'optional', 'none'],
+    ['gpt-5.5-pro', 'openai', 'absent', 'unknown', undefined],
+    ['gpt-5.6-sol', 'openai', 'supported', 'optional', 'medium'],
+    ['gpt-5.6-cyber', 'openai', 'absent', 'unknown', undefined],
+    ['claude-opus-4-6', 'anthropic', 'supported', 'optional', 'high'],
+    ['claude-opus-4-7', 'anthropic', 'supported', 'optional', 'high'],
+    ['claude-opus-4-8', 'anthropic', 'supported', 'optional', 'high'],
+    ['claude-fable-5-1', 'anthropic', 'supported', 'unknown', undefined],
+    ['claude-mythos-5-1', 'anthropic', 'supported', 'unknown', undefined],
+    ['claude-mythos-preview', 'anthropic', 'supported', 'unknown', undefined],
+    ['claude-haiku-5-5', 'anthropic', 'absent', 'unknown', undefined],
+    ['gpt-5.4', 'copilot', 'absent', 'unknown', undefined],
+  ])('uses only reviewed active evidence for specialized %s on %s', (model, provider, support, mode, defaultEffort) => {
     const decision = resolveModelReasoning(model, provider, { records: [] });
     expect(decision.support).toBe(support);
-    const reviewed = (provider === 'openai' && model === 'gpt-5.4-mini') ||
-      (provider === 'anthropic' && /^claude-opus-4-[678]$/.test(model));
-    expect(decision.mode).toBe(reviewed ? 'optional' : 'unknown');
-    if (reviewed) expect(decision.default).toBe(provider === 'openai' ? 'none' : 'high');
+    expect(decision.mode).toBe(mode);
+    if (defaultEffort !== undefined) expect(decision.default).toBe(defaultEffort);
     else expect(decision).not.toHaveProperty('default');
     if (provider === 'anthropic') {
       expect(decision.supportedEfforts.includes('xhigh')).toBe(/^claude-opus-4-[78]$/.test(model));
