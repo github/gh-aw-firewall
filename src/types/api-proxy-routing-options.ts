@@ -6,6 +6,7 @@ export type ModelRoutingGoal = 'cost';
 export type ModelRoutingMode = 'economy' | 'balanced' | 'robust' | 'auto';
 export type ModelRoutingProvider = 'copilot' | 'openai' | 'anthropic';
 export type ModelRoutingEndpoint = '/responses' | '/chat/completions' | '/v1/messages';
+export type ModelRoutingEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export interface ModelRoutingConfig {
   provider?: ModelRoutingProvider;
@@ -16,6 +17,17 @@ export interface ModelRoutingConfig {
    * and selects each candidate's protocol from this list.
    */
   endpoints?: ModelRoutingEndpoint[];
+  /**
+   * Optional unordered list of reasoning effort values the workflow's engine driver supports.
+   * When set, AWF keeps only reasoning choices whose effort is in this list while keeping
+   * naturally effort-free models eligible unless `allowNoEffort` is `false`.
+   */
+  supportedEfforts?: ModelRoutingEffort[];
+  /**
+   * Whether naturally effort-free models remain eligible in the candidate pool.
+   * Defaults to `true`.
+   */
+  allowNoEffort?: boolean;
   /** Request a private shortlist of up to this many distinct eligible bases (1 through 32). */
   topK?: number;
   /**

@@ -393,6 +393,36 @@ describe('validateAwfFileConfig', () => {
     ]) {
       expect(validateEndpoints(endpoints)).not.toEqual([]);
     }
+    const validateSupportedEfforts = (supportedEfforts: unknown) => validateAwfFileConfig({
+      experimental: { modelRouting: true }, apiProxy: { routing: { ...valid, supportedEfforts } },
+    });
+    for (const supportedEfforts of [
+      ['low', 'medium', 'high'],
+      ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+      ['high'],
+    ]) {
+      expect(validateSupportedEfforts(supportedEfforts)).toEqual([]);
+    }
+    for (const supportedEfforts of [
+      [],
+      ['low', 'low'],
+      ['ultra'],
+      ['LOW'],
+      [' low '],
+      [123],
+      'medium',
+      null,
+    ]) {
+      expect(validateSupportedEfforts(supportedEfforts)).not.toEqual([]);
+    }
+    const validateAllowNoEffort = (allowNoEffort: unknown) => validateAwfFileConfig({
+      experimental: { modelRouting: true }, apiProxy: { routing: { ...valid, allowNoEffort } },
+    });
+    expect(validateAllowNoEffort(true)).toEqual([]);
+    expect(validateAllowNoEffort(false)).toEqual([]);
+    for (const allowNoEffort of ['true', 'false', 1, 0, null]) {
+      expect(validateAllowNoEffort(allowNoEffort)).toContain('config.apiProxy.routing.allowNoEffort must be a boolean');
+    }
     const validateK = (topK: unknown) => validateAwfFileConfig({
       experimental: { modelRouting: true }, apiProxy: { routing: { ...valid, topK } },
     });

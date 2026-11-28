@@ -2,18 +2,19 @@
   "schemaVersion": 1,
   "provenance": {
     "authority": "maintained",
-    "source": "https://github.com/github/gh-aw-firewall/issues/11330",
-    "revision": "reviewed-native-mini-opus4-2026-11-09",
-    "at": "2026-11-09T00:10:26Z",
+    "source": "https://github.com/github/gh-aw-firewall/issues/12264",
+    "revision": "reviewed-native-openai-reasoning-2026-11-28",
+    "at": "2026-11-28T18:00:00Z",
     "confidence": "estimated"
   },
   "mapping": {
     "title": "Model-to-API Endpoint Mapping",
     "description": "Maps AI model families to supported API endpoints and includes maintained task-routing effort/context metadata for selected model IDs.",
-    "lastUpdated": "2026-11-09T00:10:26Z",
+    "lastUpdated": "2026-11-28T18:00:00Z",
     "sources": {
       "openai": "https://developers.openai.com/api/docs/models",
       "openai_routing": "https://developers.openai.com/api/docs/models/gpt-5.4",
+      "openai_reasoning": "https://developers.openai.com/api/docs/guides/reasoning",
       "openai_decisions": "https://github.com/openai/openai-python/blob/1e45ad180ba409e3c31897710aa2a40129d58994/src/openai/resources/decisions.py",
       "copilot_decisions": "https://github.com/github/gh-aw/pull/75859",
       "decisions_authentication": "https://github.com/github/gh-aw-firewall/blob/main/docs/auth-matrix.md",
@@ -42,48 +43,293 @@
         },
         "models": [
           {
-            "family": "gpt-6-astra",
+            "family": "gpt-6.2-astra",
             "patterns": [
-              "gpt-6-astra*"
+              "gpt-6.2-astra"
+            ],
+            "routingPatterns": [
+              "gpt-6.2-astra"
             ],
             "endpoints": [
               "chat_completions",
               "responses"
             ],
-            "notes": "Newest flagship model (Trusted Access Program rollout). Supports Chat Completions and Responses APIs."
+            "routing": {
+              "reasoningEfforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "contextWindowTokens": 1050000
+            },
+            "routingEvidence": {
+              "at": "2026-11-28T18:00:00Z",
+              "scope": {
+                "provider": "openai",
+                "channel": "native-api"
+              },
+              "sources": [
+                "https://developers.openai.com/api/docs/models/gpt-6.2-astra",
+                "https://developers.openai.com/api/docs/guides/reasoning",
+                "https://developers.openai.com/api/docs/guides/latest-model",
+                "https://developers.openai.com/api/docs/guides/model-selection",
+                "https://openai.com/index/introducing-gpt-6-2-astra-sol/"
+              ],
+              "modelIds": [
+                "gpt-6.2-astra"
+              ],
+              "conditions": "Native OpenAI API model-page 1,050,000-token context window, not a guaranteed remaining input budget or a Copilot/custom-deployment limit. API rejects reasoning effort none and minimal; supports low, medium, high, xhigh, and max. Tool calling requires Responses. Default effort and optionality are not stated as API defaults on the model page and remain unknown. No healthcare, pro, cyber, or future dated variants inherit these facts."
+            },
+            "notes": "GPT-6.2 flagship model. Exact-ID routing facts only; supports Chat Completions and Responses APIs (tool calling requires Responses)."
+          },
+          {
+            "family": "gpt-6.2-sol",
+            "patterns": [
+              "gpt-6.2-sol"
+            ],
+            "routingPatterns": [
+              "gpt-6.2-sol"
+            ],
+            "endpoints": [
+              "chat_completions",
+              "responses"
+            ],
+            "routing": {
+              "reasoningEfforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "contextWindowTokens": 1050000
+            },
+            "routingEvidence": {
+              "at": "2026-11-28T18:00:00Z",
+              "scope": {
+                "provider": "openai",
+                "channel": "native-api"
+              },
+              "sources": [
+                "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+                "https://developers.openai.com/api/docs/guides/reasoning",
+                "https://developers.openai.com/api/docs/guides/latest-model",
+                "https://developers.openai.com/api/docs/guides/model-selection",
+                "https://openai.com/index/introducing-gpt-6-2-astra-sol/"
+              ],
+              "modelIds": [
+                "gpt-6.2-sol"
+              ],
+              "conditions": "Native OpenAI API model-page 1,050,000-token context window, not a guaranteed remaining input budget or a Copilot/custom-deployment limit. API rejects reasoning effort none and minimal; supports low, medium, high, xhigh, and max. Tool calling requires Responses. Default effort and optionality are not stated as API defaults on the model page and remain unknown. No healthcare, pro, cyber, or future dated variants inherit these facts."
+            },
+            "notes": "GPT-6.2 everyday coding and agent model. Exact-ID routing facts only; supports Chat Completions and Responses APIs (tool calling requires Responses)."
+          },
+          {
+            "family": "gpt-6.1-terra",
+            "patterns": [
+              "gpt-6.1-terra"
+            ],
+            "routingPatterns": [
+              "gpt-6.1-terra"
+            ],
+            "endpoints": [
+              "chat_completions",
+              "responses"
+            ],
+            "routing": {
+              "reasoningEfforts": [
+                "none",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "contextWindowTokens": 1050000,
+              "reasoningMode": "optional",
+              "defaultEffort": "medium"
+            },
+            "routingEvidence": {
+              "at": "2026-11-28T18:00:00Z",
+              "scope": {
+                "provider": "openai",
+                "channel": "native-api"
+              },
+              "sources": [
+                "https://developers.openai.com/api/docs/models/gpt-6.1-terra"
+              ],
+              "modelIds": [
+                "gpt-6.1-terra"
+              ],
+              "conditions": "Native OpenAI API model-page 1,050,000-token context window, not a guaranteed remaining input budget or a Copilot/custom-deployment limit. Page states reasoning.effort supports none, low, medium (default), high, xhigh, and max. Tool calling requires Responses. Default is metadata, not request insertion."
+            },
+            "notes": "GPT-6.1 Terra model. Exact-ID routing facts only; supports Chat Completions and Responses APIs (tool calling requires Responses)."
+          },
+          {
+            "family": "gpt-6-astra",
+            "patterns": [
+              "gpt-6-astra*"
+            ],
+            "routingPatterns": [
+              "gpt-6-astra"
+            ],
+            "endpoints": [
+              "chat_completions",
+              "responses"
+            ],
+            "routing": {
+              "reasoningEfforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "contextWindowTokens": 1050000
+            },
+            "routingEvidence": {
+              "at": "2026-11-28T18:00:00Z",
+              "scope": {
+                "provider": "openai",
+                "channel": "native-api"
+              },
+              "sources": [
+                "https://developers.openai.com/api/docs/models/gpt-6-astra",
+                "https://developers.openai.com/api/docs/guides/reasoning"
+              ],
+              "modelIds": [
+                "gpt-6-astra"
+              ],
+              "conditions": "Native OpenAI API model-page 1,050,000-token context window, not a guaranteed remaining input budget or a Copilot/custom-deployment limit. Page lists low, medium, high, xhigh, and max; none returns HTTP 400. Chat Completions does not support function calling. Default effort and optionality are not stated on the model page and remain unknown. No healthcare, pro, or future dated variants inherit these facts."
+            },
+            "notes": "GPT-6 flagship model. Exact-ID routing facts only; supports Chat Completions and Responses APIs."
           },
           {
             "family": "gpt-6-sol",
             "patterns": [
               "gpt-6-sol*"
             ],
+            "routingPatterns": [
+              "gpt-6-sol"
+            ],
             "endpoints": [
               "chat_completions",
               "responses"
             ],
-            "notes": "GPT-6 tier balancing intelligence and cost. Supports both Chat Completions and Responses APIs per official model page."
+            "routing": {
+              "reasoningEfforts": [
+                "none",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "contextWindowTokens": 1050000,
+              "reasoningMode": "optional",
+              "defaultEffort": "medium"
+            },
+            "routingEvidence": {
+              "at": "2026-11-28T18:00:00Z",
+              "scope": {
+                "provider": "openai",
+                "channel": "native-api"
+              },
+              "sources": [
+                "https://developers.openai.com/api/docs/models/gpt-6-sol",
+                "https://developers.openai.com/api/docs/guides/reasoning"
+              ],
+              "modelIds": [
+                "gpt-6-sol"
+              ],
+              "conditions": "Native OpenAI API model-page 1,050,000-token context window, not a guaranteed remaining input budget or a Copilot/custom-deployment limit. Page lists none, low, medium (default), high, xhigh, and max. Chat Completions supports function calling only with reasoning_effort set to none; use Responses for tools. Default is metadata, not request insertion."
+            },
+            "notes": "GPT-6 tier balancing intelligence and cost. Exact-ID routing facts only; supports both Chat Completions and Responses APIs per official model page."
           },
           {
             "family": "gpt-6.1-sol",
             "patterns": [
               "gpt-6.1-sol*"
             ],
+            "routingPatterns": [
+              "gpt-6.1-sol"
+            ],
             "endpoints": [
               "chat_completions",
               "responses"
             ],
-            "notes": "GPT-6.1 tier balancing intelligence and cost (successor to gpt-6-sol). Supports both Chat Completions and Responses APIs, consistent with other GPT-6 tiers."
+            "routing": {
+              "reasoningEfforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "contextWindowTokens": 1050000,
+              "reasoningMode": "optional",
+              "defaultEffort": "medium"
+            },
+            "routingEvidence": {
+              "at": "2026-11-28T18:00:00Z",
+              "scope": {
+                "provider": "openai",
+                "channel": "native-api"
+              },
+              "sources": [
+                "https://developers.openai.com/api/docs/models/gpt-6.1-sol",
+                "https://developers.openai.com/api/docs/guides/reasoning"
+              ],
+              "modelIds": [
+                "gpt-6.1-sol"
+              ],
+              "conditions": "Native OpenAI API model-page 1,050,000-token context window, distinct from the documented 500K default in Codex and ChatGPT Work, and not a guaranteed remaining input budget or a Copilot/custom-deployment limit. Page lists low, medium (default), high, xhigh, and max; none and minimal are unsupported. Tool calling requires Responses. Default is metadata, not request insertion. No healthcare, pro, or future dated variants inherit these facts."
+            },
+            "notes": "GPT-6.1 tier balancing intelligence and cost (successor to gpt-6-sol). Exact-ID routing facts only; supports both Chat Completions and Responses APIs."
           },
           {
             "family": "gpt-6-luna",
             "patterns": [
               "gpt-6-luna*"
             ],
+            "routingPatterns": [
+              "gpt-6-luna"
+            ],
             "endpoints": [
               "chat_completions",
               "responses"
             ],
-            "notes": "GPT-6 tier for cost-sensitive, high-volume use. Supports both Chat Completions and Responses APIs per official model page."
+            "routing": {
+              "reasoningEfforts": [
+                "none",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "contextWindowTokens": 1050000,
+              "reasoningMode": "optional",
+              "defaultEffort": "medium"
+            },
+            "routingEvidence": {
+              "at": "2026-11-28T18:00:00Z",
+              "scope": {
+                "provider": "openai",
+                "channel": "native-api"
+              },
+              "sources": [
+                "https://developers.openai.com/api/docs/models/gpt-6-luna",
+                "https://developers.openai.com/api/docs/guides/reasoning"
+              ],
+              "modelIds": [
+                "gpt-6-luna"
+              ],
+              "conditions": "Native OpenAI API model-page 1,050,000-token context window, not a guaranteed remaining input budget or a Copilot/custom-deployment limit. Page lists none, low, medium (default), high, xhigh, and max. Chat Completions supports function calling only with reasoning_effort set to none; use Responses for tools. Default is metadata, not request insertion. Decisions variants such as gpt-6-luna-decisions do not inherit these facts."
+            },
+            "notes": "GPT-6 tier for cost-sensitive, high-volume use. Exact-ID routing facts only; supports both Chat Completions and Responses APIs per official model page."
           },
           {
             "family": "gpt-daybreak",
@@ -121,11 +367,50 @@
             "patterns": [
               "gpt-5.6*"
             ],
+            "routingPatterns": [
+              "gpt-5.6",
+              "gpt-5.6-sol",
+              "gpt-5.6-terra",
+              "gpt-5.6-luna"
+            ],
             "endpoints": [
               "chat_completions",
               "responses"
             ],
-            "notes": "Supports both endpoints. Includes gpt-5.6-sol, gpt-5.6-terra, gpt-5.6-luna per OpenAI SDK ChatModel. gpt-5.6-cyber is responses-only (see separate entry above)."
+            "routing": {
+              "reasoningEfforts": [
+                "none",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "contextWindowTokens": 1050000,
+              "reasoningMode": "optional",
+              "defaultEffort": "medium"
+            },
+            "routingEvidence": {
+              "at": "2026-11-28T18:00:00Z",
+              "scope": {
+                "provider": "openai",
+                "channel": "native-api"
+              },
+              "sources": [
+                "https://developers.openai.com/api/docs/models/gpt-5.6-sol",
+                "https://developers.openai.com/api/docs/models/gpt-5.6-terra",
+                "https://developers.openai.com/api/docs/models/gpt-5.6-luna",
+                "https://developers.openai.com/api/docs/guides/reasoning"
+              ],
+              "modelIds": [
+                "gpt-5.6",
+                "gpt-5.6-sol",
+                "gpt-5.6-terra",
+                "gpt-5.6-luna"
+              ],
+              "conditions": "Native OpenAI API model-page 1,050,000-token context window, not a guaranteed remaining input budget or a Copilot/custom-deployment limit. The gpt-5.6 alias routes to gpt-5.6-sol; all three model pages list none, low, medium (default), high, xhigh, and max, and the reasoning guide confirms omitting reasoning.effort defaults to medium. Default is metadata, not request insertion. Specialized variants such as gpt-5.6-cyber do not inherit these facts."
+            },
+            "notes": "Supports both endpoints. Exact-ID routing facts cover gpt-5.6, gpt-5.6-sol, gpt-5.6-terra, and gpt-5.6-luna only; gpt-5.6-cyber is responses-only and excluded from routing metadata."
           },
           {
             "family": "gpt-5.5-pro",
@@ -143,11 +428,43 @@
             "patterns": [
               "gpt-5.5*"
             ],
+            "routingPatterns": [
+              "gpt-5.5",
+              "gpt-5.5-2026-04-23"
+            ],
             "endpoints": [
               "chat_completions",
               "responses"
             ],
-            "notes": "Supports both endpoints. Listed on the official GPT-5.5 model page. gpt-5.5-pro is responses-only (see separate entry above)."
+            "routing": {
+              "reasoningEfforts": [
+                "none",
+                "low",
+                "medium",
+                "high",
+                "xhigh"
+              ],
+              "contextWindowTokens": 1050000,
+              "reasoningMode": "optional",
+              "defaultEffort": "medium"
+            },
+            "routingEvidence": {
+              "at": "2026-11-28T18:00:00Z",
+              "scope": {
+                "provider": "openai",
+                "channel": "native-api"
+              },
+              "sources": [
+                "https://developers.openai.com/api/docs/models/gpt-5.5",
+                "https://developers.openai.com/api/docs/guides/reasoning"
+              ],
+              "modelIds": [
+                "gpt-5.5",
+                "gpt-5.5-2026-04-23"
+              ],
+              "conditions": "Native OpenAI API model-page 1,050,000-token context window, not a guaranteed remaining input budget or a Copilot/custom-deployment limit. Page lists none, low, medium (default), high, and xhigh and default snapshot gpt-5.5-2026-04-23. Default is metadata, not request insertion. gpt-5.5-pro and future dated variants do not inherit these facts."
+            },
+            "notes": "Supports both endpoints. Exact-ID routing facts cover gpt-5.5 and gpt-5.5-2026-04-23 only; gpt-5.5-pro is responses-only and excluded from routing metadata."
           },
           {
             "family": "gpt-5.4-mini",
@@ -222,10 +539,36 @@
               "gpt-5.3-codex",
               "gpt-5.3-codex-*"
             ],
+            "routingPatterns": [
+              "gpt-5.3-codex"
+            ],
             "endpoints": [
               "responses"
             ],
-            "notes": "Responses API only per official model page (developers.openai.com/api/docs/models/gpt-5.3-codex). More specific than gpt-5.3* pattern below."
+            "routing": {
+              "reasoningEfforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh"
+              ],
+              "contextWindowTokens": 400000
+            },
+            "routingEvidence": {
+              "at": "2026-11-28T18:00:00Z",
+              "scope": {
+                "provider": "openai",
+                "channel": "native-api"
+              },
+              "sources": [
+                "https://developers.openai.com/api/docs/models/gpt-5.3-codex"
+              ],
+              "modelIds": [
+                "gpt-5.3-codex"
+              ],
+              "conditions": "Native OpenAI API model-page 400,000-token context window (Responses-only), not a guaranteed remaining input budget or a Copilot/custom-deployment limit. Page lists low, medium, high, and xhigh reasoning effort settings. Default effort and optionality are not stated on the model page and remain unknown. Dated or sibling variants do not inherit these facts."
+            },
+            "notes": "Responses API only per official model page (developers.openai.com/api/docs/models/gpt-5.3-codex). Exact-ID routing facts cover gpt-5.3-codex only. More specific than gpt-5.3* pattern below."
           },
           {
             "family": "gpt-5.3",

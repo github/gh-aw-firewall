@@ -374,11 +374,21 @@ Original pages were also refreshed for the remaining proposed OpenAI IDs:
 [`gpt-6-sol`](https://developers.openai.com/api/docs/models/gpt-6-sol),
 [`gpt-6-luna`](https://developers.openai.com/api/docs/models/gpt-6-luna), and
 [`gpt-6.1-sol`](https://developers.openai.com/api/docs/models/gpt-6.1-sol).
-Their targets remain **inactive**, not automatically approved by this review.
-Notably, GPT-6 Sol/Luna restrict Chat Completions function calling to effort
-`none`; GPT-6.1 Sol's marketed native 1,050,000 context is distinct from its
-documented 500K default in Codex/ChatGPT Work. These conditions must not be lost
-in a broader activation.
+In #12264, cited exact-ID native OpenAI reasoning-effort facts for these models
+along with `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, and `gpt-5.3-codex`
+were seeded into `shared/model-information/sources/mapping.json` and compiled
+into `model-api-mapping.json` while preserving per-model conditions in
+`routingEvidence` (such as GPT-6 Sol/Luna restricting Chat Completions function
+calling to effort `none` and GPT-6.1 Sol's 1,050,000 native API context being
+distinct from its 500K Codex/ChatGPT Work default). `compile.cjs` enforces
+exact-ID `routingPatterns` on native OpenAI entries and permits an omitted
+`contextWindowTokens` on effort-only verified exact-ID entries (rejecting
+invalid supplied values and leaving the classifier's separate context-window
+requirement unchanged). The Model source maintenance workflow maintains future
+native OpenAI reasoning-effort facts from captured OpenAI documentation
+(`openai-models`, `openai-responses`, `openai-reasoning`) with per-model
+evidence receipts, leaving unreviewed variants (`-pro`, `-cyber`, `-research`,
+`-healthcare`, `-decisions`, `gpt-5.4-nano`, future dated snapshots) excluded.
 
 Anthropic's refreshed effort/context guides and
 [model overview](https://platform.claude.com/docs/en/models/overview) corroborate

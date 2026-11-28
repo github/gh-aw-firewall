@@ -152,21 +152,19 @@ describe('model identity is intentionally different between consumers', () => {
   });
 
   it.each([
-    ['gpt-5.4-mini', 'openai', true],
-    ['gpt-5.5', 'openai'],
-    ['gpt-5.6', 'openai'],
-    ['gpt-5.6-sol', 'openai'],
-    ['gpt-5.6-terra', 'openai'],
-    ['gpt-5.6-luna', 'openai'],
-    ['gpt-6-sol', 'openai'],
-    ['gpt-6-astra', 'openai'],
-    ['gpt-6-luna', 'openai'],
-    ['claude-haiku-5-5', 'anthropic'],
-  ])('#10030: %s has only explicitly activated routing facts', (model, provider, active = false) => {
-    if (active) {
-      expect(lookupModelRoutingMetadata(model, provider)).toMatchObject({
-        reasoningEfforts: ['none', 'low', 'medium', 'high', 'xhigh'], contextWindowTokens: 400_000,
-      });
+    ['gpt-5.4-mini', 'openai', { reasoningEfforts: ['none', 'low', 'medium', 'high', 'xhigh'], contextWindowTokens: 400_000 }],
+    ['gpt-5.5', 'openai', { reasoningEfforts: ['none', 'low', 'medium', 'high', 'xhigh'], contextWindowTokens: 1_050_000 }],
+    ['gpt-5.6', 'openai', { reasoningEfforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], contextWindowTokens: 1_050_000 }],
+    ['gpt-5.6-sol', 'openai', { reasoningEfforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], contextWindowTokens: 1_050_000 }],
+    ['gpt-5.6-terra', 'openai', { reasoningEfforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], contextWindowTokens: 1_050_000 }],
+    ['gpt-5.6-luna', 'openai', { reasoningEfforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], contextWindowTokens: 1_050_000 }],
+    ['gpt-6-sol', 'openai', { reasoningEfforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], contextWindowTokens: 1_050_000 }],
+    ['gpt-6-astra', 'openai', { reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindowTokens: 1_050_000 }],
+    ['gpt-6-luna', 'openai', { reasoningEfforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], contextWindowTokens: 1_050_000 }],
+    ['claude-haiku-5-5', 'anthropic', null],
+  ])('#10030: %s has only explicitly activated routing facts', (model, provider, expected) => {
+    if (expected) {
+      expect(lookupModelRoutingMetadata(model, provider)).toMatchObject(expected);
     } else expect(lookupModelRoutingMetadata(model, provider)).toBeNull();
   });
 

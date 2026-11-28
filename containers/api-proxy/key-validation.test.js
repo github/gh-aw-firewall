@@ -250,3 +250,465 @@ describe('renewable startup key validation', () => {
     }
   );
 });
+
+describe('per-provider discovery readiness and pagination', () => {
+  const anthropicAdapter = () => ({
+    name: 'anthropic',
+    getModelsFetchConfig: () => ({
+      url: 'https://api.anthropic.com/v1/models',
+      opts: { method: 'GET', headers: { 'x-api-key': 'sk-ant-test', 'anthropic-version': '2023-06-01' } },
+      cacheKey: 'anthropic',
+    }),
+  });
+
+  const geminiAdapter = () => ({
+    name: 'gemini',
+    getModelsFetchConfig: () => ({
+      url: 'https://generativelanguage.googleapis.com/v1beta/models',
+      opts: { method: 'GET', headers: { 'x-goog-api-key': 'gem-test' } },
+      cacheKey: 'gemini',
+      modelMetadataFormat: 'gemini',
+    }),
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    discovery.fetchJson.mockReset();
+    discovery.httpProbe.mockReset();
+    validation.resetKeyValidationState();
+    validation.resetModelCacheState();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    validation.resetModelCacheState();
+  });
+
+  test('tracks pending -> ready and pending -> failed transitions per provider', async () => {
+    const anthropicGate = deferred();
+    const openaiGate = deferred();
+    const started = { anthropic: deferred(), openai: deferred() };
+
+    discovery.fetchJson.mockImplementation((url) => {
+      if (url.includes('anthropic')) {
+        started.anthropic.resolve();
+        return anthropicGate.promise;
+      }
+      started.openai.resolve();
+      return openaiGate.promise;
+    });
+
+    const openaiAdapter = {
+      name: 'openai',
+      getModelsFetchConfig: () => ({
+        url: 'https://api.openai.com/v1/models',
+        opts: { method: 'GET', headers: { Authorization: 'Bearer sk-test' } },
+        cacheKey: 'openai',
+      }),
+    };
+
+    expect(validation.getProviderDiscoveryState('anthropic')).toBe('pending');
+    expect(validation.getProviderDiscoveryState('openai')).toBe('pending');
+
+    const startup = validation.fetchStartupModels([anthropicAdapter(), openaiAdapter]);
+    await Promise.all([started.anthropic.promise, started.openai.promise]);
+
+    expect(validation.getProviderDiscoveryState('anthropic')).toBe('pending');
+    expect(validation.getProviderDiscoveryState('openai')).toBe('pending');
+
+    anthropicGate.resolve({ data: [{ id: 'claude-sonnet-4-6' }], has_more: false });
+    await expect(validation.waitForProviderDiscovery('anthropic', 500)).resolves.toBe('ready');
+    expect(validation.getProviderDiscoveryState('anthropic')).toBe('ready');
+    expect(validation.getProviderDiscoveryState('openai')).toBe('pending');
+
+    openaiGate.resolve(null);
+    await startup;
+    expect(validation.getProviderDiscoveryState('openai')).toBe('failed');
+    expect(validation.cachedModels.anthropic).toEqual(['claude-sonnet-4-6']);
+    expect(validation.cachedModels.openai).toBeNull();
+  });
+
+  test('distinguishes ready-but-empty inventory from failed discovery', async () => {
+    discovery.fetchJson
+      .mockResolvedValueOnce({ data: [], has_more: false })
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ something: 'unexpected' });
+
+    const openaiAdapter = {
+      name: 'openai',
+      getModelsFetchConfig: () => ({
+        url: 'https://api.openai.com/v1/models',
+        opts: { method: 'GET', headers: {} },
+        cacheKey: 'openai',
+      }),
+    };
+    const copilotAdapter = {
+      name: 'copilot',
+      getModelsFetchConfig: () => ({
+        url: 'https://api.githubcopilot.com/models',
+        opts: { method: 'GET', headers: {} },
+        cacheKey: 'copilot',
+      }),
+    };
+
+    await validation.fetchStartupModels([anthropicAdapter(), openaiAdapter, copilotAdapter]);
+
+    expect(validation.getProviderDiscoveryState('anthropic')).toBe('ready');
+    expect(validation.cachedModels.anthropic).toEqual([]);
+    expect(getRuntimeModels('anthropic')).toEqual([]);
+
+    expect(validation.getProviderDiscoveryState('openai')).toBe('failed');
+    expect(validation.cachedModels.openai).toBeNull();
+    expect(getRuntimeModels('openai')).toBeNull();
+
+    expect(validation.getProviderDiscoveryState('copilot')).toBe('failed');
+    expect(validation.cachedModels.copilot).toBeNull();
+  });
+
+  test('follows multi-page Anthropic /v1/models pagination atomically and deduplicates models', async () => {
+    const page2Gate = deferred();
+    const page2Started = deferred();
+
+    discovery.fetchJson
+      .mockResolvedValueOnce({
+        data: [
+          { id: 'claude-opus-4-6', display_name: 'Claude Opus 4.6' },
+          { id: 'claude-sonnet-4-6', display_name: 'Claude Sonnet 4.6' },
+        ],
+        has_more: true,
+        first_id: 'claude-opus-4-6',
+        last_id: 'claude-sonnet-4-6',
+      })
+      .mockImplementationOnce((url) => {
+        page2Started.resolve(url);
+        return page2Gate.promise;
+      })
+      .mockResolvedValueOnce({
+        data: [{ id: 'claude-haiku-4-5', display_name: 'Claude Haiku 4.5' }],
+        has_more: false,
+        first_id: 'claude-haiku-4-5',
+        last_id: 'claude-haiku-4-5',
+      });
+
+    const startup = validation.fetchStartupModels([anthropicAdapter()]);
+    const page2Url = await page2Started.promise;
+
+    // Snapshot must not be published until pagination completes.
+    expect(page2Url).toBe('https://api.anthropic.com/v1/models?after_id=claude-sonnet-4-6');
+    expect(validation.getProviderDiscoveryState('anthropic')).toBe('pending');
+    expect(validation.cachedModels.anthropic).toBeUndefined();
+    expect(getRuntimeModels('anthropic')).toBeNull();
+
+    page2Gate.resolve({
+      data: [
+        { id: 'claude-sonnet-4-6', display_name: 'Claude Sonnet 4.6' },
+        { id: 'claude-sonnet-4-5', display_name: 'Claude Sonnet 4.5' },
+      ],
+      has_more: true,
+      first_id: 'claude-sonnet-4-6',
+      last_id: 'claude-sonnet-4-5',
+    });
+
+    await startup;
+
+    expect(discovery.fetchJson).toHaveBeenNthCalledWith(
+      1,
+      'https://api.anthropic.com/v1/models',
+      expect.objectContaining({ method: 'GET' }),
+      10_000,
+    );
+    expect(discovery.fetchJson).toHaveBeenNthCalledWith(
+      2,
+      'https://api.anthropic.com/v1/models?after_id=claude-sonnet-4-6',
+      expect.objectContaining({ method: 'GET' }),
+      expect.any(Number),
+    );
+    expect(discovery.fetchJson).toHaveBeenNthCalledWith(
+      3,
+      'https://api.anthropic.com/v1/models?after_id=claude-sonnet-4-5',
+      expect.objectContaining({ method: 'GET' }),
+      expect.any(Number),
+    );
+    expect(validation.getProviderDiscoveryState('anthropic')).toBe('ready');
+    expect(validation.cachedModels.anthropic).toEqual([
+      'claude-haiku-4-5',
+      'claude-opus-4-6',
+      'claude-sonnet-4-5',
+      'claude-sonnet-4-6',
+    ]);
+    expect(getRuntimeModels('anthropic').map(r => r.id)).toEqual([
+      'claude-haiku-4-5',
+      'claude-opus-4-6',
+      'claude-sonnet-4-5',
+      'claude-sonnet-4-6',
+    ]);
+  });
+
+  test('follows Gemini nextPageToken pagination', async () => {
+    discovery.fetchJson
+      .mockResolvedValueOnce({
+        models: [{ name: 'models/gemini-2.5-pro' }],
+        nextPageToken: 'tok-page-2',
+      })
+      .mockResolvedValueOnce({
+        models: [{ name: 'models/gemini-2.5-flash' }],
+        nextPageToken: '',
+      });
+
+    await validation.fetchStartupModels([geminiAdapter()]);
+
+    expect(discovery.fetchJson).toHaveBeenNthCalledWith(
+      2,
+      'https://generativelanguage.googleapis.com/v1beta/models?pageToken=tok-page-2',
+      expect.any(Object),
+      expect.any(Number),
+    );
+    expect(validation.getProviderDiscoveryState('gemini')).toBe('ready');
+    expect(validation.cachedModels.gemini).toEqual(['gemini-2.5-flash', 'gemini-2.5-pro']);
+  });
+
+  test.each([
+    ['page-two HTTP failure', () => {
+      discovery.fetchJson
+        .mockResolvedValueOnce({ data: [{ id: 'claude-page-1' }], has_more: true, last_id: 'claude-page-1' })
+        .mockResolvedValueOnce(null);
+    }],
+    ['missing pagination cursor', () => {
+      discovery.fetchJson
+        .mockResolvedValueOnce({ data: [{ id: 'claude-page-1' }], has_more: true });
+    }],
+    ['duplicate pagination cursor loop', () => {
+      discovery.fetchJson
+        .mockResolvedValueOnce({ data: [{ id: 'claude-page-1' }], has_more: true, last_id: 'same-cursor' })
+        .mockResolvedValueOnce({ data: [{ id: 'claude-page-2' }], has_more: true, last_id: 'same-cursor' });
+    }],
+    ['page cap exceeded', () => {
+      let n = 0;
+      discovery.fetchJson.mockImplementation(async () => {
+        n += 1;
+        return { data: [{ id: `claude-page-${n}` }], has_more: true, last_id: `cursor-${n}` };
+      });
+    }],
+    ['time budget exceeded before page two', () => {
+      let now = 1_000;
+      jest.spyOn(performance, 'now').mockImplementation(() => now);
+      discovery.fetchJson.mockImplementationOnce(async () => {
+        now += 20_000;
+        return { data: [{ id: 'claude-page-1' }], has_more: true, last_id: 'claude-page-1' };
+      });
+    }],
+    ['final page arriving after the 15s time budget', () => {
+      let now = 1_000;
+      jest.spyOn(performance, 'now').mockImplementation(() => now);
+      discovery.fetchJson
+        .mockImplementationOnce(async () => {
+          now += 9_000;
+          return { data: [{ id: 'claude-page-1' }], has_more: true, last_id: 'claude-page-1' };
+        })
+        .mockImplementationOnce(async () => {
+          now += 7_000;
+          return { data: [{ id: 'claude-page-2' }], has_more: false };
+        });
+    }],
+    ['malformed has_more field', () => {
+      discovery.fetchJson.mockResolvedValueOnce({ data: [{ id: 'claude-page-1' }], has_more: 'true' });
+    }],
+    ['continuation page omitting has_more', () => {
+      discovery.fetchJson
+        .mockResolvedValueOnce({ data: [{ id: 'claude-page-1' }], has_more: true, last_id: 'claude-page-1' })
+        .mockResolvedValueOnce({ data: [{ id: 'claude-page-2' }] });
+    }],
+    ['non-empty data array with no usable IDs', () => {
+      discovery.fetchJson.mockResolvedValueOnce({ data: [{}], has_more: false });
+    }],
+    ['whitespace-only data model IDs', () => {
+      discovery.fetchJson.mockResolvedValueOnce({ data: [{ id: '   ' }], has_more: false });
+    }],
+  ])('marks startup discovery failed without publishing page one on %s', async (_label, setupMock) => {
+    setupMock();
+    await validation.fetchStartupModels([anthropicAdapter()]);
+
+    expect(validation.getProviderDiscoveryState('anthropic')).toBe('failed');
+    expect(validation.cachedModels.anthropic).toBeNull();
+    expect(getRuntimeModels('anthropic')).toBeNull();
+  });
+
+  test.each([
+    ['numeric Gemini nextPageToken', { models: [{ name: 'models/gemini-2.5-pro' }], nextPageToken: 123 }],
+    ['whitespace-only Gemini nextPageToken', { models: [{ name: 'models/gemini-2.5-pro' }], nextPageToken: '   ' }],
+    ['non-empty Gemini models array with no usable IDs', { models: [{}] }],
+    ['whitespace-only Gemini model name', { models: [{ name: 'models/   ' }] }],
+  ])('preserves prior ready Gemini snapshot when refresh receives %s', async (_label, malformedPayload) => {
+    const adapter = geminiAdapter();
+    validation.configureKeyValidation({ getRegisteredAdapters: () => [adapter] });
+
+    discovery.fetchJson.mockResolvedValueOnce({
+      models: [{ name: 'models/gemini-2.5-pro' }, { name: 'models/gemini-2.5-flash' }],
+    });
+    await validation.fetchStartupModels([adapter]);
+    expect(validation.getProviderDiscoveryState('gemini')).toBe('ready');
+    expect(validation.cachedModels.gemini).toEqual(['gemini-2.5-flash', 'gemini-2.5-pro']);
+
+    logRequest.mockClear();
+    discovery.fetchJson.mockResolvedValueOnce(malformedPayload);
+    await validation.refreshProviderModelsForResolution('gemini');
+
+    expect(validation.getProviderDiscoveryState('gemini')).toBe('ready');
+    expect(validation.cachedModels.gemini).toEqual(['gemini-2.5-flash', 'gemini-2.5-pro']);
+    expect(getRuntimeModels('gemini').map(r => r.id)).toEqual(['gemini-2.5-flash', 'gemini-2.5-pro']);
+    expect(logRequest).toHaveBeenCalledWith(
+      'warn',
+      'model_cache_refresh_failed',
+      expect.objectContaining({ provider: 'gemini', reason: 'invalid_response' }),
+    );
+  });
+
+  test('preserves prior ready snapshot and logs when refresh fails mid-pagination', async () => {
+    const adapter = anthropicAdapter();
+    validation.configureKeyValidation({ getRegisteredAdapters: () => [adapter] });
+
+    discovery.fetchJson
+      .mockResolvedValueOnce({ data: [{ id: 'claude-page-1' }], has_more: true, last_id: 'claude-page-1' })
+      .mockResolvedValueOnce({ data: [{ id: 'claude-page-2' }], has_more: false, last_id: 'claude-page-2' });
+
+    await validation.fetchStartupModels([adapter]);
+    expect(validation.getProviderDiscoveryState('anthropic')).toBe('ready');
+    expect(validation.cachedModels.anthropic).toEqual(['claude-page-1', 'claude-page-2']);
+
+    logRequest.mockClear();
+    discovery.fetchJson
+      .mockResolvedValueOnce({ data: [{ id: 'claude-new-page-1' }], has_more: true, last_id: 'claude-new-page-1' })
+      .mockResolvedValueOnce(null);
+
+    await validation.refreshProviderModelsForResolution('anthropic');
+
+    expect(validation.getProviderDiscoveryState('anthropic')).toBe('ready');
+    expect(validation.cachedModels.anthropic).toEqual(['claude-page-1', 'claude-page-2']);
+    expect(getRuntimeModels('anthropic').map(r => r.id)).toEqual(['claude-page-1', 'claude-page-2']);
+    expect(logRequest).toHaveBeenCalledWith(
+      'warn',
+      'model_cache_refresh_failed',
+      expect.objectContaining({ provider: 'anthropic', reason: 'fetch_failed', pages_fetched: 1 }),
+    );
+  });
+
+  test('refresh can recover a failed provider and publish multi-page results atomically', async () => {
+    const adapter = anthropicAdapter();
+    validation.configureKeyValidation({ getRegisteredAdapters: () => [adapter] });
+
+    discovery.fetchJson.mockResolvedValueOnce(null);
+    await validation.fetchStartupModels([adapter]);
+    expect(validation.getProviderDiscoveryState('anthropic')).toBe('failed');
+
+    discovery.fetchJson
+      .mockResolvedValueOnce({ data: [{ id: 'claude-a' }], has_more: true, last_id: 'claude-a' })
+      .mockResolvedValueOnce({ data: [{ id: 'claude-b' }], has_more: false });
+
+    await validation.refreshProviderModelsForResolution('anthropic');
+    expect(validation.getProviderDiscoveryState('anthropic')).toBe('ready');
+    expect(validation.cachedModels.anthropic).toEqual(['claude-a', 'claude-b']);
+  });
+
+  test('waitForProviderDiscovery resolves on pending transitions, respects deadline, and never triggers fetches', async () => {
+    // Pending before startup: times out cleanly without fetching.
+    await expect(validation.waitForProviderDiscovery('anthropic', 25)).resolves.toBe('pending');
+    expect(discovery.fetchJson).not.toHaveBeenCalled();
+
+    // Waiting while startup is in flight resolves as soon as provider finishes.
+    const gate = deferred();
+    const started = deferred();
+    discovery.fetchJson.mockImplementationOnce(() => {
+      started.resolve();
+      return gate.promise;
+    });
+
+    const startup = validation.fetchStartupModels([anthropicAdapter()]);
+    await started.promise;
+
+    const waitingReady = validation.waitForProviderDiscovery('anthropic', 5_000);
+    const waitingUnconfigured = validation.waitForProviderDiscovery('openai', 5_000);
+    gate.resolve({ data: [{ id: 'claude-sonnet-4-6' }], has_more: false });
+
+    await expect(waitingReady).resolves.toBe('ready');
+    await expect(waitingUnconfigured).resolves.toBe('failed');
+    await startup;
+
+    // Subsequent calls return immediately without triggering any fetch.
+    const callCount = discovery.fetchJson.mock.calls.length;
+    await expect(validation.waitForProviderDiscovery('anthropic', 5_000)).resolves.toBe('ready');
+    await expect(validation.waitForProviderDiscovery('openai', 5_000)).resolves.toBe('failed');
+    expect(discovery.fetchJson).toHaveBeenCalledTimes(callCount);
+  });
+
+  test('deduplicates overlapping startup and refresh discovery runs per provider', async () => {
+    const adapter = anthropicAdapter();
+    validation.configureKeyValidation({ getRegisteredAdapters: () => [adapter] });
+
+    const page1Gate = deferred();
+    const started = deferred();
+    discovery.fetchJson
+      .mockImplementationOnce(() => {
+        started.resolve();
+        return page1Gate.promise;
+      })
+      .mockResolvedValueOnce({
+        data: [{ id: 'claude-page-2' }],
+        has_more: false,
+      });
+
+    const startup = validation.fetchStartupModels([adapter]);
+    await started.promise;
+
+    const refresh1 = validation.refreshProviderModelsForResolution('anthropic');
+    const refresh2 = validation.refreshProviderModelsForResolution('anthropic');
+
+    page1Gate.resolve({
+      data: [{ id: 'claude-page-1' }],
+      has_more: true,
+      last_id: 'claude-page-1',
+    });
+
+    await Promise.all([startup, refresh1, refresh2]);
+
+    // Only one 2-page discovery pass should have executed across all three overlapping callers.
+    expect(discovery.fetchJson).toHaveBeenCalledTimes(2);
+    expect(validation.getProviderDiscoveryState('anthropic')).toBe('ready');
+    expect(validation.cachedModels.anthropic).toEqual(['claude-page-1', 'claude-page-2']);
+  });
+
+  test('settles provider to failed when startup joins a pre-startup refresh whose config resolves null', async () => {
+    const configGate = deferred();
+    const adapter = {
+      name: 'anthropic',
+      getModelsFetchConfig: jest.fn(() => configGate.promise),
+    };
+    validation.configureKeyValidation({ getRegisteredAdapters: () => [adapter] });
+
+    const refresh = validation.refreshProviderModelsForResolution('anthropic');
+    const startup = validation.fetchStartupModels([adapter]);
+    const waiting = validation.waitForProviderDiscovery('anthropic', 5_000);
+
+    configGate.resolve(null);
+    await Promise.all([refresh, startup]);
+
+    await expect(waiting).resolves.toBe('failed');
+    expect(validation.getProviderDiscoveryState('anthropic')).toBe('failed');
+    expect(adapter.getModelsFetchConfig).toHaveBeenCalledTimes(1);
+  });
+
+  test('normalizes Gemini models list metadata strictly by name before deduplication', async () => {
+    discovery.fetchJson.mockResolvedValueOnce({
+      models: [
+        { id: 'gemini-a', displayName: 'wrong' },
+        { name: 'models/gemini-a', displayName: 'correct' },
+      ],
+    });
+
+    await validation.fetchStartupModels([geminiAdapter()]);
+
+    expect(validation.cachedModels.gemini).toEqual(['gemini-a']);
+    expect(getRuntimeModels('gemini')).toEqual([
+      expect.objectContaining({ id: 'gemini-a', displayName: 'correct' }),
+    ]);
+  });
+});
