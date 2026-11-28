@@ -652,6 +652,29 @@
               },
               "description": "Optional unordered list of inference endpoints the workflow's engine speaks. When set, AWF keeps only choices served on one of these endpoints in the candidate pool and chooses each candidate's protocol from this list. Omit to keep the default provider protocol behavior."
             },
+            "supportedEfforts": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              },
+              "description": "Optional unordered list of reasoning effort values the workflow's engine driver supports. When set, AWF keeps only reasoning choices whose effort is in this list while still permitting naturally effort-free models unless allowNoEffort is false. Omit to keep all provider-supported efforts."
+            },
+            "allowNoEffort": {
+              "type": "boolean",
+              "default": true,
+              "description": "Whether naturally effort-free models remain eligible in the routing candidate pool. Defaults to true; set to false when the engine driver cannot omit reasoning effort."
+            },
             "topK": {
               "type": "integer",
               "minimum": 1,

@@ -153,4 +153,43 @@ describe('routing configuration', () => {
     expect(() => parse({ endpoints: ['/responses', '/responses'] }))
       .toThrow('routing.endpoints must not contain duplicates');
   });
+
+  it('accepts optional supportedEfforts and allowNoEffort and rejects invalid values', () => {
+    const base = { objective: { goal: 'cost', mode: 'balanced' }, task: { conversationFile: '/private/task' } };
+    const parse = fields => parseRoutingConfig(JSON.stringify({ ...base, ...fields }));
+    expect(parse({})).not.toHaveProperty('supportedEfforts');
+    expect(parse({})).not.toHaveProperty('allowNoEffort');
+
+    for (const supportedEfforts of [
+      ['low', 'medium', 'high'],
+      ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+      ['medium'],
+    ]) {
+      const parsed = parse({ supportedEfforts });
+      expect(parsed.supportedEfforts).toEqual(supportedEfforts);
+      expect(Object.isFrozen(parsed.supportedEfforts)).toBe(true);
+    }
+
+    expect(parse({ allowNoEffort: true }).allowNoEffort).toBe(true);
+    expect(parse({ allowNoEffort: false }).allowNoEffort).toBe(false);
+
+    for (const supportedEfforts of [[], null, 'medium', {}]) {
+      expect(() => parse({ supportedEfforts })).toThrow('routing.supportedEfforts must be a non-empty array');
+    }
+    for (const supportedEfforts of [
+      ['ultra'],
+      ['LOW'],
+      [' low '],
+      [123],
+      [null],
+    ]) {
+      expect(() => parse({ supportedEfforts })).toThrow('routing.supportedEfforts[0] must be one of');
+    }
+    expect(() => parse({ supportedEfforts: ['medium', 'medium'] }))
+      .toThrow('routing.supportedEfforts must not contain duplicates');
+
+    for (const allowNoEffort of ['true', 'false', 1, 0, null, []]) {
+      expect(() => parse({ allowNoEffort })).toThrow('routing.allowNoEffort must be a boolean');
+    }
+  });
 });
