@@ -256,8 +256,15 @@ describe('scheduled canonical model source maintenance', () => {
     expect(source).toContain('PAT rejection is not model incompatibility');
     expect(source).toContain('Report failed documentation retrieval');
     expect(source).toContain('Do not hand-edit `modelProtocols`');
+    expect(sources.find((entry: any) => entry.id === 'openai-reasoning')).toMatchObject({
+      kind: 'documentation',
+      urls: ['https://developers.openai.com/api/docs/guides/reasoning'],
+    });
     expect(source).toContain('shared/model-information/sources/native-protocols.json');
+    expect(source).toContain('shared/model-information/sources/mapping.json');
     expect(source).toContain('Copilot captures and OpenRouter listings never vouch for native');
+    expect(source).toContain('openai-reasoning');
+    expect(source).toContain('omit\n`routing.contextWindowTokens` instead of inventing a capacity');
     const check = frontmatter.jobs.validate_model_proposal.steps.at(-1).run;
     for (const test of ['model-api-mapping.test.js', 'runtime-model-catalog.test.js',
       'routing-catalogue.test.js', 'routing-candidates.test.js', 'routing-fallback.test.js',

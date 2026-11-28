@@ -11,6 +11,7 @@ const schema = require('../../shared/model-information/schema.v1.json');
 const exact = require('../../shared/model-information/exact-pricing');
 const pricingConsumer = require('../../shared/model-information/pricing-consumer');
 const { json: consumerJson, digest } = require('../../shared/model-information/publication-contract.cjs');
+const { isValidRoutingMetadata } = require('./native-reasoning-maintenance.cjs');
 
 const rootArgument = process.argv.find(arg => arg.startsWith('--root='));
 if (rootArgument && !process.argv.includes('--check')) {
@@ -213,17 +214,7 @@ function compile() {
           !Array.isArray(entry.endpoints) || entry.endpoints.some(name => !data.endpoints?.[name]) ||
           (entry.routingPatterns && (!Array.isArray(entry.routingPatterns) ||
             entry.routingPatterns.some(pattern => typeof pattern !== 'string' || !pattern))) ||
-          (entry.routing && (!Array.isArray(entry.routing.reasoningEfforts) ||
-            entry.routing.reasoningEfforts.some(effort => typeof effort !== 'string' || !effort) ||
-            !Number.isSafeInteger(entry.routing.contextWindowTokens) ||
-            entry.routing.contextWindowTokens < 1 ||
-            (entry.routing.reasoningMode !== undefined &&
-              !['optional', 'required', 'forbidden', 'unknown'].includes(entry.routing.reasoningMode)) ||
-            (entry.routing.reasoningMode === 'forbidden' && entry.routing.reasoningEfforts.length > 0) ||
-            (entry.routing.reasoningMode === 'required' && entry.routing.reasoningEfforts.length === 0) ||
-            (entry.routing.defaultEffort !== undefined &&
-              (!entry.routing.reasoningEfforts.includes(entry.routing.defaultEffort) ||
-                entry.routing.reasoningMode === 'forbidden'))))) {
+          (entry.routing && !isValidRoutingMetadata(entry, provider))) {
         errors.push(`mapping.json: ${provider}.models[${index}]: invalid mapping entry`);
       }
       if (families.has(entry.family)) errors.push(`mapping.json: ${provider}: duplicate family ${entry.family}`);

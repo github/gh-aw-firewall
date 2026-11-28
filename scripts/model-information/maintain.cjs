@@ -9,6 +9,7 @@ const approvedSources = require('./maintenance-sources.json');
 const copilotPricing = require('./copilot-pricing.cjs');
 const codingTiers = require('./coding-tier-maintenance.cjs');
 const nativeProtocols = require('./native-protocol-maintenance.cjs');
+const nativeReasoning = require('./native-reasoning-maintenance.cjs');
 
 const root = path.resolve(__dirname, '../..');
 const reportFile = 'shared/model-information/maintenance-report.json';
@@ -638,6 +639,7 @@ function buildReport(cwd, directory, trustedManifestSha256, trustedRevisions = {
   const claims = fs.existsSync(claimsPath) ? read(claimsPath).changes : [];
   let verifiedCopilotPlan;
   let tierEdits = [];
+  let nativeReasoningEdits = [];
   const nativeProtocolEditsByFile = new Map();
   const changes = [];
   for (const file of changed.filter(file => canonical(file) && !ignoredRestored.has(file))) {
@@ -685,6 +687,9 @@ function buildReport(cwd, directory, trustedManifestSha256, trustedRevisions = {
       }
       if (file === codingTiers.file) {
         tierEdits = codingTiers.verifyChanges(before, after, claim.evidence, captures);
+      }
+      if (file === nativeReasoning.file) {
+        nativeReasoningEdits = nativeReasoning.verifyChanges(before, after, claim.evidence, captures);
       }
       if (file === nativeProtocols.file || Array.isArray(before?.models) || Array.isArray(after?.models)) {
         const edits = nativeProtocols.verifyChanges(before, after, claim.evidence, captures, file);
@@ -777,6 +782,15 @@ function buildReport(cwd, directory, trustedManifestSha256, trustedRevisions = {
       );
     }
   }
+  let pendingNativeReasoningFacts = [];
+  if (nativeReasoningEdits.length || pendingSourceChanges?.some(change => change.file === nativeReasoning.file)) {
+    const original = JSON.parse(git(cwd, 'show', `${mergeBase}:${nativeReasoning.file}`));
+    const previous = mergeBase !== base && hasGitObject(cwd, `${base}:${reportFile}`)
+      ? JSON.parse(git(cwd, 'show', `${base}:${reportFile}`)).pendingNativeReasoningFacts || [] : [];
+    pendingNativeReasoningFacts = nativeReasoning.pendingChanges(
+      original, read(path.join(cwd, nativeReasoning.file)), nativeReasoningEdits, previous,
+    );
+  }
   return {
     schemaVersion: 1, status: 'proposed-awaiting-human-review', baseRevision: git(cwd, 'rev-parse', base).trim(),
     reviewBaseRevision: git(cwd, 'rev-parse', reviewBase).trim(),
@@ -785,6 +799,7 @@ function buildReport(cwd, directory, trustedManifestSha256, trustedRevisions = {
     codingTierGaps: codingTiers.coverage(cwd, directory, documentText),
     ...(pendingCodingTierFacts.length ? { pendingCodingTierFacts } : {}),
     ...(pendingNativeProtocolFacts.length ? { pendingNativeProtocolFacts } : {}),
+    ...(pendingNativeReasoningFacts.length ? { pendingNativeReasoningFacts } : {}),
     runtimeConsumerEffects: runtimeConsumerEffects(cwd, base),
     backendScopedFallbackEffects: backendScopedFallbackConsumerEffects(cwd, base),
     importedMedianEstimateEffects: importImpactEffects(cwd, base, importedMedianEffects),
@@ -826,6 +841,11 @@ function checkPendingTierFacts(cwd, base, reviewBase) {
     const afterDoc = hasGitObject(cwd, `${base}:${file}`)
       ? JSON.parse(git(cwd, 'show', `${base}:${file}`)) : { models: [] };
     nativeProtocols.pendingChanges(beforeDoc, afterDoc, [], baseReport.pendingNativeProtocolFacts || [], file);
+  }
+  if ([base, mergeBase].every(rev => hasGitObject(cwd, `${rev}:${nativeReasoning.file}`))) {
+    const beforeMapping = JSON.parse(git(cwd, 'show', `${mergeBase}:${nativeReasoning.file}`));
+    const afterMapping = JSON.parse(git(cwd, 'show', `${base}:${nativeReasoning.file}`));
+    nativeReasoning.pendingChanges(beforeMapping, afterMapping, [], baseReport.pendingNativeReasoningFacts || []);
   }
 }
 

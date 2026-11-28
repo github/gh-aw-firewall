@@ -150,7 +150,7 @@ function lookupModelRoutingMetadata(model, provider) {
     family: entry.family,
     endpoints: [...entry.endpoints],
     reasoningEfforts: [...routing.reasoningEfforts],
-    contextWindowTokens: routing.contextWindowTokens,
+    ...(routing.contextWindowTokens === undefined ? {} : { contextWindowTokens: routing.contextWindowTokens }),
     ...(routing.reasoningMode === undefined ? {} : { reasoningMode: routing.reasoningMode }),
     ...(routing.defaultEffort === undefined ? {} : { defaultEffort: routing.defaultEffort }),
   };

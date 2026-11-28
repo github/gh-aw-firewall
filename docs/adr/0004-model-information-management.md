@@ -361,6 +361,24 @@ Unknown provider effort strings MUST survive ingestion and export. A router
 version that does not understand a value omits it from selectable choices and
 reports an explicit non-selectable reason; it does not discard the observation.
 
+Native OpenAI reasoning-effort facts (`routingPatterns`, `routing`, and
+`routingEvidence`) are authored in `shared/model-information/sources/mapping.json`
+and compiled into `containers/api-proxy/model-api-mapping.json` and
+`docs/model-api-mapping.json` by `scripts/model-information/compile.cjs`.
+Attribution is strictly exact-ID: `compile.cjs` rejects any native OpenAI
+`routing` entry that omits `routingPatterns` or uses wildcard patterns, so
+unreviewed sibling variants (such as `-pro`, `-cyber`, `-research`,
+`-healthcare`, or `-decisions`) never inherit reasoning metadata. When a model
+has verified exact-ID effort support without a verified context window,
+`compile.cjs` allows `routing.contextWindowTokens` to be omitted rather than
+forcing maintainers to invent a capacity; invalid supplied values still fail
+compilation, and the router classifier continues to require an authoritative
+positive integer context window separately. The twice-daily Model source
+maintenance workflow maintains these facts from captured OpenAI documentation
+(`openai-models`, `openai-responses`, `openai-reasoning`) with per-model quoted
+evidence receipts and pending-PR checks, while keeping published v1 and v2
+catalogue snapshots compatible with released AWF readers.
+
 ### Protocol and feature compatibility
 
 Compatibility is represented per protocol, including:
