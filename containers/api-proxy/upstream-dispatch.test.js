@@ -1,6 +1,7 @@
 'use strict';
 
-const { EventEmitter } = require('events');
+const { EventEmitter, once } = require('events');
+const { PassThrough } = require('stream');
 jest.mock('./reasoning-effort-validation');
 const { validateReasoningEffort } = require('./reasoning-effort-validation');
 const { redactCredentialText } = require('./credential-protection');
@@ -27,6 +28,7 @@ function setup() {
     handleUpstreamResponse: jest.fn(), handleRequestError: jest.fn(),
     sendUpstreamRequest: jest.fn(), failBrokerAuth: jest.fn(), sleep: jest.fn(),
     getFallbackModels: jest.fn(() => []), logRequest: jest.fn(),
+    getProviderAdapter: jest.fn(() => null),
     metrics: { gaugeDec: jest.fn(), increment: jest.fn(), observe: jest.fn() },
     otel: { endSpan: jest.fn(), endSpanError: jest.fn() },
   };
@@ -247,4 +249,99 @@ test.each([
   expect(otherTransport.request).not.toHaveBeenCalled();
   expect(h.proxyReq.write).toHaveBeenCalledWith(h.context.body);
   expect(h.proxyReq.end).toHaveBeenCalledTimes(1);
+});
+
+test('destroys a late upstream response after cancellation without processing it', () => {
+  const h = setup();
+  h.dispatch({}, h.context);
+  h.context.req.awfUpstreamCancellation.cancel();
+  const proxyRes = { destroy: jest.fn() };
+  h.https.request.mock.calls[0][1](proxyRes);
+  expect(proxyRes.destroy).toHaveBeenCalledTimes(1);
+  expect(h.getProviderAdapter).not.toHaveBeenCalled();
+  expect(h.handleUpstreamResponse).not.toHaveBeenCalled();
+  expect(h.attempt.settleMissing).toHaveBeenCalledTimes(1);
+  expect(h.metrics.gaugeDec).toHaveBeenCalledTimes(1);
+});
+
+test('rejects trusted-service redirects before auth readiness and response forwarding', () => {
+  const h = setup();
+  h.context.req.awfTrustedService = true;
+  h.dispatch({}, h.context);
+  const proxyRes = Object.assign(new EventEmitter(), { statusCode: 302, destroy: jest.fn() });
+  h.https.request.mock.calls[0][1](proxyRes);
+  proxyRes.emit('error', new Error('redirect stream closed'));
+  expect(proxyRes.destroy).toHaveBeenCalledTimes(1);
+  expect(h.context.req.awfUpstreamCancellation.cancelled).toBe(true);
+  expect(h.context.req.awfUpstreamCancellation.finalized).toBe(true);
+  expect(h.attempt.settleMissing).toHaveBeenCalledTimes(1);
+  expect(h.metrics.gaugeDec).toHaveBeenCalledTimes(1);
+  expect(h.otel.endSpan).toHaveBeenCalledWith(h.context.span, 502);
+  expect(h.context.res.writeHead).toHaveBeenCalledWith(502, { 'Content-Type': 'application/json' });
+  expect(JSON.parse(h.context.res.end.mock.calls[0][0]).error.code).toBe('trusted_service_redirect');
+  expect(h.getProviderAdapter).not.toHaveBeenCalled();
+  expect(h.handleUpstreamResponse).not.toHaveBeenCalled();
+});
+
+test.each([
+  [200, true, true], [299, true, true], [401, true, false], [403, true, false],
+  [302, true, null], [500, true, null], [200, false, null],
+])('records auth readiness for status %i only with renewable auth %s', (statusCode, renewableAuth, ready) => {
+  const h = setup();
+  const recordAuthReadiness = jest.fn();
+  h.getProviderAdapter.mockReturnValue({ renewableAuth, recordAuthReadiness });
+  h.dispatch({}, h.context);
+  const proxyRes = { statusCode, headers: {} };
+  h.https.request.mock.calls[0][1](proxyRes);
+  if (ready === null) expect(recordAuthReadiness).not.toHaveBeenCalled();
+  else expect(recordAuthReadiness).toHaveBeenCalledWith(ready);
+  expect(h.context.req.awfUpstreamCancellation.responseStarted).toBe(true);
+  expect(h.handleUpstreamResponse).toHaveBeenCalledWith(proxyRes, {}, expect.objectContaining({
+    body: h.context.body, req: h.context.req, res: h.context.res, provider: 'openai',
+    onRetry: expect.any(Function), onModelNotSupportedRetry: expect.any(Function),
+    onWireApiEndpointRetry: expect.any(Function), onModelEndpointBlockedRetry: expect.any(Function),
+  }));
+});
+
+test('protects upstream headers and body before forwarding the response with signed headers', async () => {
+  const h = setup();
+  const credential = 'fixture-dispatch-credential';
+  const outboundHeaders = { authorization: ['Bearer', credential].join(' ') };
+  h.dispatch({}, { ...h.context, requestSigner: () => outboundHeaders });
+  const proxyRes = Object.assign(new PassThrough(), {
+    statusCode: 200, headers: { 'x-upstream-echo': credential },
+  });
+  h.https.request.mock.calls[0][1](proxyRes);
+  const [protectedResponse, headers] = h.handleUpstreamResponse.mock.calls[0];
+  expect(protectedResponse).not.toBe(proxyRes);
+  expect(headers).toBe(outboundHeaders);
+  expect(protectedResponse.headers['x-upstream-echo']).not.toContain(credential);
+  let output = '';
+  protectedResponse.on('data', chunk => { output += chunk; });
+  const finished = once(protectedResponse, 'end');
+  proxyRes.end(`{"echo":"${credential}","message":"safe"}`);
+  await finished;
+  expect(output).not.toContain(credential);
+  expect(JSON.parse(output).message).toBe('safe');
+  expect(h.attempt.settleMissing).not.toHaveBeenCalled();
+});
+
+test('fails closed and settles the attempt when response inspection is unsupported', () => {
+  const h = setup();
+  h.dispatch({}, {
+    ...h.context, requestSigner: () => ({ authorization: ['Bearer', 'fixture-inspection-value'].join(' ') }),
+  });
+  const proxyRes = Object.assign(new EventEmitter(), {
+    statusCode: 200, headers: { 'content-encoding': 'unsupported-fixture' }, destroy: jest.fn(),
+  });
+  h.https.request.mock.calls[0][1](proxyRes);
+  expect(proxyRes.destroy).toHaveBeenCalledTimes(1);
+  expect(h.attempt.settleMissing).toHaveBeenCalledTimes(1);
+  expect(h.otel.endSpanError).toHaveBeenCalledWith(h.context.span, expect.any(Error), 502);
+  expect(h.handleRequestError).toHaveBeenCalledWith(expect.any(Error), {
+    res: h.context.res, requestId: 'dispatch-test', provider: 'openai', req: h.context.req,
+    targetHost: h.context.targetHost, startTime: h.context.startTime,
+    statusCode: 502, clientMessage: 'Upstream response could not be safely inspected',
+  });
+  expect(h.handleUpstreamResponse).not.toHaveBeenCalled();
 });

@@ -3,14 +3,18 @@ import {
   type MicrovmNetworkLifecycle,
 } from '../microvm/network';
 import type { NvxCleanupHandle, NvxCleanupRegistry } from './cleanup-registry';
-import { bindNvxNetworkPlan } from './runtime-lifecycle';
+import { bindNvxNetworkPlan, buildNvxPhase3dLaunchPlan } from './runtime-lifecycle';
 import {
   createDefaultNvxManagerDependencies,
   NvxManager,
   type NvxLaunchExecutor,
   type NvxManagerDependencies,
+  type NvxManagerConfig,
+  type NvxManagerState,
   type NvxGuestConfigLifecycle,
 } from './manager';
+import { launchNvxRun } from './manager-launch';
+import type { NvxPreparedRun } from './manager-setup';
 import { DirectOpenvmmLaunchExecutor } from './launch-executor';
 import type { NvxPreflightResult } from './preflight';
 
@@ -177,7 +181,7 @@ function harness(
     rm: jest.fn(async () => { order.push('snapshot-cleanup'); }),
     ...overrides,
   };
-  const manager = new NvxManager({
+  const config: NvxManagerConfig = {
     runId: RUN_ID,
     preflight: {
       runId: RUN_ID,
@@ -194,10 +198,27 @@ function harness(
     execution: { entrypoint: '/bin/true' },
     network: { infrastructureBridge: 'awfbr0', enableApiProxy: false },
     guestConfig,
-  }, dependencies);
+  };
+  const manager = new NvxManager(config, dependencies);
+  const prepared = (): NvxPreparedRun => ({
+    preflight: preflightResult,
+    cleanupHandle,
+    identityManager: identityManager as never,
+    identity,
+    filesystem,
+    plan: buildNvxPhase3dLaunchPlan({
+      runId: RUN_ID,
+      tools,
+      identity,
+      filesystem,
+      execution: config.execution,
+      network: config.network,
+      networkPlan: networkReservation.plan,
+    }),
+  });
   return {
     manager, dependencies, order, cleanupHandle, launchExecutor, network,
-    cgroup, filesystemBuilder, identityManager,
+    cgroup, filesystemBuilder, identityManager, config, prepared, networkReservation,
   };
 }
 
@@ -300,6 +321,40 @@ describe('NvxManager', () => {
     expect(value.cleanupHandle.complete).not.toHaveBeenCalled();
   });
 
+  it('releases the network reservation when network construction fails', async () => {
+    const value = harness({
+      createNetwork: jest.fn(() => { throw new Error('network construction failed'); }),
+    });
+    await expect(value.manager.execute()).rejects.toThrow('network construction failed');
+    expect(value.networkReservation.release).toHaveBeenCalledTimes(1);
+    expect(value.network.cleanup).not.toHaveBeenCalled();
+    expect(value.identityManager.cleanup).toHaveBeenCalledTimes(1);
+    expect(value.cleanupHandle.complete).toHaveBeenCalledTimes(1);
+    expect(value.launchExecutor.execute).not.toHaveBeenCalled();
+  });
+
+  it.each(['filesystem', 'resolver-copy', 'ownership', 'cgroup'])(
+    'cleans acquired resources when %s preparation fails before launch',
+    async (phase) => {
+      const value = harness();
+      const fail = jest.fn(async () => { throw new Error(`${phase} failed`); });
+      if (phase === 'filesystem') value.filesystemBuilder.prepare = fail;
+      if (phase === 'resolver-copy') value.dependencies.copyFile = fail;
+      if (phase === 'ownership') value.dependencies.chown = fail;
+      if (phase === 'cgroup') value.cgroup.setup = fail;
+
+      await expect(value.manager.execute()).rejects.toThrow(`${phase} failed`);
+      expect(value.filesystemBuilder.cleanup).toHaveBeenCalledTimes(1);
+      expect(value.network.cleanup).toHaveBeenCalledTimes(1);
+      expect(value.identityManager.cleanup).toHaveBeenCalledTimes(1);
+      expect(value.dependencies.rm).toHaveBeenCalledTimes(1);
+      expect(value.cleanupHandle.complete).toHaveBeenCalledTimes(1);
+      expect(value.cgroup.cleanup).toHaveBeenCalledTimes(phase === 'cgroup' ? 1 : 0);
+      expect(value.launchExecutor.execute).not.toHaveBeenCalled();
+      expect(value.dependencies.verifyConfinement).not.toHaveBeenCalled();
+    },
+  );
+
   it('fails closed when launch fails and cleans the prepared run', async () => {
     const value = harness({
       launchExecutor: {
@@ -336,5 +391,90 @@ describe('NvxManager', () => {
     });
     await expect(value.manager.execute()).rejects.toThrow(/required .* hooks/);
     expect(value.cleanupHandle.complete).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('launchNvxRun', () => {
+  it('launches a prepared run without setup and verifies confinement after cgroup assignment', async () => {
+    const value = harness();
+    const prepared = value.prepared();
+    const state: NvxManagerState = {};
+    const result = await launchNvxRun(value.config.execution, value.dependencies, state, prepared);
+
+    expect(result).toMatchObject({ exitCode: 0 });
+    expect(value.dependencies.preflight).not.toHaveBeenCalled();
+    expect(value.dependencies.reserveNetwork).not.toHaveBeenCalled();
+    expect(value.filesystemBuilder.prepare).not.toHaveBeenCalled();
+    expect(state.cgroup).toBe(value.cgroup);
+    expect(state.confinementEvidence).toBeDefined();
+    expect(value.order).toEqual([
+      'cgroup-setup', 'record-cgroup', 'acl-enter', 'launch',
+      'record-launcher', 'cgroup-assign', 'cgroup-assign',
+      'record-openvmm', 'record-mount-namespace', 'verify', 'acl-exit',
+    ]);
+    expect(value.cgroup.assignProcessTree).toHaveBeenNthCalledWith(1, [4100, 4200]);
+    expect(value.cgroup.assignProcessTree).toHaveBeenNthCalledWith(2, [4100, 4200, 4200]);
+    expect(value.dependencies.verifyConfinement).toHaveBeenCalledWith({
+      openvmmPid: 4200,
+      expectedOpenvmmExecutable: prepared.preflight.snapshot.openvmm,
+      expectedCgroupPids: [4100, 4200, 4200],
+      identity: prepared.identity,
+      launchPolicy: prepared.plan.launchCommand.confinementPolicy,
+      networkNamespace: prepared.plan.networkPlan.namespaceName,
+      expectedMountNamespaceInode: '4026533001',
+      cgroupPath: prepared.plan.layout.cgroupPath,
+      cgroupLimits: prepared.plan.cgroupLimits,
+    });
+    expect(value.launchExecutor.execute).toHaveBeenCalledWith(expect.objectContaining({
+      plan: prepared.plan,
+      request: {
+        ...value.config.execution,
+        nvxRoot: prepared.preflight.snapshot.directory,
+        filesystem: prepared.filesystem,
+        network: {
+          guestAddress: `${prepared.plan.networkPlan.guestIp}/${prepared.plan.networkPlan.guestPrefixLength}`,
+          egressAllow: prepared.plan.networkPlan.allowedEndpoints.map(
+            ({ ip, port }) => `${ip}/32:tcp:${port}`,
+          ),
+        },
+      },
+    }));
+    expect(value.launchExecutor.terminate).not.toHaveBeenCalled();
+    expect(value.cgroup.cleanup).not.toHaveBeenCalled();
+    expect(value.cleanupHandle.complete).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['sandbox-first', /sandbox started before its launcher/],
+    ['openvmm-first', /OpenVMM became ready before its launch processes/],
+    ['openvmm-before-sandbox', /OpenVMM became ready before its launch processes/],
+  ])('rejects out-of-order %s hooks without verifying confinement', async (sequence, error) => {
+    const value = harness();
+    jest.mocked(value.launchExecutor.execute).mockImplementation(async ({ hooks }) => {
+      if (sequence === 'sandbox-first') await hooks.sandboxStarted(4200);
+      if (sequence === 'openvmm-before-sandbox') await hooks.launcherStarted(4100);
+      await hooks.openvmmReady(4200, '4026533001');
+      throw new Error('out-of-order hooks were accepted');
+    });
+    await expect(launchNvxRun(
+      value.config.execution, value.dependencies, {}, value.prepared(),
+    )).rejects.toThrow(error);
+    expect(value.dependencies.verifyConfinement).not.toHaveBeenCalled();
+    expect(value.cgroup.assignProcessTree).not.toHaveBeenCalled();
+    expect(value.order.slice(-1)).toEqual(['acl-exit']);
+  });
+
+  it('does not verify confinement when cgroup assignment fails', async () => {
+    const value = harness();
+    const state: NvxManagerState = {};
+    value.cgroup.assignProcessTree.mockRejectedValue(new Error('assignment failed'));
+    await expect(launchNvxRun(
+      value.config.execution, value.dependencies, state, value.prepared(),
+    )).rejects.toThrow('assignment failed');
+    expect(state.cgroup).toBe(value.cgroup);
+    expect(state.confinementEvidence).toBeUndefined();
+    expect(value.dependencies.verifyConfinement).not.toHaveBeenCalled();
+    expect(value.cleanupHandle.captureMountNamespace).not.toHaveBeenCalled();
+    expect(value.order.slice(-1)).toEqual(['acl-exit']);
   });
 });

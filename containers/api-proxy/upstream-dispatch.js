@@ -1,12 +1,13 @@
 'use strict';
 
 const { rebuildBodyFramingHeaders, getRequestCancellation } = require('./upstream-request-utils');
-const { createFallbackRetryHandlers } = require('./upstream-fallback');
 const { createAttemptRecovery } = require('./upstream-attempt-recovery');
 const { rejectInvalidReasoningEffort, rejectEnclaveBudgetAttempt } = require('./upstream-dispatch-guards');
 const { signOutboundRequest, buildUpstreamRequestOptions } = require('./upstream-dispatch-transport');
+const { handleDispatchUpstreamResponse } = require('./upstream-dispatch-response');
+const { MODEL_NOT_SUPPORTED_RETRY_DELAYS_MS } = require('./upstream-dispatch-retry');
 const { logRequestShape } = require('./logging');
-const { protectUpstreamResponse, redactCredentialError } = require('./credential-protection');
+const { redactCredentialError } = require('./credential-protection');
 const { createInvocationModelBudget } = require('./enclave-model-budget');
 const { applyRequestTraceHeaders } = require('./request-headers');
 
@@ -14,12 +15,6 @@ const invocationModelBudget = createInvocationModelBudget(
   process.env.AWF_ENCLAVE_AGENT_MODEL_BUDGET_SECRET,
   { enforceInferenceEndpoints: process.env.AWF_ENCLAVE_AGENT_PROXY === '1' },
 );
-
-/**
- * Backoff delays (ms) between successive model-not-supported retries.
- * Index 0 → delay before the 1st retry, index 1 → delay before the 2nd retry.
- */
-const MODEL_NOT_SUPPORTED_RETRY_DELAYS_MS = [1000, 2000];
 
 /**
  * Validate and budget each authenticated attempt, sign its final body, then
@@ -60,7 +55,7 @@ function createDispatchUpstreamRequest({
       body, provider, upstreamPath, req, res, targetHost, targetScheme, requestId, startTime, span,
     }, { metrics, otel, logRequest })) return;
 
-    const { origin, assessCandidate, observeDecision, isPermitted, onModelFallback } = createAttemptRecovery({
+    const recovery = createAttemptRecovery({
       body, targetHost, upstreamPath, req, res, provider, requestId, startTime, span, requestSigner,
       hasRetried, modelNotSupportedRetryCount, targetScheme, codexCompatibility,
       wireApiCompatibility, wireApiSourceBody, wireApiEndpointRetryAttempted,
@@ -114,111 +109,15 @@ function createDispatchUpstreamRequest({
         return;
       }
       responded = true;
-      if (req.awfTrustedService && proxyRes.statusCode >= 300 && proxyRes.statusCode < 400) {
-        proxyRes.on('error', () => {});
-        cancellation.finalized = true;
-        cancellation.cancel();
-        proxyRes.destroy();
-        metrics.gaugeDec('active_requests', { provider });
-        otel.endSpan(span, 502);
-        res.writeHead(502, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: { code: 'trusted_service_redirect', message: 'Trusted service redirects are not allowed' } }));
-        return;
-      }
-      const adapter = getProviderAdapter?.(provider);
-      if (adapter?.renewableAuth) {
-        if (proxyRes.statusCode >= 200 && proxyRes.statusCode < 300) adapter.recordAuthReadiness?.(true);
-        else if (proxyRes.statusCode === 401 || proxyRes.statusCode === 403) adapter.recordAuthReadiness?.(false);
-      }
-      cancellation.responseStarted = true;
-      const fallbackRetryHandlers = createFallbackRetryHandlers({
-        body,
-        targetHost,
-        upstreamPath,
-        req,
-        res,
-        provider,
-        requestId,
-        startTime,
-        span,
-        requestBytes,
-        requestSigner,
-        hasRetried,
-        modelNotSupportedRetryCount,
-        targetScheme,
-        codexCompatibility,
-        wireApiCompatibility,
-        wireApiSourceBody,
-        wireApiEndpointRetryAttempted,
-        attemptedModels,
-        origin,
-        protocolTranslation,
-        requestHeaders,
-        cancellation,
-        assessCandidate,
-        observeDecision,
-        sendUpstreamRequest,
-        isPermitted,
-        onModelFallback,
-        logRequest,
-      });
-      let protectedResponse;
-      try {
-        protectedResponse = protectUpstreamResponse(proxyRes, req);
-      } catch (error) {
-        proxyRes.destroy();
-        budgetAttempt.settleMissing();
-        otel.endSpanError(span, error, 502);
-        handleRequestError(error, {
-          res, requestId, provider, req, targetHost, startTime,
-          statusCode: 502, clientMessage: 'Upstream response could not be safely inspected',
-        });
-        return;
-      }
-      handleUpstreamResponse(protectedResponse, outboundHeaders, {
-        body, res, provider, requestId, req, targetHost, upstreamPath, startTime, span, requestBytes,
-        hasRetried,
-        modelNotSupportedRetryCount,
-        codexCompatibility,
-        wireApiCompatibility,
-        wireApiSourceBody,
-        wireApiEndpointRetryAttempted,
-        protocolTranslation,
-        onModelFallback,
-        onRetry: (retryHeaders) => sendUpstreamRequest(retryHeaders, {
-          body, targetHost, upstreamPath, req, res, provider, requestId, startTime, span, requestBytes, requestSigner,
-          hasRetried: true,
-          modelNotSupportedRetryCount,
-          targetScheme,
-          codexCompatibility,
-          wireApiCompatibility,
-          wireApiSourceBody,
-          wireApiEndpointRetryAttempted,
-          attemptedModels,
-          fallbackOrigin,
-          protocolTranslation,
-        }),
-        onModelNotSupportedRetry: () => {
-          const delayMs = MODEL_NOT_SUPPORTED_RETRY_DELAYS_MS[modelNotSupportedRetryCount] ?? 2000;
-          sleep(delayMs).then(() => {
-            if (cancellation.cancelled) return;
-            sendUpstreamRequest(requestHeaders, {
-              body, targetHost, upstreamPath, req, res, provider, requestId, startTime, span, requestBytes, requestSigner,
-              hasRetried,
-              modelNotSupportedRetryCount: modelNotSupportedRetryCount + 1,
-              targetScheme,
-              codexCompatibility,
-              wireApiCompatibility,
-              wireApiSourceBody,
-              wireApiEndpointRetryAttempted,
-              attemptedModels,
-              fallbackOrigin,
-              protocolTranslation,
-            });
-          });
-        },
-        onWireApiEndpointRetry: fallbackRetryHandlers.onWireApiEndpointRetry,
-        onModelEndpointBlockedRetry: fallbackRetryHandlers.onModelEndpointBlockedRetry,
+      handleDispatchUpstreamResponse(proxyRes, {
+        body, targetHost, upstreamPath, req, res, provider, requestId, startTime, span, requestBytes,
+        requestSigner, hasRetried, modelNotSupportedRetryCount, targetScheme, codexCompatibility,
+        wireApiCompatibility, wireApiSourceBody, wireApiEndpointRetryAttempted,
+        attemptedModels, fallbackOrigin, protocolTranslation, requestHeaders, outboundHeaders,
+        cancellation, budgetAttempt, recovery,
+      }, {
+        metrics, otel, getProviderAdapter, handleRequestError, handleUpstreamResponse,
+        sleep, sendUpstreamRequest, logRequest,
       });
     });
 
@@ -239,7 +138,7 @@ function createDispatchUpstreamRequest({
       };
       // A connection error or timeout before any upstream response is treated
       // like a 5xx for the ordered fallback chain.
-      if (!responded && onModelFallback && onModelFallback({ reason: 'upstream_connection_error', abandon: failRequest })) {
+      if (!responded && recovery.onModelFallback && recovery.onModelFallback({ reason: 'upstream_connection_error', abandon: failRequest })) {
         return;
       }
       failRequest();

@@ -1,5 +1,4 @@
-import { constants, promises as fs } from 'fs';
-import * as path from 'path';
+import { promises as fs } from 'fs';
 import {
   LinuxNetworkCommands,
   MicrovmNetworkManager,
@@ -21,7 +20,6 @@ import {
 import {
   NvxFilesystemBuilder,
   type NvxFilesystemBuilderConfig,
-  type NvxFilesystemBundle,
 } from './filesystem-builder';
 import {
   type NvxOneShotExecutionRequest,
@@ -37,12 +35,13 @@ import {
   NvxCgroupManager,
   NvxVmmIdentityManager,
   bindNvxNetworkPlan,
-  buildNvxPhase3dLaunchPlan,
   type NvxPhase3dLaunchPlan,
   type NvxRuntimeToolPaths,
   type NvxVmmIdentity,
 } from './runtime-lifecycle';
 import { DirectOpenvmmLaunchExecutor } from './launch-executor';
+import { prepareNvxRun } from './manager-setup';
+import { launchNvxRun } from './manager-launch';
 
 /**
  * Host-side lifecycle of AWF-owned configuration merged into the distro image.
@@ -150,19 +149,20 @@ export function createDefaultNvxManagerDependencies(): NvxManagerDependencies {
   };
 }
 
+/** Resources are recorded before setup awaits so partial failures remain cleanable. */
+export interface NvxManagerState {
+  cleanupHandle?: NvxCleanupHandle;
+  preflightResult?: NvxPreflightResult;
+  identityManager?: NvxVmmIdentityManager;
+  filesystemBuilder?: NvxFilesystemBuilder;
+  networkReservation?: MicrovmNetworkReservation;
+  network?: MicrovmNetworkLifecycle;
+  cgroup?: NvxCgroupManager;
+  confinementEvidence?: NvxConfinementEvidence;
+}
+
 export class NvxManager {
-  private cleanupHandle: NvxCleanupHandle | undefined;
-  private preflightResult: NvxPreflightResult | undefined;
-  private identityManager: NvxVmmIdentityManager | undefined;
-  private filesystemBuilder: NvxFilesystemBuilder | undefined;
-  private networkReservation: MicrovmNetworkReservation | undefined;
-  private network: MicrovmNetworkLifecycle | undefined;
-  private cgroup: NvxCgroupManager | undefined;
-  private launchPlan: NvxPhase3dLaunchPlan | undefined;
-  private launcherPid: number | undefined;
-  private sandboxPid: number | undefined;
-  private openvmmPid: number | undefined;
-  private confinementEvidence: NvxConfinementEvidence | undefined;
+  private readonly state: NvxManagerState = {};
 
   constructor(
     private readonly config: NvxManagerConfig,
@@ -177,157 +177,10 @@ export class NvxManager {
     let executionResult: NvxOneShotExecutionResult | undefined;
     let executionError: unknown;
     try {
-      this.preflightResult = await this.dependencies.preflight(
-        this.config.preflight,
-        {
-          beforeSnapshot: async (tools) => {
-            await this.dependencies.cleanupRegistry.reapPending(toCleanupTools(tools));
-            this.cleanupHandle = await this.dependencies.cleanupRegistry.createPending(
-              this.config.runId,
-              tools.ip,
-            );
-          },
-          snapshotCreated: async (snapshot) => {
-            await this.requireCleanupHandle().captureArtifactSnapshot(snapshot.directory);
-          },
-        },
+      const prepared = await prepareNvxRun(this.config, this.dependencies, this.state);
+      executionResult = await launchNvxRun(
+        this.config.execution, this.dependencies, this.state, prepared,
       );
-      const tools = toRuntimeTools(this.preflightResult.tools);
-      const cleanupHandle = this.requireCleanupHandle();
-      this.identityManager = this.dependencies.createIdentity(
-        this.config.runId,
-        tools,
-        {
-          prepareAccount: (name) => cleanupHandle.prepareAccount(name),
-          captureIdentity: (identity) => cleanupHandle.captureIdentity(identity),
-          prepareDeviceAcl: (identity) => cleanupHandle.prepareDeviceAcl(identity),
-          releaseDeviceAcl: (identity) => cleanupHandle.releaseDeviceAcl(identity),
-        },
-      );
-      const identity = await this.identityManager.allocate();
-      this.networkReservation = await this.dependencies.reserveNetwork(this.config.runId, {
-        infrastructureBridge: this.config.network.infrastructureBridge,
-        enableApiProxy: this.config.network.enableApiProxy,
-        tapOwnerUid: identity.uid,
-        tapOwnerGid: identity.gid,
-        createTap: false,
-        controlPeers: this.config.network.controlPeers,
-      }, tools);
-      const networkPlan = this.networkReservation.plan;
-      await cleanupHandle.captureNetworkPlan(networkPlan);
-      this.network = this.dependencies.createNetwork(
-        networkPlan,
-        tools,
-        this.networkReservation,
-        {
-        resourceCreated: (resource) => cleanupHandle.captureNetworkResource(resource),
-        },
-      );
-      await this.network.setup();
-      const guestConfigLayerSource = await this.config.guestConfig?.stage();
-      this.filesystemBuilder = this.dependencies.createFilesystem({
-        ...this.config.filesystem,
-        // These are merge sources, not guest layers. The builder emits only
-        // distro.erofs, retaining this overlay's workload/root ownership.
-        layers: [
-          ...this.config.filesystem.layers,
-          ...(guestConfigLayerSource === undefined
-            ? []
-            : [{
-              role: 'custom' as const,
-              sourcePath: guestConfigLayerSource,
-              preserveOwnership: true,
-            }]),
-        ],
-        runId: this.config.runId,
-        useCanonicalRunDirectory: true,
-      });
-      const filesystem = await this.filesystemBuilder.prepare();
-      const resolverConfigPath = path.join(filesystem.runDirectory, 'resolv.conf');
-      await this.dependencies.copyFile(
-        '/etc/resolv.conf',
-        resolverConfigPath,
-        constants.COPYFILE_EXCL,
-      );
-      await this.dependencies.chmod(resolverConfigPath, 0o444);
-      await this.dependencies.chown(filesystem.runDirectory, identity.uid, identity.gid);
-      await this.dependencies.chown(resolverConfigPath, identity.uid, identity.gid);
-      await this.dependencies.chown(filesystem.manifestPath, identity.uid, identity.gid);
-      for (const layer of filesystem.layers) {
-        await this.dependencies.chown(layer.path, identity.uid, identity.gid);
-      }
-      await this.dependencies.chown(filesystem.scratch.path, identity.uid, identity.gid);
-      await cleanupHandle.captureRunDirectory();
-      this.launchPlan = buildNvxPhase3dLaunchPlan({
-        runId: this.config.runId,
-        tools,
-        identity,
-        filesystem,
-        execution: this.config.execution,
-        network: this.config.network,
-        networkPlan,
-      });
-      this.cgroup = this.dependencies.createCgroup(
-        this.launchPlan.layout.cgroupPath,
-        this.launchPlan.cgroupLimits,
-      );
-      await this.cgroup.setup();
-      await cleanupHandle.captureCgroup();
-
-      executionResult = await this.identityManager.withDeviceAccess(() =>
-        this.dependencies.launchExecutor.execute({
-          plan: this.launchPlan!,
-          request: createExecutionRequest(
-            this.config.execution,
-            this.preflightResult!,
-            filesystem,
-            this.launchPlan!,
-          ),
-          hooks: {
-            launcherStarted: async (pid) => {
-              this.launcherPid = pid;
-              await cleanupHandle.captureProcess('launcher', pid);
-            },
-            sandboxStarted: async (pid) => {
-              if (this.launcherPid === undefined) {
-                throw new Error('NVX sandbox started before its launcher was recorded');
-              }
-              this.sandboxPid = pid;
-              await this.cgroup!.assignProcessTree([this.launcherPid, pid]);
-            },
-            openvmmReady: async (pid, mountNamespaceInode) => {
-              if (this.launcherPid === undefined || this.sandboxPid === undefined) {
-                throw new Error('NVX OpenVMM became ready before its launch processes were recorded');
-              }
-              this.openvmmPid = pid;
-              await this.cgroup!.assignProcessTree([this.launcherPid, this.sandboxPid, pid]);
-              await cleanupHandle.captureProcess('openvmm', pid);
-              await cleanupHandle.captureMountNamespace(mountNamespaceInode);
-              this.confinementEvidence = await this.dependencies.verifyConfinement({
-                openvmmPid: pid,
-                expectedOpenvmmExecutable: this.preflightResult!.snapshot.openvmm,
-                expectedCgroupPids: [this.launcherPid, this.sandboxPid, pid],
-                identity,
-                launchPolicy: this.launchPlan!.launchCommand.confinementPolicy,
-                networkNamespace: this.launchPlan!.networkPlan.namespaceName,
-                expectedMountNamespaceInode: mountNamespaceInode,
-                cgroupPath: this.launchPlan!.layout.cgroupPath,
-                cgroupLimits: this.launchPlan!.cgroupLimits,
-              });
-            },
-          },
-        }),
-      );
-      if (
-        this.launcherPid === undefined ||
-        this.openvmmPid === undefined ||
-        this.confinementEvidence === undefined
-      ) {
-        throw new Error(
-          'NVX launch executor returned before completing the required ' +
-          'launcher, OpenVMM readiness, and confinement hooks',
-        );
-      }
     } catch (error) {
       executionError = error;
     }
@@ -352,6 +205,7 @@ export class NvxManager {
   }
 
   async cleanup(): Promise<void> {
+    const state = this.state;
     const errors: unknown[] = [];
     const attempt = async (operation: (() => Promise<unknown>) | undefined): Promise<void> => {
       if (!operation) return;
@@ -361,85 +215,30 @@ export class NvxManager {
     await attempt(this.config.guestConfig
       ? () => this.config.guestConfig!.cleanup()
       : undefined);
-    await attempt(this.cgroup ? () => this.cgroup!.cleanup() : undefined);
-    await attempt(this.filesystemBuilder ? () => this.filesystemBuilder!.cleanup() : undefined);
-    await attempt(this.network ? () => this.network!.cleanup() : undefined);
-    if (!this.network) {
-      await attempt(this.networkReservation
-        ? () => this.networkReservation!.release()
+    await attempt(state.cgroup ? () => state.cgroup!.cleanup() : undefined);
+    await attempt(state.filesystemBuilder ? () => state.filesystemBuilder!.cleanup() : undefined);
+    await attempt(state.network ? () => state.network!.cleanup() : undefined);
+    if (!state.network) {
+      await attempt(state.networkReservation
+        ? () => state.networkReservation!.release()
         : undefined);
     }
-    await attempt(this.identityManager ? () => this.identityManager!.cleanup() : undefined);
-    await attempt(this.preflightResult
-      ? () => this.dependencies.rm(this.preflightResult!.snapshot.directory, {
+    await attempt(state.identityManager ? () => state.identityManager!.cleanup() : undefined);
+    await attempt(state.preflightResult
+      ? () => this.dependencies.rm(state.preflightResult!.snapshot.directory, {
           recursive: true,
           force: true,
         })
       : undefined);
-    if (errors.length === 0) await this.cleanupHandle?.complete();
+    if (errors.length === 0) await state.cleanupHandle?.complete();
     if (errors.length > 0) {
       throw new Error(`NVX cleanup failed: ${errors.map(formatError).join('; ')}`);
     }
   }
 
   getConfinementEvidence(): NvxConfinementEvidence | undefined {
-    return this.confinementEvidence;
+    return this.state.confinementEvidence;
   }
-
-  private requireCleanupHandle(): NvxCleanupHandle {
-    if (!this.cleanupHandle) throw new Error('NVX durable cleanup record was not created');
-    return this.cleanupHandle;
-  }
-}
-
-function createExecutionRequest(
-  execution: NvxManagerConfig['execution'],
-  preflight: NvxPreflightResult,
-  filesystem: NvxFilesystemBundle,
-  plan: NvxPhase3dLaunchPlan,
-): NvxOneShotExecutionRequest {
-  return {
-    ...execution,
-    nvxRoot: preflight.snapshot.directory,
-    filesystem,
-    network: {
-      guestAddress: `${plan.networkPlan.guestIp}/${plan.networkPlan.guestPrefixLength}`,
-      egressAllow: plan.networkPlan.allowedEndpoints.map(
-        ({ ip, port }) => `${ip}/32:tcp:${port}`,
-      ),
-    },
-  };
-}
-
-function toRuntimeTools(tools: NvxPreflightResult['tools']): NvxRuntimeToolPaths {
-  return {
-    bwrap: tools.bwrap,
-    flock: tools.flock,
-    getfacl: tools.getfacl,
-    getent: tools.getent,
-    groupdel: tools.groupdel,
-    id: tools.id,
-    ip: tools.ip,
-    iptables: tools.iptables,
-    nft: tools.nft,
-    setfacl: tools.setfacl,
-    setpriv: tools.setpriv,
-    sysctl: tools.sysctl,
-    useradd: tools.useradd,
-    userdel: tools.userdel,
-  };
-}
-
-function toCleanupTools(tools: NvxPreflightResult['tools']) {
-  return {
-    getent: tools.getent,
-    groupdel: tools.groupdel,
-    id: tools.id,
-    ip: tools.ip,
-    iptables: tools.iptables,
-    setfacl: tools.setfacl,
-    userdel: tools.userdel,
-  };
 }
 
 function formatError(error: unknown): string {
