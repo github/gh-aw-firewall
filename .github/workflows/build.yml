@@ -79,6 +79,20 @@ jobs:
         if: matrix.node-version == '22'
         run: npm run test:reflect-smoke
 
+      - name: Check Codex OIDC startup against real API proxy reflection
+        if: matrix.node-version == '22'
+        run: |
+          set -euo pipefail
+          test_dir="$(mktemp -d "$RUNNER_TEMP/codex-oidc-XXXXXX")"
+          trap 'rm -rf "$test_dir"' EXIT
+          curl -fsSL https://codeload.github.com/github/gh-aw-actions/tar.gz/53d0749e19424a918acd82b4d140264ce48f2f14 -o "$test_dir/actions.tar.gz"
+          echo "4eca40d6cc9c6ea7e1651cc8f0bc06dae27a7a55f5790f366e4e7c20904b546d  $test_dir/actions.tar.gz" | sha256sum --check
+          tar -xzf "$test_dir/actions.tar.gz" -C "$test_dir" --strip-components=1 --wildcards '*/setup/js/*'
+          npm install --prefix "$test_dir/codex" --no-save --no-package-lock --no-audit --no-fund @openai/codex@0.159.3
+          AWF_TEST_GH_AW_ACTIONS_DIR="$test_dir/setup/js" \
+          AWF_TEST_CODEX_BINARY="$test_dir/codex/node_modules/.bin/codex" \
+            node --test scripts/ci/codex-oidc-reflect.test.cjs
+
       - name: Run CLI proxy unit tests
         env:
           AWF_TEST_GH_CLI: /tmp/awf-gh-cli-2.98.0/bin/gh
