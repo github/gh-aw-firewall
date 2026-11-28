@@ -147,7 +147,16 @@ function fetchJson(url, opts, timeoutMs) {
     }
 
     let settled = false;
-    const resolveOnce = (value) => { if (settled) return; settled = true; resolve(value); };
+    let deadlineTimer = null;
+    const resolveOnce = (value) => {
+      if (settled) return;
+      settled = true;
+      if (deadlineTimer !== null) {
+        clearTimeout(deadlineTimer);
+        deadlineTimer = null;
+      }
+      resolve(value);
+    };
 
     const req = mod.request(reqOpts, (res) => {
       if (res.statusCode < 200 || res.statusCode >= 300) { res.resume(); resolveOnce(null); return; }
@@ -168,6 +177,19 @@ function fetchJson(url, opts, timeoutMs) {
       });
       res.on('close', () => resolveOnce(null));
     });
+
+    if (typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      deadlineTimer = setTimeout(() => {
+        const err = new Error(`fetchJson timed out after ${timeoutMs}ms`);
+        logRequest('debug', 'fetch_json_timeout', {
+          url: redactCredentialText(credentialContext, sanitizeForLog(url)),
+          timeout_ms: timeoutMs,
+        });
+        req.destroy(err);
+        resolveOnce(null);
+      }, timeoutMs);
+      deadlineTimer.unref?.();
+    }
 
     req.on('timeout', () => {
       const err = new Error(`fetchJson timed out after ${timeoutMs}ms`);
@@ -218,30 +240,105 @@ function httpProbe(url, opts, timeoutMs) {
 }
 
 // ── extractModelIds ───────────────────────────────────────────────────────────
+function extractDataModelId(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const id = entry.id || entry.name;
+  return typeof id === 'string' && id.length > 0 ? id : null;
+}
+
+function extractGeminiModelId(entry) {
+  if (!entry || typeof entry !== 'object' || typeof entry.name !== 'string' || entry.name.length === 0) {
+    return null;
+  }
+  return entry.name.startsWith(GEMINI_MODEL_NAME_PREFIX)
+    ? (entry.name.slice(GEMINI_MODEL_NAME_PREFIX.length) || null)
+    : entry.name;
+}
+
 /**
- * Extract model IDs from a provider API response.
+ * Extract sorted, deduplicated model IDs from a provider API response.
  * Handles:
  *   - OpenAI / Anthropic / Copilot: { data: [{ id }, ...] }
  *   - Gemini: { models: [{ name: "models/gemini-..." }, ...] }
+ *
+ * Returns `[]` for a valid empty inventory and `null` for null, malformed, or
+ * unrecognized payloads (including non-empty arrays with no usable model IDs).
  *
  * @param {object|null} json
  * @returns {string[]|null}
  */
 function extractModelIds(json) {
-  if (!json || typeof json !== 'object') return null;
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
 
   if (Array.isArray(json.data)) {
-    const ids = json.data.map((m) => m && (m.id || m.name)).filter(Boolean);
-    return ids.length > 0 ? ids.sort() : null;
+    const ids = json.data.map(extractDataModelId).filter(Boolean);
+    if (json.data.length > 0 && ids.length === 0) return null;
+    return [...new Set(ids)].sort();
   }
 
   if (Array.isArray(json.models)) {
-    const ids = json.models
-      .map((m) => m && m.name && m.name.startsWith(GEMINI_MODEL_NAME_PREFIX)
-        ? m.name.slice(GEMINI_MODEL_NAME_PREFIX.length)
-        : (m && m.name) || null)
-      .filter(Boolean);
-    return ids.length > 0 ? ids.sort() : null;
+    const ids = json.models.map(extractGeminiModelId).filter(Boolean);
+    if (json.models.length > 0 && ids.length === 0) return null;
+    return [...new Set(ids)].sort();
+  }
+
+  return null;
+}
+
+/**
+ * Inspect a single models-list response page and extract its entries and
+ * optional pagination cursor.
+ *
+ * Supports:
+ *   - Anthropic/OpenAI-style `{ data: [...], has_more, last_id }` (`after_id`)
+ *   - Gemini-style `{ models: [...], nextPageToken }` (`pageToken`)
+ *
+ * Returns `null` when the payload is null, non-object, has malformed pagination
+ * fields, mismatches the expected list shape, or contains a non-empty entry
+ * list with no usable model IDs.
+ *
+ * @param {object|null} json
+ * @param {'data'|'models'|null} [expectedListKey=null]
+ * @returns {{ listKey: 'data'|'models', entries: Array<object>, hasMore: boolean, cursor: string|null, cursorParam: string|null }|null}
+ */
+function parseModelsPage(json, expectedListKey = null) {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
+
+  if ((expectedListKey === null || expectedListKey === 'data') && Array.isArray(json.data)) {
+    if (json.has_more !== undefined && typeof json.has_more !== 'boolean') return null;
+    if (json.data.length > 0 && !json.data.some((entry) => extractDataModelId(entry) !== null)) {
+      return null;
+    }
+    const hasMore = json.has_more === true;
+    const cursor = hasMore && typeof json.last_id === 'string' && json.last_id.trim().length > 0
+      ? json.last_id
+      : null;
+    return {
+      listKey: 'data',
+      entries: json.data,
+      hasMore,
+      cursor,
+      cursorParam: hasMore ? 'after_id' : null,
+    };
+  }
+
+  if ((expectedListKey === null || expectedListKey === 'models') && Array.isArray(json.models)) {
+    if (json.nextPageToken !== undefined && json.nextPageToken !== null && typeof json.nextPageToken !== 'string') {
+      return null;
+    }
+    if (json.models.length > 0 && !json.models.some((entry) => extractGeminiModelId(entry) !== null)) {
+      return null;
+    }
+    const cursor = typeof json.nextPageToken === 'string' && json.nextPageToken.trim().length > 0
+      ? json.nextPageToken
+      : null;
+    return {
+      listKey: 'models',
+      entries: json.models,
+      hasMore: cursor !== null,
+      cursor,
+      cursorParam: cursor !== null ? 'pageToken' : null,
+    };
   }
 
   return null;
@@ -309,6 +406,7 @@ module.exports = {
   httpProbe,
   extractModelIds,
   extractModelMetadata,
+  parseModelsPage,
   getModelCapabilityTier,
   getTierSortedModels,
   buildModelsJson,

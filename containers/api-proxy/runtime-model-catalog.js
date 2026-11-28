@@ -133,9 +133,11 @@ function parseProviderModelMetadata(provider, json, options = {}) {
   if (!entries) return null;
 
   const observedAt = options.observedAt || new Date().toISOString();
+  const seenIds = new Set();
   const records = entries.map(entry => {
     const id = normalizeModelId(entry, format);
-    if (!id) return null;
+    if (!id || seenIds.has(id)) return null;
+    seenIds.add(id);
     let pricing;
     let pricingError = false;
     let pricingMissing = false;
@@ -184,11 +186,15 @@ function parseProviderModelMetadata(provider, json, options = {}) {
   }).filter(Boolean);
 
   records.sort((a, b) => a.id.localeCompare(b.id));
-  return records.length > 0 ? records : null;
+  return records;
 }
 
 function replaceRuntimeModels(provider, records) {
-  if (!Array.isArray(records) || records.length === 0) return false;
+  if (!Array.isArray(records)) return false;
+  if (records.length === 0) {
+    runtimeCatalog[provider] = [];
+    return true;
+  }
   const previousById = new Map(
     (runtimeCatalog[provider] || []).map(record => [canonicalizeModel(record.id), record]),
   );
