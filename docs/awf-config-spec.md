@@ -252,6 +252,8 @@ AWF settings MAY be supplied via config files, including stdin (`--config -`).
 - `apiProxy.routing` → *(config-only; requires `experimental.modelRouting: true`; task-level routing objective and task conversation input)*
 - `apiProxy.routing.candidateModels` → *(optional glob patterns that limit router/classifier choices; intersected with the model policy; defaults to `apiProxy.allowedModels`)*
 - `apiProxy.routing.endpoints` → *(optional unordered list of inference endpoints supported by the engine: `/responses`, `/chat/completions`, `/v1/messages`; restricts router and fallback candidates and protocol selection to those endpoints)*
+- `apiProxy.routing.supportedEfforts` → *(optional unordered list of reasoning effort values supported by the engine driver: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; restricts reasoning choices in the router and fallback candidate pool to those efforts)*
+- `apiProxy.routing.allowNoEffort` → *(optional boolean, default `true`; set to `false` to exclude naturally effort-free models from the router and fallback candidate pool)*
 - `apiProxy.routing.topK` → *(optional integer from 1 to 32; request this many distinct primary models in the private result, or fewer if the rank runs out)*
 - `apiProxy.routing.adaptiveSummaryFile` → *(optional host path to gh-aw's evidence summary; enables adaptive selection and the selection receipt, see §13a.2)*
 - `apiProxy.modelRouter.providerType` → *(config-only; maps to `COPILOT_PROVIDER_TYPE`)*
@@ -2717,6 +2719,8 @@ apiProxy:
 | `provider` | `copilot` (default), `openai`, `anthropic` | Restricts routing to one configured native API-proxy provider; AWF does not switch credentials or translate across providers. |
 | `candidateModels` | non-empty array of model glob patterns | Limits router/classifier choices without widening the request policy; defaults to `apiProxy.allowedModels`. |
 | `endpoints` | non-empty array of unique endpoint paths (`/responses`, `/chat/completions`, `/v1/messages`) | Unordered allowlist of inference endpoints the engine speaks. Keeps only choices served on one of those endpoints in the candidate pool and chooses each candidate's protocol from that list. Omit to keep the default provider protocol behavior. |
+| `supportedEfforts` | non-empty array of unique reasoning efforts (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) | Unordered allowlist of reasoning effort values the engine driver accepts. Keeps only reasoning choices whose effort is in this list across both router ranking and fallback, while still admitting naturally effort-free models unless `allowNoEffort` is `false`. Omit to keep all provider-supported efforts. |
+| `allowNoEffort` | boolean (default `true`) | Whether naturally effort-free models remain eligible in the candidate pool. Set to `false` when the engine driver cannot omit reasoning effort. |
 | `topK` | integer from 1 to 32 | Reports up to K distinct eligible models in the private result. The pilot requests `3`. Omit for no list. |
 | `adaptiveSummaryFile` | non-empty string | Host path to gh-aw's evidence summary. Enables adaptive selection (§13a.2); must not be in an agent-visible path. |
 | `objective.goal` | `cost` | Optimization goal used by the router; `cost-speed` is unsupported and MUST NOT be aliased to `cost` |
@@ -2744,7 +2748,8 @@ routing profile) selects the one model and effort the agent is seeded with for
 the whole run. The router is not invoked again per request or per sub-agent.
 
 The routing object is closed: `objective` and `task` are required; `provider`,
-`candidateModels`, `endpoints`, `topK` and `adaptiveSummaryFile` are optional.
+`candidateModels`, `endpoints`, `supportedEfforts`, `allowNoEffort`, `topK` and
+`adaptiveSummaryFile` are optional.
 Unknown properties are rejected.
 Omitting `provider` preserves Copilot routing. OpenAI and Anthropic routing
 require the matching provider to be configured for the agent and currently
@@ -2776,17 +2781,25 @@ resolve models that a workflow names explicitly (`model: openai/...` or
 
 The `/reflect` `model_api_mapping` includes maintained routing metadata for
 selected model families where provider `/models` endpoints do not publish
-context limits or reasoning-effort support. The initial maintained set covers
-OpenAI `gpt-5.4` and `gpt-5.4-2026-03-05`, plus Anthropic
-`claude-opus-5-5`, `claude-opus-5`, `claude-fable-5-1`, `claude-fable-5`,
-`claude-mythos-5-1`, `claude-mythos-5`, `claude-mythos-preview*`,
-`claude-sonnet-5-5`, `claude-sonnet-5`, `claude-opus-4-6`/`4-7`/`4-8`, and
-`claude-sonnet-4-6`. This is deliberately not exhaustive: discovered IDs are
-eligible only when endpoint and effort support are known from runtime metadata
-or an exact maintained mapping. For example, `o3` and `gpt-5-nano` do not
-inherit metadata from the GPT-5.4 base model and can yield `no_route`. Positive
-context limits are also maintained in `/reflect`; without one, a model is
-excluded from classifier preflight but may still remain available to the router.
+context limits or reasoning-effort support. On native OpenAI, reasoning-effort
+admission is strictly exact-ID (matching `routingPatterns`, never family
+wildcards) and sourced from `shared/model-information/sources/mapping.json`,
+covering active reviewed coding models (`gpt-6.2-astra`, `gpt-6.2-sol`,
+`gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`,
+`gpt-5.6*` exact IDs, `gpt-5.5`/`gpt-5.5-2026-04-23`, `gpt-5.4`/`gpt-5.4-mini`
+exact IDs, and `gpt-5.3-codex`), alongside Anthropic `claude-opus-5-5`,
+`claude-opus-5`, `claude-fable-5-1`, `claude-fable-5`, `claude-mythos-5-1`,
+`claude-mythos-5`, `claude-mythos-preview*`, `claude-sonnet-5-5`,
+`claude-sonnet-5`, `claude-opus-4-6`/`4-7`/`4-8`, and `claude-sonnet-4-6`. This
+is deliberately not exhaustive: discovered IDs are eligible only when endpoint
+and effort support are known from runtime metadata or an exact maintained
+mapping, and unreviewed variants such as `-pro`, `-cyber`, `-research`,
+`-healthcare`, or `-decisions` remain excluded from automatic selection. Where a
+model has verified exact-ID effort support without a verified context window,
+`contextWindowTokens` may be omitted in source metadata so tier fallback can
+admit the model without inventing a capacity; positive context limits are
+maintained in `/reflect`, and without one a model is excluded from classifier
+preflight while remaining available for tier fallback.
 
 An explicitly empty effort list (or explicit lack of reasoning-effort support)
 allows one effortless choice. OpenAI uses its mapped Responses or Chat
@@ -2809,6 +2822,18 @@ default protocol behavior for backwards compatibility. This field restricts
 AWF's candidate pool and selected endpoint only; engines that maintain their
 own per-model API catalog checks (such as Pi) still apply those checks when
 launching.
+
+When `apiProxy.routing.supportedEfforts` is provided (for example
+`["low", "medium", "high"]` for Copilot CLI), AWF treats it as an unordered
+allowlist and filters reasoning choices directly inside the single candidate
+pool before offering candidates to the classifier, the router, or the routing
+fallback. Reasoning models whose advertised efforts have no overlap with
+`supportedEfforts` are excluded rather than converted into effortless choices.
+Naturally effort-free models (such as `claude-haiku-4.5`) remain eligible
+whenever `allowNoEffort` is omitted or `true`; setting `allowNoEffort: false`
+excludes them from the candidate pool. Omitting both fields preserves the
+existing candidate pool unchanged, and filtering every remaining choice out of
+the pool fails with `no_route`.
 
 Request guards and alias resolution use the provider-aware
 `allowedModels` / `disallowedModels` policy. Candidate filtering additionally

@@ -330,6 +330,110 @@ describe('routing candidates', () => {
     });
   });
 
+  describe('client effort constraints', () => {
+    it('preserves existing candidate choices when supportedEfforts and allowNoEffort are absent', () => {
+      const models = [
+        model('claude-haiku-4.5', { efforts: [], protocols: ['chat-completions'] }),
+        model('claude-opus-4.7', { efforts: ['low', 'medium', 'high', 'xhigh', 'max'], protocols: ['responses'] }),
+      ];
+      const baseline = buildRoutingCandidates({ catalogue: catalogue(models) });
+      const explicitDefault = buildRoutingCandidates({
+        catalogue: catalogue(models),
+        supportedEfforts: undefined,
+        allowNoEffort: true,
+      });
+
+      expect(baseline).toEqual(explicitDefault);
+      expect(baseline.choices).toEqual([
+        { id: 'choice-0001', model: 'github-copilot/claude-haiku-4.5' },
+        { id: 'choice-0002', model: 'github-copilot/claude-opus-4.7', effort: 'high' },
+        { id: 'choice-0003', model: 'github-copilot/claude-opus-4.7', effort: 'low' },
+        { id: 'choice-0004', model: 'github-copilot/claude-opus-4.7', effort: 'max' },
+        { id: 'choice-0005', model: 'github-copilot/claude-opus-4.7', effort: 'medium' },
+        { id: 'choice-0006', model: 'github-copilot/claude-opus-4.7', effort: 'xhigh' },
+      ]);
+    });
+
+    it('filters out unsupported efforts such as xhigh and max while keeping naturally effort-free models by default', () => {
+      const models = [
+        model('claude-haiku-4.5', { efforts: [], protocols: ['chat-completions'] }),
+        model('gpt-5.3-codex', { efforts: ['low', 'medium', 'high', 'xhigh'], protocols: ['responses'] }),
+        model('claude-opus-4.7', { efforts: ['low', 'medium', 'high', 'xhigh', 'max'], protocols: ['responses'] }),
+        model('xhigh-only', { efforts: ['xhigh', 'max'], protocols: ['responses'] }),
+      ];
+      const pool = buildRoutingCandidates({
+        catalogue: catalogue(models),
+        supportedEfforts: ['low', 'medium', 'high'],
+      });
+      const permuted = buildRoutingCandidates({
+        catalogue: catalogue(models),
+        supportedEfforts: ['high', 'low', 'medium'],
+      });
+
+      expect(pool).toEqual(permuted);
+      expect(pool.choices).toEqual([
+        { id: 'choice-0001', model: 'github-copilot/claude-haiku-4.5' },
+        { id: 'choice-0002', model: 'github-copilot/claude-opus-4.7', effort: 'high' },
+        { id: 'choice-0003', model: 'github-copilot/claude-opus-4.7', effort: 'low' },
+        { id: 'choice-0004', model: 'github-copilot/claude-opus-4.7', effort: 'medium' },
+        { id: 'choice-0005', model: 'github-copilot/gpt-5.3-codex', effort: 'high' },
+        { id: 'choice-0006', model: 'github-copilot/gpt-5.3-codex', effort: 'low' },
+        { id: 'choice-0007', model: 'github-copilot/gpt-5.3-codex', effort: 'medium' },
+      ]);
+    });
+
+    it('excludes naturally effort-free models when allowNoEffort is false', () => {
+      const models = [
+        model('claude-haiku-4.5', { efforts: [], protocols: ['chat-completions'] }),
+        model('gpt-5.3-codex', { efforts: ['low', 'medium', 'xhigh'], protocols: ['responses'] }),
+      ];
+
+      const withoutSupportedEfforts = buildRoutingCandidates({
+        catalogue: catalogue(models),
+        allowNoEffort: false,
+      });
+      expect(withoutSupportedEfforts.choices).toEqual([
+        { id: 'choice-0001', model: 'github-copilot/gpt-5.3-codex', effort: 'low' },
+        { id: 'choice-0002', model: 'github-copilot/gpt-5.3-codex', effort: 'medium' },
+        { id: 'choice-0003', model: 'github-copilot/gpt-5.3-codex', effort: 'xhigh' },
+      ]);
+
+      const withSupportedEfforts = buildRoutingCandidates({
+        catalogue: catalogue(models),
+        supportedEfforts: ['low', 'medium', 'high'],
+        allowNoEffort: false,
+      });
+      expect(withSupportedEfforts.choices).toEqual([
+        { id: 'choice-0001', model: 'github-copilot/gpt-5.3-codex', effort: 'low' },
+        { id: 'choice-0002', model: 'github-copilot/gpt-5.3-codex', effort: 'medium' },
+      ]);
+    });
+
+    it('throws no_route when effort constraints exclude every model choice', () => {
+      expect(() => buildRoutingCandidates({
+        catalogue: catalogue([model('xhigh-only', { efforts: ['xhigh', 'max'], protocols: ['responses'] })]),
+        supportedEfforts: ['low', 'medium', 'high'],
+      })).toThrow(expect.objectContaining({ code: 'no_route', retryable: false }));
+
+      expect(() => buildRoutingCandidates({
+        catalogue: catalogue([model('claude-haiku-4.5', { efforts: [], protocols: ['chat-completions'] })]),
+        allowNoEffort: false,
+      })).toThrow(expect.objectContaining({ code: 'no_route', retryable: false }));
+    });
+
+    it('rejects invalid supportedEfforts and allowNoEffort values directly', () => {
+      const snap = catalogue([model('gpt-5.3-codex', { efforts: ['low', 'medium'], protocols: ['responses'] })]);
+      for (const supportedEfforts of [[], ['ultra'], ['low', 'low'], 'medium', null]) {
+        expect(() => buildRoutingCandidates({ catalogue: snap, supportedEfforts }))
+          .toThrow(expect.objectContaining({ code: 'routing_configuration_error' }));
+      }
+      for (const allowNoEffort of ['false', 0, null]) {
+        expect(() => buildRoutingCandidates({ catalogue: snap, allowNoEffort }))
+          .toThrow(expect.objectContaining({ code: 'routing_configuration_error' }));
+      }
+    });
+  });
+
   it('deduplicates overlapping policy patterns, model identities, and efforts', () => {
     const pool = build([
       model('gpt-test', { efforts: ['low', 'low'] }), model('GPT-TEST'), model('gpt-test'),

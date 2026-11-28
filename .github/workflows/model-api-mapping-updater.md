@@ -353,6 +353,27 @@ the captured URL and SHA-256 digest, and in the proposal receipt for
 `null` if removed), captured `source` ID from that provider's approved sources,
 `url` matching the capture, and verbatim `quote`.
 
+Maintain exact-ID native OpenAI reasoning-effort facts (`routingPatterns`,
+`routing`, and `routingEvidence`) in `shared/model-information/sources/mapping.json`
+for active native OpenAI coding models alongside their coding tier and native
+protocol facts. Native OpenAI automatic selection stays gated on these verified
+exact-ID facts: every OpenAI entry carrying `routing` must list only exact model
+IDs in `routingPatterns` (never wildcards), so unreviewed sibling variants such
+as `-pro`, `-cyber`, `-research`, `-healthcare`, or `-decisions` never inherit
+reasoning metadata. Verify OpenAI reasoning efforts, optional/required mode,
+default effort, and context windows only from captured OpenAI sources
+(`openai-models`, `openai-responses`, `openai-reasoning`); Copilot captures and
+OpenRouter listings never vouch for native OpenAI reasoning facts. When a model
+has verified exact-ID effort support without a verified context window, omit
+`routing.contextWindowTokens` instead of inventing a capacity (the classifier's
+separate context-window requirement remains intact). Record the captured OpenAI
+source URL and exact model IDs in `routingEvidence` (`scope: { provider:
+"openai", channel: "native-api" }`), and in the proposal receipt for
+`mapping.json`, give each changed OpenAI model an `evidence` item with `model`
+(`openai/<rawId>`), `field: "reasoning"`, `after` (the new `routing` object or
+`null` if removed), captured `source` ID (`openai-models`, `openai-responses`,
+or `openai-reasoning`), `url` matching the capture, and verbatim `quote`.
+
 Check `openai-decisions`, `openai-decisions-sdk`, `copilot-decisions` and
 `copilot-decisions-auth` for new supported **exact** model IDs, endpoint/protocol
 changes (`/decisions` relative to a `/v1` base versus full `/v1/decisions`),

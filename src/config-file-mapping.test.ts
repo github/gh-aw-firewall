@@ -169,21 +169,29 @@ describe('mapAwfFileConfigToCliOptions', () => {
     expect(result.openaiBaseUrlEnv).toBe('CODEX_LB_BASE_URL');
   });
 
-  it('preserves routing candidate models and endpoints in the routed config', () => {
+  it('preserves routing candidate models, endpoints, and effort constraints in the routed config', () => {
     const candidateModels = ['gpt-5.6-luna'];
     const endpoints = ['/responses' as const];
+    const supportedEfforts = ['low' as const, 'medium' as const, 'high' as const];
     const result = mapAwfFileConfigToCliOptions({
       apiProxy: {
         routing: {
           candidateModels,
           endpoints,
+          supportedEfforts,
+          allowNoEffort: false,
           objective: { goal: 'cost', mode: 'balanced' },
           task: { conversationFile: '/tmp/conversation.json' },
         },
       },
     });
 
-    expect(result.modelRouting).toMatchObject({ candidateModels, endpoints });
+    expect(result.modelRouting).toMatchObject({
+      candidateModels,
+      endpoints,
+      supportedEfforts,
+      allowNoEffort: false,
+    });
   });
 
   it('maps authHeader fields for openai and anthropic targets', () => {

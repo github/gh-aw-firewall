@@ -556,6 +556,215 @@ describe('offline scheduled source maintenance', () => {
     expect(buildReport(cwd, evidence).changes[0].file).toBe(decisionsFile);
   });
 
+  it('validates OpenAI-scoped quoted evidence for native OpenAI reasoning facts in mapping.json and carries pending receipts', async () => {
+    const nativeReasoning = require('./native-reasoning-maintenance.cjs');
+    const openaiReasoningUrl = sources.find((item: { id: string }) => item.id === 'openai-reasoning').urls[0];
+    const openaiModelsUrl = sources.find((item: { id: string }) => item.id === 'openai-models').urls[0];
+    const copilotUrl = sources.find((item: { id: string }) => item.id === 'copilot-models').urls[0];
+    const reasoningQuote = 'Use gpt-6.3-sol. It supports low, medium, high, and xhigh reasoning effort on the OpenAI API.';
+    const siblingQuote = 'Model gpt-6.3-astra supports low, medium, high, xhigh, and max reasoning effort on the OpenAI API.';
+    const separatorSwapQuote = 'Model gpt-6-3-sol supports low, medium, high, and xhigh reasoning effort on the OpenAI API.';
+    const displayPrefixQuote = 'GPT-6.3-Sol Pro supports low, medium, high, and xhigh reasoning effort on the OpenAI API.';
+    const versionContinuationQuote = 'Model gpt-6.3-sol.1 supports low, medium, high, and xhigh reasoning effort on the OpenAI API.';
+    const effortOnlyQuote = 'Official OpenAI model page: model gpt-6.3-lite supports low and medium reasoning effort on the OpenAI API.';
+    const copilotQuote = 'GitHub Copilot supports gpt-6.3-sol with medium reasoning effort in Copilot CLI.';
+    await captureSources(evidence, async (url: string) => new Response(
+      url.includes('openrouter.ai') ? catalog()
+        : url.includes('models-and-pricing') ? realPricing
+          : url.includes('/supported-models') ? `${realModels.toString('utf8')}<p>${copilotQuote}</p>`
+            : url.includes('/guides/reasoning')
+              ? `<html><body>${reasoningQuote} ${siblingQuote} ${separatorSwapQuote} ${displayPrefixQuote} ${versionContinuationQuote}</body></html>`
+              : url.includes('/docs/models') ? `<html><body>${effortOnlyQuote}</body></html>`
+                : `<html><body>${quote}</body></html>`,
+      { status: 200 },
+    ));
+    const captures = loadCaptures(evidence);
+    const reasoningCapture = captures.find((item: { id: string }) => item.id === 'openai-reasoning');
+    const modelsCapture = captures.find((item: { id: string }) => item.id === 'openai-models');
+
+    const baseMapping = {
+      schemaVersion: 1,
+      provenance: { authority: 'maintained', source: 'offline fixture', revision: 'fixture', at: '2026-11-28T00:00:00Z', confidence: 'verified' },
+      mapping: {
+        lastUpdated: '2026-11-28T00:00:00Z',
+        providers: {
+          openai: {
+            endpoints: { responses: { path: '/v1/responses' } },
+            models: [] as Array<Record<string, unknown>>,
+          },
+          anthropic: { endpoints: { messages: { path: '/v1/messages' } }, models: [] },
+        },
+      },
+    };
+    git(cwd, 'config', 'core.autocrlf', 'false');
+    write(cwd, nativeReasoning.file, json(baseMapping));
+    commitBaseline();
+    const beforeBytes = fs.readFileSync(path.join(cwd, nativeReasoning.file));
+
+    const proposeMapping = (doc: unknown, evidenceItems: unknown[]) => {
+      const nextBytes = json(doc);
+      write(cwd, nativeReasoning.file, nextBytes);
+      write(evidence, 'proposal.json', json({
+        changes: [{
+          file: nativeReasoning.file,
+          scope: 'OpenAI native reasoning-effort facts only',
+          summary: 'Add exact-ID OpenAI reasoning metadata',
+          beforeSha256: hash(beforeBytes),
+          afterSha256: hash(nextBytes),
+          evidence: evidenceItems,
+        }],
+      }));
+    };
+
+    const validRouting = { reasoningEfforts: ['low', 'medium', 'high', 'xhigh'], contextWindowTokens: 1050000 };
+    const effortOnlyRouting = { reasoningEfforts: ['low', 'medium'] };
+    const validDoc = structuredClone(baseMapping);
+    validDoc.mapping.providers.openai.models.push(
+      {
+        family: 'gpt-6.3-sol',
+        patterns: ['gpt-6.3-sol*'],
+        routingPatterns: ['gpt-6.3-sol'],
+        endpoints: ['responses'],
+        routing: validRouting,
+        routingEvidence: {
+          at: '2026-11-28T00:00:00Z',
+          scope: { provider: 'openai', channel: 'native-api' },
+          sources: [openaiReasoningUrl],
+          modelIds: ['gpt-6.3-sol'],
+        },
+      },
+      {
+        family: 'gpt-6.3-lite',
+        patterns: ['gpt-6.3-lite*'],
+        routingPatterns: ['gpt-6.3-lite'],
+        endpoints: ['responses'],
+        routing: effortOnlyRouting,
+        routingEvidence: {
+          at: '2026-11-28T00:00:00Z',
+          scope: { provider: 'openai', channel: 'native-api' },
+          sources: [openaiModelsUrl],
+          modelIds: ['gpt-6.3-lite'],
+        },
+      },
+    );
+
+    // Reject sibling-model, separator-swapped, display-prefix, and continuation quotes attached to gpt-6.3-sol.
+    for (const badQuote of [siblingQuote, separatorSwapQuote, displayPrefixQuote, versionContinuationQuote]) {
+      proposeMapping(validDoc, [
+        { source: 'openai-reasoning', url: openaiReasoningUrl, model: 'openai/gpt-6.3-sol', field: 'reasoning', after: validRouting, quote: badQuote },
+        { source: 'openai-models', url: openaiModelsUrl, model: 'openai/gpt-6.3-lite', field: 'reasoning', after: effortOnlyRouting, quote: effortOnlyQuote },
+      ]);
+      expect(() => buildReport(cwd, evidence)).toThrow('captured evidence quote must name gpt-6.3-sol');
+    }
+
+    // Reject Copilot citation for native OpenAI reasoning facts.
+    proposeMapping(validDoc, [
+      { source: 'copilot-models', url: copilotUrl, model: 'openai/gpt-6.3-sol', field: 'reasoning', after: validRouting, quote: copilotQuote },
+      { source: 'openai-models', url: openaiModelsUrl, model: 'openai/gpt-6.3-lite', field: 'reasoning', after: effortOnlyRouting, quote: effortOnlyQuote },
+    ]);
+    expect(() => buildReport(cwd, evidence)).toThrow('not an approved OpenAI reasoning evidence source');
+
+    // Reject wildcard routingPatterns on native OpenAI.
+    const wildcardDoc = structuredClone(validDoc);
+    wildcardDoc.mapping.providers.openai.models[0].routingPatterns = ['gpt-6.3-sol*'];
+    proposeMapping(wildcardDoc, [
+      { source: 'openai-reasoning', url: openaiReasoningUrl, model: 'openai/gpt-6.3-sol', field: 'reasoning', after: validRouting, quote: reasoningQuote },
+    ]);
+    expect(() => buildReport(cwd, evidence)).toThrow('OpenAI routingPatterns must contain exact model IDs');
+
+    // Reject missing routingEvidence.
+    const noEvidenceDoc = structuredClone(validDoc);
+    delete (noEvidenceDoc.mapping.providers.openai.models[0] as any).routingEvidence;
+    proposeMapping(noEvidenceDoc, [
+      { source: 'openai-reasoning', url: openaiReasoningUrl, model: 'openai/gpt-6.3-sol', field: 'reasoning', after: validRouting, quote: reasoningQuote },
+      { source: 'openai-models', url: openaiModelsUrl, model: 'openai/gpt-6.3-lite', field: 'reasoning', after: effortOnlyRouting, quote: effortOnlyQuote },
+    ]);
+    expect(() => buildReport(cwd, evidence)).toThrow('requires native-api routingEvidence');
+
+    // Accept valid OpenAI-scoped receipts for both full and effort-only entries.
+    proposeMapping(validDoc, [
+      { source: 'openai-reasoning', url: openaiReasoningUrl, model: 'openai/gpt-6.3-sol', field: 'reasoning', after: validRouting, quote: reasoningQuote },
+      { source: 'openai-models', url: openaiModelsUrl, model: 'openai/gpt-6.3-lite', field: 'reasoning', after: effortOnlyRouting, quote: effortOnlyQuote },
+    ]);
+    const report = buildReport(cwd, evidence);
+    expect(report.pendingNativeReasoningFacts).toEqual([
+      {
+        model: 'openai/gpt-6.3-lite',
+        provider: 'openai',
+        rawId: 'gpt-6.3-lite',
+        before: null,
+        after: effortOnlyRouting,
+        routingEvidence: validDoc.mapping.providers.openai.models[1].routingEvidence,
+        evidence: [{ source: 'openai-models', url: openaiModelsUrl, quote: effortOnlyQuote, sha256: modelsCapture.sha256 }],
+      },
+      {
+        model: 'openai/gpt-6.3-sol',
+        provider: 'openai',
+        rawId: 'gpt-6.3-sol',
+        before: null,
+        after: validRouting,
+        routingEvidence: validDoc.mapping.providers.openai.models[0].routingEvidence,
+        evidence: [{ source: 'openai-reasoning', url: openaiReasoningUrl, quote: reasoningQuote, sha256: reasoningCapture.sha256 }],
+      },
+    ]);
+
+    // Verify verifyProposal accepts the sealed proposal bundle end-to-end.
+    const pendingReviewBase = git(cwd, 'rev-parse', 'HEAD').trim();
+    const captureSha = hash(fs.readFileSync(path.join(evidence, 'captures.json')));
+    write(cwd, 'shared/model-information/maintenance-report.json', json(report));
+    git(cwd, 'add', nativeReasoning.file, 'shared/model-information/maintenance-report.json');
+    git(cwd, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'pending openai reasoning');
+    const pendingHead = git(cwd, 'rev-parse', 'HEAD').trim();
+    const artifact = path.join(evidence, 'reasoning-artifact');
+    fs.mkdirSync(artifact, { recursive: true });
+    git(cwd, 'bundle', 'create', path.join(artifact, 'aw-reasoning.bundle'), `${pendingReviewBase}..HEAD`);
+    write(artifact, 'agent_output.json', json({ items: [{ type: 'create_pull_request' }] }));
+    git(cwd, 'reset', '--hard', pendingReviewBase);
+    expect(verifyProposal(cwd, artifact, evidence, {
+      baseRevision: pendingReviewBase,
+      reviewBaseRevision: pendingReviewBase,
+      captureSha256: captureSha,
+      selectedNumber: 0,
+    })).toMatchObject({ head: pendingHead, changed: true });
+
+    // Carry pendingNativeReasoningFacts across a subsequent unrelated commit and reject if receipts are dropped or evidence is altered.
+    git(cwd, 'reset', '--hard', pendingHead);
+    expect(() => checkPendingTierFacts(cwd, pendingHead, pendingReviewBase)).not.toThrow();
+    const mutatedEvidenceDoc = structuredClone(validDoc);
+    (mutatedEvidenceDoc.mapping.providers.openai.models[0].routingEvidence as Record<string, unknown>).conditions = 'Unreviewed citation mutation';
+    write(cwd, nativeReasoning.file, json(mutatedEvidenceDoc));
+    git(cwd, 'add', nativeReasoning.file);
+    git(cwd, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'mutate pending routingEvidence');
+    expect(() => checkPendingTierFacts(cwd, 'HEAD', pendingReviewBase)).toThrow('missing evidence for pending native OpenAI reasoning change');
+    git(cwd, 'reset', '--hard', pendingHead);
+    write(cwd, 'shared/model-information/maintenance-report.json', json({ changes: [] }));
+    git(cwd, 'add', 'shared/model-information/maintenance-report.json');
+    git(cwd, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'drop reasoning receipts');
+    expect(() => checkPendingTierFacts(cwd, 'HEAD', pendingReviewBase)).toThrow('missing evidence for pending native OpenAI reasoning change');
+
+    // Reject citation-only removal/tampering of routingEvidence even when routing values are unchanged.
+    git(cwd, 'reset', '--hard', pendingHead);
+    for (const name of ['base-revision', 'review-base-revision']) {
+      fs.writeFileSync(path.join(evidence, name), pendingHead);
+    }
+    const seededBefore = fs.readFileSync(path.join(cwd, nativeReasoning.file));
+    const strippedCitation = structuredClone(validDoc);
+    delete (strippedCitation.mapping.providers.openai.models[0] as any).routingEvidence;
+    const strippedBytes = json(strippedCitation);
+    write(cwd, nativeReasoning.file, strippedBytes);
+    write(evidence, 'proposal.json', json({
+      changes: [{
+        file: nativeReasoning.file,
+        scope: 'Citation edit only',
+        summary: 'Remove routingEvidence without changing routing',
+        beforeSha256: hash(seededBefore),
+        afterSha256: hash(strippedBytes),
+        evidence: [{ source: 'openai-reasoning', quote: reasoningQuote }],
+      }],
+    }));
+    expect(() => buildReport(cwd, evidence)).toThrow('missing OpenAI-scoped reasoning evidence');
+  });
+
   it('drops retired Copilot gaps, retains native survivors and discovers exact supported protocol records', () => {
     const seeded = JSON.parse(fs.readFileSync(path.join(cwd, tiers.file), 'utf8'));
     seeded.entries.push(undatedKimi, { ...undatedKimi, lookupId: 'native-survivor' });
@@ -1869,7 +2078,7 @@ describe('offline scheduled source maintenance', () => {
   });
 
   it('selects the trusted PR without loading import tooling or requiring installed dependencies', () => {
-    for (const file of ['maintain.cjs', 'copilot-pricing.cjs', 'coding-tier-maintenance.cjs', 'native-protocol-maintenance.cjs', 'maintenance-sources.json']) {
+    for (const file of ['maintain.cjs', 'copilot-pricing.cjs', 'coding-tier-maintenance.cjs', 'native-protocol-maintenance.cjs', 'native-reasoning-maintenance.cjs', 'maintenance-sources.json']) {
       write(cwd, `scripts/model-information/${file}`,
         fs.readFileSync(path.join(root, 'scripts/model-information', file)));
     }

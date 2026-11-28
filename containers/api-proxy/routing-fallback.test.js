@@ -901,6 +901,43 @@ describe('named fallback fixtures', () => {
     });
   });
 
+  async function runCapturedConstraintController({ models, tiers, config, behavior }) {
+    const offeredToClassify = [];
+    const offeredToRoute = [];
+    const basePlanner = makePlanner(behavior);
+    const controller = createRoutingController({
+      config: {
+        provider: 'copilot',
+        ...config,
+        objective: { goal: 'cost', mode: 'balanced' },
+        task: { conversationFile: '/tmp/conversation.json' },
+      },
+      planner: {
+        ...basePlanner,
+        classify: async request => {
+          offeredToClassify.push(...request.models);
+          return basePlanner.classify(request);
+        },
+        route: async request => {
+          offeredToRoute.push(...request.models);
+          return basePlanner.route(request);
+        },
+      },
+      catalogue: { getSnapshot: async () => ({ provider: 'copilot', configured: true, discovery: 'complete', models }) },
+      loadConversation: async () => CONVERSATION,
+      executor: {
+        execute: async () => ({
+          statusCode: 200,
+          body: Buffer.from(JSON.stringify({ output_text: JSON.stringify(VALID_CLASSIFICATION) }), 'utf8'),
+        }),
+        checkBeforePrimary: async () => {},
+      },
+      observer: { record: () => {} },
+      codingTiers: tiers,
+    });
+    return { result: await controller.run(), offeredToClassify, offeredToRoute };
+  }
+
   it('skips Chat-only models in both router ranking and fallback for a Codex-like Responses-only run', async () => {
     const models = [
       // Higher tier and newer release date, but Chat-only so Codex cannot call it.
@@ -912,58 +949,23 @@ describe('named fallback fixtures', () => {
       'responses-older': { tier: 'lightweight', releaseDate: '2026-01-01' },
     };
 
-    const offeredToClassify = [];
-    const offeredToRoute = [];
-    const runWithBehavior = async behavior => {
-      offeredToClassify.length = 0;
-      offeredToRoute.length = 0;
-      const basePlanner = makePlanner(behavior);
-      const controller = createRoutingController({
-        config: {
-          provider: 'copilot',
-          endpoints: ['/responses'],
-          objective: { goal: 'cost', mode: 'balanced' },
-          task: { conversationFile: '/tmp/conversation.json' },
-        },
-        planner: {
-          ...basePlanner,
-          classify: async request => {
-            offeredToClassify.push(...request.models.map(choice => choice.model));
-            return basePlanner.classify(request);
-          },
-          route: async request => {
-            offeredToRoute.push(...request.models.map(choice => choice.model));
-            return basePlanner.route(request);
-          },
-        },
-        catalogue: { getSnapshot: async () => ({ provider: 'copilot', configured: true, discovery: 'complete', models }) },
-        loadConversation: async () => CONVERSATION,
-        executor: {
-          execute: async () => ({
-            statusCode: 200,
-            body: Buffer.from(JSON.stringify({ output_text: JSON.stringify(VALID_CLASSIFICATION) }), 'utf8'),
-          }),
-          checkBeforePrimary: async () => {},
-        },
-        observer: { record: () => {} },
-        codingTiers: tiers,
-      });
-      return controller.run();
-    };
-
-    const routed = await runWithBehavior('valid_rank');
-    expect(routed.ok).toBe(true);
-    expect(routed.selection).toMatchObject({
+    const routed = await runCapturedConstraintController({
+      models, tiers, config: { endpoints: ['/responses'] }, behavior: 'valid_rank',
+    });
+    expect(routed.result.ok).toBe(true);
+    expect(routed.result.selection).toMatchObject({
       wire_model: 'responses-older',
       endpoint: '/responses',
       selection_source: 'router',
     });
-    expect(offeredToClassify.every(name => name === 'github-copilot/responses-older')).toBe(true);
-    expect(offeredToRoute.every(name => name === 'github-copilot/responses-older')).toBe(true);
+    expect(routed.offeredToClassify.every(choice => choice.model === 'github-copilot/responses-older')).toBe(true);
+    expect(routed.offeredToRoute.every(choice => choice.model === 'github-copilot/responses-older')).toBe(true);
 
-    const fallback = await runWithBehavior('no_route');
-    expect(fallback.ok).toBe(true);
-    expect(fallback.selection).toMatchObject({
+    const fallback = await runCapturedConstraintController({
+      models, tiers, config: { endpoints: ['/responses'] }, behavior: 'no_route',
+    });
+    expect(fallback.result.ok).toBe(true);
+    expect(fallback.result.selection).toMatchObject({
       wire_model: 'responses-older',
       choice: { model: 'github-copilot/responses-older', effort: 'medium' },
       endpoint: '/responses',
@@ -1052,6 +1054,71 @@ describe('named fallback fixtures', () => {
       endpoint: '/v1/messages',
       selection_source: 'fallback',
       fallback_tier: 'standard',
+    });
+  });
+
+  it('obeys supportedEfforts and allowNoEffort across classifier, router ranking, and deterministic fallback', async () => {
+    const models = [
+      { id: 'claude-haiku-4.5', efforts: [], protocols: ['chat-completions'], contextWindow: 200_000 },
+      { id: 'xhigh-only-newest', efforts: ['xhigh', 'max'], protocols: ['responses'], contextWindow: 200_000 },
+      // minimal and xhigh are equidistant from medium (xhigh wins ties when unconstrained).
+      { id: 'codex-limited', efforts: ['minimal', 'xhigh', 'max'], protocols: ['responses'], contextWindow: 200_000 },
+    ];
+    const tiers = {
+      'claude-haiku-4-5': { tier: 'lightweight', releaseDate: '2025-10-15' },
+      'xhigh-only-newest': { tier: 'standard', releaseDate: '2026-11-20' },
+      'codex-limited': { tier: 'standard', releaseDate: '2026-11-10' },
+    };
+
+    const routed = await runCapturedConstraintController({
+      models, tiers, config: { supportedEfforts: ['minimal', 'low', 'medium', 'high'] }, behavior: 'valid_rank',
+    });
+    expect(routed.result.ok).toBe(true);
+    expect(routed.offeredToClassify.map(c => [c.model, c.effort])).toEqual([
+      ['github-copilot/claude-haiku-4.5', undefined],
+      ['github-copilot/codex-limited', 'minimal'],
+    ]);
+    expect(routed.offeredToRoute.map(c => [c.model, c.effort])).toEqual([
+      ['github-copilot/claude-haiku-4.5', undefined],
+      ['github-copilot/codex-limited', 'minimal'],
+    ]);
+
+    const fallback = await runCapturedConstraintController({
+      models, tiers, config: { supportedEfforts: ['minimal', 'low', 'medium', 'high'] }, behavior: 'no_route',
+    });
+    expect(fallback.result.ok).toBe(true);
+    expect(fallback.result.selection).toMatchObject({
+      wire_model: 'codex-limited',
+      choice: { model: 'github-copilot/codex-limited', effort: 'minimal' },
+      selection_source: 'fallback',
+      fallback_reason: 'no_route',
+      fallback_tier: 'standard',
+    });
+
+    const noEffortDisallowed = await runCapturedConstraintController({
+      models,
+      tiers,
+      config: { supportedEfforts: ['minimal', 'low', 'medium', 'high'], allowNoEffort: false },
+      behavior: 'no_route',
+    });
+    expect(noEffortDisallowed.result.ok).toBe(true);
+    expect(noEffortDisallowed.offeredToClassify.map(c => [c.model, c.effort])).toEqual([
+      ['github-copilot/codex-limited', 'minimal'],
+    ]);
+    expect(noEffortDisallowed.result.selection).toMatchObject({
+      wire_model: 'codex-limited',
+      choice: { model: 'github-copilot/codex-limited', effort: 'minimal' },
+      selection_source: 'fallback',
+    });
+
+    const unconstrainedFallback = await runCapturedConstraintController({
+      models, tiers, config: {}, behavior: 'no_route',
+    });
+    expect(unconstrainedFallback.result.ok).toBe(true);
+    expect(unconstrainedFallback.result.selection).toMatchObject({
+      wire_model: 'xhigh-only-newest',
+      choice: { model: 'github-copilot/xhigh-only-newest', effort: 'xhigh' },
+      selection_source: 'fallback',
     });
   });
 });
