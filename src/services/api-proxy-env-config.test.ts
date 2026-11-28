@@ -796,13 +796,17 @@ it('buildModelPolicyEnv no longer sets AWF_ROUTING_CONFIG when modelRouting is c
         '{"candidateModels":["gpt-5.6-luna"],"topK":2,"objective":{"goal":"cost","mode":"balanced"},"task":{"conversationFile":"/run/awf-routing/input/conversation.json"}}'
       );
       expect(JSON.parse(env.AWF_ROUTING_CONFIG)).not.toHaveProperty('endpoints');
+      expect(JSON.parse(env.AWF_ROUTING_CONFIG)).not.toHaveProperty('supportedEfforts');
+      expect(JSON.parse(env.AWF_ROUTING_CONFIG)).not.toHaveProperty('allowNoEffort');
 
-      const withEndpoints = buildModelRoutingEnv({
+      const withConstraints = buildModelRoutingEnv({
         ...baseConfig,
         workDir: '/tmp/awf-test',
         experimentalModelRouting: true,
         modelRouting: {
           endpoints: ['/responses', '/chat/completions'],
+          supportedEfforts: ['low', 'medium', 'high'],
+          allowNoEffort: false,
           objective: { goal: 'cost', mode: 'balanced' },
           task: { conversationFile: '/host/conversation.json' },
         },
@@ -815,8 +819,10 @@ it('buildModelPolicyEnv no longer sets AWF_ROUTING_CONFIG when modelRouting is c
           containerOutputDir: '/run/awf-routing/output',
         },
       });
-      expect(JSON.parse(withEndpoints.AWF_ROUTING_CONFIG)).toEqual({
+      expect(JSON.parse(withConstraints.AWF_ROUTING_CONFIG)).toEqual({
         endpoints: ['/responses', '/chat/completions'],
+        supportedEfforts: ['low', 'medium', 'high'],
+        allowNoEffort: false,
         objective: { goal: 'cost', mode: 'balanced' },
         task: { conversationFile: '/run/awf-routing/input/conversation.json' },
       });

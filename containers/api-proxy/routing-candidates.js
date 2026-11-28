@@ -21,28 +21,56 @@ const ROUTING_ENDPOINT_PROTOCOLS = Object.freeze({
   '/chat/completions': 'chat-completions',
   '/v1/messages': 'messages',
 });
+const ROUTING_ENDPOINT_VALUES = Object.freeze(Object.keys(ROUTING_ENDPOINT_PROTOCOLS));
 
-function normalizeRoutingEndpoints(value, name = 'routing.endpoints') {
+const ROUTING_SUPPORTED_EFFORTS = Object.freeze([
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+]);
+
+function normalizeUniqueEnumList(value, name, allowedValues) {
   if (value === undefined) return null;
   if (!Array.isArray(value) || value.length === 0) {
     throw createRoutingError('routing_configuration_error', `${name} must be a non-empty array`);
   }
+  const allowed = new Set(allowedValues);
   const seen = new Set();
-  const endpoints = [];
-  for (const [index, endpoint] of value.entries()) {
-    if (typeof endpoint !== 'string' || !Object.hasOwn(ROUTING_ENDPOINT_PROTOCOLS, endpoint)) {
+  const normalized = [];
+  for (const [index, entry] of value.entries()) {
+    if (typeof entry !== 'string' || !allowed.has(entry)) {
       throw createRoutingError(
         'routing_configuration_error',
-        `${name}[${index}] must be one of: /responses, /chat/completions, /v1/messages`,
+        `${name}[${index}] must be one of: ${allowedValues.join(', ')}`,
       );
     }
-    if (seen.has(endpoint)) {
+    if (seen.has(entry)) {
       throw createRoutingError('routing_configuration_error', `${name} must not contain duplicates`);
     }
-    seen.add(endpoint);
-    endpoints.push(endpoint);
+    seen.add(entry);
+    normalized.push(entry);
   }
-  return Object.freeze(endpoints);
+  return Object.freeze(normalized);
+}
+
+function normalizeRoutingEndpoints(value, name = 'routing.endpoints') {
+  return normalizeUniqueEnumList(value, name, ROUTING_ENDPOINT_VALUES);
+}
+
+function normalizeRoutingSupportedEfforts(value, name = 'routing.supportedEfforts') {
+  return normalizeUniqueEnumList(value, name, ROUTING_SUPPORTED_EFFORTS);
+}
+
+function normalizeRoutingAllowNoEffort(value, name = 'routing.allowNoEffort') {
+  if (value === undefined) return true;
+  if (typeof value !== 'boolean') {
+    throw createRoutingError('routing_configuration_error', `${name} must be a boolean`);
+  }
+  return value;
 }
 
 function endpointsToProtocols(endpoints) {
@@ -189,7 +217,15 @@ function resolvePrimaryRank(rankedChoices, pool) {
   }));
 }
 
-function buildRoutingCandidates({ catalogue, policy = {}, candidateModels, endpoints, eligibilityRequest = {} }) {
+function buildRoutingCandidates({
+  catalogue,
+  policy = {},
+  candidateModels,
+  endpoints,
+  supportedEfforts,
+  allowNoEffort,
+  eligibilityRequest = {},
+}) {
   const provider = catalogue?.provider;
   const providerInfo = Object.hasOwn(PROVIDERS, provider) ? PROVIDERS[provider] : null;
   if (!catalogue || !providerInfo || catalogue.configured !== true) {
@@ -203,6 +239,9 @@ function buildRoutingCandidates({ catalogue, policy = {}, candidateModels, endpo
   const disallowedModels = normalizePolicyList(policy.disallowedModels, 'disallowedModels');
   const routingCandidates = normalizePolicyList(candidateModels, 'routing.candidateModels');
   const allowedProtocols = endpointsToProtocols(normalizeRoutingEndpoints(endpoints, 'routing.endpoints'));
+  const normalizedSupportedEfforts = normalizeRoutingSupportedEfforts(supportedEfforts, 'routing.supportedEfforts');
+  const allowedEfforts = normalizedSupportedEfforts ? new Set(normalizedSupportedEfforts) : null;
+  const normalizedAllowNoEffort = normalizeRoutingAllowNoEffort(allowNoEffort, 'routing.allowNoEffort');
   const providerModels = indexModels(catalogue.models, 'catalogue.models', model => model.id);
   const policyModels = new Map(
     [...providerModels].filter(([, model]) =>
@@ -229,6 +268,9 @@ function buildRoutingCandidates({ catalogue, policy = {}, candidateModels, endpo
     const nativeName = stripRedundantProviderPrefix(providerModel.id, providerInfo.canonical);
     if (!isModelEligible(nativeName, provider, eligibilityRequest, { inputMode: 'native' })) continue;
     for (const { effort, protocol } of getModelRoutingChoices(providerModel, provider, allowedProtocols)) {
+      if (effort === undefined ? !normalizedAllowNoEffort : (allowedEfforts && !allowedEfforts.has(effort))) {
+        continue;
+      }
       pairs.push({
         model: `${providerInfo.canonical}/${nativeName}`,
         effort,
@@ -279,9 +321,12 @@ function buildRoutingCandidates({ catalogue, policy = {}, candidateModels, endpo
 module.exports = {
   PILOT_TOP_K,
   ROUTING_ENDPOINT_PROTOCOLS,
+  ROUTING_SUPPORTED_EFFORTS,
   assertValidTopK,
   endpointsToProtocols,
+  normalizeRoutingAllowNoEffort,
   normalizeRoutingEndpoints,
+  normalizeRoutingSupportedEfforts,
   resolvePrimaryRank,
   routingPairName,
   shortlistPrimaryOptions,
