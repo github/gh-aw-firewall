@@ -22,6 +22,8 @@ on:
       - 'containers/api-proxy/request-headers.js'
       - 'containers/api-proxy/upstream-http.js'
       - 'containers/api-proxy/upstream-dispatch.js'
+      - 'containers/api-proxy/upstream-dispatch-response.js'
+      - 'containers/api-proxy/upstream-dispatch-retry.js'
       - 'containers/api-proxy/upstream-dispatch-guards.js'
       - 'containers/api-proxy/upstream-dispatch-transport.js'
       - 'containers/api-proxy/upstream-attempt-recovery.js'
