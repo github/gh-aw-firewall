@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "compilerVersion": 8,
   "schemaHash": "df9780a1fd9a1418ec8d99cb4aaf27d49bda9c8a08d157036c6893798c64f479",
-  "catalogRevision": "cdd61aab965758ed761ee20015cfcacd9b2907a9313fd89a3b0bde8f2be0ec81",
+  "catalogRevision": "12273e256c8decd76882e19d44b56ce36b16c41f3b339f801165455f2629f3f5",
   "generatedAt": "2026-11-28T18:00:00.000Z",
   "sourceFiles": [
     "shared/model-information/sources/coding-tiers.json",
@@ -21,8 +21,8 @@
   ],
   "import": {
     "importerVersion": "3",
-    "sha256": "c695104bb85351eb84fb881bd8e1da4fd7c5799fefe46708489cc1c6a1c88fbd",
-    "accepted": 447,
+    "sha256": "e57e137939a89c0790a054936ac2ee8c5ce7e8e251fc0f94b51c618613b9ebf6",
+    "accepted": 449,
     "rejected": 27,
     "collisions": []
   }
