@@ -85,7 +85,13 @@ function createCatalogueLoader(options = {}, deps = {}) {
     const deadline = setTimeout(() => controller.abort(), timeoutMs);
     pending = (async () => {
       try {
-        const candidate = await fetchCandidate({ signal: controller.signal, getAcceptedSource: () => acceptedSource });
+        let candidate;
+        let acceptedSourceBeforeFetch;
+        do {
+          acceptedSourceBeforeFetch = acceptedSource;
+          candidate = await fetchCandidate({ signal: controller.signal, getAcceptedSource: () => acceptedSource });
+          if (stopped) return;
+        } while (source === 'github' && acceptedSourceBeforeFetch !== acceptedSource);
         validateCandidate(candidate);
         if (stopped) return;
         if (active?.value.revision === JSON.parse(candidate.snapshot).revision &&
