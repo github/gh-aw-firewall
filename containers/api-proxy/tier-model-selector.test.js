@@ -19,7 +19,7 @@ const {
   resetAiCreditsGuardForTests,
   getAiCreditsReflectState,
   applyAiCreditsUsage,
-  hasPricingFailure,
+  checkModelPricing,
   resolveModelPricing,
 } = require('./guards/ai-credits-guard');
 const { resetMaxRunsGuardForTests, applyMaxRunsInvocation } = require('./guards/max-runs-guard');
@@ -867,7 +867,7 @@ describe('shared tier-fallback core and POST /select-model', () => {
         { wireModel: 'claude-haiku-4.5', endpoint: '/chat/completions', effort: null, tier: 'lightweight' },
       ]);
       // Read-only selection must not trip pricingFailure on accounting state.
-      expect(hasPricingFailure()).toBe(false);
+      expect(checkModelPricing(null)).toBeNull();
     });
 
     it('vetoes models with invalid runtime tariffs without mutating pricing failure state, and honors an already latched pricingFailure', async () => {
@@ -901,7 +901,7 @@ describe('shared tier-fallback core and POST /select-model', () => {
 
       expect(candidates).toHaveLength(1);
       expect(candidates[0].wireModel).toBe('claude-sonnet-4.6');
-      expect(hasPricingFailure()).toBe(false);
+      expect(checkModelPricing(null)).toBeNull();
       expect(() => getAiCreditsReflectState()).not.toThrow();
 
       // Latch pricingFailure via a non-quiet accounting failure and verify both
@@ -909,7 +909,7 @@ describe('shared tier-fallback core and POST /select-model', () => {
       expect(() => resolveModelPricing('gpt-6.2-sol', undefined, 'copilot', 0, {
         runtimeCatalog: { copilot: [{ id: 'gpt-6.2-sol', pricingError: true }] },
       })).toThrow(/pricing resolution failed/i);
-      expect(hasPricingFailure()).toBe(true);
+      expect(checkModelPricing(null)).toMatchObject({ error: { type: 'pricing_resolution_error' } });
 
       const copilotAdapter = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
       const discoveredModels = ['claude-sonnet-4.6'];
@@ -945,7 +945,7 @@ describe('shared tier-fallback core and POST /select-model', () => {
         });
         expect(resp.statusCode).toBe(200);
         expect(resp.json).toEqual({ status: 'no_eligible_candidate', provider: 'copilot' });
-        expect(hasPricingFailure()).toBe(true);
+        expect(checkModelPricing(null)).toMatchObject({ error: { type: 'pricing_resolution_error' } });
       } finally {
         await srv.close();
       }

@@ -1,7 +1,7 @@
 'use strict';
 
 const { getCatalogueLoader } = require('./catalogue-loader');
-const { hasPricingFailure, isModelPriceable, resolveModelPricing } = require('./guards/ai-credits-guard');
+const { checkModelPricing, isModelPriceable, resolveModelPricing } = require('./guards/ai-credits-guard');
 const { parsePositiveNumber } = require('./guards/guard-utils');
 const { getModelMultiplierCapBlockState } = require('./guards/max-model-multiplier-guard');
 const { getModelPolicyBlockState, isModelPermittedByPolicy } = require('./guards/model-policy-guard');
@@ -121,7 +121,7 @@ function passesStaticModelPreflight(wireModel, provider, options = {}) {
     return false;
   }
 
-  if (hasPricingFailure()) {
+  if (checkModelPricing(null)) {
     return false;
   }
 
