@@ -43,7 +43,7 @@ export function usesPublishedAwfRelease(workflowPath: string): boolean {
 }
 
 function usesPreparedSmokeImages(content: string, workflowPath: string): boolean {
-  return /(?:^|[/\\])smoke-(?:claude|copilot(?:-byok|-network-isolation)?|otel-tracing|services)\.lock\.yml$/.test(workflowPath)
+  return /(?:^|[/\\])smoke-(?:claude|codex|copilot(?:-byok|-network-isolation)?|otel-tracing|services)\.lock\.yml$/.test(workflowPath)
     && content.includes('- name: Build local AWF smoke images\n');
 }
 
