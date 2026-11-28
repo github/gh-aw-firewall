@@ -561,15 +561,19 @@ describe('offline scheduled source maintenance', () => {
     const openaiReasoningUrl = sources.find((item: { id: string }) => item.id === 'openai-reasoning').urls[0];
     const openaiModelsUrl = sources.find((item: { id: string }) => item.id === 'openai-models').urls[0];
     const copilotUrl = sources.find((item: { id: string }) => item.id === 'copilot-models').urls[0];
-    const reasoningQuote = 'Model gpt-6.3-sol supports low, medium, high, and xhigh reasoning effort on the OpenAI API.';
+    const reasoningQuote = 'Use gpt-6.3-sol. It supports low, medium, high, and xhigh reasoning effort on the OpenAI API.';
     const siblingQuote = 'Model gpt-6.3-astra supports low, medium, high, xhigh, and max reasoning effort on the OpenAI API.';
+    const separatorSwapQuote = 'Model gpt-6-3-sol supports low, medium, high, and xhigh reasoning effort on the OpenAI API.';
+    const displayPrefixQuote = 'GPT-6.3-Sol Pro supports low, medium, high, and xhigh reasoning effort on the OpenAI API.';
+    const versionContinuationQuote = 'Model gpt-6.3-sol.1 supports low, medium, high, and xhigh reasoning effort on the OpenAI API.';
     const effortOnlyQuote = 'Official OpenAI model page: model gpt-6.3-lite supports low and medium reasoning effort on the OpenAI API.';
     const copilotQuote = 'GitHub Copilot supports gpt-6.3-sol with medium reasoning effort in Copilot CLI.';
     await captureSources(evidence, async (url: string) => new Response(
       url.includes('openrouter.ai') ? catalog()
         : url.includes('models-and-pricing') ? realPricing
           : url.includes('/supported-models') ? `${realModels.toString('utf8')}<p>${copilotQuote}</p>`
-            : url.includes('/guides/reasoning') ? `<html><body>${reasoningQuote} ${siblingQuote}</body></html>`
+            : url.includes('/guides/reasoning')
+              ? `<html><body>${reasoningQuote} ${siblingQuote} ${separatorSwapQuote} ${displayPrefixQuote} ${versionContinuationQuote}</body></html>`
               : url.includes('/docs/models') ? `<html><body>${effortOnlyQuote}</body></html>`
                 : `<html><body>${quote}</body></html>`,
       { status: 200 },
@@ -644,12 +648,14 @@ describe('offline scheduled source maintenance', () => {
       },
     );
 
-    // Reject sibling-model quote attached to a different OpenAI model ID.
-    proposeMapping(validDoc, [
-      { source: 'openai-reasoning', url: openaiReasoningUrl, model: 'openai/gpt-6.3-sol', field: 'reasoning', after: validRouting, quote: siblingQuote },
-      { source: 'openai-models', url: openaiModelsUrl, model: 'openai/gpt-6.3-lite', field: 'reasoning', after: effortOnlyRouting, quote: effortOnlyQuote },
-    ]);
-    expect(() => buildReport(cwd, evidence)).toThrow('captured evidence quote must name gpt-6.3-sol');
+    // Reject sibling-model, separator-swapped, display-prefix, and continuation quotes attached to gpt-6.3-sol.
+    for (const badQuote of [siblingQuote, separatorSwapQuote, displayPrefixQuote, versionContinuationQuote]) {
+      proposeMapping(validDoc, [
+        { source: 'openai-reasoning', url: openaiReasoningUrl, model: 'openai/gpt-6.3-sol', field: 'reasoning', after: validRouting, quote: badQuote },
+        { source: 'openai-models', url: openaiModelsUrl, model: 'openai/gpt-6.3-lite', field: 'reasoning', after: effortOnlyRouting, quote: effortOnlyQuote },
+      ]);
+      expect(() => buildReport(cwd, evidence)).toThrow('captured evidence quote must name gpt-6.3-sol');
+    }
 
     // Reject Copilot citation for native OpenAI reasoning facts.
     proposeMapping(validDoc, [
@@ -688,6 +694,7 @@ describe('offline scheduled source maintenance', () => {
         rawId: 'gpt-6.3-lite',
         before: null,
         after: effortOnlyRouting,
+        routingEvidence: validDoc.mapping.providers.openai.models[1].routingEvidence,
         evidence: [{ source: 'openai-models', url: openaiModelsUrl, quote: effortOnlyQuote, sha256: modelsCapture.sha256 }],
       },
       {
@@ -696,6 +703,7 @@ describe('offline scheduled source maintenance', () => {
         rawId: 'gpt-6.3-sol',
         before: null,
         after: validRouting,
+        routingEvidence: validDoc.mapping.providers.openai.models[0].routingEvidence,
         evidence: [{ source: 'openai-reasoning', url: openaiReasoningUrl, quote: reasoningQuote, sha256: reasoningCapture.sha256 }],
       },
     ]);
@@ -719,9 +727,16 @@ describe('offline scheduled source maintenance', () => {
       selectedNumber: 0,
     })).toMatchObject({ head: pendingHead, changed: true });
 
-    // Carry pendingNativeReasoningFacts across a subsequent unrelated commit and reject if receipts are dropped.
+    // Carry pendingNativeReasoningFacts across a subsequent unrelated commit and reject if receipts are dropped or evidence is altered.
     git(cwd, 'reset', '--hard', pendingHead);
     expect(() => checkPendingTierFacts(cwd, pendingHead, pendingReviewBase)).not.toThrow();
+    const mutatedEvidenceDoc = structuredClone(validDoc);
+    (mutatedEvidenceDoc.mapping.providers.openai.models[0].routingEvidence as Record<string, unknown>).conditions = 'Unreviewed citation mutation';
+    write(cwd, nativeReasoning.file, json(mutatedEvidenceDoc));
+    git(cwd, 'add', nativeReasoning.file);
+    git(cwd, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'mutate pending routingEvidence');
+    expect(() => checkPendingTierFacts(cwd, 'HEAD', pendingReviewBase)).toThrow('missing evidence for pending native OpenAI reasoning change');
+    git(cwd, 'reset', '--hard', pendingHead);
     write(cwd, 'shared/model-information/maintenance-report.json', json({ changes: [] }));
     git(cwd, 'add', 'shared/model-information/maintenance-report.json');
     git(cwd, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'drop reasoning receipts');

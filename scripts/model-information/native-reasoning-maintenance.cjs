@@ -51,11 +51,8 @@ function isValidRoutingMetadata(entry, provider) {
 
 function quoteMentionsModel(quote, rawId) {
   if (typeof quote !== 'string' || typeof rawId !== 'string' || !rawId) return false;
-  const escaped = rawId
-    .split(/[._-]+/)
-    .map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-    .join('[\\s._-]+');
-  return new RegExp(`(?<![a-z0-9._-])${escaped}(?![a-z0-9._-])`, 'i').test(quote);
+  const escaped = rawId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![A-Za-z0-9_-])(?<![A-Za-z0-9]\\.)${escaped}(?![A-Za-z0-9_-]|\\.[A-Za-z0-9])`).test(quote);
 }
 
 function reasoningEntries(document) {
@@ -182,15 +179,15 @@ function verifyChanges(before, after, receipts, captures) {
       };
     });
     if (change.after !== null) validateRoutingEvidence(change, evidence);
-    const { routingEvidence, ...summary } = change;
-    return { ...summary, evidence };
+    return { ...change, evidence };
   });
 }
 
 function samePendingFact(change, item) {
   return Boolean(item) &&
     item.model === change.model &&
-    canonicalJson(item.after ?? null) === canonicalJson(change.after ?? null);
+    canonicalJson(item.after ?? null) === canonicalJson(change.after ?? null) &&
+    canonicalJson(item.routingEvidence ?? null) === canonicalJson(change.routingEvidence ?? null);
 }
 
 function collectEvidence(facts) {
@@ -222,8 +219,7 @@ function pendingChanges(before, after, current, previous) {
       throw new Error(`${change.model}: missing evidence for pending native OpenAI reasoning change`);
     }
     if (change.after !== null) validateRoutingEvidence(change, evidence);
-    const { routingEvidence, ...summary } = change;
-    return { ...summary, evidence };
+    return { ...change, evidence };
   });
 }
 
