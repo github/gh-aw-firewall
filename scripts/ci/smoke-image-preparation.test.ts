@@ -30,6 +30,7 @@ const routingImageArgs =
 
 describe.each([
   ['claude', 20, 'Claude Code'],
+  ['codex', 20, 'Codex'],
   ['copilot', 15, 'GitHub Copilot'],
   ['copilot-byok', 15, 'GitHub Copilot'],
   ['copilot-network-isolation', 15, 'GitHub Copilot'],
@@ -351,7 +352,7 @@ ${preparation.run}
         .toBeLessThan(first.indexOf('Checkout PR branch'));
       expect(first).not.toContain('--build-local');
       expect(applyGeneralWorkflowPatches(first, workflowPath).content).toBe(first);
-      const other = applyGeneralWorkflowPatches(input, '/tmp/smoke-codex.lock.yml').content;
+      const other = applyGeneralWorkflowPatches(input, '/tmp/smoke-chroot.lock.yml').content;
       expect(other).toContain('--build-local');
       expect(other).not.toContain(imageArgs);
     },

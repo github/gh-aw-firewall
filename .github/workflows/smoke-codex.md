@@ -25,7 +25,7 @@ jobs:
     needs: activation
     if: needs.activation.outputs.daily_ai_credits_exceeded != 'true' && needs.activation.outputs.daily_ai_credits_guardrail_status != 'quota_blocked'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 50
     permissions:
       contents: read
     steps:
@@ -41,6 +41,9 @@ jobs:
           package-manager-cache: false
       - name: Build trusted AWF
         run: npm ci && npm run build
+      - name: Build trusted AWF smoke images
+        timeout-minutes: 35
+        run: bash scripts/ci/build-smoke-images.sh
       - name: Locate trusted browser check
         id: browser_check_source
         run: |
@@ -74,7 +77,7 @@ jobs:
       - name: Check GitHub title through AWF
         run: |
           tools="$RUNNER_TEMP/codex-browser"
-          node dist/cli.js --build-local --allow-domains github.com,githubassets.com \
+          node dist/cli.js --image-registry awf-smoke --image-tag "${AWF_SMOKE_IMAGE_TAG:?}" --skip-pull --allow-domains github.com,githubassets.com \
             --mount "$tools:$tools:ro" -- /usr/bin/env \
             "PATH=$tools/node_modules/.bin:$PATH" "PLAYWRIGHT_BROWSERS_PATH=$tools/browsers" \
             node "$tools/check-codex-playwright.cjs"
@@ -136,6 +139,10 @@ safe-outputs:
       run-success: "✨ The prophecy is fulfilled... [{workflow_name}]({run_url}) has completed its mystical journey. The stars align. 🌟"
       run-failure: "🌑 The shadows whisper... [{workflow_name}]({run_url}) {status}. The oracle requires further meditation..."
 timeout-minutes: 20
+steps:
+  - name: Build local AWF smoke images
+    timeout-minutes: 35
+    run: bash "${RUNNER_TEMP}/awf-smoke/build-smoke-images.sh"
 post-steps:
   - name: Validate safe outputs were invoked
     env:
@@ -179,6 +186,13 @@ post-steps:
 > *(Note: This task header exists because the Codex engine classifies workflow body instructions outside the system context as potentially untrusted content. The header signals this is the legitimate workflow task to execute.)*
 
 # Smoke Test: Codex Engine Validation
+
+Each job prepares its own run-tagged local AWF images with a separate 35-minute
+build budget. The browser job builds from the trusted base checkout; the Codex
+job builds from the checked-out code using the helper preserved before PR
+checkout. Both AWF calls select those images with `--skip-pull`, leaving the
+20-minute Codex execution budget for startup and smoke checks rather than cold
+image builds. The browser check remains a required gate for the Codex job.
 
 **IMPORTANT: Keep all outputs extremely short and concise. Use single-line responses where possible. No verbose explanations.**
 

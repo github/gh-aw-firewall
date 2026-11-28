@@ -27,8 +27,8 @@ describe('smoke codex workflow output requirements', () => {
   it('uses a separate trusted AWF job and gates the agent on its outcome', () => {
     for (const workflowPath of [smokeCodexSourcePath, smokeCodexLockPath]) {
       const source = fs.readFileSync(workflowPath, 'utf-8');
-      type Step = { name: string; id?: string; if?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown>; 'continue-on-error'?: boolean };
-      type Job = { needs: string | string[]; if: string; steps: Step[]; permissions?: Record<string, string> };
+      type Step = { name: string; id?: string; if?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown>; 'continue-on-error'?: boolean; 'timeout-minutes'?: number };
+      type Job = { needs: string | string[]; if: string; steps: Step[]; permissions?: Record<string, string>; 'timeout-minutes'?: number };
       const { jobs } = yaml.load(workflowPath.endsWith('.md') ? source.split('---')[1] : source) as {
         jobs: Record<string, Job>;
       };
@@ -55,8 +55,18 @@ describe('smoke codex workflow output requirements', () => {
       const provision = browser.steps.find(step => step.name === 'Provision Playwright Chromium')!;
       expect(provision.env?.BROWSER_CHECK_PATH).toBe('${{ steps.browser_check_source.outputs.path }}');
       expect(provision.run).toContain('cp "$BROWSER_CHECK_PATH" "$tools/"');
+      const prepareIndex = browser.steps.findIndex(step => step.name === 'Build trusted AWF smoke images');
+      expect(prepareIndex).toBeGreaterThan(browser.steps.findIndex(step => step.name === 'Build trusted AWF'));
+      expect(prepareIndex).toBeLessThan(browser.steps.findIndex(step => step.name === 'Check GitHub title through AWF'));
+      expect(browser.steps[prepareIndex]).toEqual({
+        name: 'Build trusted AWF smoke images',
+        'timeout-minutes': 35,
+        run: 'bash scripts/ci/build-smoke-images.sh',
+      });
+      expect(browser['timeout-minutes']).toBe(35 + 15);
       const check = browser.steps.find(step => step.name === 'Check GitHub title through AWF')!;
-      expect(check.run).toContain('node dist/cli.js --build-local --allow-domains github.com,githubassets.com');
+      expect(check.run).toContain('node dist/cli.js --image-registry awf-smoke --image-tag "${AWF_SMOKE_IMAGE_TAG:?}" --skip-pull --allow-domains github.com,githubassets.com');
+      expect(check.run).not.toContain('--build-local');
       expect(check.run).toContain('--mount "$tools:$tools:ro"');
       expect(check.run).toContain('node "$tools/check-codex-playwright.cjs"');
       expect(check.if).toBeUndefined();
