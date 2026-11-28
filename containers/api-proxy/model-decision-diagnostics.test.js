@@ -86,7 +86,9 @@ test('real management handler preserves every legacy field and calls state gette
     model_fallback: { enabled: false }, model_fallback_effective: {}, ai_credits: aiCredits,
     time_steering: { enabled: false }, runs: { total: 2 }, cache_misses: { total: 3 },
     permission_denied: { total: 4 }, model_api_mapping: getModelApiMappingReflect(),
-    routing: null, model_catalogue: getCatalogueLoader().reflect(),
+    routing: null,
+    model_selector: { endpoint: '/select-model', method: 'POST', supported_providers: [] },
+    model_catalogue: getCatalogueLoader().reflect(),
   });
 
   for (const getter of Object.values(deps)) expect(getter).toHaveBeenCalledTimes(1);

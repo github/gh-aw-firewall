@@ -2,7 +2,7 @@
 
 const { createRoutingError } = require('./routing-errors');
 const { lookupExactModelEndpoints, lookupModelRoutingMetadata } = require('./model-api-mapping');
-const { resolveModelReasoning, pinModelReasoning, NATIVE_PROVIDER_HOSTS } = require('./model-reasoning');
+const { createModelReasoningIndex, resolveModelReasoning, pinModelReasoning, NATIVE_PROVIDER_HOSTS } = require('./model-reasoning');
 const { isAutomaticModelEligible } = require('./automatic-model-eligibility');
 
 function isNativeAdapter(adapter, provider) {
@@ -73,11 +73,12 @@ function normalizeModel(id, metadata, provider, scope, records, reasoningOptions
     ? lookupExactModelEndpoints(id, provider)
     : null;
   const limits = metadata?.capabilities?.limits;
-  const { scope: reasoningScope = scope, maintained } = reasoningOptions || {};
+  const { scope: reasoningScope = scope, maintained, reasoningIndex } = reasoningOptions || {};
   const reasoning = resolveModelReasoning(id, provider, {
     records: records || (metadata ? [{ ...metadata, id: metadata.id || id }] : []),
     scope: reasoningScope,
     ...(maintained === undefined ? {} : { maintained }),
+    ...(reasoningIndex ? { reasoningIndex } : {}),
   });
   const efforts = ['absent', 'unknown'].includes(reasoning.support) ? undefined : reasoning.supportedEfforts;
   const runtimeContextWindow = limits?.max_context_window_tokens;
@@ -118,6 +119,25 @@ function normalizeModel(id, metadata, provider, scope, records, reasoningOptions
   return normalized;
 }
 
+function buildNormalizedCatalogueSnapshot({ provider, discoveredModels, runtimeModels = [], scope }) {
+  const records = Array.isArray(runtimeModels) ? runtimeModels : [];
+  const metadataById = new Map(
+    records
+      .filter(record => typeof record?.id === 'string')
+      .map(record => [record.id.toLowerCase(), record]),
+  );
+  const reasoningIndex = createModelReasoningIndex(provider, records, scope);
+  const models = discoveredModels.map(id =>
+    normalizeModel(id, metadataById.get(id.toLowerCase()), provider, scope, records, { reasoningIndex }),
+  );
+  return Object.freeze({
+    provider,
+    configured: true,
+    discovery: 'complete',
+    models: Object.freeze(models),
+  });
+}
+
 function createRoutingCatalogue({ getAdapter, getCopilotAdapter, getDiscoveredModels, getRuntimeModels }) {
   if (typeof getAdapter !== 'function' && typeof getCopilotAdapter !== 'function') {
     throw createRoutingError('routing_configuration_error', 'The routing catalogue dependencies are incomplete');
@@ -148,14 +168,11 @@ function createRoutingCatalogue({ getAdapter, getCopilotAdapter, getDiscoveredMo
         });
       }
 
-      const records = getRuntimeModels(provider) || [];
-      const metadataById = new Map(records.map(model => [model.id.toLowerCase(), model]));
-      const models = discovered.map(id => normalizeModel(id, metadataById.get(id.toLowerCase()), provider, scope, records));
-      return Object.freeze({
+      return buildNormalizedCatalogueSnapshot({
         provider,
-        configured: true,
-        discovery: 'complete',
-        models: Object.freeze(models),
+        discoveredModels: discovered,
+        runtimeModels: getRuntimeModels(provider) || [],
+        scope,
       });
     },
   });
@@ -163,6 +180,7 @@ function createRoutingCatalogue({ getAdapter, getCopilotAdapter, getDiscoveredMo
 
 module.exports = {
   PROTOCOL_TO_CANONICAL_ENDPOINT,
+  buildNormalizedCatalogueSnapshot,
   canonicalizeAgentEndpoint,
   createRoutingCatalogue,
   hasLiveEndpointMetadata,

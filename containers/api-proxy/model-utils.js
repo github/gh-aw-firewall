@@ -11,7 +11,8 @@ const { stripRedundantProviderPrefix } = require('./catalogue-contract/resolutio
  */
 
 /**
- * Case-insensitive glob pattern matching supporting * wildcards.
+ * Case-insensitive linear-time, non-backtracking glob pattern matching
+ * supporting * wildcards.
  *
  * @param {string} pattern - Glob pattern (supports * as wildcard)
  * @param {string} str - String to match against
@@ -20,12 +21,25 @@ const { stripRedundantProviderPrefix } = require('./catalogue-contract/resolutio
 function globMatch(pattern, str) {
   const p = pattern.toLowerCase();
   const s = str.toLowerCase();
-  // Build a regex from the glob pattern.
-  // Escape ALL regex metacharacters so they match literally, then restore *→.*.
-  // The documented syntax supports only * as a wildcard; characters like ? that
-  // are regex quantifiers must match literally.
-  const regexStr = '^' + p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$';
-  return new RegExp(regexStr).test(s);
+  const segments = p.split('*');
+  if (segments.length === 1) return s === segments[0];
+
+  const first = segments[0];
+  if (!s.startsWith(first)) return false;
+
+  const last = segments[segments.length - 1];
+  const end = s.length - last.length;
+  if (end < first.length || !s.endsWith(last)) return false;
+
+  let pos = first.length;
+  for (let i = 1; i < segments.length - 1; i += 1) {
+    const seg = segments[i];
+    if (seg.length === 0) continue;
+    const matchIndex = s.indexOf(seg, pos);
+    if (matchIndex === -1 || matchIndex + seg.length > end) return false;
+    pos = matchIndex + seg.length;
+  }
+  return true;
 }
 
 /**
