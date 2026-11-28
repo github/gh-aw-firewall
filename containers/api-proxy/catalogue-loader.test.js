@@ -7,6 +7,8 @@ const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
 const https = require('node:https');
 const { createCatalogueLoader, getBytes } = require('./catalogue-loader');
+const { createCatalogueSource } = require('./catalogue-source');
+const { createCatalogueCache } = require('./catalogue-cache');
 const { buildSnapshot, validateSnapshot } = require('./catalogue-contract/publication.v2.cjs');
 const v1 = require('./catalogue-contract/publication.cjs');
 const { json, digest, payload } = require('./catalogue-contract/publication-contract.cjs');
@@ -96,6 +98,93 @@ afterEach(async () => {
   fs.rmSync(directory, { recursive: true, force: true });
   clearRuntimeModels();
   jest.restoreAllMocks();
+});
+
+describe('catalogue source verification', () => {
+  test('uses the supplied accepted source, signal and timeout without owning loader state', async () => {
+    const pub = publication('4', NEXT);
+    const get = githubFixture(pub);
+    const signal = new AbortController().signal;
+    const fetch = createCatalogueSource({ source: 'github', timeoutMs: 1200 }, { getBytes: get });
+    let acceptedSource = FIRST;
+    const request = { signal, getAcceptedSource: () => acceptedSource };
+    await expect(fetch(request)).resolves.toEqual({
+      snapshot: pub.bytes, pointer: pub.pointer, dataCommit: DATA,
+    });
+    expect(get.mock.calls.every(([, options]) => options.signal === signal && options.timeoutMs === 1200)).toBe(true);
+    const history = get.mock.calls.filter(([url]) => url.includes('/commits?'));
+    expect(history.map(([url]) => url)).toEqual([`${ROOT}/commits?sha=${NEXT}&per_page=100&page=1`]);
+    get.mockClear();
+    acceptedSource = NEXT;
+    await fetch(request);
+    expect(get.mock.calls.some(([url]) => url.includes('/commits?'))).toBe(false);
+  });
+
+  test.each([
+    { status: 'behind', merge_base_commit: { sha: FIRST } },
+    { status: 'diverged', merge_base_commit: { sha: FIRST } },
+    { status: 'ahead', merge_base_commit: { sha: NEXT } },
+    { status: 'identical', merge_base_commit: { sha: NEXT } },
+  ])('rejects unverified ancestry: %j', async comparison => {
+    const good = githubFixture();
+    const fetch = createCatalogueSource({ source: 'github', timeoutMs: 5000 }, {
+      getBytes: async url => url.includes('/compare/') ? Buffer.from(json(comparison)) : good(url),
+    });
+    await expect(fetch({ signal: new AbortController().signal })).rejects.toThrow('catalogue_source_regression');
+  });
+
+  test('bounds custom-source bytes and never contacts GitHub', async () => {
+    const source = 'https://mirror.invalid/snapshot';
+    const get = jest.fn().mockResolvedValue(Buffer.alloc(8 * 1024 * 1024 + 1));
+    const fetch = createCatalogueSource({ source, timeoutMs: 1000 }, { getBytes: get });
+    await expect(fetch({ signal: new AbortController().signal })).rejects.toThrow('catalogue_oversize');
+    expect(get.mock.calls.map(([url]) => url)).toEqual([source]);
+  });
+});
+
+describe('catalogue cache persistence', () => {
+  function cache(options = {}, now = () => NOW) {
+    return createCatalogueCache({
+      source: 'github', maxAge: 30 * 24 * 3600 * 1000,
+      cacheDirectory: path.join(directory, 'cache'), ...options,
+    }, { now });
+  }
+
+  function candidate() {
+    const pub = publication();
+    return { snapshot: pub.bytes, pointer: pub.pointer, dataCommit: DATA };
+  }
+
+  test('reads accepted commit metadata separately from freshness validation', () => {
+    const stored = candidate();
+    cache().save(stored);
+    const expired = cache({}, () => NOW + 31 * 24 * 3600 * 1000);
+    expect(expired.read()).toEqual(stored);
+    expect(() => expired.validateCandidate(expired.read())).toThrow('catalogue_stale_or_future');
+  });
+
+  test.each(['schemaHash', 'cacheKey'])('rejects mismatched cache envelope %s', field => {
+    const instance = cache();
+    instance.save(candidate());
+    const file = path.join(directory, 'cache', fs.readdirSync(path.join(directory, 'cache'))[0]);
+    const envelope = JSON.parse(fs.readFileSync(file));
+    envelope[field] = '0'.repeat(64);
+    fs.writeFileSync(file, json(envelope));
+    expect(() => instance.read()).toThrow('catalogue_cache_invalid');
+  });
+
+  test('failed atomic replacement preserves the existing cache and removes the temporary file', () => {
+    const instance = cache();
+    const stored = candidate();
+    instance.save(stored);
+    const files = fs.readdirSync(path.join(directory, 'cache'));
+    const replace = jest.spyOn(fs, 'renameSync').mockImplementation(() => { throw new Error('fixture_write_failed'); });
+    expect(() => instance.save(candidate())).toThrow('fixture_write_failed');
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(fs.readdirSync(path.join(directory, 'cache'))).toEqual(files);
+    expect(instance.read()).toEqual(stored);
+    expect(instance.validateCandidate(stored)).toEqual(JSON.parse(stored.snapshot));
+  });
 });
 
 test('authenticates reviewed source, pins immutable reads and reaches actual accounting', async () => {
@@ -499,6 +588,24 @@ test('expired accepted cache still prevents source regression after restart', as
   const restarted = loader({ maxAgeSeconds: 1 }, { getBytes: githubFixture(publication()) });
   await restarted.start();
   expect(restarted.capture()).toBeNull();
+  expect(restarted.reflect().failure).toBe('catalogue_source_regression');
+});
+
+test('startup cache loading still prevents regression during an already pending refresh', async () => {
+  const online = loader({}, { getBytes: githubFixture(publication('4', NEXT)) });
+  await online.start();
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  const get = githubFixture();
+  const restarted = loader({}, { getBytes: async url => {
+    if (url.endsWith('/git/ref/heads/catalogue-data')) await waiting;
+    return get(url);
+  } });
+  const refreshing = restarted.refresh();
+  const starting = restarted.start();
+  release();
+  await Promise.all([refreshing, starting]);
+  expect(restarted.capture().revision).toBe(online.capture().revision);
   expect(restarted.reflect().failure).toBe('catalogue_source_regression');
 });
 
