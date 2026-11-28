@@ -516,6 +516,9 @@ describe('per-provider discovery readiness and pagination', () => {
     ['non-empty data array with no usable IDs', () => {
       discovery.fetchJson.mockResolvedValueOnce({ data: [{}], has_more: false });
     }],
+    ['whitespace-only data model IDs', () => {
+      discovery.fetchJson.mockResolvedValueOnce({ data: [{ id: '   ' }], has_more: false });
+    }],
   ])('marks startup discovery failed without publishing page one on %s', async (_label, setupMock) => {
     setupMock();
     await validation.fetchStartupModels([anthropicAdapter()]);
@@ -527,7 +530,9 @@ describe('per-provider discovery readiness and pagination', () => {
 
   test.each([
     ['numeric Gemini nextPageToken', { models: [{ name: 'models/gemini-2.5-pro' }], nextPageToken: 123 }],
+    ['whitespace-only Gemini nextPageToken', { models: [{ name: 'models/gemini-2.5-pro' }], nextPageToken: '   ' }],
     ['non-empty Gemini models array with no usable IDs', { models: [{}] }],
+    ['whitespace-only Gemini model name', { models: [{ name: 'models/   ' }] }],
   ])('preserves prior ready Gemini snapshot when refresh receives %s', async (_label, malformedPayload) => {
     const adapter = geminiAdapter();
     validation.configureKeyValidation({ getRegisteredAdapters: () => [adapter] });
@@ -628,5 +633,41 @@ describe('per-provider discovery readiness and pagination', () => {
     await expect(validation.waitForProviderDiscovery('anthropic', 5_000)).resolves.toBe('ready');
     await expect(validation.waitForProviderDiscovery('openai', 5_000)).resolves.toBe('failed');
     expect(discovery.fetchJson).toHaveBeenCalledTimes(callCount);
+  });
+
+  test('deduplicates overlapping startup and refresh discovery runs per provider', async () => {
+    const adapter = anthropicAdapter();
+    validation.configureKeyValidation({ getRegisteredAdapters: () => [adapter] });
+
+    const page1Gate = deferred();
+    const started = deferred();
+    discovery.fetchJson
+      .mockImplementationOnce(() => {
+        started.resolve();
+        return page1Gate.promise;
+      })
+      .mockResolvedValueOnce({
+        data: [{ id: 'claude-page-2' }],
+        has_more: false,
+      });
+
+    const startup = validation.fetchStartupModels([adapter]);
+    await started.promise;
+
+    const refresh1 = validation.refreshProviderModelsForResolution('anthropic');
+    const refresh2 = validation.refreshProviderModelsForResolution('anthropic');
+
+    page1Gate.resolve({
+      data: [{ id: 'claude-page-1' }],
+      has_more: true,
+      last_id: 'claude-page-1',
+    });
+
+    await Promise.all([startup, refresh1, refresh2]);
+
+    // Only one 2-page discovery pass should have executed across all three overlapping callers.
+    expect(discovery.fetchJson).toHaveBeenCalledTimes(2);
+    expect(validation.getProviderDiscoveryState('anthropic')).toBe('ready');
+    expect(validation.cachedModels.anthropic).toEqual(['claude-page-1', 'claude-page-2']);
   });
 });

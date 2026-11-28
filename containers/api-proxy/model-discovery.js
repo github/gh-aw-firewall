@@ -242,17 +242,17 @@ function httpProbe(url, opts, timeoutMs) {
 // ── extractModelIds ───────────────────────────────────────────────────────────
 function extractDataModelId(entry) {
   if (!entry || typeof entry !== 'object') return null;
-  const id = entry.id || entry.name;
-  return typeof id === 'string' && id.length > 0 ? id : null;
+  if (typeof entry.id === 'string' && entry.id.trim().length > 0) return entry.id;
+  if (typeof entry.name === 'string' && entry.name.trim().length > 0) return entry.name;
+  return null;
 }
 
 function extractGeminiModelId(entry) {
-  if (!entry || typeof entry !== 'object' || typeof entry.name !== 'string' || entry.name.length === 0) {
-    return null;
-  }
-  return entry.name.startsWith(GEMINI_MODEL_NAME_PREFIX)
-    ? (entry.name.slice(GEMINI_MODEL_NAME_PREFIX.length) || null)
+  if (!entry || typeof entry !== 'object' || typeof entry.name !== 'string') return null;
+  const id = entry.name.startsWith(GEMINI_MODEL_NAME_PREFIX)
+    ? entry.name.slice(GEMINI_MODEL_NAME_PREFIX.length)
     : entry.name;
+  return id.trim().length > 0 ? id : null;
 }
 
 /**
@@ -323,13 +323,14 @@ function parseModelsPage(json, expectedListKey = null) {
   }
 
   if ((expectedListKey === null || expectedListKey === 'models') && Array.isArray(json.models)) {
-    if (json.nextPageToken !== undefined && json.nextPageToken !== null && typeof json.nextPageToken !== 'string') {
-      return null;
+    if (json.nextPageToken !== undefined && json.nextPageToken !== null) {
+      if (typeof json.nextPageToken !== 'string') return null;
+      if (json.nextPageToken.length > 0 && json.nextPageToken.trim().length === 0) return null;
     }
     if (json.models.length > 0 && !json.models.some((entry) => extractGeminiModelId(entry) !== null)) {
       return null;
     }
-    const cursor = typeof json.nextPageToken === 'string' && json.nextPageToken.trim().length > 0
+    const cursor = typeof json.nextPageToken === 'string' && json.nextPageToken.length > 0
       ? json.nextPageToken
       : null;
     return {

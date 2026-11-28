@@ -18,12 +18,14 @@ function canonicalizeModel(model) {
 
 function normalizeModelId(entry, format) {
   if (!entry || typeof entry !== 'object') return null;
-  const raw = entry.id || entry.name;
-  if (typeof raw !== 'string' || raw.length === 0) return null;
-  if (format === 'gemini' && raw.startsWith(GEMINI_MODEL_NAME_PREFIX)) {
-    return raw.slice(GEMINI_MODEL_NAME_PREFIX.length);
-  }
-  return raw;
+  const raw = (typeof entry.id === 'string' && entry.id.trim().length > 0)
+    ? entry.id
+    : (typeof entry.name === 'string' && entry.name.trim().length > 0 ? entry.name : null);
+  if (!raw) return null;
+  const id = format === 'gemini' && raw.startsWith(GEMINI_MODEL_NAME_PREFIX)
+    ? raw.slice(GEMINI_MODEL_NAME_PREFIX.length)
+    : raw;
+  return id.trim().length > 0 ? id : null;
 }
 
 function normalizePrice(value, batchSize, unit) {

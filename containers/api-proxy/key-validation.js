@@ -28,6 +28,9 @@ const cachedModels = {};
 const providerDiscoveryStates = Object.create(null);
 /** @type {Map<string, Set<(state: 'pending'|'ready'|'failed') => void>>} */
 const discoveryWaiters = new Map();
+/** @type {Map<string, Promise<void>>} */
+const inFlightProviderDiscoveries = new Map();
+let modelCacheGeneration = 0;
 let modelFetchComplete = false;
 
 /** @type {Record<string, { status: 'pending'|'valid'|'auth_rejected'|'network_error'|'inconclusive'|'skipped', message: string, code?: string }>} */
@@ -225,6 +228,8 @@ async function fetchPaginatedModels(provider, config, adapter) {
 }
 
 function resetModelCacheState() {
+  modelCacheGeneration += 1;
+  inFlightProviderDiscoveries.clear();
   for (const key of Object.keys(cachedModels)) {
     delete cachedModels[key];
   }
@@ -268,39 +273,84 @@ function isKeyValidationComplete() {
   return keyValidationComplete;
 }
 
+function runProviderDiscovery(adapter, { mode }) {
+  const provider = adapter.name;
+  const existing = inFlightProviderDiscoveries.get(provider);
+  if (existing) return existing;
+
+  const generation = modelCacheGeneration;
+  const task = (async () => {
+    let config;
+    try {
+      config = await adapter.getModelsFetchConfig?.();
+    } catch (err) {
+      if (generation !== modelCacheGeneration) return;
+      if (mode === 'refresh') {
+        logRequest('warn', 'model_cache_refresh_failed', {
+          provider,
+          error: adapter?.renewableAuth ? 'Copilot token broker model refresh unavailable'
+            : String(err && err.message ? err.message : err),
+        });
+      }
+      if (providerDiscoveryStates[provider] !== 'ready') {
+        if (mode === 'startup') cachedModels[provider] = null;
+        setProviderDiscoveryState(provider, 'failed');
+      }
+      return;
+    }
+    if (generation !== modelCacheGeneration) return;
+    if (!config) {
+      if (mode === 'startup' && providerDiscoveryStates[provider] !== 'ready') {
+        setProviderDiscoveryState(provider, 'failed');
+      }
+      return;
+    }
+
+    const result = await fetchPaginatedModels(provider, config, adapter);
+    if (generation !== modelCacheGeneration) return;
+
+    if (result.ok) {
+      publishProviderSnapshot(provider, config.cacheKey, result.models, result.metadata);
+      if (mode === 'refresh') {
+        logRequest('debug', 'model_cache_refresh', {
+          provider,
+          cache_key: config.cacheKey,
+          models_count: result.models.length,
+          pages_fetched: result.pagesFetched,
+        });
+      }
+      return;
+    }
+
+    const wasReady = providerDiscoveryStates[provider] === 'ready';
+    if (!wasReady) {
+      if (cachedModels[config.cacheKey] === undefined) {
+        cachedModels[config.cacheKey] = null;
+      }
+      setProviderDiscoveryState(provider, 'failed');
+    }
+    if (mode === 'refresh' || wasReady) {
+      logRequest('warn', 'model_cache_refresh_failed', {
+        provider,
+        reason: result.reason,
+        pages_fetched: result.pagesFetched,
+        ...(result.error ? { error: result.error } : {}),
+      });
+    }
+  })().finally(() => {
+    if (inFlightProviderDiscoveries.get(provider) === task) {
+      inFlightProviderDiscoveries.delete(provider);
+    }
+  });
+
+  inFlightProviderDiscoveries.set(provider, task);
+  return task;
+}
+
 async function refreshProviderModelsForResolution(provider) {
   const adapter = getRegisteredAdapters().find(a => a.name === provider);
-  let config;
-  try {
-    config = await adapter?.getModelsFetchConfig?.();
-  } catch (err) {
-    logRequest('warn', 'model_cache_refresh_failed', {
-      provider,
-      error: adapter?.renewableAuth ? 'Copilot token broker model refresh unavailable'
-        : String(err && err.message ? err.message : err),
-    });
-    return;
-  }
-  if (!config) return;
-
-  const result = await fetchPaginatedModels(provider, config, adapter);
-  if (result.ok) {
-    publishProviderSnapshot(provider, config.cacheKey, result.models, result.metadata);
-    logRequest('debug', 'model_cache_refresh', {
-      provider,
-      cache_key: config.cacheKey,
-      models_count: result.models.length,
-      pages_fetched: result.pagesFetched,
-    });
-    return;
-  }
-
-  logRequest('warn', 'model_cache_refresh_failed', {
-    provider,
-    reason: result.reason,
-    pages_fetched: result.pagesFetched,
-    ...(result.error ? { error: result.error } : {}),
-  });
+  if (!adapter) return;
+  await runProviderDiscovery(adapter, { mode: 'refresh' });
 }
 
 async function probeProvider(provider, url, opts, timeoutMs, adapter) {
@@ -410,44 +460,7 @@ async function fetchStartupModels(adapters = []) {
     }
   }
 
-  const fetches = adapters.map(async (adapter) => {
-    let config;
-    try {
-      config = await adapter.getModelsFetchConfig?.();
-    } catch {
-      if (providerDiscoveryStates[adapter.name] !== 'ready') {
-        cachedModels[adapter.name] = null;
-        setProviderDiscoveryState(adapter.name, 'failed');
-      }
-      return;
-    }
-    if (!config) {
-      if (providerDiscoveryStates[adapter.name] !== 'ready') {
-        setProviderDiscoveryState(adapter.name, 'failed');
-      }
-      return;
-    }
-
-    const result = await fetchPaginatedModels(adapter.name, config, adapter);
-    if (result.ok) {
-      publishProviderSnapshot(adapter.name, config.cacheKey, result.models, result.metadata);
-      return;
-    }
-
-    if (providerDiscoveryStates[adapter.name] !== 'ready') {
-      if (cachedModels[config.cacheKey] === undefined) {
-        cachedModels[config.cacheKey] = null;
-      }
-      setProviderDiscoveryState(adapter.name, 'failed');
-    } else {
-      logRequest('warn', 'model_cache_refresh_failed', {
-        provider: adapter.name,
-        reason: result.reason,
-        pages_fetched: result.pagesFetched,
-        ...(result.error ? { error: result.error } : {}),
-      });
-    }
-  });
+  const fetches = adapters.map(adapter => runProviderDiscovery(adapter, { mode: 'startup' }));
 
   await Promise.allSettled(fetches);
   setModelFetchComplete(true);
