@@ -944,6 +944,29 @@ describe('shared tier-fallback core and POST /select-model', () => {
         selection: { provider: 'copilot', wire_model: 'claude-sonnet-4.6', selection_source: 'fallback' },
         awfCatalogue: null,
       })).not.toThrow();
+
+      // Out-of-range AWF_MAX_AI_CREDITS (1e-999) must fail read-only selection without
+      // latching global pricingFailure once config is corrected.
+      process.env.AWF_MAX_AI_CREDITS = '1e-999';
+      expect(selectTierFallbackCandidates({
+        catalogue: snapshot,
+        endpoints: ['/chat/completions'],
+        supportedEfforts: ['medium'],
+        allowEmptySupportedEfforts: true,
+        pricingCatalogue: null,
+        runtimeCatalog: { copilot: [] },
+      })).toEqual([]);
+      delete process.env.AWF_MAX_AI_CREDITS;
+      delete process.env.AWF_DEFAULT_AI_CREDITS_PRICING;
+      expect(checkModelPricing(null)).toBeNull();
+      expect(selectTierFallbackCandidates({
+        catalogue: snapshot,
+        endpoints: ['/chat/completions'],
+        supportedEfforts: ['medium'],
+        allowEmptySupportedEfforts: true,
+        pricingCatalogue: null,
+        runtimeCatalog: { copilot: [] },
+      }).map(entry => entry.wireModel)).toEqual(['claude-sonnet-4.6']);
     });
 
     it('vetoes models with invalid runtime tariffs without mutating pricing failure state, and honors an already latched pricingFailure', async () => {

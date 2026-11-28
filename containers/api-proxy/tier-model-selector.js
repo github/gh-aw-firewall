@@ -63,14 +63,7 @@ class SelectModelValidationError extends Error {
   }
 }
 
-/**
- * Side-effect-free check for whether an AI-credit budget is active, using the
- * same exact-decimal parser as accounting so tiny positive limits such as
- * `1e-350` are preserved.
- *
- * @returns {boolean}
- */
-function hasActiveAiCreditsBudget() {
+function readAiCreditsConfigReadOnly() {
   try {
     const config = parseAiCreditsConfig({
       initialized: false,
@@ -79,10 +72,25 @@ function hasActiveAiCreditsBudget() {
       rawHardCap: undefined,
       parsed: null,
     });
-    return config.exactMax !== null;
+    // Force defaultPricing getter evaluation here so invalid config is detected
+    // without invoking throwAccountingFailure and latching global pricingFailure.
+    void config.defaultPricing;
+    return { valid: true, config };
   } catch {
-    return true;
+    return { valid: false, config: null };
   }
+}
+
+/**
+ * Side-effect-free check for whether an AI-credit budget is active, using the
+ * same exact-decimal parser as accounting so tiny positive limits such as
+ * `1e-350` are preserved.
+ *
+ * @returns {boolean}
+ */
+function hasActiveAiCreditsBudget() {
+  const { valid, config } = readAiCreditsConfigReadOnly();
+  return !valid || config.exactMax !== null;
 }
 
 function isVerifiedTariffResolution(resolution) {
@@ -96,7 +104,10 @@ function isVerifiedTariffResolution(resolution) {
   }
   if (resolution.componentSources && typeof resolution.componentSources === 'object') {
     for (const component of Object.values(resolution.componentSources)) {
-      if (component && NON_VERIFIED_PRICING_SOURCES.has(component.source)) {
+      if (
+        component &&
+        (NON_VERIFIED_PRICING_SOURCES.has(component.source) || component.unavailable === true)
+      ) {
         return false;
       }
     }
@@ -171,7 +182,8 @@ function passesStaticModelPreflight(wireModel, provider, options = {}) {
     return false;
   }
 
-  if (checkModelPricing(null)) {
+  const { valid: pricingConfigValid, config: pricingConfig } = readAiCreditsConfigReadOnly();
+  if (!pricingConfigValid || checkModelPricing(null)) {
     return false;
   }
 
@@ -179,13 +191,17 @@ function passesStaticModelPreflight(wireModel, provider, options = {}) {
     ...(pricingCatalogue !== undefined ? { catalogue: pricingCatalogue } : {}),
     ...(runtimeCatalog !== undefined ? { runtimeCatalog } : {}),
   };
-  if (hasActiveAiCreditsBudget()) {
+  if (pricingConfig.exactMax !== null) {
     if (!hasVerifiedFallbackPricing(wireModel, provider, pricingOptions)) {
       return false;
     }
   } else {
     try {
-      resolveModelPricing(wireModel, undefined, provider, 0, { ...pricingOptions, quiet: true });
+      resolveModelPricing(wireModel, undefined, provider, 0, {
+        ...pricingOptions,
+        quiet: true,
+        allowMedianEstimate: false,
+      });
     } catch (error) {
       if (error?.code !== 'pricing_resolution_error') throw error;
       return false;

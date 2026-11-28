@@ -17,6 +17,7 @@
 
 const { TextDecoder } = require('util');
 const metrics = require('./metrics');
+const { logRequest, sanitizeForLog } = require('./logging');
 const { getCatalogueLoader } = require('./catalogue-loader');
 const {
   getProviderDiscoveryState: defaultGetProviderDiscoveryState,
@@ -475,6 +476,11 @@ function createManagementHandlers(deps) {
         );
         return;
       }
+      logRequest('error', 'model_selection_error', {
+        code: typeof error?.code === 'string' && error.code.trim()
+          ? sanitizeForLog(error.code).slice(0, 64)
+          : 'unexpected_error',
+      });
       writeJson(res, 500, {
         error: {
           type: 'model_selection_error',
