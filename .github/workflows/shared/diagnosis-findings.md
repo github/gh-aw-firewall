@@ -278,7 +278,7 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 - **Safe probe:** `docker exec awf-squid awk '/TCP_DENIED/ { print $1, $2, $3, $7, $8 }' /var/log/squid/access.log | tail -20` → Shows timestamp, client, host, status, and decision for denied traffic; the host is absent from the allowlist.
 - **Action:** Add the specific required domain (not a broad wildcard) to the allowlist after confirming it is expected traffic. Keep egress filtering on; if the denial looks like exfiltration, route to SEC-001.
 - **Related:** NET-002, SEC-001
-- **Provenance:** doc: Domain allowlisting (docs/egress-filtering.md) · doc: Squid log queries (docs/logging_quickref.md) · code: generateSquidConfig() domain ACLs (src/squid-config.ts) · test: src/squid-config-domains.test.ts
+- **Provenance:** doc: Domain allowlisting (docs/egress-filtering.md) · doc: Squid log queries (docs/logging_quickref.md) · code: generateSquidConfig() entry point (re-exports src/squid/config-generator.ts) (src/squid-config.ts) · code: generateAclSections() emits allowed_domains dstdomain and dstdom_regex ACLs (src/squid/acl-generator.ts) · pull-request: Split Squid configuration generation into focused modules (https://github.com/github/gh-aw-firewall/pull/12002) · test: src/squid-config-domains.test.ts
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
 
 ### NET-002 — DNS resolution fails because the resolver is not in the trusted DNS server list
