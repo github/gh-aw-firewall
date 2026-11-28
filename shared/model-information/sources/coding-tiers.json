@@ -141,7 +141,7 @@
       "evidence": [
         {
           "url": "https://platform.claude.com/docs/en/about-claude/models/overview",
-          "quote": "Claude Opus 4.5 and Claude Opus 4.6 both report opus . Use line to group models, for example, in a model picker."
+          "quote": "Claude Opus 4.5 and Claude Opus 4.6 both report opus; line can be used to group models in a model picker."
         }
       ]
     },
