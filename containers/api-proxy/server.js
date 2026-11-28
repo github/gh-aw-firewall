@@ -27,6 +27,8 @@ const {
 const {
   keyValidationResults,
   cachedModels,
+  getProviderDiscoveryState,
+  waitForProviderDiscovery,
   getRuntimeModels,
   getRuntimeCatalogSnapshot,
   configureKeyValidation,
@@ -203,6 +205,8 @@ function buildModelsSnapshot() {
   };
 }
 
+let pricingCatalogueReady = null;
+
 const { healthResponse, reflectEndpoints, handleManagementEndpoint } = createManagementHandlers({
   getAdapters: () => registeredAdapters,
   getCachedModels: () => cachedModels,
@@ -211,6 +215,9 @@ const { healthResponse, reflectEndpoints, handleManagementEndpoint } = createMan
     registeredAdapters.map(adapter => [adapter.name, getRuntimeModels(adapter.name) || []]),
   ),
   isModelFetchComplete: () => isModelFetchComplete(),
+  getProviderDiscoveryState: provider => getProviderDiscoveryState(provider),
+  waitForProviderDiscovery: (provider, timeoutMs) => waitForProviderDiscovery(provider, timeoutMs),
+  waitForPricingCatalogue: () => pricingCatalogueReady,
   getKeyValidationState: () => ({ complete: isKeyValidationComplete(), results: keyValidationResults }),
   getLimiter: () => limiter,
   httpsProxy: HTTPS_PROXY,
@@ -240,6 +247,7 @@ function writeModelsJson(logDir) {
 }
 
 function createProviderServer(adapter, catalogueReady) {
+  if (catalogueReady && !pricingCatalogueReady) pricingCatalogueReady = catalogueReady;
   return createProviderServerFactory(adapter, {
     handleManagementEndpoint,
     reflectEndpoints,

@@ -3,8 +3,8 @@
 const { getCatalogueLoader } = require('./catalogue-loader');
 const { getModelMultiplierCapBlockState } = require('./guards/max-model-multiplier-guard');
 const { createRoutingError, RoutingError } = require('./routing-errors');
-const { orderFallbackChoices } = require('./routing-fallback-order');
 const { createSelection } = require('./routing-selection-receipts');
+const { rankTierFallbackPool } = require('./tier-model-selector');
 
 const ROUTER_FALLBACK_CODES = new Set([
   'no_route',
@@ -38,13 +38,11 @@ function resolveRouterFallback(error, { signal, clock, deadline }) {
 }
 
 function createFallbackCandidates(pool, { objective, classification, codingTiers, fallbackReason }) {
-  const effectiveMode = objective.mode === 'auto' &&
-    classification?.mode && classification.mode !== 'unknown'
-    ? classification.mode
-    : objective.mode;
-  return orderFallbackChoices(pool, {
-    objective: { ...objective, mode: effectiveMode },
+  return rankTierFallbackPool(pool, {
+    objective,
+    classification,
     codingTiers,
+    applyPreflight: false,
   }).map(entry => ({
     choice: entry.choice,
     metadata: { selectionSource: 'fallback', fallbackReason, fallbackTier: entry.tier },

@@ -1415,7 +1415,58 @@ Fields:
 - `copilot_native_auto` — Copilot-only CLI launch compatibility diagnostic, separate from API-level `automatic_model_selection`; currently `supported: false`. See [native Auto limitations](#copilot-cli-native-auto-routing-not-supported)
 - `model_api_mapping` — maintained endpoint and routing metadata, with source references, for model families where provider `/models` APIs do not publish those limits
 - `models_fetch_complete` — `true` once the startup model-fetch pass has finished
+- `model_selector` — advertises the management-port tier-fallback selection endpoint (`{ endpoint: "/select-model", method: "POST", supported_providers: [...] }`), listing the native/Copilot providers supported on this proxy instance (`copilot`, native `openai` on `api.openai.com`, and native `anthropic` on `api.anthropic.com`)
 - `models_url` — URL to query for the live model list
+
+### Model selection endpoint (`POST /select-model`)
+
+The management port (10000) exposes a sandbox-local, read-only `POST /select-model` endpoint backed by the same static-admission, preflight, and deterministic coding-tier fallback core used by `apiProxy.routing` fallback. Non-routed callers can query it at startup to obtain one concrete validated `(wire_model, endpoint, effort)` tuple without starting the router container.
+
+`POST /select-model` is strictly read-only over the pinned discovery catalogue and server-derived policy: it never triggers upstream catalogue refreshes, inference calls, routing state commits, or credit debits, and never invokes live per-invocation dispatch counters. If discovery for a supported provider is still `pending`, the endpoint awaits the bounded discovery readiness window before returning `catalog_unavailable`.
+
+**Supported providers:** `copilot` (GitHub Copilot catalog target), native `openai` (`https://api.openai.com`), and native `anthropic` (`https://api.anthropic.com`). Custom or unsupported deployments (Gemini, Vertex, Foundry, Copilot BYOK, custom OpenAI/Anthropic hosts) return `unsupported_provider` and never inherit native OpenAI or Anthropic facts.
+
+**Request bounds:** 16 KiB maximum body size (`413`, `Connection: close`), 5-second body read timeout (`408`, `Connection: close`), closed JSON schema rejecting unknown fields (`400`), at most 64 `candidate_models` patterns of up to 128 characters each, and linear-time non-backtracking wildcard matching.
+
+```bash
+curl -sS -X POST http://172.30.0.30:10000/select-model \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "provider": "copilot",
+    "endpoints": ["/responses", "/chat/completions"],
+    "candidate_models": null,
+    "supported_efforts": ["low", "medium", "high"],
+    "allow_no_effort": true,
+    "effort_override": null,
+    "objective": "default"
+  }'
+```
+
+**Request fields:**
+- `provider` *(required)*: target provider name (`"copilot"`, `"openai"`, `"anthropic"`, or another provider name which yields `unsupported_provider`)
+- `supported_efforts` *(required)*: non-empty array of unique reasoning efforts supported by the caller (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), or `null` / `[]` for effort-unaware callers
+- `endpoints` *(optional)*: `null` (defaults to all supported agent endpoints) or a non-empty array of unique agent endpoints (`"/responses"`, `"/chat/completions"`, `"/v1/messages"`)
+- `candidate_models` *(optional)*: `null` or non-empty array of literal wildcard narrowing patterns (intersected with server `allowedModels` / `disallowedModels`; never widens server policy)
+- `allow_no_effort` *(optional, default `true`)*: when `false`, excludes omitted-effort choices and models that forbid reasoning effort; when `true` and `effort_override` is `null`, effort-optional models (`mode: "optional"`) with no overlap with `supported_efforts` yield a valid omitted-effort (`effort: null`) choice
+- `effort_override` *(optional)*: `null` or a single effort level validated against `supported_efforts` and the model's reasoning capabilities before protocol selection
+- `objective` *(optional, default `"default"`)*: `"default"`, `"balanced"`, `"economy"`, `"robust"`, or `"auto"` (`"robust"` orders `premium` before `standard`; other modes order `standard` before `premium`)
+
+**Response statuses (HTTP `200`):**
+- `selected`: one concrete validated tuple:
+  ```json
+  {
+    "status": "selected",
+    "provider": "copilot",
+    "wire_model": "gpt-6.2-sol",
+    "endpoint": "/responses",
+    "effort": "medium",
+    "tier": "standard",
+    "selection_source": "tier_fallback"
+  }
+  ```
+- `unsupported_provider`: `{ "status": "unsupported_provider", "provider": "..." }` when the provider or deployment is outside the supported native/Copilot matrix
+- `catalog_unavailable`: `{ "status": "catalog_unavailable", "provider": "...", "discovery_state": "failed" | "pending" }` when provider discovery failed or remained `pending` after the bounded readiness wait
+- `no_eligible_candidate`: `{ "status": "no_eligible_candidate", "provider": "..." }` when the provider is supported and `ready` (including ready-but-empty `[]`), but no candidate passes policy, `candidate_models`, endpoints, effort, or static preflight guards (`max-model-multiplier`, verified pricing under `AWF_MAX_AI_CREDITS`, retired-model, latched pricing-failure, and harness eligibility checks)
 
 #### Model decision diagnostics: agent workflow
 

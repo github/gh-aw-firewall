@@ -2,12 +2,11 @@
 
 const { Readable, Writable } = require('stream');
 const { getCurrentGuardChecks } = require('./proxy-guards');
-const { isModelPriceable } = require('./guards/ai-credits-guard');
-const { parsePositiveNumber } = require('./guards/guard-utils');
 const { parseModelEndpointBlockedFromBody, parseModelNotSupportedFromBody } = require('./upstream-response');
 const { createRoutingError } = require('./routing-errors');
 const { isNativeAdapter } = require('./routing-catalogue');
 const { evaluateModelEligibility, buildEligibilityError } = require('./model-eligibility');
+const { hasActiveAiCreditsBudget, hasVerifiedFallbackPricing } = require('./tier-model-selector');
 
 const MAX_CLASSIFIER_RESPONSE_BYTES = 1_048_576;
 
@@ -104,18 +103,9 @@ function createRoutingProviderExecutor({
         throw createRoutingError(code, error?.message || `Model routing is blocked by ${code}`);
       }
       if (selection.selection_source === 'fallback' &&
-          parsePositiveNumber(process.env.AWF_MAX_AI_CREDITS) !== null) {
-        let priceable = false;
-        try {
-          priceable = isModelPriceable(selection.wire_model, provider, {
-            ...pricingOptions, allowMedianEstimate: false,
-          });
-        } catch (error) {
-          if (error?.code !== 'pricing_resolution_error') throw error;
-        }
-        if (!priceable) {
-          throw createRoutingError('pricing_resolution_error', 'Fallback model has no verified pricing under an AI-credit budget');
-        }
+          hasActiveAiCreditsBudget() &&
+          !hasVerifiedFallbackPricing(selection.wire_model, provider, pricingOptions)) {
+        throw createRoutingError('pricing_resolution_error', 'Fallback model has no verified pricing under an AI-credit budget');
       }
       const decision = evaluateModelEligibility(selection.wire_model, provider, { awfEligibility, awfEligibilityScope },
         { inputMode: 'native' });
