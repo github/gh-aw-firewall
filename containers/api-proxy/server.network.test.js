@@ -237,6 +237,38 @@ describe('fetchJson', () => {
     expect(result).toBeNull();
   }, 5000);
 
+  it('should return null on wall-clock timeout even when a slow response keeps trickling data', async () => {
+    const timers = [];
+    server = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.write('{"data":[');
+      const interval = setInterval(() => {
+        if (res.destroyed || res.writableEnded) {
+          clearInterval(interval);
+          return;
+        }
+        res.write('{"id":"m"},');
+      }, 30);
+      timers.push(interval);
+      res.on('close', () => clearInterval(interval));
+    });
+    await new Promise((resolve) => {
+      server.listen(0, '127.0.0.1', () => {
+        serverPort = server.address().port;
+        resolve();
+      });
+    });
+    try {
+      const result = await fetchJson(`http://127.0.0.1:${serverPort}/trickle`, {
+        method: 'GET',
+        headers: {},
+      }, 120);
+      expect(result).toBeNull();
+    } finally {
+      for (const timer of timers) clearInterval(timer);
+    }
+  }, 5000);
+
   it('should return null for an invalid URL', async () => {
     const result = await fetchJson('not-a-url', { method: 'GET', headers: {} }, 5000);
     expect(result).toBeNull();
@@ -295,8 +327,9 @@ describe('extractModelIds', () => {
     expect(extractModelIds(null)).toBeNull();
   });
 
-  it('should return null for empty data array', () => {
-    expect(extractModelIds({ data: [] })).toBeNull();
+  it('should return an empty array for empty data or models arrays', () => {
+    expect(extractModelIds({ data: [] })).toEqual([]);
+    expect(extractModelIds({ models: [] })).toEqual([]);
   });
 
   it('should return null for unrecognized format', () => {

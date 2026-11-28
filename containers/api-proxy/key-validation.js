@@ -1,6 +1,12 @@
 'use strict';
 
-const { fetchJson, httpProbe, extractModelIds, extractModelMetadata } = require('./model-discovery');
+const {
+  fetchJson,
+  httpProbe,
+  extractModelIds,
+  extractModelMetadata,
+  parseModelsPage,
+} = require('./model-discovery');
 const {
   replaceRuntimeModels,
   clearRuntimeModels,
@@ -11,8 +17,20 @@ const { logRequest } = require('./logging');
 const { resolveModel } = require('./model-resolver');
 const { getReasoningScope } = require('./model-reasoning');
 
+const MODELS_PAGE_TIMEOUT_MS = 10_000;
+const MODELS_MAX_PAGES = 10;
+const MODELS_MAX_DURATION_MS = 15_000;
+const DEFAULT_DISCOVERY_WAIT_MS = 5_000;
+
 /** @type {Record<string, string[]|null>} */
 const cachedModels = {};
+/** @type {Record<string, 'pending'|'ready'|'failed'>} */
+const providerDiscoveryStates = Object.create(null);
+/** @type {Map<string, Set<(state: 'pending'|'ready'|'failed') => void>>} */
+const discoveryWaiters = new Map();
+/** @type {Map<string, Promise<void>>} */
+const inFlightProviderDiscoveries = new Map();
+let modelCacheGeneration = 0;
 let modelFetchComplete = false;
 
 /** @type {Record<string, { status: 'pending'|'valid'|'auth_rejected'|'network_error'|'inconclusive'|'skipped', message: string, code?: string }>} */
@@ -57,12 +75,173 @@ function configureKeyValidation(options = {}) {
   if (typeof options.getModelAliases === 'function') getModelAliases = options.getModelAliases;
 }
 
+function notifyDiscoveryWaiters(provider, state) {
+  const waiters = discoveryWaiters.get(provider);
+  if (!waiters || waiters.size === 0) return;
+  for (const finish of [...waiters]) {
+    finish(state);
+  }
+}
+
+function getProviderDiscoveryState(provider) {
+  if (typeof provider !== 'string' || provider.length === 0) return 'failed';
+  if (Object.hasOwn(providerDiscoveryStates, provider)) {
+    return providerDiscoveryStates[provider];
+  }
+  return modelFetchComplete ? 'failed' : 'pending';
+}
+
+function setProviderDiscoveryState(provider, state) {
+  providerDiscoveryStates[provider] = state;
+  if (state !== 'pending') {
+    notifyDiscoveryWaiters(provider, state);
+  }
+}
+
+function publishProviderSnapshot(provider, cacheKey, models, metadata) {
+  cachedModels[cacheKey] = models;
+  replaceRuntimeModels(provider, metadata);
+  setProviderDiscoveryState(provider, 'ready');
+}
+
+/**
+ * Wait up to `timeoutMs` for `provider` discovery to transition out of `pending`.
+ * Never triggers a new upstream fetch; resolves immediately if already `ready`
+ * or `failed`, or as soon as `provider` transitions to `ready` or `failed`.
+ *
+ * @param {string} provider
+ * @param {number} [timeoutMs]
+ * @returns {Promise<'pending'|'ready'|'failed'>}
+ */
+function waitForProviderDiscovery(provider, timeoutMs = DEFAULT_DISCOVERY_WAIT_MS) {
+  const current = getProviderDiscoveryState(provider);
+  if (current !== 'pending') return Promise.resolve(current);
+  if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return Promise.resolve(current);
+  }
+
+  return new Promise((resolve) => {
+    const finish = (state) => {
+      clearTimeout(timer);
+      const waiters = discoveryWaiters.get(provider);
+      if (waiters) {
+        waiters.delete(finish);
+        if (waiters.size === 0) discoveryWaiters.delete(provider);
+      }
+      resolve(state);
+    };
+
+    const timer = setTimeout(() => finish(getProviderDiscoveryState(provider)), timeoutMs);
+    timer.unref?.();
+
+    let waiters = discoveryWaiters.get(provider);
+    if (!waiters) {
+      waiters = new Set();
+      discoveryWaiters.set(provider, waiters);
+    }
+    waiters.add(finish);
+  });
+}
+
+async function fetchPaginatedModels(provider, config, adapter) {
+  const startedAt = performance.now();
+  const seenCursors = new Set();
+  const entries = [];
+  let listKey = null;
+  let nextUrl = config.url;
+
+  for (let page = 1; page <= MODELS_MAX_PAGES; page++) {
+    const remainingMs = MODELS_MAX_DURATION_MS - (performance.now() - startedAt);
+    if (remainingMs <= 0) {
+      return { ok: false, reason: 'time_budget_exceeded', pagesFetched: page - 1 };
+    }
+    const timeoutMs = Math.max(1, Math.floor(Math.min(MODELS_PAGE_TIMEOUT_MS, remainingMs)));
+
+    let json;
+    try {
+      json = await fetchJson(nextUrl, config.opts, timeoutMs);
+    } catch (err) {
+      return {
+        ok: false,
+        reason: 'fetch_error',
+        pagesFetched: page - 1,
+        error: adapter?.renewableAuth
+          ? 'Copilot token broker model fetch unavailable'
+          : String(err && err.message ? err.message : err),
+      };
+    }
+
+    // A null model response carries no status, so it cannot revoke accepted auth.
+    if (adapter?.renewableAuth && json !== null && json !== undefined) {
+      adapter.recordAuthReadiness?.(true);
+    }
+
+    if (performance.now() - startedAt > MODELS_MAX_DURATION_MS) {
+      return { ok: false, reason: 'time_budget_exceeded', pagesFetched: page - 1 };
+    }
+
+    const parsed = parseModelsPage(json, listKey);
+    if (!parsed) {
+      return {
+        ok: false,
+        reason: json === null || json === undefined ? 'fetch_failed' : 'invalid_response',
+        pagesFetched: page - 1,
+      };
+    }
+
+    listKey = parsed.listKey;
+    entries.push(...parsed.entries);
+
+    if (!parsed.hasMore) {
+      const merged = { [listKey]: entries };
+      return {
+        ok: true,
+        models: extractModelIds(merged),
+        metadata: extractModelMetadata(provider, merged, {
+          format: config.modelMetadataFormat,
+          apiVersion: config.apiVersion,
+          scope: getModelMetadataScope(provider, config.url),
+        }),
+        pagesFetched: page,
+      };
+    }
+
+    if (!parsed.cursor) {
+      return { ok: false, reason: 'missing_pagination_cursor', pagesFetched: page };
+    }
+    if (seenCursors.has(parsed.cursor)) {
+      return { ok: false, reason: 'duplicate_pagination_cursor', pagesFetched: page };
+    }
+    if (page === MODELS_MAX_PAGES) break;
+
+    seenCursors.add(parsed.cursor);
+    try {
+      const pageUrl = new URL(config.url);
+      pageUrl.searchParams.set(parsed.cursorParam, parsed.cursor);
+      nextUrl = pageUrl.toString();
+    } catch {
+      return { ok: false, reason: 'invalid_pagination_url', pagesFetched: page };
+    }
+  }
+
+  return { ok: false, reason: 'page_limit_exceeded', pagesFetched: MODELS_MAX_PAGES };
+}
+
 function resetModelCacheState() {
+  modelCacheGeneration += 1;
+  inFlightProviderDiscoveries.clear();
   for (const key of Object.keys(cachedModels)) {
     delete cachedModels[key];
   }
+  for (const key of Object.keys(providerDiscoveryStates)) {
+    delete providerDiscoveryStates[key];
+  }
   clearRuntimeModels();
   modelFetchComplete = false;
+  for (const provider of [...discoveryWaiters.keys()]) {
+    notifyDiscoveryWaiters(provider, 'pending');
+  }
+  discoveryWaiters.clear();
 }
 
 function resetKeyValidationState() {
@@ -74,6 +253,12 @@ function resetKeyValidationState() {
 
 function setModelFetchComplete(value) {
   modelFetchComplete = Boolean(value);
+  if (modelFetchComplete) {
+    for (const provider of [...discoveryWaiters.keys()]) {
+      const state = getProviderDiscoveryState(provider);
+      if (state !== 'pending') notifyDiscoveryWaiters(provider, state);
+    }
+  }
 }
 
 function setKeyValidationComplete(value) {
@@ -88,34 +273,85 @@ function isKeyValidationComplete() {
   return keyValidationComplete;
 }
 
-async function refreshProviderModelsForResolution(provider) {
-  const adapter = getRegisteredAdapters().find(a => a.name === provider);
-  try {
-    const config = await adapter?.getModelsFetchConfig?.();
-    if (!config) return;
-    const json = await fetchJson(config.url, config.opts, 10_000);
-    const extracted = extractModelIds(json);
-    const metadata = extractModelMetadata(provider, json, {
-      format: config.modelMetadataFormat,
-      apiVersion: config.apiVersion,
-      scope: getModelMetadataScope(provider, config.url),
-    });
-    if (Array.isArray(extracted) && extracted.length > 0) {
-      cachedModels[config.cacheKey] = extracted;
-      replaceRuntimeModels(provider, metadata);
-      logRequest('debug', 'model_cache_refresh', {
+function runProviderDiscovery(adapter, { mode }) {
+  const provider = adapter.name;
+  const existing = inFlightProviderDiscoveries.get(provider);
+  if (existing) return existing;
+
+  const generation = modelCacheGeneration;
+  const task = (async () => {
+    let config;
+    try {
+      config = await adapter.getModelsFetchConfig?.();
+    } catch (err) {
+      if (generation !== modelCacheGeneration) return;
+      if (mode === 'refresh') {
+        logRequest('warn', 'model_cache_refresh_failed', {
+          provider,
+          error: adapter?.renewableAuth ? 'Copilot token broker model refresh unavailable'
+            : String(err && err.message ? err.message : err),
+        });
+      }
+      if (providerDiscoveryStates[provider] !== 'ready') {
+        if (mode === 'startup') cachedModels[provider] = null;
+        setProviderDiscoveryState(provider, 'failed');
+      }
+      return;
+    }
+    if (generation !== modelCacheGeneration) return;
+    if (!config) {
+      if (providerDiscoveryStates[provider] === 'pending' ||
+          (mode === 'startup' && providerDiscoveryStates[provider] !== 'ready')) {
+        setProviderDiscoveryState(provider, 'failed');
+      }
+      return;
+    }
+
+    const result = await fetchPaginatedModels(provider, config, adapter);
+    if (generation !== modelCacheGeneration) return;
+
+    if (result.ok) {
+      publishProviderSnapshot(provider, config.cacheKey, result.models, result.metadata);
+      if (mode === 'refresh') {
+        logRequest('debug', 'model_cache_refresh', {
+          provider,
+          cache_key: config.cacheKey,
+          models_count: result.models.length,
+          pages_fetched: result.pagesFetched,
+        });
+      }
+      return;
+    }
+
+    const wasReady = providerDiscoveryStates[provider] === 'ready';
+    if (!wasReady) {
+      if (cachedModels[config.cacheKey] === undefined) {
+        cachedModels[config.cacheKey] = null;
+      }
+      setProviderDiscoveryState(provider, 'failed');
+    }
+    if (mode === 'refresh' || wasReady) {
+      logRequest('warn', 'model_cache_refresh_failed', {
         provider,
-        cache_key: config.cacheKey,
-        models_count: extracted.length,
+        reason: result.reason,
+        pages_fetched: result.pagesFetched,
+        ...(result.error ? { error: result.error } : {}),
       });
     }
-  } catch (err) {
-    logRequest('debug', 'model_cache_refresh_failed', {
-      provider,
-      error: adapter?.renewableAuth ? 'Copilot token broker model refresh unavailable'
-        : String(err && err.message ? err.message : err),
-    });
-  }
+  })().finally(() => {
+    if (inFlightProviderDiscoveries.get(provider) === task) {
+      inFlightProviderDiscoveries.delete(provider);
+    }
+  });
+
+  inFlightProviderDiscoveries.set(provider, task);
+  return task;
+}
+
+async function refreshProviderModelsForResolution(provider) {
+  const adapter = getRegisteredAdapters().find(a => a.name === provider);
+  if (!adapter) return;
+  await runProviderDiscovery(adapter, { mode: 'refresh' });
 }
 
 async function probeProvider(provider, url, opts, timeoutMs, adapter) {
@@ -219,41 +455,16 @@ function _summarizeValidationFailures(mode, adapters) {
 }
 
 async function fetchStartupModels(adapters = []) {
-  const TIMEOUT_MS = 10_000;
-  const fetches = [];
-
   for (const adapter of adapters) {
-    let config;
-    try {
-      config = await adapter.getModelsFetchConfig?.();
-    } catch {
-      cachedModels[adapter.name] = null;
-      continue;
+    if (providerDiscoveryStates[adapter.name] !== 'ready') {
+      providerDiscoveryStates[adapter.name] = 'pending';
     }
-    if (!config) continue;
-
-    fetches.push(
-      fetchJson(config.url, config.opts, TIMEOUT_MS).then((json) => {
-        // A null model response carries no status, so it cannot revoke accepted auth.
-        if (adapter.renewableAuth && json !== null && json !== undefined) adapter.recordAuthReadiness?.(true);
-        const extracted = extractModelIds(json);
-        const metadata = extractModelMetadata(adapter.name, json, {
-          format: config.modelMetadataFormat,
-          apiVersion: config.apiVersion,
-          scope: getModelMetadataScope(adapter.name, config.url),
-        });
-        if (Array.isArray(extracted) && extracted.length > 0) {
-          cachedModels[config.cacheKey] = extracted;
-          replaceRuntimeModels(adapter.name, metadata);
-        } else if (cachedModels[config.cacheKey] === undefined) {
-          cachedModels[config.cacheKey] = null;
-        }
-      }).catch(() => {})
-    );
   }
 
+  const fetches = adapters.map(adapter => runProviderDiscovery(adapter, { mode: 'startup' }));
+
   await Promise.allSettled(fetches);
-  modelFetchComplete = true;
+  setModelFetchComplete(true);
 }
 
 /**
@@ -331,6 +542,8 @@ const testHelpers = { _resolveModelForValidation };
 module.exports = {
   keyValidationResults,
   cachedModels,
+  getProviderDiscoveryState,
+  waitForProviderDiscovery,
   getRuntimeModels,
   getRuntimeCatalogSnapshot,
   configureKeyValidation,

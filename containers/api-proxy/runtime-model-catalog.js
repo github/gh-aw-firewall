@@ -16,14 +16,18 @@ function canonicalizeModel(model) {
   return withoutDateSuffix.replace(/[._]/g, '-').toLowerCase();
 }
 
-function normalizeModelId(entry, format) {
+function normalizeModelId(entry, format, isModelsList = false) {
   if (!entry || typeof entry !== 'object') return null;
-  const raw = entry.id || entry.name;
-  if (typeof raw !== 'string' || raw.length === 0) return null;
-  if (format === 'gemini' && raw.startsWith(GEMINI_MODEL_NAME_PREFIX)) {
-    return raw.slice(GEMINI_MODEL_NAME_PREFIX.length);
-  }
-  return raw;
+  const raw = isModelsList
+    ? (typeof entry.name === 'string' && entry.name.trim().length > 0 ? entry.name : null)
+    : ((typeof entry.id === 'string' && entry.id.trim().length > 0)
+      ? entry.id
+      : (typeof entry.name === 'string' && entry.name.trim().length > 0 ? entry.name : null));
+  if (!raw) return null;
+  const id = (isModelsList || format === 'gemini') && raw.startsWith(GEMINI_MODEL_NAME_PREFIX)
+    ? raw.slice(GEMINI_MODEL_NAME_PREFIX.length)
+    : raw;
+  return id.trim().length > 0 ? id : null;
 }
 
 function normalizePrice(value, batchSize, unit) {
@@ -127,15 +131,18 @@ function normalizePromotion(promo) {
 function parseProviderModelMetadata(provider, json, options = {}) {
   if (!json || typeof json !== 'object') return null;
   const format = options.format || provider;
+  const isModelsList = !Array.isArray(json.data) && Array.isArray(json.models);
   const entries = Array.isArray(json.data)
     ? json.data
-    : (Array.isArray(json.models) ? json.models : null);
+    : (isModelsList ? json.models : null);
   if (!entries) return null;
 
   const observedAt = options.observedAt || new Date().toISOString();
+  const seenIds = new Set();
   const records = entries.map(entry => {
-    const id = normalizeModelId(entry, format);
-    if (!id) return null;
+    const id = normalizeModelId(entry, format, isModelsList);
+    if (!id || seenIds.has(id)) return null;
+    seenIds.add(id);
     let pricing;
     let pricingError = false;
     let pricingMissing = false;
@@ -184,11 +191,15 @@ function parseProviderModelMetadata(provider, json, options = {}) {
   }).filter(Boolean);
 
   records.sort((a, b) => a.id.localeCompare(b.id));
-  return records.length > 0 ? records : null;
+  return records;
 }
 
 function replaceRuntimeModels(provider, records) {
-  if (!Array.isArray(records) || records.length === 0) return false;
+  if (!Array.isArray(records)) return false;
+  if (records.length === 0) {
+    runtimeCatalog[provider] = [];
+    return true;
+  }
   const previousById = new Map(
     (runtimeCatalog[provider] || []).map(record => [canonicalizeModel(record.id), record]),
   );
