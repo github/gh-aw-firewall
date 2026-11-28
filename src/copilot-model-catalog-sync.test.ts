@@ -190,30 +190,6 @@ describe('SUPPORTED_COPILOT_MODELS ↔ ai-credits-pricing catalog sync', () => {
     const mapping = JSON.parse(fs.readFileSync(docsMappingPath, 'utf8')) as {
       providers: Record<string, { models: Array<{ family: string; routing?: unknown }> }>;
     };
-    const openai = mapping.providers.openai.models;
-    expect([
-      'gpt-5.4-mini',
-      'gpt-5.5',
-      'gpt-5.6',
-      'gpt-5.6-sol',
-      'gpt-5.6-terra',
-      'gpt-5.6-luna',
-      'gpt-6-astra',
-      'gpt-6-sol',
-      'gpt-6-luna',
-      'gpt-6.1-sol',
-    ]
-      .filter(family => !openai.find(entry => entry.family === family)?.routing)).toEqual([
-      'gpt-5.5',
-      'gpt-5.6',
-      'gpt-5.6-sol',
-      'gpt-5.6-terra',
-      'gpt-5.6-luna',
-      'gpt-6-astra',
-      'gpt-6-sol',
-      'gpt-6-luna',
-      'gpt-6.1-sol',
-    ]);
     expect(mapping.providers.anthropic.models.find(entry => entry.family === 'claude-haiku-5')?.routing)
       .toBeUndefined();
   });
@@ -282,13 +258,17 @@ describe('SUPPORTED_COPILOT_MODELS ↔ ai-credits-pricing catalog sync', () => {
 
   it('every mapped completion family is represented or explicitly excluded', () => {
     const mapping = JSON.parse(fs.readFileSync(docsMappingPath, 'utf8')) as {
-      providers: Record<string, { models?: Array<{ family?: string }> }>;
+      providers: Record<string, {
+        models?: Array<{ family?: string; routingEvidence?: { scope?: { channel?: string } } }>;
+      }>;
     };
     const normalizedSupported = [...testHelpers.supportedCopilotModels].map(normalizeSeparators);
     const missing: string[] = [];
     for (const provider of Object.values(mapping.providers)) {
       for (const entry of provider.models || []) {
         if (!entry.family) continue;
+        // Native-API-scoped routing records do not declare Copilot CLI availability.
+        if (entry.routingEvidence?.scope?.channel === 'native-api') continue;
         const family = normalizeSeparators(entry.family);
         if (MAPPING_FAMILIES_NOT_EXPOSED_BY_COPILOT_CLI.has(family)) continue;
         if (!normalizedSupported.some(model => model === family || model.startsWith(`${family}-`))) {

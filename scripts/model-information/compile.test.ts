@@ -627,7 +627,12 @@ describe('maintained model compilation', () => {
     { reasoningMode: 'required', reasoningEfforts: [], defaultEffort: undefined },
     { reasoningEfforts: ['none', 42] },
     { reasoningEfforts: ['none', ''] },
-  ])('rejects invalid reviewed routing mode/default %j before generation', fields => {
+    { contextWindowTokens: 0 },
+    { contextWindowTokens: -1 },
+    { contextWindowTokens: 1.5 },
+    { contextWindowTokens: null },
+    { contextWindowTokens: '400000' },
+  ])('rejects invalid reviewed routing mode/default/context %j before generation', fields => {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-model-routing-'));
     try {
       fs.cpSync(path.join(root, 'shared/model-information/sources'), temp, { recursive: true });
@@ -639,6 +644,55 @@ describe('maintained model compilation', () => {
       Object.assign(mini.routing, fields);
       fs.writeFileSync(file, JSON.stringify(source));
       expect(() => run('--check', `--source-dir=${temp}`)).toThrow(/mapping.json: openai.*invalid mapping entry/);
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  it('compiles an effort-only exact-ID OpenAI source fixture without contextWindowTokens and rejects wildcard/missing routingPatterns', () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-effort-only-compile-'));
+    try {
+      for (const file of ['shared/model-information/sources', 'containers/api-proxy/models.dev.catalog.json',
+        'shared/model-information/imported/legacy-models-dev.metadata.json']) {
+        fs.mkdirSync(path.dirname(path.join(temp, file)), { recursive: true });
+        fs.cpSync(path.join(root, file), path.join(temp, file), { recursive: true });
+      }
+      const mappingFile = path.join(temp, 'shared/model-information/sources/mapping.json');
+      const source = JSON.parse(fs.readFileSync(mappingFile, 'utf8'));
+      source.mapping.providers.openai.models.unshift({
+        family: 'gpt-6.9-effort-only',
+        patterns: ['gpt-6.9-effort-only'],
+        routingPatterns: ['gpt-6.9-effort-only'],
+        endpoints: ['responses'],
+        routing: { reasoningEfforts: ['low', 'medium', 'high'] },
+      });
+      fs.writeFileSync(mappingFile, JSON.stringify(source));
+
+      const wrapper = path.join(__dirname, 'maintenance-command.cjs');
+      for (const command of ['generate', 'check']) {
+        execFileSync(process.execPath, [wrapper, command], { cwd: root, env: { ...process.env, GITHUB_WORKSPACE: temp } });
+      }
+      const generatedMapping = JSON.parse(fs.readFileSync(
+        path.join(temp, 'containers/api-proxy/model-api-mapping.json'), 'utf8',
+      ));
+      const entry = generatedMapping.providers.openai.models.find(
+        (item: { family: string }) => item.family === 'gpt-6.9-effort-only',
+      );
+      expect(entry.routing).toEqual({ reasoningEfforts: ['low', 'medium', 'high'] });
+      expect(entry.routing).not.toHaveProperty('contextWindowTokens');
+
+      // Wildcard routingPatterns, missing routingPatterns, and empty effort-only lists must fail.
+      for (const mutation of [
+        (model: any) => { model.routingPatterns = ['gpt-6.9-effort-only*']; },
+        (model: any) => { delete model.routingPatterns; },
+        (model: any) => { model.routing.reasoningEfforts = []; },
+      ]) {
+        const bad = structuredClone(source);
+        mutation(bad.mapping.providers.openai.models[0]);
+        fs.writeFileSync(mappingFile, JSON.stringify(bad));
+        expect(() => run('--check', `--source-dir=${path.join(temp, 'shared/model-information/sources')}`))
+          .toThrow(/mapping.json: openai.*invalid mapping entry/);
+      }
     } finally {
       fs.rmSync(temp, { recursive: true, force: true });
     }

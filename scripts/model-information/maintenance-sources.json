@@ -54,6 +54,12 @@
     "kind": "documentation"
   },
   {
+    "id": "openai-reasoning",
+    "scope": "OpenAI native API reasoning effort and reasoning mode documentation; no Copilot or custom-deployment inference",
+    "urls": ["https://developers.openai.com/api/docs/guides/reasoning"],
+    "kind": "documentation"
+  },
+  {
     "id": "openai-decisions",
     "scope": "OpenAI-native Decisions exact model IDs, /decisions resource on /v1 base, typed-question constraints, protocol and lifecycle changes; not Copilot support or credential acceptance",
     "urls": ["https://developers.openai.com/api/docs/guides/decisions", "https://developers.openai.com/api/reference/resources/decisions/methods/create"],

@@ -2781,17 +2781,25 @@ resolve models that a workflow names explicitly (`model: openai/...` or
 
 The `/reflect` `model_api_mapping` includes maintained routing metadata for
 selected model families where provider `/models` endpoints do not publish
-context limits or reasoning-effort support. The initial maintained set covers
-OpenAI `gpt-5.4` and `gpt-5.4-2026-03-05`, plus Anthropic
-`claude-opus-5-5`, `claude-opus-5`, `claude-fable-5-1`, `claude-fable-5`,
-`claude-mythos-5-1`, `claude-mythos-5`, `claude-mythos-preview*`,
-`claude-sonnet-5-5`, `claude-sonnet-5`, `claude-opus-4-6`/`4-7`/`4-8`, and
-`claude-sonnet-4-6`. This is deliberately not exhaustive: discovered IDs are
-eligible only when endpoint and effort support are known from runtime metadata
-or an exact maintained mapping. For example, `o3` and `gpt-5-nano` do not
-inherit metadata from the GPT-5.4 base model and can yield `no_route`. Positive
-context limits are also maintained in `/reflect`; without one, a model is
-excluded from classifier preflight but may still remain available to the router.
+context limits or reasoning-effort support. On native OpenAI, reasoning-effort
+admission is strictly exact-ID (matching `routingPatterns`, never family
+wildcards) and sourced from `shared/model-information/sources/mapping.json`,
+covering active reviewed coding models (`gpt-6.2-astra`, `gpt-6.2-sol`,
+`gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`,
+`gpt-5.6*` exact IDs, `gpt-5.5`/`gpt-5.5-2026-04-23`, `gpt-5.4`/`gpt-5.4-mini`
+exact IDs, and `gpt-5.3-codex`), alongside Anthropic `claude-opus-5-5`,
+`claude-opus-5`, `claude-fable-5-1`, `claude-fable-5`, `claude-mythos-5-1`,
+`claude-mythos-5`, `claude-mythos-preview*`, `claude-sonnet-5-5`,
+`claude-sonnet-5`, `claude-opus-4-6`/`4-7`/`4-8`, and `claude-sonnet-4-6`. This
+is deliberately not exhaustive: discovered IDs are eligible only when endpoint
+and effort support are known from runtime metadata or an exact maintained
+mapping, and unreviewed variants such as `-pro`, `-cyber`, `-research`,
+`-healthcare`, or `-decisions` remain excluded from automatic selection. Where a
+model has verified exact-ID effort support without a verified context window,
+`contextWindowTokens` may be omitted in source metadata so tier fallback can
+admit the model without inventing a capacity; positive context limits are
+maintained in `/reflect`, and without one a model is excluded from classifier
+preflight while remaining available for tier fallback.
 
 An explicitly empty effort list (or explicit lack of reasoning-effort support)
 allows one effortless choice. OpenAI uses its mapped Responses or Chat
