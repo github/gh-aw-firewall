@@ -223,6 +223,15 @@ describe('invocation-wide kernel-enforced storage', () => {
       '-t', 'tmpfs', '-o', `size=${capacity},mode=0711,uid=0,gid=0,nosuid,nodev,noexec`,
       'awf-enclave-invocation', root,
     ], expect.anything());
+    for (const [name, execution] of [
+      ['artifacts', 'exec'], ['runs', 'noexec'], ['cloud-hypervisor-rootfs', 'noexec'],
+    ]) {
+      const directory = `${root}/${name}`;
+      expect(execa).toHaveBeenCalledWith(tools.mount, ['--bind', directory, directory], expect.anything());
+      expect(execa).toHaveBeenCalledWith(tools.mount,
+        ['-o', `remount,bind,rw,nosuid,nodev,${execution}`, directory], expect.anything());
+    }
+    expect((execa as unknown as jest.Mock).mock.calls.filter(([, args]) => args[0] === '-t')).toHaveLength(1);
     expect(fs.chown).toHaveBeenCalledWith(`${root}/state`, 0, 0);
     await storage.dependencies.mountTmpfs!(plan.invocationHostDir, capacity, 0, 0, tools);
     await storage.dependencies.verifyStorage!(plan.invocationHostDir, capacity);
@@ -249,7 +258,9 @@ describe('invocation-wide kernel-enforced storage', () => {
   ].map((gate) => ({ gate, residual: '' })).concat(
     ['shared:19 ', 'master:19 ', 'shared:20 master:19 ', 'unbindable ', 'missing', 'duplicate']
       .map((residual) => ({ gate: 'storage-propagation', residual })),
-  ))('identifies allocation gate $gate ($residual) without publishing a filesystem path', async ({ gate, residual }) => {
+  ).flatMap((testCase) => [true, false].map((isolateHostStorage) => ({ ...testCase, isolateHostStorage }))))(
+    'identifies allocation gate $gate ($residual, isolated=$isolateHostStorage) without publishing a filesystem path',
+    async ({ gate, residual, isolateHostStorage }) => {
     const plan = {
       runId: 'a'.repeat(32), entryId: 'script', invocationId: 'b'.repeat(32), executorKind: 'script',
       invocationHostDir: '/private/invocations/script/invocation',
@@ -288,13 +299,24 @@ describe('invocation-wide kernel-enforced storage', () => {
       return { exitCode: 0, stderr: '' };
     });
     const publish = jest.fn();
-    const preparation = prepareTrustedInvocationStorage({} as HostExecutorRunState, plan, journal, tools,
+    const prepare = isolateHostStorage ? prepareTrustedInvocationStorage : prepareTrustedArtifactVerificationStorage;
+    const preparation = prepare({} as HostExecutorRunState, plan, journal, tools,
       new HostPreflightReporter('bounded-runtime', publish));
     if (residual) await expect(preparation).rejects.toThrow('propagation is not private');
     else await expect(preparation).rejects.toBe(failure);
     const record = publish.mock.calls[publish.mock.calls.length - 1][0] as HostPreflightProgress;
     expect(record.checks.filter((check) => check.result === 'failed'))
       .toEqual([{ id: gate, result: 'failed', reason: residual ? 'storage-mount-propagation' : 'EPERM' }]);
+    const allocationGates = [
+      'storage-ancestor', 'storage-parent', 'storage-root', 'storage-tmpfs', 'storage-propagation-set',
+      'storage-propagation', 'storage-layout', 'storage-artifact-mount', 'storage-run-mounts',
+    ];
+    expect(record.checks.filter((check) => allocationGates.includes(check.id))).toEqual(
+      allocationGates.map((id, index) => ({
+        id, result: index < allocationGates.indexOf(gate) ? 'passed' : id === gate ? 'failed' : 'not-attempted',
+        reason: id === gate ? residual ? 'storage-mount-propagation' : 'EPERM' : 'none',
+      })),
+    );
     expect(record.checks.find((check) => check.id === 'cloud-hypervisor-version')?.result).toBe('not-attempted');
     expect(JSON.stringify(record)).not.toMatch(/\/private\/|SECRET|Bearer|token/);
     if (['storage-propagation-set', 'storage-propagation'].includes(gate)) {
