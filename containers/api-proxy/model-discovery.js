@@ -305,7 +305,10 @@ function parseModelsPage(json, expectedListKey = null) {
   if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
 
   if ((expectedListKey === null || expectedListKey === 'data') && Array.isArray(json.data)) {
-    if (json.has_more !== undefined && typeof json.has_more !== 'boolean') return null;
+    const validHasMore = expectedListKey === 'data'
+      ? typeof json.has_more === 'boolean'
+      : (json.has_more === undefined || typeof json.has_more === 'boolean');
+    if (!validHasMore) return null;
     if (json.data.length > 0 && !json.data.some((entry) => extractDataModelId(entry) !== null)) {
       return null;
     }

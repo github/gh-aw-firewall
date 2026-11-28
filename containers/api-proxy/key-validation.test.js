@@ -513,6 +513,11 @@ describe('per-provider discovery readiness and pagination', () => {
     ['malformed has_more field', () => {
       discovery.fetchJson.mockResolvedValueOnce({ data: [{ id: 'claude-page-1' }], has_more: 'true' });
     }],
+    ['continuation page omitting has_more', () => {
+      discovery.fetchJson
+        .mockResolvedValueOnce({ data: [{ id: 'claude-page-1' }], has_more: true, last_id: 'claude-page-1' })
+        .mockResolvedValueOnce({ data: [{ id: 'claude-page-2' }] });
+    }],
     ['non-empty data array with no usable IDs', () => {
       discovery.fetchJson.mockResolvedValueOnce({ data: [{}], has_more: false });
     }],
@@ -669,5 +674,41 @@ describe('per-provider discovery readiness and pagination', () => {
     expect(discovery.fetchJson).toHaveBeenCalledTimes(2);
     expect(validation.getProviderDiscoveryState('anthropic')).toBe('ready');
     expect(validation.cachedModels.anthropic).toEqual(['claude-page-1', 'claude-page-2']);
+  });
+
+  test('settles provider to failed when startup joins a pre-startup refresh whose config resolves null', async () => {
+    const configGate = deferred();
+    const adapter = {
+      name: 'anthropic',
+      getModelsFetchConfig: jest.fn(() => configGate.promise),
+    };
+    validation.configureKeyValidation({ getRegisteredAdapters: () => [adapter] });
+
+    const refresh = validation.refreshProviderModelsForResolution('anthropic');
+    const startup = validation.fetchStartupModels([adapter]);
+    const waiting = validation.waitForProviderDiscovery('anthropic', 5_000);
+
+    configGate.resolve(null);
+    await Promise.all([refresh, startup]);
+
+    await expect(waiting).resolves.toBe('failed');
+    expect(validation.getProviderDiscoveryState('anthropic')).toBe('failed');
+    expect(adapter.getModelsFetchConfig).toHaveBeenCalledTimes(1);
+  });
+
+  test('normalizes Gemini models list metadata strictly by name before deduplication', async () => {
+    discovery.fetchJson.mockResolvedValueOnce({
+      models: [
+        { id: 'gemini-a', displayName: 'wrong' },
+        { name: 'models/gemini-a', displayName: 'correct' },
+      ],
+    });
+
+    await validation.fetchStartupModels([geminiAdapter()]);
+
+    expect(validation.cachedModels.gemini).toEqual(['gemini-a']);
+    expect(getRuntimeModels('gemini')).toEqual([
+      expect.objectContaining({ id: 'gemini-a', displayName: 'correct' }),
+    ]);
   });
 });

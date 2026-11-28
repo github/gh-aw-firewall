@@ -300,7 +300,8 @@ function runProviderDiscovery(adapter, { mode }) {
     }
     if (generation !== modelCacheGeneration) return;
     if (!config) {
-      if (mode === 'startup' && providerDiscoveryStates[provider] !== 'ready') {
+      if (providerDiscoveryStates[provider] === 'pending' ||
+          (mode === 'startup' && providerDiscoveryStates[provider] !== 'ready')) {
         setProviderDiscoveryState(provider, 'failed');
       }
       return;
