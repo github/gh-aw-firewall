@@ -61,8 +61,22 @@ function normalizeRoutingEndpoints(value, name = 'routing.endpoints') {
   return normalizeUniqueEnumList(value, name, ROUTING_ENDPOINT_VALUES);
 }
 
-function normalizeRoutingSupportedEfforts(value, name = 'routing.supportedEfforts') {
+function normalizeRoutingSupportedEfforts(value, name = 'routing.supportedEfforts', { allowEmpty = false } = {}) {
+  if (allowEmpty && (value === null || (Array.isArray(value) && value.length === 0))) {
+    return Object.freeze([]);
+  }
   return normalizeUniqueEnumList(value, name, ROUTING_SUPPORTED_EFFORTS);
+}
+
+function normalizeRoutingEffortOverride(value, name = 'effort_override') {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string' || !ROUTING_SUPPORTED_EFFORTS.includes(value)) {
+    throw createRoutingError(
+      'routing_configuration_error',
+      `${name} must be one of: ${ROUTING_SUPPORTED_EFFORTS.join(', ')}`,
+    );
+  }
+  return value;
 }
 
 function normalizeRoutingAllowNoEffort(value, name = 'routing.allowNoEffort') {
@@ -117,7 +131,7 @@ function protocolFor(provider, effort, protocols, allowedProtocols = null) {
   return null;
 }
 
-function getModelRoutingChoices(providerModel, provider, allowedProtocols = null) {
+function getModelRoutingChoices(providerModel, provider, allowedProtocols = null, effortConstraints = {}) {
   if (
     providerModel.familyPatternEndpointsOnly === true ||
     providerModel.automaticSelectionEligible === false ||
@@ -136,13 +150,44 @@ function getModelRoutingChoices(providerModel, provider, allowedProtocols = null
     candidateProtocols = candidateProtocols.filter(protocol => exactProtocols.has(protocol));
   }
   if (candidateProtocols.length === 0) return [];
+
+  const {
+    allowedEfforts = null,
+    allowNoEffort = true,
+    effortOverride = null,
+  } = effortConstraints;
   const decision = getModelReasoning(providerModel, provider);
-  const efforts = decision.support === 'unsupported' ? [undefined] : decision.selectableEfforts;
-  return efforts.flatMap(effort => {
-    if (!assessReasoningEffort(decision, effort, { automatic: true }).admitted) return [];
+
+  const admitChoice = effort => {
+    if (!assessReasoningEffort(decision, effort, { automatic: true }).admitted) return null;
     const protocol = protocolFor(provider, effort, candidateProtocols, allowedProtocols);
-    return protocol && candidateProtocols.includes(protocol) ? [{ effort, protocol }] : [];
+    return protocol && candidateProtocols.includes(protocol) ? { effort, protocol } : null;
+  };
+
+  if (effortOverride !== null && effortOverride !== undefined) {
+    if (allowedEfforts && !allowedEfforts.has(effortOverride)) return [];
+    const choice = admitChoice(effortOverride);
+    return choice ? [choice] : [];
+  }
+
+  if (decision.support === 'unsupported') {
+    if (!allowNoEffort) return [];
+    const choice = admitChoice(undefined);
+    return choice ? [choice] : [];
+  }
+
+  const effortChoices = decision.selectableEfforts.flatMap(effort => {
+    if (allowedEfforts && !allowedEfforts.has(effort)) return [];
+    const choice = admitChoice(effort);
+    return choice ? [choice] : [];
   });
+  if (effortChoices.length > 0) return effortChoices;
+
+  if (allowNoEffort && decision.support === 'supported' && decision.mode === 'optional') {
+    const omitted = admitChoice(undefined);
+    return omitted ? [omitted] : [];
+  }
+  return [];
 }
 
 function indexModels(models, path, getIdentity) {
@@ -224,6 +269,8 @@ function buildRoutingCandidates({
   endpoints,
   supportedEfforts,
   allowNoEffort,
+  effortOverride,
+  allowEmptySupportedEfforts = false,
   eligibilityRequest = {},
 }) {
   const provider = catalogue?.provider;
@@ -239,17 +286,22 @@ function buildRoutingCandidates({
   const disallowedModels = normalizePolicyList(policy.disallowedModels, 'disallowedModels');
   const routingCandidates = normalizePolicyList(candidateModels, 'routing.candidateModels');
   const allowedProtocols = endpointsToProtocols(normalizeRoutingEndpoints(endpoints, 'routing.endpoints'));
-  const normalizedSupportedEfforts = normalizeRoutingSupportedEfforts(supportedEfforts, 'routing.supportedEfforts');
+  const normalizedSupportedEfforts = normalizeRoutingSupportedEfforts(
+    supportedEfforts,
+    'routing.supportedEfforts',
+    { allowEmpty: allowEmptySupportedEfforts },
+  );
   const allowedEfforts = normalizedSupportedEfforts ? new Set(normalizedSupportedEfforts) : null;
   const normalizedAllowNoEffort = normalizeRoutingAllowNoEffort(allowNoEffort, 'routing.allowNoEffort');
+  const normalizedEffortOverride = normalizeRoutingEffortOverride(effortOverride, 'effort_override');
   const providerModels = indexModels(catalogue.models, 'catalogue.models', model => model.id);
   const policyModels = new Map(
     [...providerModels].filter(([, model]) =>
-      (provider !== 'copilot' || !getRetiredModelBlockState(
+      !getRetiredModelBlockState(
         stripRedundantProviderPrefix(model.id, providerInfo.canonical),
         provider,
         { inputMode: 'native' },
-      )) &&
+      ) &&
       isModelPermittedByPolicy(model.id, allowedModels, disallowedModels, providerInfo.alias)),
   );
   if (policyModels.size === 0) {
@@ -263,14 +315,16 @@ function buildRoutingCandidates({
     throw createRoutingError('no_route', 'No available model matches routing.candidateModels');
   }
 
+  const effortConstraints = {
+    allowedEfforts,
+    allowNoEffort: normalizedAllowNoEffort,
+    effortOverride: normalizedEffortOverride,
+  };
   const pairs = [];
   for (const providerModel of permittedModels.values()) {
     const nativeName = stripRedundantProviderPrefix(providerModel.id, providerInfo.canonical);
     if (!isModelEligible(nativeName, provider, eligibilityRequest, { inputMode: 'native' })) continue;
-    for (const { effort, protocol } of getModelRoutingChoices(providerModel, provider, allowedProtocols)) {
-      if (effort === undefined ? !normalizedAllowNoEffort : (allowedEfforts && !allowedEfforts.has(effort))) {
-        continue;
-      }
+    for (const { effort, protocol } of getModelRoutingChoices(providerModel, provider, allowedProtocols, effortConstraints)) {
       pairs.push({
         model: `${providerInfo.canonical}/${nativeName}`,
         effort,
@@ -325,6 +379,7 @@ module.exports = {
   assertValidTopK,
   endpointsToProtocols,
   normalizeRoutingAllowNoEffort,
+  normalizeRoutingEffortOverride,
   normalizeRoutingEndpoints,
   normalizeRoutingSupportedEfforts,
   resolvePrimaryRank,

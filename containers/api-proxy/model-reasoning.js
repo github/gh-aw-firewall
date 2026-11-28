@@ -105,8 +105,8 @@ function getReasoningScope(provider, targetHost, targetScheme, req = {}) {
   };
 }
 
-function resolveModelReasoning(model, provider, { records = getRuntimeModels(provider) || [], scope, maintained = true } = {}) {
-  scope = { ...getModelEligibilityScope(provider), ...scope, provider };
+function createModelReasoningIndex(provider, records = [], scope) {
+  const normalizedScope = { ...getModelEligibilityScope(provider), ...scope, provider };
   const providerRecords = records.filter(record => !record.provider || record.provider === provider);
   const capturedIdentities = providerRecords.map(record => {
     try {
@@ -115,23 +115,47 @@ function resolveModelReasoning(model, provider, { records = getRuntimeModels(pro
       return null;
     }
   }).filter(Boolean);
-  const captured = providerRecords.map(record => ({
-    record,
-    identity: capturedIdentity(record.id, scope, capturedIdentities).identity,
-  }));
-  const resolution = capturedIdentity(model, scope, capturedIdentities);
-  const facts = [];
-  for (const { record, identity: exact } of captured) {
-    if (!exact || !resolution.identity || exact.key !== resolution.identity.key) continue;
-    const fact = runtimeFact(record, exact, scope);
-    if (fact) facts.push(fact);
+  const catalog = {
+    models: [...naming.models, ...capturedIdentities.map(identity => ({ identity }))],
+  };
+  const factsByKey = new Map();
+  for (const record of providerRecords) {
+    const exact = resolveIdentity(record.id, normalizedScope, catalog, {
+      caseInsensitive: true, providerPrefix: false,
+    }).identity;
+    if (!exact) continue;
+    const fact = runtimeFact(record, exact, normalizedScope);
+    if (!fact) continue;
+    let bucket = factsByKey.get(exact.key);
+    if (!bucket) {
+      bucket = [];
+      factsByKey.set(exact.key, bucket);
+    }
+    bucket.push(fact);
   }
+  return { scope: normalizedScope, catalog, factsByKey };
+}
+
+function resolveModelReasoning(model, provider, {
+  records = getRuntimeModels(provider) || [],
+  scope,
+  maintained = true,
+  reasoningIndex,
+} = {}) {
+  const index = reasoningIndex || createModelReasoningIndex(provider, records, scope);
+  const resolvedScope = index.scope;
+  const resolution = resolveIdentity(model, resolvedScope, index.catalog, {
+    caseInsensitive: true, providerPrefix: false,
+  });
+  const facts = resolution.identity && index.factsByKey.has(resolution.identity.key)
+    ? [...index.factsByKey.get(resolution.identity.key)]
+    : [];
   // Only active maintained native-API mappings apply. Staged canonical targets,
   // imported metadata, accounting families and custom deployments are not evidence.
-  if (maintained && scope.channel === 'native-api' && scope.deployment === undefined) {
+  if (maintained && resolvedScope.channel === 'native-api' && resolvedScope.deployment === undefined) {
     const mapped = lookupModelRoutingMetadata(resolution.wireId, provider);
     if (mapped) facts.push({
-      identity: resolution.identity, scope, active: true, authority: 'maintained',
+      identity: resolution.identity, scope: resolvedScope, active: true, authority: 'maintained',
       support: mapped.reasoningEfforts.length ? 'supported' : 'unsupported',
       rawEfforts: mapped.reasoningEfforts,
       mode: mapped.reasoningMode,
@@ -140,7 +164,7 @@ function resolveModelReasoning(model, provider, { records = getRuntimeModels(pro
         at: getModelApiMapping()?.lastUpdated, field: 'routing.reasoningEfforts' },
     });
   }
-  return resolveReasoning({ identity: resolution.identity, scope, facts });
+  return resolveReasoning({ identity: resolution.identity, scope: resolvedScope, facts });
 }
 
 function pinModelReasoning(model, decision) {
@@ -183,6 +207,6 @@ function getRequestReasoning(model, provider, runtimeCatalog, req = {}, options 
 }
 
 module.exports = {
-  resolveModelReasoning, pinModelReasoning, getModelReasoning, getRequestReasoning, assessReasoningEffort,
+  createModelReasoningIndex, resolveModelReasoning, pinModelReasoning, getModelReasoning, getRequestReasoning, assessReasoningEffort,
   getReasoningScope, getDirectMaintainedEfforts, NATIVE_PROVIDER_HOSTS,
 };

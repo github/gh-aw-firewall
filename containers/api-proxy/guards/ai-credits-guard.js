@@ -104,6 +104,7 @@ module.exports = {
   resolveModelPricing,
   isRecognizedDynamicSelector,
   isModelPriceable,
+  hasPricingFailure: () => aiCreditsState.pricingFailure === true,
   canonicalizeModel,
   resetAiCreditsGuardForTests,
 };

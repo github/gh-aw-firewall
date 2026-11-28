@@ -27,6 +27,8 @@ const {
 const {
   keyValidationResults,
   cachedModels,
+  getProviderDiscoveryState,
+  waitForProviderDiscovery,
   getRuntimeModels,
   getRuntimeCatalogSnapshot,
   configureKeyValidation,
@@ -211,6 +213,8 @@ const { healthResponse, reflectEndpoints, handleManagementEndpoint } = createMan
     registeredAdapters.map(adapter => [adapter.name, getRuntimeModels(adapter.name) || []]),
   ),
   isModelFetchComplete: () => isModelFetchComplete(),
+  getProviderDiscoveryState: provider => getProviderDiscoveryState(provider),
+  waitForProviderDiscovery: (provider, timeoutMs) => waitForProviderDiscovery(provider, timeoutMs),
   getKeyValidationState: () => ({ complete: isKeyValidationComplete(), results: keyValidationResults }),
   getLimiter: () => limiter,
   httpsProxy: HTTPS_PROXY,

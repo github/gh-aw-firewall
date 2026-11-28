@@ -55,6 +55,26 @@ describe('globMatch', () => {
     expect(globMatch('(test)', '(test)')).toBe(true);
     expect(globMatch('(test)', 'xtest)')).toBe(false);
   });
+
+  it('should handle consecutive wildcards and overlapping prefix/suffix boundaries', () => {
+    expect(globMatch('*', '')).toBe(true);
+    expect(globMatch('***', 'anything')).toBe(true);
+    expect(globMatch('a*a', 'a')).toBe(false);
+    expect(globMatch('a*a', 'aa')).toBe(true);
+    expect(globMatch('a*b*c', 'abbc')).toBe(true);
+    expect(globMatch('a**b', 'axxxb')).toBe(true);
+    expect(globMatch('', '')).toBe(true);
+    expect(globMatch('', 'a')).toBe(false);
+  });
+
+  it('should match pathological wildcard patterns in linear time without backtracking', () => {
+    const pattern = '*a'.repeat(30) + '*b';
+    const input = 'a'.repeat(5000) + 'c';
+    const started = performance.now();
+    expect(globMatch(pattern, input)).toBe(false);
+    expect(globMatch('*a'.repeat(30) + '*', 'a'.repeat(5000))).toBe(true);
+    expect(performance.now() - started).toBeLessThan(100);
+  });
 });
 
 // ── extractVersionNumbers ──────────────────────────────────────────────────

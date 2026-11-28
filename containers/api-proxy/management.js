@@ -7,15 +7,21 @@
  *   1. /health — aggregate health and key-validation status
  *   2. /metrics — raw metrics snapshot
  *   3. /reflect — list all proxy endpoints with their models cache
- *   4. handleManagementEndpoint — route the above on the designated management port
+ *   4. POST /select-model — bounded, read-only tier-fallback model selection
+ *   5. handleManagementEndpoint — route the above on the designated management port
  *
  * All functions are returned by createManagementHandlers(), which accepts
  * getter callbacks for the shared server state (adapters, models cache, etc.)
  * so that this module has zero direct dependency on server.js module-level state.
  */
 
+const { TextDecoder } = require('util');
 const metrics = require('./metrics');
 const { getCatalogueLoader } = require('./catalogue-loader');
+const {
+  getProviderDiscoveryState: defaultGetProviderDiscoveryState,
+  waitForProviderDiscovery: defaultWaitForProviderDiscovery,
+} = require('./key-validation');
 const {
   getModelApiMappingReflect,
   lookupExactModelEndpoints,
@@ -36,6 +42,134 @@ const {
 const { reflectScopedAuto } = require('./scoped-auto-model');
 const { projectModelDecisionDiagnostics } = require('./model-decision-diagnostics');
 const { getAutomaticSelectionBlock } = require('./automatic-selection');
+const {
+  MAX_SELECT_MODEL_BODY_BYTES,
+  SELECT_MODEL_BODY_READ_TIMEOUT_MS,
+  SELECT_MODEL_DISCOVERY_WAIT_MS,
+  SelectModelValidationError,
+  getSupportedSelectorProviders,
+  selectModelForManagement,
+  validateSelectModelRequest,
+} = require('./tier-model-selector');
+
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
+class ManagementRequestError extends Error {
+  constructor(statusCode, type, message) {
+    super(message);
+    this.statusCode = statusCode;
+    this.type = type;
+  }
+}
+
+function writeJson(res, statusCode, payload, extraHeaders = {}) {
+  if (res.destroyed || res.writableEnded || res.headersSent) return;
+  res.writeHead(statusCode, { 'Content-Type': 'application/json', ...extraHeaders });
+  res.end(JSON.stringify(payload));
+}
+
+function readBoundedJsonBody(req, maxBytes, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const rawContentLength = req.headers?.['content-length'];
+    if (rawContentLength !== undefined) {
+      const parsedLength = Number(rawContentLength);
+      if (Number.isFinite(parsedLength) && parsedLength > maxBytes) {
+        req.pause?.();
+        reject(new ManagementRequestError(
+          413,
+          'payload_too_large',
+          `Request body exceeds ${maxBytes} byte limit`,
+        ));
+        return;
+      }
+    }
+
+    const chunks = [];
+    let totalBytes = 0;
+    let settled = false;
+    let timer = null;
+
+    const cleanup = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      req.removeListener?.('data', onData);
+      req.removeListener?.('end', onEnd);
+      req.removeListener?.('error', onError);
+      req.removeListener?.('close', onClose);
+    };
+
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+
+    const succeed = (value) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(value);
+    };
+
+    const onData = (chunk) => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.length;
+      if (totalBytes > maxBytes) {
+        req.pause?.();
+        fail(new ManagementRequestError(
+          413,
+          'payload_too_large',
+          `Request body exceeds ${maxBytes} byte limit`,
+        ));
+        return;
+      }
+      chunks.push(buf);
+    };
+
+    const onEnd = () => {
+      if (settled) return;
+      let text;
+      try {
+        text = UTF8_DECODER.decode(Buffer.concat(chunks, totalBytes));
+      } catch {
+        fail(new ManagementRequestError(400, 'invalid_request_error', 'Request body must be valid UTF-8'));
+        return;
+      }
+      try {
+        succeed(JSON.parse(text));
+      } catch {
+        fail(new ManagementRequestError(400, 'invalid_request_error', 'Request body must be valid JSON'));
+      }
+    };
+
+    const onError = () => {
+      fail(new ManagementRequestError(400, 'invalid_request_error', 'Failed to read request body'));
+    };
+
+    const onClose = () => {
+      if (!settled && !req.complete) {
+        fail(new ManagementRequestError(400, 'invalid_request_error', 'Request stream closed before body completed'));
+      }
+    };
+
+    if (typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      timer = setTimeout(() => {
+        req.pause?.();
+        fail(new ManagementRequestError(408, 'request_timeout', 'Timed out reading request body'));
+      }, timeoutMs);
+      timer.unref?.();
+    }
+
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+    req.on('close', onClose);
+  });
+}
 
 function filterModelCatalogue(entries, provider, modelPolicy, getModel) {
   if (!Array.isArray(entries) || !modelPolicy ||
@@ -148,6 +282,13 @@ function createManagementHandlers(deps) {
     getRuntimeModelMetadata = () => ({}),
     getRoutingModelMetadata,
     isModelFetchComplete,
+    getProviderDiscoveryState = defaultGetProviderDiscoveryState,
+    waitForProviderDiscovery = defaultWaitForProviderDiscovery,
+    selectModelDiscoveryWaitMs = SELECT_MODEL_DISCOVERY_WAIT_MS,
+    selectModelBodyReadTimeoutMs = SELECT_MODEL_BODY_READ_TIMEOUT_MS,
+    selectModelMaxBodyBytes = MAX_SELECT_MODEL_BODY_BYTES,
+    codingTiers,
+    eligibilityStore,
     getKeyValidationState,
     getLimiter,
     httpsProxy,
@@ -201,13 +342,14 @@ function createManagementHandlers(deps) {
    * @returns {{ endpoints: Array<object>, models_fetch_complete: boolean, model_aliases: object|null }}
    */
   function reflectEndpoints() {
+    const adapters = getAdapters();
     const cachedModels = getCachedModels();
     const runtimeModelMetadata = getRuntimeModelMetadata();
     const routingModelMetadata = getPrivateRoutingModelMetadata();
     const modelAliases = getModelAliases();
     const routingEndpointScope = getRoutingEndpointScope();
     const reflection = {
-      endpoints: getAdapters().map(adapter => {
+      endpoints: adapters.map(adapter => {
         const info = adapter.getReflectionInfo();
         const scope = getReasoningScope(
           adapter.name,
@@ -276,6 +418,11 @@ function createManagementHandlers(deps) {
       permission_denied: getPermissionDeniedUsage(),
       model_api_mapping: getModelApiMappingReflect(),
       routing: getRoutingState(),
+      model_selector: {
+        endpoint: '/select-model',
+        method: 'POST',
+        supported_providers: getSupportedSelectorProviders(adapters),
+      },
       model_catalogue: getCatalogueLoader().reflect(),
     };
     try {
@@ -291,8 +438,52 @@ function createManagementHandlers(deps) {
     return reflection;
   }
 
+  async function handleSelectModel(req, res) {
+    try {
+      const rawBody = await readBoundedJsonBody(req, selectModelMaxBodyBytes, selectModelBodyReadTimeoutMs);
+      const request = validateSelectModelRequest(rawBody);
+      const result = await selectModelForManagement(request, {
+        getAdapters,
+        getCachedModels,
+        getRoutingModelMetadata: getPrivateRoutingModelMetadata,
+        getProviderDiscoveryState,
+        waitForProviderDiscovery,
+        modelPolicy,
+        discoveryWaitMs: selectModelDiscoveryWaitMs,
+        ...(codingTiers !== undefined ? { codingTiers } : {}),
+        ...(eligibilityStore !== undefined ? { eligibilityStore } : {}),
+      });
+      writeJson(res, 200, result);
+    } catch (error) {
+      if (error instanceof ManagementRequestError || error instanceof SelectModelValidationError) {
+        const shouldClose = error.statusCode === 413 || error.statusCode === 408;
+        if (shouldClose && typeof res.once === 'function') {
+          res.once('finish', () => req.socket?.destroy());
+        }
+        writeJson(
+          res,
+          error.statusCode,
+          {
+            error: {
+              type: error.type,
+              message: error.message,
+            },
+          },
+          shouldClose ? { Connection: 'close' } : {},
+        );
+        return;
+      }
+      writeJson(res, 500, {
+        error: {
+          type: 'model_selection_error',
+          message: 'Model selection failed',
+        },
+      });
+    }
+  }
+
   /**
-   * Handle management endpoints on port 10000 (/health, /metrics, /reflect).
+   * Handle management endpoints on port 10000 (/health, /metrics, /reflect, POST /select-model).
    * Returns true if the request was handled, false otherwise.
    *
    * @param {import('http').IncomingMessage} req
@@ -326,6 +517,19 @@ function createManagementHandlers(deps) {
       }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(reflection));
+      return true;
+    }
+    if (req.url === '/select-model') {
+      if (req.method !== 'POST') {
+        writeJson(res, 405, {
+          error: {
+            type: 'method_not_allowed',
+            message: 'Use POST /select-model',
+          },
+        }, { Allow: 'POST' });
+        return true;
+      }
+      void handleSelectModel(req, res);
       return true;
     }
     return false;
