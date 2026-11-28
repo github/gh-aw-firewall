@@ -1,13 +1,13 @@
 'use strict';
 
 const { getCatalogueLoader } = require('./catalogue-loader');
-const { checkModelPricing, isModelPriceable, resolveModelPricing } = require('./guards/ai-credits-guard');
-const { parsePositiveNumber } = require('./guards/guard-utils');
+const { checkModelPricing, resolveModelPricing } = require('./guards/ai-credits-guard');
+const { parseAiCreditsConfig } = require('./guards/ai-credits/config');
 const { getModelMultiplierCapBlockState } = require('./guards/max-model-multiplier-guard');
 const { getModelPolicyBlockState, isModelPermittedByPolicy } = require('./guards/model-policy-guard');
 const { getRetiredModelBlockState } = require('./guards/retired-model-guard');
 const { evaluateModelEligibility, pinRequestEligibility, proxyEligibilityStore } = require('./model-eligibility');
-const { getReasoningScope } = require('./model-reasoning');
+const { NATIVE_PROVIDER_HOSTS, getReasoningScope } = require('./model-reasoning');
 const {
   ROUTING_ENDPOINT_PROTOCOLS,
   buildRoutingCandidates,
@@ -46,6 +46,12 @@ const SELECT_MODEL_BODY_READ_TIMEOUT_MS = 5_000;
 const SELECT_MODEL_DISCOVERY_WAIT_MS = 5_000;
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const EMPTY_CANDIDATES = Object.freeze([]);
+const NON_VERIFIED_PRICING_SOURCES = new Set([
+  'dynamic_selector_fallback',
+  'configured_default',
+  'median_estimate',
+  'builtin_fallback',
+]);
 const snapshotCache = new WeakMap();
 
 class SelectModelValidationError extends Error {
@@ -58,8 +64,51 @@ class SelectModelValidationError extends Error {
 }
 
 /**
- * Side-effect-free check for verified fallback pricing when AWF_MAX_AI_CREDITS
- * is active (disallowing median estimates).
+ * Side-effect-free check for whether an AI-credit budget is active, using the
+ * same exact-decimal parser as accounting so tiny positive limits such as
+ * `1e-350` are preserved.
+ *
+ * @returns {boolean}
+ */
+function hasActiveAiCreditsBudget() {
+  try {
+    const config = parseAiCreditsConfig({
+      initialized: false,
+      rawMax: undefined,
+      rawDefault: undefined,
+      rawHardCap: undefined,
+      parsed: null,
+    });
+    return config.exactMax !== null;
+  } catch {
+    return true;
+  }
+}
+
+function isVerifiedTariffResolution(resolution) {
+  if (
+    !resolution ||
+    resolution.estimate ||
+    resolution.usedFallbackPricing === true ||
+    NON_VERIFIED_PRICING_SOURCES.has(resolution.source)
+  ) {
+    return false;
+  }
+  if (resolution.componentSources && typeof resolution.componentSources === 'object') {
+    for (const component of Object.values(resolution.componentSources)) {
+      if (component && NON_VERIFIED_PRICING_SOURCES.has(component.source)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * Side-effect-free check for verified model-specific fallback pricing when
+ * AWF_MAX_AI_CREDITS is active. Both default and highest pricing tiers must
+ * resolve from verified model-specific sources (rejecting median estimates,
+ * configured defaults, dynamic-selector fallbacks, and built-in fallbacks).
  *
  * @param {string} wireModel
  * @param {string} provider
@@ -67,16 +116,17 @@ class SelectModelValidationError extends Error {
  * @returns {boolean}
  */
 function hasVerifiedFallbackPricing(wireModel, provider, pricingOptions = {}) {
-  let priceable = false;
+  if (!wireModel) return true;
+  const opts = { ...pricingOptions, quiet: true, allowMedianEstimate: false };
   try {
-    priceable = isModelPriceable(wireModel, provider, {
-      ...pricingOptions,
-      allowMedianEstimate: false,
-    });
+    const defaultTier = resolveModelPricing(wireModel, undefined, provider, 0, opts);
+    if (!isVerifiedTariffResolution(defaultTier)) return false;
+    const highestTier = resolveModelPricing(wireModel, undefined, provider, Number.MAX_SAFE_INTEGER, opts);
+    return isVerifiedTariffResolution(highestTier);
   } catch (error) {
     if (error?.code !== 'pricing_resolution_error') throw error;
+    return false;
   }
-  return priceable;
 }
 
 /**
@@ -129,7 +179,7 @@ function passesStaticModelPreflight(wireModel, provider, options = {}) {
     ...(pricingCatalogue !== undefined ? { catalogue: pricingCatalogue } : {}),
     ...(runtimeCatalog !== undefined ? { runtimeCatalog } : {}),
   };
-  if (parsePositiveNumber(process.env.AWF_MAX_AI_CREDITS) !== null) {
+  if (hasActiveAiCreditsBudget()) {
     if (!hasVerifiedFallbackPricing(wireModel, provider, pricingOptions)) {
       return false;
     }
@@ -415,6 +465,27 @@ function validateSelectModelRequest(raw) {
   });
 }
 
+function isSupportedSelectorAdapter(adapter, provider) {
+  if (!adapter || adapter.name !== provider || !SUPPORTED_SELECTOR_PROVIDERS.includes(provider)) {
+    return false;
+  }
+  if (isNativeAdapter(adapter, provider)) return true;
+  if (provider === 'copilot') {
+    return adapter.getRoutingProviderIdentity?.() === 'github-copilot' &&
+      adapter.getReflectionInfo?.()?.configured === true;
+  }
+  // Native OpenAI/Anthropic OIDC adapters are configured before their first token
+  // resolves (isEnabled() is temporarily false until OIDC initialization completes).
+  const isConfigured = typeof adapter.isEnabled === 'function' &&
+    (adapter.isEnabled() === true || Boolean(adapter.getOidcProvider?.()));
+  if (!isConfigured || typeof adapter.getTargetHost !== 'function') return false;
+  const targetHost = adapter.getTargetHost();
+  const targetScheme = adapter.getTargetScheme?.();
+  return typeof targetHost === 'string' &&
+    targetHost.toLowerCase() === NATIVE_PROVIDER_HOSTS[provider] &&
+    (targetScheme === undefined || targetScheme === 'https');
+}
+
 /**
  * Return the list of configured native/Copilot providers supported by
  * POST /select-model on this proxy instance, in deterministic canonical order.
@@ -426,7 +497,7 @@ function getSupportedSelectorProviders(adapters) {
   const list = Array.isArray(adapters) ? adapters : [];
   return SUPPORTED_SELECTOR_PROVIDERS.filter(provider => {
     const adapter = list.find(entry => entry?.name === provider);
-    return isNativeAdapter(adapter, provider);
+    return isSupportedSelectorAdapter(adapter, provider);
   });
 }
 
@@ -446,6 +517,7 @@ async function selectModelForManagement(request, deps) {
     getRoutingModelMetadata = () => ({}),
     getProviderDiscoveryState,
     waitForProviderDiscovery,
+    waitForPricingCatalogue = null,
     modelPolicy = null,
     discoveryWaitMs = SELECT_MODEL_DISCOVERY_WAIT_MS,
     codingTiers = DEFAULT_CODING_TIERS,
@@ -458,7 +530,7 @@ async function selectModelForManagement(request, deps) {
     ? adapters.find(entry => entry?.name === provider)
     : null;
 
-  if (!SUPPORTED_SELECTOR_PROVIDERS.includes(provider) || !isNativeAdapter(adapter, provider)) {
+  if (!isSupportedSelectorAdapter(adapter, provider)) {
     return Object.freeze({
       status: 'unsupported_provider',
       provider,
@@ -475,6 +547,10 @@ async function selectModelForManagement(request, deps) {
       provider,
       discovery_state: discoveryState,
     });
+  }
+
+  if (typeof waitForPricingCatalogue === 'function') {
+    await waitForPricingCatalogue();
   }
 
   const info = adapter.getReflectionInfo?.();
@@ -549,7 +625,9 @@ module.exports = {
   SUPPORTED_SELECTOR_PROVIDERS,
   SelectModelValidationError,
   getSupportedSelectorProviders,
+  hasActiveAiCreditsBudget,
   hasVerifiedFallbackPricing,
+  isSupportedSelectorAdapter,
   passesStaticModelPreflight,
   rankTierFallbackPool,
   resolveEffectiveFallbackObjective,

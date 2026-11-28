@@ -22,6 +22,7 @@ const ROUTING_ENDPOINT_PROTOCOLS = Object.freeze({
   '/v1/messages': 'messages',
 });
 const ROUTING_ENDPOINT_VALUES = Object.freeze(Object.keys(ROUTING_ENDPOINT_PROTOCOLS));
+const ALL_ROUTING_PROTOCOLS = new Set(Object.values(ROUTING_ENDPOINT_PROTOCOLS));
 
 const ROUTING_SUPPORTED_EFFORTS = Object.freeze([
   'none',
@@ -158,9 +159,9 @@ function getModelRoutingChoices(providerModel, provider, allowedProtocols = null
   } = effortConstraints;
   const decision = getModelReasoning(providerModel, provider);
 
-  const admitChoice = effort => {
+  const admitChoice = (effort, protocolFilter = allowedProtocols) => {
     if (!assessReasoningEffort(decision, effort, { automatic: true }).admitted) return null;
-    const protocol = protocolFor(provider, effort, candidateProtocols, allowedProtocols);
+    const protocol = protocolFor(provider, effort, candidateProtocols, protocolFilter);
     return protocol && candidateProtocols.includes(protocol) ? { effort, protocol } : null;
   };
 
@@ -184,7 +185,9 @@ function getModelRoutingChoices(providerModel, provider, allowedProtocols = null
   if (effortChoices.length > 0) return effortChoices;
 
   if (allowNoEffort && decision.support === 'supported' && decision.mode === 'optional') {
-    const omitted = admitChoice(undefined);
+    // When endpoints are omitted, an optional-effort model with no effort overlap
+    // can run on any of its supported protocols (preserving chat-completions > responses > messages).
+    const omitted = admitChoice(undefined, allowedProtocols || ALL_ROUTING_PROTOCOLS);
     return omitted ? [omitted] : [];
   }
   return [];

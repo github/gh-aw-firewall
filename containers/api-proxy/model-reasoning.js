@@ -1,7 +1,7 @@
 'use strict';
 
 const { resolveReasoning, assessReasoningEffort } = require('./catalogue-contract/reasoning');
-const { identity: createIdentity } = require('./catalogue-contract/identity');
+const { identity: createIdentity, normalizeId } = require('./catalogue-contract/identity');
 const { resolveIdentity } = require('./catalogue-contract/resolution');
 const { getModelEligibilityScope } = require('./model-eligibility');
 const { lookupModelRoutingMetadata, getModelApiMapping } = require('./model-api-mapping');
@@ -105,35 +105,132 @@ function getReasoningScope(provider, targetHost, targetScheme, req = {}) {
   };
 }
 
+function addToIndexBucket(map, key, value) {
+  let bucket = map.get(key);
+  if (!bucket) {
+    bucket = [];
+    map.set(key, bucket);
+  }
+  bucket.push(value);
+}
+
+function selectUniqueIndexedMatch(matches, rawId, scope) {
+  if (!matches || matches.length === 0) return null;
+  const distinct = new Map();
+  for (const record of matches) {
+    distinct.set(record.identity.key, record);
+  }
+  if (distinct.size > 1) {
+    const error = new Error(
+      `Ambiguous model identity "${rawId}" for ${scope.provider}/${scope.channel}: ` +
+      `${[...distinct.keys()].sort().join(', ')}. Use an exact model ID or disambiguate the reviewed aliases/rules.`,
+    );
+    error.code = 'ambiguous_model_identity';
+    error.statusCode = 400;
+    throw error;
+  }
+  return distinct.values().next().value;
+}
+
+function resolveIndexedIdentity(requestedModel, index) {
+  const { scope, byRawId, byLowerId, byAliasExact, byAliasLower, byAliasSep } = index;
+  const parameterIndex = typeof requestedModel === 'string' ? requestedModel.indexOf('?') : -1;
+  const rawId = parameterIndex < 0 ? requestedModel : requestedModel.slice(0, parameterIndex);
+  const parameterSuffix = parameterIndex < 0 ? '' : requestedModel.slice(parameterIndex);
+  let resolvedIdentity;
+  try {
+    resolvedIdentity = createIdentity(scope.provider, rawId);
+  } catch {
+    return {
+      requestedModel, identity: null, wireId: requestedModel,
+      matchKind: 'unmatched', parameterSuffix: '', model: requestedModel,
+    };
+  }
+
+  let selected = selectUniqueIndexedMatch(byRawId.get(rawId), rawId, scope);
+  let matchKind = selected ? 'exact' : 'unmatched';
+  if (!selected) {
+    selected = selectUniqueIndexedMatch(byLowerId.get(rawId.toLowerCase()), rawId, scope);
+    if (selected) matchKind = 'exact';
+  }
+  if (!selected) {
+    const aliasMatches = [
+      ...(byAliasExact.get(rawId) || []),
+      ...(byAliasLower.get(rawId.toLowerCase()) || []),
+      ...(byAliasSep.get(normalizeId(rawId, { separators: true })) || []),
+    ];
+    selected = selectUniqueIndexedMatch(aliasMatches, rawId, scope);
+    if (selected) matchKind = 'alias';
+  }
+  if (selected) resolvedIdentity = selected.identity;
+  const wireId = selected ? selected.identity.rawId : rawId;
+  return {
+    requestedModel,
+    identity: resolvedIdentity,
+    wireId,
+    matchKind,
+    parameterSuffix,
+    model: wireId + parameterSuffix,
+    ...(resolvedIdentity.family ? { family: resolvedIdentity.family } : {}),
+  };
+}
+
 function createModelReasoningIndex(provider, records = [], scope) {
   const normalizedScope = { ...getModelEligibilityScope(provider), ...scope, provider };
   const providerRecords = records.filter(record => !record.provider || record.provider === provider);
-  const capturedIdentities = providerRecords.map(record => {
-    try {
-      return createIdentity(provider, record.id);
-    } catch {
-      return null;
+  const byRawId = new Map();
+  const byLowerId = new Map();
+  const byAliasExact = new Map();
+  const byAliasLower = new Map();
+  const byAliasSep = new Map();
+
+  const indexModelRecord = (record) => {
+    if (record.identity.provider !== normalizedScope.provider) return;
+    addToIndexBucket(byRawId, record.identity.rawId, record);
+    addToIndexBucket(byLowerId, record.identity.rawId.toLowerCase(), record);
+    for (const alias of record.identity.aliases || []) {
+      if (
+        alias.scope.provider !== normalizedScope.provider ||
+        alias.scope.channel !== normalizedScope.channel ||
+        alias.scope.deployment !== normalizedScope.deployment
+      ) continue;
+      if (alias.match === 'exact') {
+        addToIndexBucket(byAliasExact, alias.id, record);
+      } else if (alias.match === 'case-insensitive') {
+        addToIndexBucket(byAliasLower, alias.id.toLowerCase(), record);
+      } else if (alias.match === 'separators') {
+        addToIndexBucket(byAliasSep, normalizeId(alias.id, { separators: true }), record);
+      }
     }
-  }).filter(Boolean);
-  const catalog = {
-    models: [...naming.models, ...capturedIdentities.map(identity => ({ identity }))],
   };
-  const factsByKey = new Map();
+
+  for (const record of naming.models) indexModelRecord(record);
   for (const record of providerRecords) {
-    const exact = resolveIdentity(record.id, normalizedScope, catalog, {
-      caseInsensitive: true, providerPrefix: false,
-    }).identity;
+    try {
+      indexModelRecord({ identity: createIdentity(provider, record.id) });
+    } catch {
+      // Malformed runtime IDs remain opaque.
+    }
+  }
+
+  const index = {
+    scope: normalizedScope,
+    byRawId,
+    byLowerId,
+    byAliasExact,
+    byAliasLower,
+    byAliasSep,
+    factsByKey: new Map(),
+  };
+
+  for (const record of providerRecords) {
+    const exact = resolveIndexedIdentity(record.id, index).identity;
     if (!exact) continue;
     const fact = runtimeFact(record, exact, normalizedScope);
     if (!fact) continue;
-    let bucket = factsByKey.get(exact.key);
-    if (!bucket) {
-      bucket = [];
-      factsByKey.set(exact.key, bucket);
-    }
-    bucket.push(fact);
+    addToIndexBucket(index.factsByKey, exact.key, fact);
   }
-  return { scope: normalizedScope, catalog, factsByKey };
+  return index;
 }
 
 function resolveModelReasoning(model, provider, {
@@ -144,9 +241,7 @@ function resolveModelReasoning(model, provider, {
 } = {}) {
   const index = reasoningIndex || createModelReasoningIndex(provider, records, scope);
   const resolvedScope = index.scope;
-  const resolution = resolveIdentity(model, resolvedScope, index.catalog, {
-    caseInsensitive: true, providerPrefix: false,
-  });
+  const resolution = resolveIndexedIdentity(model, index);
   const facts = resolution.identity && index.factsByKey.has(resolution.identity.key)
     ? [...index.factsByKey.get(resolution.identity.key)]
     : [];

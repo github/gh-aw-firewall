@@ -93,6 +93,7 @@ function makeManagementHandlers({
   routingModelMetadata = {},
   discoveryStates = {},
   waitForProviderDiscovery,
+  waitForPricingCatalogue,
   modelPolicy = null,
   selectModelDiscoveryWaitMs = 50,
   selectModelBodyReadTimeoutMs = 500,
@@ -107,6 +108,7 @@ function makeManagementHandlers({
     isModelFetchComplete: () => true,
     getProviderDiscoveryState: provider => discoveryStates[provider] ?? 'ready',
     waitForProviderDiscovery: waitForProviderDiscovery || (async provider => discoveryStates[provider] ?? 'ready'),
+    ...(waitForPricingCatalogue ? { waitForPricingCatalogue } : {}),
     selectModelDiscoveryWaitMs,
     selectModelBodyReadTimeoutMs,
     selectModelMaxBodyBytes,
@@ -538,14 +540,28 @@ describe('shared tier-fallback core and POST /select-model', () => {
       },
     );
 
-    it('uses /responses for mode: "optional" omitted-effort when caller only speaks /responses or omits endpoints', async () => {
+    it('uses /responses for mode: "optional" omitted-effort when caller only speaks /responses or omits endpoints (matching routing fallback)', async () => {
       const openaiAdapter = createOpenAIAdapter({ OPENAI_API_KEY: 'sk-test' });
+      const runtimeModels = [{ id: 'gpt-5.4-mini', supportedEndpoints: ['/responses'] }];
+      const routed = await runRoutingControllerFallback({
+        provider: 'openai',
+        adapter: openaiAdapter,
+        discoveredModels: ['gpt-5.4-mini'],
+        runtimeModels,
+        supportedEfforts: ['max'],
+      });
+      expect(routed.ok).toBe(true);
+      expect(routed.selection).toMatchObject({
+        provider: 'openai',
+        wire_model: 'gpt-5.4-mini',
+        endpoint: '/responses',
+      });
+      expect(routed.selection.choice.effort).toBeUndefined();
+
       const handlers = makeManagementHandlers({
         adapters: [openaiAdapter],
         cachedModels: { openai: ['gpt-5.4-mini'] },
-        routingModelMetadata: {
-          openai: [{ id: 'gpt-5.4-mini', supportedEndpoints: ['/responses'] }],
-        },
+        routingModelMetadata: { openai: runtimeModels },
       });
       const srv = await createTestServer(handlers);
       try {
@@ -870,6 +886,66 @@ describe('shared tier-fallback core and POST /select-model', () => {
       expect(checkModelPricing(null)).toBeNull();
     });
 
+    it('rejects default/fallback pricing sources and preserves tiny positive AWF_MAX_AI_CREDITS limits (1e-350)', async () => {
+      process.env.AWF_MAX_AI_CREDITS = '1e-350';
+      process.env.AWF_DEFAULT_AI_CREDITS_PRICING = JSON.stringify({ input: 3, output: 15 });
+
+      const copilotAdapter = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
+      const discoveredModels = ['unpriced-default-only', 'partial-default-filled', 'claude-sonnet-4.6'];
+      const runtimeModels = [
+        { id: 'unpriced-default-only', supportedEndpoints: ['/responses'], supportedReasoningEfforts: ['medium'] },
+        { id: 'partial-default-filled', supportedEndpoints: ['/responses'], supportedReasoningEfforts: ['medium'] },
+        { id: 'claude-sonnet-4.6', supportedEndpoints: ['/chat/completions'], supportedReasoningEfforts: ['medium'] },
+      ];
+      const runtimeCatalog = {
+        copilot: [
+          {
+            id: 'partial-default-filled',
+            // Missing cachedInput/cacheWrite causes the pricing resolver to fill components from configured_default.
+            pricing: { default: { input: 2, output: 8 } },
+          },
+        ],
+      };
+      const codingTiers = {
+        'unpriced-default-only': { tier: 'standard', releaseDate: '2026-11-20' },
+        'partial-default-filled': { tier: 'standard', releaseDate: '2026-11-10' },
+        'claude-sonnet-4-6': { tier: 'standard', releaseDate: '2026-10-01' },
+      };
+
+      const snapshot = buildNormalizedCatalogueSnapshot({
+        provider: 'copilot',
+        discoveredModels,
+        runtimeModels,
+      });
+
+      const candidates = selectTierFallbackCandidates({
+        catalogue: snapshot,
+        endpoints: ['/responses', '/chat/completions'],
+        supportedEfforts: ['medium'],
+        allowEmptySupportedEfforts: true,
+        codingTiers,
+        pricingCatalogue: null,
+        runtimeCatalog,
+      });
+      expect(candidates.map(entry => entry.wireModel)).toEqual(['claude-sonnet-4.6']);
+
+      // Verify routing-provider-executor.js shares the exact same tiny-budget and default-pricing rejection.
+      const executor = createRoutingProviderExecutor({
+        getAdapter: name => (name === 'copilot' ? copilotAdapter : null),
+        proxyRequest: jest.fn(),
+        checkRateLimit: () => false,
+        getGuardChecks: () => [],
+      });
+      expect(() => executor.checkBeforePrimary({
+        selection: { provider: 'copilot', wire_model: 'unpriced-default-only', selection_source: 'fallback' },
+        awfCatalogue: null,
+      })).toThrow(/verified pricing/i);
+      expect(() => executor.checkBeforePrimary({
+        selection: { provider: 'copilot', wire_model: 'claude-sonnet-4.6', selection_source: 'fallback' },
+        awfCatalogue: null,
+      })).not.toThrow();
+    });
+
     it('vetoes models with invalid runtime tariffs without mutating pricing failure state, and honors an already latched pricingFailure', async () => {
       const snapshot = buildNormalizedCatalogueSnapshot({
         provider: 'copilot',
@@ -1039,6 +1115,91 @@ describe('shared tier-fallback core and POST /select-model', () => {
         });
       } finally {
         await srv.close();
+      }
+    });
+
+    it('advertises configured native OIDC providers before token readiness and awaits startup pricing catalogue load', async () => {
+      const openaiOidc = createOpenAIAdapter({
+        AWF_AUTH_TYPE: 'github-oidc',
+        AWF_AUTH_PROVIDER: 'openai',
+        ACTIONS_ID_TOKEN_REQUEST_URL: 'https://actions.example/oidc',
+        ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'oidc-token',
+        AWF_AUTH_OPENAI_IDENTITY_PROVIDER_ID: 'idp_test',
+        AWF_AUTH_OPENAI_SERVICE_ACCOUNT_ID: 'sa_test',
+      });
+      const azureOidc = createOpenAIAdapter({
+        AWF_AUTH_TYPE: 'github-oidc',
+        AWF_AUTH_PROVIDER: 'azure',
+        ACTIONS_ID_TOKEN_REQUEST_URL: 'https://actions.example/oidc',
+        ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'oidc-token',
+        AWF_AUTH_AZURE_TENANT_ID: 'tenant',
+        AWF_AUTH_AZURE_CLIENT_ID: 'client',
+        OPENAI_API_TARGET: 'resource.openai.azure.com',
+      });
+      try {
+        expect(openaiOidc.isEnabled()).toBe(false);
+        expect(openaiOidc.getOidcProvider()).not.toBeNull();
+
+        let releasePricingCatalogue;
+        const pricingCatalogueGate = new Promise(resolve => { releasePricingCatalogue = resolve; });
+        const waitForPricingCatalogue = jest.fn(() => pricingCatalogueGate);
+        const waitForProviderDiscovery = jest.fn(async () => 'ready');
+
+        const handlers = makeManagementHandlers({
+          adapters: [openaiOidc],
+          cachedModels: { openai: ['gpt-5.4'] },
+          routingModelMetadata: { openai: [{ id: 'gpt-5.4' }] },
+          discoveryStates: { openai: 'pending' },
+          waitForProviderDiscovery,
+          waitForPricingCatalogue,
+        });
+        const srv = await createTestServer(handlers);
+        try {
+          const reflect = await sendHttpRequest(srv.port, { method: 'GET', path: '/reflect' });
+          expect(reflect.statusCode).toBe(200);
+          expect(reflect.json.model_selector.supported_providers).toEqual(['openai']);
+
+          const selectPromise = sendHttpRequest(srv.port, {
+            body: {
+              provider: 'openai',
+              endpoints: ['/responses'],
+              supported_efforts: ['medium'],
+            },
+          });
+          await new Promise(resolve => setTimeout(resolve, 20));
+          expect(waitForProviderDiscovery).toHaveBeenCalledWith('openai', 50);
+          expect(waitForPricingCatalogue).toHaveBeenCalledTimes(1);
+
+          releasePricingCatalogue();
+          const resp = await selectPromise;
+          expect(resp.statusCode).toBe(200);
+          expect(resp.json).toMatchObject({
+            status: 'selected',
+            provider: 'openai',
+            wire_model: 'gpt-5.4',
+            endpoint: '/responses',
+            effort: 'medium',
+          });
+        } finally {
+          await srv.close();
+        }
+
+        // Custom-host Azure OIDC must still be excluded from /reflect and return unsupported_provider.
+        const azureHandlers = makeManagementHandlers({ adapters: [azureOidc] });
+        const azureSrv = await createTestServer(azureHandlers);
+        try {
+          const reflect = await sendHttpRequest(azureSrv.port, { method: 'GET', path: '/reflect' });
+          expect(reflect.json.model_selector.supported_providers).toEqual([]);
+          const resp = await sendHttpRequest(azureSrv.port, {
+            body: { provider: 'openai', supported_efforts: ['medium'] },
+          });
+          expect(resp.json).toEqual({ status: 'unsupported_provider', provider: 'openai' });
+        } finally {
+          await azureSrv.close();
+        }
+      } finally {
+        openaiOidc.getOidcProvider()?.shutdown();
+        azureOidc.getOidcProvider()?.shutdown();
       }
     });
 
