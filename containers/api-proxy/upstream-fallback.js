@@ -136,6 +136,7 @@ function createFallbackRetryHandlers({
   sendUpstreamRequest,
   isPermitted,
   onModelFallback,
+  fallbackSource = 'none',
   logRequest,
 }) {
   const onWireApiEndpointRetry = () => {
@@ -194,7 +195,8 @@ function createFallbackRetryHandlers({
     return true;
   };
 
-  const onModelEndpointBlockedRetry = provider !== origin.provider ? null : () => {
+  const onModelEndpointBlockedRetry =
+    provider !== origin.provider || fallbackSource === 'explicit' ? null : () => {
     if (cancellation.cancelled) return false;
     const candidates = req.awfModelCandidates;
     if (!Array.isArray(candidates) || candidates.length < 2) return false;

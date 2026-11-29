@@ -106,6 +106,31 @@ function resolveWireModel(choice, mapping) {
   return '';
 }
 
+function compareTierEntries(left, right, tierRank) {
+  const tierDiff = tierRank.get(left.tier) - tierRank.get(right.tier);
+  if (tierDiff !== 0) return tierDiff;
+  if (left.releaseDate !== right.releaseDate) {
+    if (left.releaseDate === null) return 1;
+    if (right.releaseDate === null) return -1;
+    return left.releaseDate > right.releaseDate ? -1 : 1;
+  }
+  return left.wireModel < right.wireModel ? -1 : left.wireModel > right.wireModel ? 1 : 0;
+}
+
+function orderTierModels(models, options = {}) {
+  const list = Array.isArray(models) ? models : [];
+  const provider = options.provider || null;
+  const codingTiers = options.codingTiers === undefined ? DEFAULT_CODING_TIERS : options.codingTiers;
+  const tierRank = new Map(getTierOrder(options.objective).map((tier, index) => [tier, index]));
+  return list
+    .map(wireModel => ({
+      wireModel,
+      ...lookupTierInfo(wireModel, provider, codingTiers),
+    }))
+    .sort((left, right) => compareTierEntries(left, right, tierRank))
+    .map(entry => entry.wireModel);
+}
+
 /**
  * Order a pool's choices for routing fallback.
  *
@@ -151,16 +176,7 @@ function orderFallbackChoices(pool, options = {}) {
     }));
   }
 
-  ordered.sort((left, right) => {
-    const tierDiff = tierRank.get(left.tier) - tierRank.get(right.tier);
-    if (tierDiff !== 0) return tierDiff;
-    if (left.releaseDate !== right.releaseDate) {
-      if (left.releaseDate === null) return 1;
-      if (right.releaseDate === null) return -1;
-      return left.releaseDate > right.releaseDate ? -1 : 1;
-    }
-    return left.wireModel < right.wireModel ? -1 : left.wireModel > right.wireModel ? 1 : 0;
-  });
+  ordered.sort((left, right) => compareTierEntries(left, right, tierRank));
 
   return Object.freeze(ordered);
 }
@@ -171,7 +187,9 @@ module.exports = {
   EFFORT_LADDER,
   ROBUST_TIER_ORDER,
   getTierOrder,
+  lookupTierInfo,
   orderFallbackChoices,
+  orderTierModels,
   selectFallbackEffort,
   toLookupId,
 };

@@ -2,7 +2,7 @@
 
 const { isModelEligible } = require('./model-eligibility');
 const { getRequestModel, toAttempt } = require('./model-fallback-chain');
-const { isAutomaticRecoveryEnabled, recoveryRecords, protocolForUrl } = require('./model-recovery');
+const { getFallbackSource, recoveryRecords, protocolForUrl } = require('./model-recovery');
 
 function createRecoveryPermission(req, isFallbackModelPermitted) {
   return (model, route) =>
@@ -17,16 +17,20 @@ function getAttemptRecoveryEligibility({
   if (isRoutingClassifier || req.awfScopedAuto || req.awfTrustedService) return null;
 
   const chain = getFallbackModels();
-  const automaticRecovery = isAutomaticRecoveryEnabled(provider, req) &&
-    protocolForUrl(req.url) &&
+  const resolvedSource = getFallbackSource(provider, req, chain);
+  const automaticRecovery = resolvedSource === 'automatic' &&
+    Boolean(protocolForUrl(req.url)) &&
     recoveryRecords(provider, req).length > 0;
-  const current = chain.length > 0 || automaticRecovery ? getRequestModel(body, upstreamPath) : null;
+  const fallbackSource = resolvedSource === 'explicit'
+    ? 'explicit'
+    : (automaticRecovery ? 'automatic' : 'none');
+  const current = fallbackSource !== 'none' ? getRequestModel(body, upstreamPath) : null;
   if (!current) return null;
 
   const attempted = Array.isArray(attemptedModels) && attemptedModels.length > 0
     ? attemptedModels.map(a => toAttempt(a, provider))
     : req.awfRecoveryAttempts || [{ provider, model: current.model }];
-  return { chain, automaticRecovery, current, attempted };
+  return { fallbackSource, chain, automaticRecovery, current, attempted };
 }
 
 module.exports = { createRecoveryPermission, getAttemptRecoveryEligibility };

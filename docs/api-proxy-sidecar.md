@@ -1030,13 +1030,14 @@ For failures, see [startup troubleshooting](troubleshooting.md#claudecodex-inlin
 
 ## Model Fallback
 
-> **Deprecation notice:** Implicit unavailable-model substitution (`middle_power`
-> fallback, implicit `gpt-5.<minor>` rewrites in `model-resolver.js`, and
-> automatic `model-recovery.js` substitution) is deprecated and logs a
-> `model_substitution_deprecated` warning whenever it activates. Configure
-> explicit `apiProxy.models` aliases (including `apiProxy.models[""]` for
-> model-less custom callers), explicit ordered `fallbackModels` chains, concrete
-> model IDs, or `POST /select-model` instead.
+> **Deprecation notice:** Legacy pre-dispatch `middle_power` fallback and
+> implicit `gpt-5.<minor>` rewrites in `model-resolver.js` are deprecated and
+> log a `model_substitution_deprecated` warning whenever they activate.
+> Configure explicit `apiProxy.models` aliases (including `apiProxy.models[""]`
+> for model-less custom callers), explicit ordered `fallbackModels` chains,
+> concrete model IDs, or `POST /select-model` instead. Same-provider runtime
+> recovery (`model-recovery.js`) remains supported and ranks replacements using
+> AWF's shared coding-tier order.
 
 When a model requested by an agent is unavailable on the target provider, the API proxy can automatically select an alternative using the **middle-power strategy**. This ensures requests complete without interruption.
 
@@ -1139,30 +1140,52 @@ apiProxy:
 
 ### Retired and unavailable model recovery
 
-With `apiProxy.modelFallback.enabled` (the default), HTTP Responses, Chat
-Completions, and Messages inference requests recover from retired or unavailable
-models without requiring `fallbackModels`.
-Known-retired Copilot IDs prefer their suggested replacement if it is in the
-discovered catalogue, compatible, and permitted. Other candidates come from the
-same backend's captured catalogue in deterministic version-descending order.
-On native Copilot backends, a concrete ID missing from a populated catalogue is
-also recovered before dispatch. Custom deployment IDs are not presumed
-unavailable merely because a provider does not list them.
+AWF resolves one permitted fallback source per request and applies it
+consistently at both pre-dispatch local unavailability checks and upstream
+failure retries:
 
-An upstream model-specific `400`/`404` (`model_not_supported`, `model_not_found`,
-or endpoint unavailability) can also trigger recovery. Configured
-`fallbackModels` retain their ordering and are tried before automatic catalogue
-alternatives. Automatic recovery never switches providers or credentials, never
-handles generic validation errors, `401`, `403`, `429`, or `5xx`, and makes at
-most three model substitutions per request, including a pre-dispatch replacement.
-Existing same-model endpoint recovery remains available.
+- **Explicit `apiProxy.fallbackModels` configured:** The configured chain is the
+  **only** replacement source for both local retirement/unavailability checks
+  and upstream failures (`5xx`, `404`, connection errors, `model_not_supported`,
+  `model_endpoint_incompatible`), including cross-provider entries. Automatic
+  catalogue recovery never appends unlisted models after an explicit chain.
+- **No `fallbackModels` configured, and `apiProxy.modelFallback.enabled` is
+  `true` (the default):** HTTP Responses, Chat Completions, and Messages
+  inference requests recover automatically on retired models, concrete IDs
+  missing from an authoritative Copilot catalogue, or upstream `400`/`404`
+  `model_not_supported` / `model_endpoint_incompatible` responses. Custom
+  deployment IDs are not presumed unavailable merely because a provider does not
+  list them.
+- **No `fallbackModels` configured, and `apiProxy.modelFallback.enabled` is
+  `false` (or the provider is excluded):** Concrete models fail closed without
+  substitution.
+
+Automatic recovery stays strictly within the same provider, never handles
+generic validation errors, `401`, `403`, `429`, or `5xx`, and makes at most
+three model substitutions per request, including a pre-dispatch replacement.
+Admitted candidates are ranked with AWF's shared coding-tier order (`standard`,
+`premium`, `unclassified`, `lightweight`, `none`, newest `releaseDate` first,
+exact wire ID tie-breaker), matching `apiProxy.routing` fallback and
+`POST /select-model`. Known-retired model suggestions are retained in error
+diagnostics rather than overriding coding-tier order. Existing same-model
+endpoint recovery remains available.
 
 Automatic candidates must preserve the client's endpoint/protocol, tools,
 streaming, structured-output and multimodal requirements, explicit reasoning
-effort, and known context/output limits. Unknown feature support fails closed:
-AWF does not drop tools, remove request fields, or normalize an unsupported
-effort to make a replacement work. Every replacement passes the existing
-allow/deny, multiplier, credit-pricing, and budget guards. Enclave capability
+effort (and omitted effort without injecting an unrequested effort field), and
+known context/output limits. On Copilot, live `capabilities.supports` metadata
+from `/models` is enforced; on native OpenAI and Anthropic (whose `/v1/models`
+responses return ID-only records), verified coding-tier models (`standard`,
+`premium`, `lightweight`) with exact-ID protocol evidence in
+`native-protocols.json` are admitted for standard streaming and function-tool
+requests on Anthropic `/v1/messages` and OpenAI `/v1/responses` (and
+streaming-only on OpenAI `/v1/chat/completions`, since models like
+`gpt-6.2-sol` require `/responses` for tool calling) when known capacity bounds
+and `assessRequestCompatibility` pass, while unverified models, models lacking
+capacity metadata for a requested limit, and unsupported exotic content types
+(such as audio or video) continue to fail closed. Every replacement passes the
+existing allow/deny, multiplier, credit-pricing, and budget guards. Enclave
+capability
 checks and per-attempt reservations still run before each upstream dispatch.
 Requests whose model remains available are unchanged by this recovery path.
 

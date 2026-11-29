@@ -77,18 +77,32 @@ test.each([
 });
 
 test.each(['model_not_supported', 'model_endpoint_incompatible'])(
-  'appends automatic recovery after the explicit chain for %s without mutating inputs',
+  'treats an explicit chain as exclusive for %s without appending automatic recovery',
   reason => {
     const params = {
       ...selection(), chain: ['explicit'], automaticRecovery: true, reason,
       req: { url: '/v1/responses' },
     };
-    expect(buildFallbackCandidates(params)).toEqual(['explicit', 'copilot/auto-next', 'copilot/auto-last']);
+    expect(buildFallbackCandidates(params)).toEqual(['explicit']);
+    expect(getAutomaticRecoveryCandidates).not.toHaveBeenCalled();
+    expect(params.chain).toEqual(['explicit']);
+    expect(params.req).toEqual({ url: '/v1/responses' });
+  },
+);
+
+test.each(['model_not_supported', 'model_endpoint_incompatible'])(
+  'expands automatic recovery for %s when no explicit chain is configured without mutating inputs',
+  reason => {
+    const params = {
+      ...selection(), chain: [], automaticRecovery: true, reason,
+      req: { url: '/v1/responses' },
+    };
+    expect(buildFallbackCandidates(params)).toEqual(['copilot/auto-next', 'copilot/auto-last']);
     expect(getAutomaticRecoveryCandidates).toHaveBeenCalledWith({
       model: 'first', provider: 'copilot', body: params.origin.sourceBody,
       url: params.req.url, req: params.req, isPermitted: params.isPermitted,
     });
-    expect(params.chain).toEqual(['explicit']);
+    expect(params.chain).toEqual([]);
     expect(params.req).toEqual({ url: '/v1/responses' });
   },
 );

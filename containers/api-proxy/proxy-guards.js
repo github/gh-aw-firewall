@@ -179,8 +179,24 @@ function enforceGuards({ body, provider, req, res, requestId, startTime, span, i
     ? { catalogue: req.awfCatalogue, runtimeCatalog: req.awfRuntimePricing } : undefined;
   const guardChecks = getCurrentGuardChecks(model, provider, pricingOptions);
 
+  const deferLocalFallbackGuard = Boolean(
+    req.awfLocalFallbackState &&
+    req.awfLocalFallbackState.provider === provider &&
+    req.awfLocalFallbackState.model === model,
+  );
   for (const guard of guardChecks) {
     if (!guard.isBlocked(guard.block)) continue;
+    if (
+      deferLocalFallbackGuard &&
+      (
+        guard.eventName === 'retired_model' ||
+        guard.eventName === 'model_policy_violation' ||
+        guard.eventName === 'model_multiplier_cap_exceeded' ||
+        guard.eventName === 'pricing_resolution_error'
+      )
+    ) {
+      continue;
+    }
     sendGuardBlockedResponse(guard.block, {
       req,
       res,

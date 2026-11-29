@@ -153,8 +153,8 @@ test('real fallback effort skip and exhaustion cannot reject the initial model o
   failure.emit('data', Buffer.from(JSON.stringify({ error: { code: 'model_not_supported' } })));
   failure.emit('end');
   await flushPromises();
-  expect(res.statusCode).toBe(502);
-  expect(JSON.parse(res.body).error).toMatchObject({ code: 'model_fallback_exhausted' });
+  expect(res.statusCode).toBe(400);
+  expect(JSON.parse(res.body).error).toMatchObject({ code: 'model_not_supported' });
   const diagnostics = getReflection(server).model_decision_diagnostics;
   expect(diagnostics.recent.decisions[0]).toMatchObject({
     reason: 'fallback_incompatible', identity: { provider: 'copilot', model_id: 'fallback-model' },

@@ -39,9 +39,12 @@ const { getProviderAliases } = require('./provider-pricing-overlays');
  * generic validation errors (bad JSON, bad tool schema, context too long) are
  * surfaced to the client instead of silently switching models.
  */
+const MODEL_ENDPOINT_INCOMPATIBLE_PATTERN = /model_endpoint_incompatible/i;
+
 const MODEL_SPECIFIC_ERROR_PATTERNS = [
   /model_not_supported/i,
   /model_not_found/i,
+  MODEL_ENDPOINT_INCOMPATIBLE_PATTERN,
   /the requested model is not supported/i,
   /not accessible via the .+? endpoint/i,
   /\b(?:unknown|invalid|unsupported) model\b/i,
@@ -135,7 +138,13 @@ function isModelSpecificErrorBody(body) {
 function getFallbackReason(statusCode, body) {
   if (statusCode === 401 || statusCode === 403 || statusCode === 429) return null;
   if (statusCode >= 500 && statusCode <= 599) return statusCode === 504 ? 'upstream_timeout' : 'upstream_5xx';
-  if ((statusCode === 400 || statusCode === 404) && isModelSpecificErrorBody(body)) return 'model_not_supported';
+  if (statusCode === 400 || statusCode === 404) {
+    if (body && body.length > 0) {
+      const text = Buffer.isBuffer(body) ? body.toString('utf8') : String(body);
+      if (MODEL_ENDPOINT_INCOMPATIBLE_PATTERN.test(text)) return 'model_endpoint_incompatible';
+      if (MODEL_SPECIFIC_ERROR_PATTERNS.some(pattern => pattern.test(text))) return 'model_not_supported';
+    }
+  }
   return null;
 }
 

@@ -23,7 +23,10 @@ function createAttemptRecovery(context, dependencies) {
     fallbackTriggered: false, lastDecision: null, exhausted: false,
   }) : null;
 
-  return { origin, assessCandidate, observeDecision, isPermitted, onModelFallback };
+  return {
+    origin, assessCandidate, observeDecision, isPermitted, onModelFallback,
+    fallbackSource: eligibility?.fallbackSource || 'none',
+  };
 }
 
 module.exports = { createAttemptRecovery };
