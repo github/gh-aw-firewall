@@ -13,7 +13,7 @@ function setupTokenTracking(proxyRes, body, {
   const steering = req.awfSteering;
   const requestedEndpoint = wireApiCompatibility?.requestedEndpoint || null;
   const upstreamEndpoint = wireApiCompatibility?.upstreamEndpoint || null;
-  const endpoint = getPricingEndpoint(upstreamPath || req.url);
+  const endpoint = getPricingEndpoint(upstreamEndpoint || upstreamPath || requestedEndpoint || req.url);
   // Extract model from request body as fallback for token tracking when the
   // upstream response omits the model field (e.g., Copilot SDK streaming).
   let requestModel = null;
