@@ -90,6 +90,15 @@ function buildPricingResolutionError() {
   } };
 }
 
+function getPricingEndpoint(model, provider, options, resolvedIdentity) {
+  if (options.endpoint || provider !== PROVIDER_COPILOT) return options.endpoint;
+  const rawId = resolvedIdentity?.rawId || resolveModelIdentity(model, provider, {
+    policy: { providerPrefix: false },
+  }).identity?.rawId || model;
+  const endpoints = lookupExactModelEndpoints(rawId, provider)?.endpoints;
+  return endpoints?.length === 1 && endpoints[0] === 'decisions' ? 'decisions' : undefined;
+}
+
 function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
   function resolveModelPricing(model, state = getState(), provider = undefined, inputTokens = 0, options = {}) {
     const pricingModel = model.includes('?') ? model.slice(0, model.indexOf('?')) : model;
@@ -139,10 +148,7 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
     try {
       capture.identity = provider
         ? resolveModelIdentity(pricingModel, provider, { scope, policy: { providerPrefix: false } }).identity : null;
-      const endpoints = provider === PROVIDER_COPILOT
-        ? lookupExactModelEndpoints(capture.identity?.rawId || pricingModel, provider)?.endpoints : null;
-      capture.endpoint = options.endpoint ||
-        (endpoints?.length === 1 && endpoints[0] === 'decisions' ? 'decisions' : undefined);
+      capture.endpoint = getPricingEndpoint(pricingModel, provider, options, capture.identity);
       resolution = resolvePricing(capture);
     } catch {
       if (!options.quiet) state.pricingFailure = true;
@@ -156,21 +162,24 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
     }
     if (resolution.missingModelPricing && !options.quiet) {
       if (provider === PROVIDER_COPILOT && capture.endpoint === 'decisions') {
-        const key = 'copilot:decisions:unpriced';
-        if (!state.warnedUnknownModels.has(key)) {
-          logRequest('warn', 'unsupported_endpoint_ai_credits_pricing', {
-            provider: PROVIDER_COPILOT, endpoint: 'decisions',
-            reason: 'no_supported_scoped_tariff',
-            message: 'Copilot Decisions pricing is unknown; ordinary model tariffs and fallback estimates are not applicable. ' +
-              'Unpriced usage is excluded from AI-credit totals and budget enforcement may undercount spending.',
-          });
-          state.warnedUnknownModels.add(key);
-        }
+        warnUnsupportedEndpointPricing(state);
       } else {
         warnSelectedModelPricing(model, provider, resolution.result, state);
       }
     }
     return resolution.result ? { ...resolution.result, componentSources: resolution.componentSources } : null;
+  }
+
+  function warnUnsupportedEndpointPricing(state = getState()) {
+    const key = 'copilot:decisions:unpriced';
+    if (state.warnedUnknownModels.has(key)) return;
+    logRequest('warn', 'unsupported_endpoint_ai_credits_pricing', {
+      provider: PROVIDER_COPILOT, endpoint: 'decisions',
+      reason: 'no_supported_scoped_tariff',
+      message: 'Copilot Decisions pricing is unknown; ordinary model tariffs and fallback estimates are not applicable. ' +
+        'Unpriced usage is excluded from AI-credit totals and budget enforcement may undercount spending.',
+    });
+    state.warnedUnknownModels.add(key);
   }
 
   function warnSelectedModelPricing(model, provider, result, state = getState()) {
@@ -235,7 +244,13 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
       if (model) {
         const selected = resolveModelPricing(model, getState(), provider, 0, { ...options, quiet: true });
         if (selected?.estimate) warnSelectedModelPricing(model, provider, selected);
-        else if (!selected || !isModelPriceable(model, provider, options)) warnMissingModelPricing(model);
+        else if (!selected || !isModelPriceable(model, provider, options)) {
+          if (provider === PROVIDER_COPILOT && getPricingEndpoint(model, provider, options) === 'decisions') {
+            warnUnsupportedEndpointPricing();
+          } else {
+            warnMissingModelPricing(model);
+          }
+        }
       }
     } catch (error) {
       if (error.code !== 'pricing_resolution_error') throw error;

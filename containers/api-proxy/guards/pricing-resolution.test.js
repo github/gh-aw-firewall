@@ -244,10 +244,17 @@ test.each(['gpt-6-luna', 'gpt-6-luna-decisions'])(
   },
 );
 
-test('canonical Decisions-only identity cannot use unscoped prices even without endpoint context', () => {
-  expect(charge('gpt-6-luna-decisions')).toBeNull();
-  expect(charge('gpt-6-luna').pricingSource).toBe('curated');
-});
+test.each(['gpt-6-luna-decisions', 'GPT-6-LUNA-DECISIONS', 'gpt-6-luna-decisions?effort=low'])(
+  'canonical Decisions-only identity %s stays unpriced with an accurate preflight warning',
+  model => {
+    expect(checkModelPricing(model, 'copilot', { catalogue: null })).toBeNull();
+    expect(charge(model)).toBeNull();
+    expect(logs.lines.filter(line => line.event === 'unsupported_endpoint_ai_credits_pricing'))
+      .toEqual([expect.objectContaining({ provider: 'copilot', endpoint: 'decisions' })]);
+    expect(logs.lines.some(line => line.event === 'unknown_model_ai_credits_pricing')).toBe(false);
+    expect(charge('gpt-6-luna').pricingSource).toBe('curated');
+  },
+);
 
 test('selector/default/sentinel and concrete-unpriced accounting retain warnings and budget behavior', () => {
   const selector = charge('auto');
