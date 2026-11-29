@@ -135,7 +135,7 @@ function createModelFallback(context, dependencies, state) {
 
     const giveUp = () => {
       recordExhaustion();
-      if (!(isAutomaticSource && ['model_not_supported', 'model_endpoint_incompatible'].includes(reason)) && typeof abandon === 'function') {
+      if (!(isAutomaticSource && reason === 'model_not_supported') && typeof abandon === 'function') {
         abandon();
         return;
       }
@@ -240,7 +240,7 @@ function createModelFallback(context, dependencies, state) {
     };
 
     if (tryCandidates()) return true;
-    if (isAutomaticSource && ['model_not_supported', 'model_endpoint_incompatible'].includes(reason)) {
+    if (isAutomaticSource && reason === 'model_not_supported') {
       giveUp();
       return true;
     }
