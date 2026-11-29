@@ -1,9 +1,9 @@
 /**
  * Model alias resolution for AWF API proxy.
  *
- * Resolves model aliases and fallbacks against a set of available models,
- * enabling transparent model name rewriting in the proxy without requiring
- * the agent to know which concrete model IDs are available.
+ * Resolves model aliases against a set of available models, enabling
+ * transparent model name rewriting in the proxy without requiring the agent to
+ * know which concrete model IDs are available.
  *
  * Config schema (passed via AWF_MODEL_ALIASES env var as JSON):
  * {
@@ -17,15 +17,15 @@
  * Model ref syntax: "providerid/modelid" where modelid supports * wildcards.
  * Resolution is recursive (aliases can reference other aliases), loop-detected,
  * case-insensitive, and sorted by semver semantics (highest version first).
- * Wildcard matches and fallbacks only consider models that can be selected
- * automatically (see automatic-selection.js); exact entries are kept as written.
+ * Wildcard matches only consider models that can be selected automatically
+ * (see automatic-selection.js); exact entries are kept as written.
  */
 
 const { globMatch, extractVersionNumbers, compareByVersion, stripRedundantProviderPrefix } = require('./model-utils');
 const { parseModelAliases, resolveAliasDefinition, hasCustomCopilotAutoAliasOverride } = require('./model-alias-config');
 const { _resolveAliasPatterns } = require('./model-alias-pattern-expansion');
-const { _isModelPermittedByPolicy, _isModelHarnessPermitted } = require('./model-policy');
-const { splitModelParameters, appendModelParameters, applyModelParametersToResolution } = require('./model-parameters');
+const { _isModelPermittedByPolicy } = require('./model-policy');
+const { splitModelParameters, appendModelParameters } = require('./model-parameters');
 const {
   filterResolvableAliases: filterAliases,
   filterAvailableModelsToConfiguredProviders,
@@ -33,99 +33,31 @@ const {
 const { getRetiredModelBlockState } = require('./guards/retired-model-guard');
 const { resolveModelIdentity, findAvailableModel } = require('./model-identity');
 const { getModelEligibilityScope, evaluateModelEligibility, isModelHarnessEligible } = require('./model-eligibility');
-const { isAutomaticModelCandidate } = require('./automatic-model-eligibility');
-const {
-  DEFAULT_MODEL_FALLBACK,
-  normalizeFallbackConfig,
-  selectMiddlePowerFallback,
-  tryMiddlePowerFallback,
-} = require('./model-fallback');
 
 /**
- * Attempt to resolve a model that has no alias entry.
+ * Build a direct-match resolution result after checking model policy.
  *
- * Tries in order:
- *   1. Direct match — model name already in provider's available list.
- *   2. GPT-5 family version fallback — gpt-5.<minor> unavailable → highest gpt-5.x.
- *   3. Middle-power fallback.
- *
- * @param {string} key - Lowercased requested model name
- * @param {string} requestedModel - Original requested model name (for log messages)
+ * @param {string|null} direct - Matched provider model ID
+ * @param {string} requestedModel - Requested model name (for log messages)
+ * @param {string} parameterSuffix - Preserved `?…` parameter suffix
  * @param {string} currentProvider
- * @param {Record<string, string[]|null>} availableModels
- * @param {{ enabled: boolean, strategy: string }} fallbackConfig
  * @param {string[]} log - Accumulator for resolution log messages (mutated in place)
- * @returns {{ resolvedModel: string, log: string[], fallback?: object } | null}
+ * @param {{ allowedModels?: string[]|null, disallowedModels?: string[]|null }|null} modelPolicyConfig
+ * @returns {{ resolvedModel: string, candidates: string[], log: string[] } | null}
  */
-function _resolveDirectMatch(key, requestedModel, currentProvider, availableModels, fallbackConfig, log, modelPolicyConfig, eligibilityRequest, resolutionState) {
-  const { parameterSuffix } = splitModelParameters(requestedModel);
-  const providerModels = (availableModels[currentProvider] || []);
-
-  // 1. Direct match: model name already in the provider's available list
-  const direct = findAvailableModel(splitModelParameters(requestedModel).baseModel, currentProvider, providerModels,
-    { scope: getModelEligibilityScope(currentProvider, eligibilityRequest) });
-  if (direct) {
-    if (!_isModelPermittedByPolicy(direct, modelPolicyConfig, currentProvider)) {
-      log.push(`[model-resolver] model policy blocked direct match: "${direct}"`);
-      return null;
-    }
-    log.push(`[model-resolver] direct match: "${requestedModel}" → "${direct}"`);
-    return {
-      resolvedModel: appendModelParameters(direct, parameterSuffix),
-      log,
-      fallback: fallbackConfig.enabled
-        ? { activated: false, selection_method: 'middle_power_median', reason: 'direct_match' }
-        : undefined,
-    };
+function _buildDirectMatchResult(direct, requestedModel, parameterSuffix, currentProvider, log, modelPolicyConfig) {
+  if (!direct) return null;
+  if (!_isModelPermittedByPolicy(direct, modelPolicyConfig, currentProvider)) {
+    log.push(`[model-resolver] model policy blocked direct match: "${direct}"`);
+    return null;
   }
-
-  // 2. GPT-5 family version fallback: gpt-5.<minor> not available → highest gpt-5.x
-  const family = key.match(/^(gpt-5)\.\d+$/)?.[1];
-  if (family) {
-    const familyPrefix = `${family}.`;
-    const familyCandidates = providerModels.filter(m => m.toLowerCase().startsWith(familyPrefix) &&
-      /^gpt-5\.\d+$/i.test(m) &&
-      isAutomaticModelCandidate(m, currentProvider, eligibilityRequest.awfRuntimePricing));
-    const permittedCandidates = familyCandidates.filter(c =>
-      _isModelPermittedByPolicy(c, modelPolicyConfig, currentProvider) &&
-      _isModelHarnessPermitted(c, currentProvider, resolutionState));
-    if (permittedCandidates.length > 0) {
-      const sorted = [...new Set(permittedCandidates)].sort(compareByVersion);
-      const fallback = sorted[0];
-      log.push(`[model-resolver] requested model "${requestedModel}" not available, falling back to "${fallback}"`);
-      log.push(
-        `[model-resolver] deprecated: implicit gpt-5.<minor> substitution ("${requestedModel}" → "${fallback}") will be removed in a future AWF release; configure an explicit apiProxy.models alias, fallbackModels chain, or POST /select-model instead`,
-      );
-      return {
-        resolvedModel: appendModelParameters(fallback, parameterSuffix),
-        log,
-        automaticReplacement: true,
-        deprecatedSubstitution: 'gpt5_minor_version_fallback',
-        fallback: fallbackConfig.enabled
-          ? { activated: false, selection_method: 'middle_power_median', reason: 'family_version_fallback' }
-          : undefined,
-      };
-    }
-    if (familyCandidates.some(candidate =>
-      !_isModelHarnessPermitted(candidate, currentProvider, resolutionState))) {
-      resolutionState.blocked = true;
-      return null;
-    }
-  }
-
-  // 3. Middle-power fallback. When a model policy is active, the fallback must only
-  // ever select from the policy-permitted subset of the provider's models — otherwise
-  // an unavailable request could resolve to a model the request guard would reject.
-  const fallbackAvailableModels = {
-    [currentProvider]: providerModels.filter(m =>
-      _isModelPermittedByPolicy(m, modelPolicyConfig, currentProvider) &&
-      isModelHarnessEligible(m, currentProvider, resolutionState.eligibilityRequest, { inputMode: 'native' }) &&
-      isAutomaticModelCandidate(m, currentProvider, eligibilityRequest.awfRuntimePricing)),
+  log.push(`[model-resolver] direct match: "${requestedModel}" → "${direct}"`);
+  const resolvedModel = appendModelParameters(direct, parameterSuffix);
+  return {
+    resolvedModel,
+    candidates: [resolvedModel],
+    log,
   };
-  return applyModelParametersToResolution(tryMiddlePowerFallback(
-    requestedModel, fallbackAvailableModels, currentProvider,
-    'no_alias_match_and_not_in_available_models', fallbackConfig, log, eligibilityRequest.awfRuntimePricing
-  ), parameterSuffix);
 }
 
 /**
@@ -133,24 +65,24 @@ function _resolveDirectMatch(key, requestedModel, currentProvider, availableMode
  *
  * Resolution algorithm:
  * 1. Loop detection — bail out if key already visited.
- * 2. Direct match — preserve an explicitly available provider model.
- * 3. Alias lookup (case-insensitive); family alias fallback for gpt-5.<minor>.
- * 4. No alias found → _resolveDirectMatch (family-version or middle-power fallback).
- * 5. Alias found → _resolveAliasPatterns (pattern expansion + best-candidate selection).
+ * 2. Direct match — preserve an explicitly available provider model when preferDirectRequest is true.
+ * 3. Alias lookup (case-insensitive).
+ * 4. No alias found — fall back to exact available match for alias-first calls, else return null.
+ * 5. Alias found — _resolveAliasPatterns (pattern expansion + best-candidate selection).
  *
  * @param {string} requestedModel - Model name from the request body (or "" for default)
  * @param {Record<string, string[]|{patterns: string[], fallback?: boolean}>} aliases - Alias map from parseModelAliases()
  * @param {Record<string, string[]|null>} availableModels - Cached provider models
  * @param {string} currentProvider - Provider handling this request (e.g. "copilot")
  * @param {string[]} [chain=[]] - Accumulates visited alias names for loop detection
- * @param {{ enabled?: boolean, strategy?: string }} [modelFallbackConfig]
+ * @param {object|null} [_modelFallbackConfig=null] - Deprecated unused parameter kept for positional caller compatibility
  * @param {{ allowedModels?: string[]|null, disallowedModels?: string[]|null }|null} [modelPolicyConfig]
  * @param {boolean} [preferDirectRequest=true] - Prefer an exact provider model over a same-named alias for top-level requests
- * @returns {{ resolvedModel: string, candidates: string[], log: string[], fallback?: object } | null}
+ * @returns {{ resolvedModel: string, candidates: string[], log: string[] } | null}
  */
 function resolveModel(
   requestedModel, aliases, availableModels, currentProvider, chain = [],
-  modelFallbackConfig = DEFAULT_MODEL_FALLBACK, modelPolicyConfig = null, preferDirectRequest = true,
+  _modelFallbackConfig = null, modelPolicyConfig = null, preferDirectRequest = true,
   resolutionState = { blocked: false },
   eligibilityRequest = resolutionState.eligibilityRequest || {},
 ) {
@@ -167,15 +99,17 @@ function resolveModel(
     }
     return null;
   };
-  const direct = preferDirectRequest && findAvailableModel(
-    stripRedundantProviderPrefix(splitModelParameters(requestedModel).baseModel, currentProvider),
-    currentProvider, availableModels?.[currentProvider] || [],
-    { scope: getModelEligibilityScope(currentProvider, eligibilityRequest) },
-  );
+  const direct = preferDirectRequest
+    ? findAvailableModel(
+      stripRedundantProviderPrefix(splitModelParameters(requestedModel).baseModel, currentProvider),
+      currentProvider, availableModels?.[currentProvider] || [],
+      { scope: getModelEligibilityScope(currentProvider, eligibilityRequest) },
+    )
+    : null;
   if (!direct && preferDirectRequest && !isModelHarnessEligible(requestedModel, currentProvider, eligibilityRequest)) return null;
   const resolution = _resolveModel(
     requestedModel, aliases || {}, availableModels, currentProvider, chain,
-    modelFallbackConfig, modelPolicyConfig, preferDirectRequest, resolutionState,
+    _modelFallbackConfig, modelPolicyConfig, preferDirectRequest, resolutionState, direct,
   );
   if (!resolution) return rejectResolution();
   const policy = {
@@ -198,9 +132,8 @@ function resolveModel(
   });
   const matchKind = requested.identity?.key === resolved.identity?.key
     ? requested.matchKind
-    : resolution.fallback?.activated ? 'fallback'
-      : resolution.log.some(line => line.includes('[model-resolver] alias:')) ? 'routing-alias'
-        : 'direct';
+    : resolution.log.some(line => line.includes('[model-resolver] alias:')) ? 'routing-alias'
+      : 'direct';
   return {
     ...resolution,
     eligibilityDecision,
@@ -229,10 +162,11 @@ function _resolveModel(
   availableModels,
   currentProvider,
   chain = [],
-  modelFallbackConfig = DEFAULT_MODEL_FALLBACK,
+  _modelFallbackConfig = null,
   modelPolicyConfig = null,
   preferDirectRequest = true,
-  resolutionState = { blocked: false }
+  resolutionState = { blocked: false },
+  directMatch = null,
 ) {
   const log = [];
   const originalRequestedModel = requestedModel;
@@ -250,7 +184,6 @@ function _resolveModel(
     log.push(`[model-resolver] stripped redundant provider prefix: "${rawBaseModel}" → "${baseModel}"`);
   }
   const key = baseModel.toLowerCase();
-  const fallbackConfig = normalizeFallbackConfig(modelFallbackConfig);
   // From here on, operate on a new normalized value (the possibly
   // prefix-stripped requested model) so downstream log messages, loop
   // detection, and direct/alias matching all see the normalized value rather
@@ -271,9 +204,6 @@ function _resolveModel(
       resolvedModel: normalizedRequestedModel,
       candidates: [normalizedRequestedModel],
       log,
-      fallback: fallbackConfig.enabled
-        ? { activated: false, selection_method: 'middle_power_median', reason: 'direct_match' }
-        : undefined,
     };
   }
 
@@ -287,47 +217,12 @@ function _resolveModel(
   // An explicit model available from this provider is authoritative over any
   // matching alias. This prevents an alias with the same name from silently
   // steering a request away from the configured provider.
-  if (preferDirectRequest) {
-    const providerModels = (availableModels[currentProvider] || []);
-    const direct = findAvailableModel(baseModel, currentProvider, providerModels,
-      { scope: getModelEligibilityScope(currentProvider, resolutionState.eligibilityRequest) });
-    if (direct) {
-      if (!_isModelPermittedByPolicy(direct, modelPolicyConfig, currentProvider)) {
-        log.push(`[model-resolver] model policy blocked direct match: "${direct}"`);
-        return null;
-      }
-      log.push(`[model-resolver] direct match: "${originalRequestedModel}" → "${direct}"`);
-      return {
-        resolvedModel: appendModelParameters(direct, parameterSuffix),
-        candidates: [appendModelParameters(direct, parameterSuffix)],
-        log,
-        fallback: fallbackConfig.enabled
-          ? { activated: false, selection_method: 'middle_power_median', reason: 'direct_match' }
-          : undefined,
-      };
-    }
+  if (preferDirectRequest && directMatch) {
+    return _buildDirectMatchResult(directMatch, originalRequestedModel, parameterSuffix, currentProvider, log, modelPolicyConfig);
   }
 
   // Find alias entry (case-insensitive)
-  let aliasEntry = findRoutingAlias(aliases, key);
-  let usedGpt5FamilyAlias = false;
-
-  if (!aliasEntry) {
-    // Family fallback: treat gpt-5.<minor> as gpt-5 when only the family alias
-    // exists. This keeps versioned IDs like gpt-5.4 compatible with configs that
-    // define "gpt-5" alias patterns.
-    const familyAlias = key.match(/^(gpt-5)\.\d+$/)?.[1];
-    if (familyAlias) {
-      aliasEntry = findRoutingAlias(aliases, familyAlias);
-      if (aliasEntry) {
-        usedGpt5FamilyAlias = true;
-        log.push(`[model-resolver] fallback alias: "${originalRequestedModel}" → "${aliasEntry[0]}"`);
-        log.push(
-          `[model-resolver] deprecated: implicit gpt-5.<minor> family alias rewrite ("${originalRequestedModel}" → "${aliasEntry[0]}") will be removed in a future AWF release; request the "${aliasEntry[0]}" alias explicitly or configure fallbackModels`,
-        );
-      }
-    }
-  }
+  const aliasEntry = findRoutingAlias(aliases, key);
 
   if (!aliasEntry) {
     if (currentProvider === 'copilot' &&
@@ -336,20 +231,18 @@ function _resolveModel(
       log.push(`[model-resolver] blocked retired model: "${normalizedRequestedModel}"`);
       return null;
     }
-    return _resolveDirectMatch(key, normalizedRequestedModel, currentProvider, availableModels, fallbackConfig, log, modelPolicyConfig,
-      resolutionState.eligibilityRequest, resolutionState);
+    if (preferDirectRequest) return null;
+    const direct = findAvailableModel(baseModel, currentProvider, availableModels[currentProvider] || [],
+      { scope: getModelEligibilityScope(currentProvider, resolutionState.eligibilityRequest) });
+    return _buildDirectMatchResult(direct, normalizedRequestedModel, parameterSuffix, currentProvider, log, modelPolicyConfig);
   }
 
   const [aliasKey, aliasRaw] = aliasEntry;
   const aliasDefinition = resolveAliasDefinition(aliasRaw);
-  const aliasResolution = _resolveAliasPatterns({
+  return _resolveAliasPatterns({
     aliasKey, aliasDefinition, requestedModel: normalizedRequestedModel, aliases, availableModels,
-    currentProvider, newChain, fallbackConfig, log, modelPolicyConfig, resolutionState, resolveModel,
+    currentProvider, newChain, fallbackConfig: _modelFallbackConfig, log, modelPolicyConfig, resolutionState, resolveModel,
   });
-  if (aliasResolution && usedGpt5FamilyAlias && !aliasResolution.deprecatedSubstitution) {
-    return { ...aliasResolution, deprecatedSubstitution: 'gpt5_minor_family_alias' };
-  }
-  return aliasResolution;
 }
 
 function filterResolvableAliases(aliases, availableModels, configuredProviders) {
@@ -362,7 +255,6 @@ module.exports = {
   globMatch,
   extractVersionNumbers,
   compareByVersion,
-  selectMiddlePowerFallback,
   filterResolvableAliases,
   resolveModel,
 };

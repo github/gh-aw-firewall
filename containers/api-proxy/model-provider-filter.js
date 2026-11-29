@@ -13,10 +13,6 @@ const { resolveAliasDefinition } = require('./model-alias-config');
  *     provider (or configured providers are unknown).
  *   - The alias resolves to a concrete model for at least one provider with data.
  *
- * Middle-power fallback is intentionally disabled during filtering so that only
- * genuine alias→model matches are counted; fallback selections would keep aliases
- * alive even after all their target models have been retired.
- *
  * @param {Record<string, string[]|{patterns: string[], fallback?: boolean}>} aliases
  * @param {Record<string, string[]|null>} availableModels - Cached models per provider (null = not yet fetched)
  * @param {Set<string>|string[]|null|undefined} configuredProviders - Provider cache keys that are configured

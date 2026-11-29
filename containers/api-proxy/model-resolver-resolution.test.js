@@ -9,8 +9,8 @@
  *
  * Tests for parseModelAliases, filterResolvableAliases,
  * filterAvailableModelsToConfiguredProviders, and cross-provider alias
- * fan-out live in model-resolver.test.js. selectMiddlePowerFallback and
- * rewriteModelInBody coverage lives in model-resolver-fallback.test.js.
+ * fan-out live in model-resolver.test.js. rewriteModelInBody and retired
+ * legacy fallback coverage live in model-resolver-fallback.test.js.
  */
 
 const { resolveModel } = require('./model-resolver');
@@ -127,11 +127,9 @@ describe('resolveModel', () => {
     expect(result.resolvedModel).toBe('claude-sonnet-4.6');
   });
 
-  it('should activate middle-power fallback when no alias matches and model is unavailable', () => {
+  it('should return null when no alias matches and model is unavailable', () => {
     const result = resolveModel('unknown-model', aliases, availableModels, 'copilot');
-    expect(result).not.toBeNull();
-    expect(result.fallback.activated).toBe(true);
-    expect(result.fallback.reason).toBe('no_alias_match_and_not_in_available_models');
+    expect(result).toBeNull();
   });
 
   it('should return a direct match when model is already in available list', () => {
@@ -144,7 +142,6 @@ describe('resolveModel', () => {
     const result = resolveModel('auto', aliases, availableModels, 'copilot');
     expect(result).not.toBeNull();
     expect(result.resolvedModel).toBe('auto');
-    expect(result.fallback.activated).toBe(false);
   });
 
   it('should strip a redundant "copilot/" prefix before treating auto as a pass-through', () => {
@@ -153,7 +150,6 @@ describe('resolveModel', () => {
     const result = resolveModel('copilot/auto', aliases, availableModels, 'copilot');
     expect(result).not.toBeNull();
     expect(result.resolvedModel).toBe('auto');
-    expect(result.fallback.activated).toBe(false);
   });
 
   it('should be case-insensitive when stripping a redundant provider prefix', () => {
@@ -177,15 +173,11 @@ describe('resolveModel', () => {
     );
     expect(result).not.toBeNull();
     expect(result.resolvedModel).toBe('gpt-6-sol');
-    expect(result.fallback.activated).toBe(false);
   });
 
   it('should leave a different provider prefix untouched (not a redundant self-reference)', () => {
     const result = resolveModel('openai/gpt-4o', aliases, availableModels, 'copilot');
-    expect(result).not.toBeNull();
-    // "openai/gpt-4o" is not a Copilot model, and not an alias, so it falls
-    // back rather than being treated as a direct match.
-    expect(result.resolvedModel).not.toBe('gpt-4o');
+    expect(result).toBeNull();
   });
 
   it('should be case-insensitive for alias lookup', () => {
@@ -194,15 +186,22 @@ describe('resolveModel', () => {
     expect(result.resolvedModel).toBe('claude-sonnet-4.6');
   });
 
-  it('should resolve gpt-5 minor-version aliases via gpt-5 family fallback', () => {
+  it('resolves explicit gpt-5 alias without rewriting unavailable gpt-5.<minor> requests', () => {
     const result = resolveModel(
-      'gpt-5.4',
+      'gpt-5',
       { 'gpt-5': ['copilot/gpt-5*'] },
       { copilot: ['gpt-5.3', 'gpt-5.4'] },
       'copilot'
     );
     expect(result).not.toBeNull();
     expect(result.resolvedModel).toBe('gpt-5.4');
+
+    expect(resolveModel(
+      'gpt-5.99',
+      { 'gpt-5': ['copilot/gpt-5*'] },
+      { copilot: ['gpt-5.3', 'gpt-5.4'] },
+      'copilot'
+    )).toBeNull();
   });
 
   it('returns the requested model unchanged when provider advertises an exact match', () => {
@@ -263,24 +262,21 @@ describe('resolveModel', () => {
     expect(result).toBeNull();
   });
 
-  it('should fall back to highest available gpt-5 model when requested gpt-5 minor is unavailable', () => {
+  it('returns null when requested gpt-5.<minor> model is unavailable', () => {
     const result = resolveModel(
       'gpt-5.5',
       aliases,
       { copilot: ['gpt-5.2', 'gpt-5.4', 'gpt-4.1'] },
       'copilot'
     );
-    expect(result).not.toBeNull();
-    expect(result.resolvedModel).toBe('gpt-5.4');
-    expect(result.log.some(l => l.includes('falling back to "gpt-5.4"'))).toBe(true);
+    expect(result).toBeNull();
   });
 
-  it('should fall back when provider patterns do not match current provider', () => {
+  it('returns null when provider patterns do not match current provider', () => {
     // "gpt-5-codex" only has copilot/... and openai/... patterns
     // When resolving for anthropic, alias expansion has no candidates.
     const result = resolveModel('gpt-5-codex', aliases, availableModels, 'anthropic');
-    expect(result).not.toBeNull();
-    expect(result.fallback.activated).toBe(true);
+    expect(result).toBeNull();
   });
 
   it('should include a resolution log', () => {
@@ -396,11 +392,10 @@ describe('resolveModel with modelPolicyConfig', () => {
     expect(resolveModel('claude-sonnet-4.7', aliases, models, 'copilot', [], {}, policy)).toBeNull();
   });
 
-  it('applies qualified policy to family-version fallback', () => {
+  it('does not rewrite unavailable gpt-5.<minor> even when policy permits sibling gpt-5 models', () => {
     const models = { copilot: ['gpt-5.3', 'gpt-5.4'] };
     const policy = { allowedModels: ['github-copilot/gpt-*'], disallowedModels: ['github/gpt-5.4'] };
-    expect(resolveModel('gpt-5.9', {}, models, 'copilot', [], { enabled: false }, policy).resolvedModel)
-      .toBe('gpt-5.3');
+    expect(resolveModel('gpt-5.9', {}, models, 'copilot', [], { enabled: false }, policy)).toBeNull();
   });
 
   it('does not match a different provider in an alias policy', () => {
@@ -465,22 +460,10 @@ describe('resolveModel with modelPolicyConfig', () => {
     expect(result).toBeNull();
   });
 
-  it('should not let the no-alias middle-power fallback select a disallowed model', () => {
-    // No alias entry for this key, so resolution goes through _resolveDirectMatch.
-    // Direct/family matching fails, leaving only the middle-power fallback, which
-    // must still respect the policy instead of picking from the full model list.
-    const policy = { allowedModels: null, disallowedModels: ['*opus*'] };
-    const models = { copilot: ['claude-opus-4.5'] };
-    const result = resolveModel('unavailable-model', {}, models, 'copilot', [], {}, policy);
-    expect(result).toBeNull();
-  });
-
-  it('should still allow the no-alias middle-power fallback to pick a permitted model', () => {
+  it('returns null for an unavailable model with no alias even when other permitted models exist', () => {
     const policy = { allowedModels: null, disallowedModels: ['*opus*'] };
     const models = { copilot: ['claude-opus-4.5', 'claude-sonnet-4.6'] };
-    const result = resolveModel('unavailable-model', {}, models, 'copilot', [], {}, policy);
-    expect(result).not.toBeNull();
-    expect(result.resolvedModel).toBe('claude-sonnet-4.6');
+    expect(resolveModel('unavailable-model', {}, models, 'copilot', [], {}, policy)).toBeNull();
   });
 });
 
@@ -781,10 +764,7 @@ describe('resolveModel automatic selection', () => {
     expect(resolveModel('gpt-6', aliases, models, 'copilot', [], noFallback).resolvedModel).toBe('gpt-6-luna-decisions');
   });
 
-  it('synthesizes middle-power fallbacks only from automatically selectable models', () => {
-    const result = resolveModel('unknown-model', {}, models, 'copilot', [], { enabled: true });
-    expect(result.fallback.activated).toBe(true);
-    expect(result.fallback.candidates.map(candidate => candidate.model).sort())
-      .toEqual(['claude-haiku-4.5', 'gpt-5.3-codex']);
+  it('returns null for unknown models instead of synthesizing a middle-power fallback', () => {
+    expect(resolveModel('unknown-model', {}, models, 'copilot', [], { enabled: true })).toBeNull();
   });
 });

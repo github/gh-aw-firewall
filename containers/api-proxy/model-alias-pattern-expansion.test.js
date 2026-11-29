@@ -27,10 +27,10 @@ afterEach(() => {
 });
 
 describe('_resolveAliasPatterns', () => {
-  test('keeps the facade exports unchanged', () => {
+  test('keeps the facade exports consistent after retiring selectMiddlePowerFallback', () => {
     expect(Object.keys(require('./model-resolver')).sort()).toEqual([
       'compareByVersion', 'extractVersionNumbers', 'filterAvailableModelsToConfiguredProviders',
-      'filterResolvableAliases', 'globMatch', 'parseModelAliases', 'resolveModel', 'selectMiddlePowerFallback',
+      'filterResolvableAliases', 'globMatch', 'parseModelAliases', 'resolveModel',
     ]);
   });
 
@@ -48,9 +48,6 @@ describe('_resolveAliasPatterns', () => {
       candidates: ['gpt-5.4?effort=high', 'gpt-5.3-codex?effort=high'],
       aliasKeys: ['coding'],
       log: ctx.log,
-      fallback: {
-        activated: false, selection_method: 'middle_power_median', reason: 'normal_resolution_succeeded',
-      },
     });
     expect(ctx.log).toEqual([
       'prior resolution',
@@ -140,32 +137,25 @@ describe('_resolveAliasPatterns', () => {
     expect(ctx.resolutionState.blocked).toBe(true);
   });
 
-  test('prefers a genuine sibling over a higher-ranked synthesized nested result', () => {
+  test('resolves a genuine sibling when a nested alias matches nothing', () => {
     const ctx = context({
       aliasDefinition: { patterns: ['missing', 'copilot/gpt-4.1'], fallback: true },
       aliases: { missing: ['copilot/unavailable'] },
       availableModels: { copilot: ['gpt-5.3-codex', 'gpt-5.4', 'gpt-4.1'] },
     });
     expect(_resolveAliasPatterns(ctx)).toMatchObject({
-      resolvedModel: 'gpt-4.1', candidates: ['gpt-4.1'], aliasKeys: ['coding', 'missing'],
-      fallback: { activated: false },
+      resolvedModel: 'gpt-4.1', candidates: ['gpt-4.1'], aliasKeys: ['coding'],
     });
-    expect(ctx.log).toContain('[model-resolver] middle-power fallback: "missing" → "gpt-5.4"');
-    expect(ctx.log).toContain(
-      '[model-resolver] ignoring 1 synthesized fallback candidate(s) in favour of 1 genuine match(es)',
-    );
   });
 
-  test('uses nested synthesis only when no genuine sibling matched', () => {
+  test('returns null when nested alias matches nothing and no sibling matched', () => {
     expect(_resolveAliasPatterns(context({
       aliasDefinition: { patterns: ['missing'], fallback: true },
       aliases: { missing: ['copilot/unavailable'] },
-    }))).toMatchObject({
-      aliasKeys: ['coding', 'missing'], fallback: { activated: true },
-    });
+    }))).toBeNull();
   });
 
-  test('propagates a nested rejection instead of using a synthesized sibling', () => {
+  test('propagates a nested rejection instead of returning a replacement', () => {
     const ctx = context({
       aliasDefinition: { patterns: ['missing', 'retired'], fallback: true },
       aliases: { missing: ['copilot/unavailable'], retired: ['copilot/gpt-5-codex'] },
@@ -195,42 +185,19 @@ describe('_resolveAliasPatterns', () => {
     expect(ctx.resolutionState.harnessRejection).toBe(rejection);
   });
 
-  test.each([false, true])('marks a family replacement automatic unless a genuine sibling authorizes it (%s)', genuine => {
-    const result = _resolveAliasPatterns(context({
-      aliasDefinition: {
-        patterns: ['gpt-5.9', ...(genuine ? ['copilot/gpt-5.4'] : [])], fallback: true,
-      },
-    }));
-    expect(result.resolvedModel).toBe('gpt-5.4');
-    expect(result.automaticReplacement).toBe(genuine ? undefined : true);
-  });
-
-  test.each([
-    [['coding'], true],
-    [['outer', 'coding'], false],
-  ])('only synthesizes cross-provider misses at the top level (%j)', (newChain, expected) => {
-    const result = _resolveAliasPatterns(context({
-      newChain, aliasDefinition: { patterns: ['openai/unavailable'], fallback: true },
-    }));
-    expect(Boolean(result?.fallback.activated)).toBe(expected);
-  });
-
-  test('applies parameters and alias keys to a no-match synthesized result', () => {
-    const ctx = context({
-      requestedModel: 'coding?effort=high',
-      aliasDefinition: { patterns: ['copilot/unavailable'], fallback: true },
-      availableModels: { copilot: ['gpt-5.4'] },
-    });
-    expect(_resolveAliasPatterns(ctx)).toMatchObject({
-      resolvedModel: 'gpt-5.4?effort=high', aliasKeys: ['coding'],
-      log: ctx.log, fallback: { activated: true },
-    });
+  test('does not substitute unavailable nested gpt-5.<minor> entries, keeping only genuine siblings', () => {
+    expect(_resolveAliasPatterns(context({
+      aliasDefinition: { patterns: ['gpt-5.9'], fallback: true },
+    }))).toBeNull();
+    expect(_resolveAliasPatterns(context({
+      aliasDefinition: { patterns: ['gpt-5.9', 'copilot/gpt-5.4'], fallback: true },
+    })).resolvedModel).toBe('gpt-5.4');
   });
 
   test.each([
     { aliasDefinition: { patterns: ['copilot/unavailable'], fallback: false } },
-    { aliasDefinition: { patterns: ['copilot/unavailable'], fallback: true }, fallbackConfig: { enabled: false } },
-    { aliasDefinition: { patterns: ['copilot/unavailable'], fallback: true }, fallbackConfig: { enabled: true, strategy: 'unknown' } },
+    { aliasDefinition: { patterns: ['copilot/unavailable'], fallback: true } },
+    { aliasDefinition: { patterns: ['openai/unavailable'], fallback: true } },
     { aliasDefinition: { patterns: ['copilot/unavailable'], fallback: true }, modelPolicyConfig: {} },
     { aliasDefinition: { patterns: ['coding'], fallback: true } },
     { availableModels: { copilot: null } },

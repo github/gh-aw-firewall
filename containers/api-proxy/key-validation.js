@@ -471,8 +471,7 @@ async function fetchStartupModels(adapters = []) {
  * Resolve a model ID for startup validation across all providers.
  *
  * Uses resolveModel for proper alias resolution — recursive, cycle-protected,
- * case-insensitive. Middle-power fallback is intentionally disabled so only
- * genuine alias→model and direct matches are counted.
+ * case-insensitive — so only genuine alias→model and direct matches are counted.
  *
  * @param {string} requestedModel
  * @param {{ models: Record<string, string[]|{patterns: string[], fallback?: boolean}> }|null} modelAliases

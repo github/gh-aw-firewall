@@ -722,25 +722,24 @@ test.each([
   expect(state.blocked).toBe(true);
 });
 
-test('admission continues to a genuine compatible sibling but retains fallback for genuinely missing aliases', () => {
+test('admission continues to a genuine compatible sibling and returns null for genuinely missing aliases', () => {
   const { resolveModel } = require('./model-resolver');
   const req = { awfEligibility: eligibility.createProxyEligibilityStore(evidence('gpt-6-sol', 'openai')).pin() };
   const inventory = { openai: ['gpt-6-sol', 'gpt-5.3-codex'] };
   expect(resolveModel('coding', { coding: ['openai/gpt-6-sol', 'openai/gpt-5.3-codex'] },
     inventory, 'openai', [], undefined, null, true, { blocked: false }, req))
-    .toMatchObject({ resolvedModel: 'gpt-5.3-codex', fallback: { activated: false } });
+    .toMatchObject({ resolvedModel: 'gpt-5.3-codex' });
   expect(resolveModel('coding', { coding: ['openai/missing-*'] },
     inventory, 'openai', [], undefined, null, true, { blocked: false }, req))
-    .toMatchObject({ resolvedModel: 'gpt-5.3-codex', fallback: { activated: true } });
+    .toBeNull();
 });
 
-test('harness rejection of genuine family-version matches cannot synthesize an unrelated replacement', () => {
+test('unavailable gpt-5.<minor> does not synthesize an unrelated replacement regardless of sibling harness constraints', () => {
   const { resolveModel } = require('./model-resolver');
   const req = { awfEligibility: eligibility.createProxyEligibilityStore(evidence('gpt-5.9', 'openai')).pin() };
   const state = { blocked: false };
   expect(resolveModel('gpt-5.8', {}, { openai: ['gpt-5.9', 'unrelated'] },
     'openai', [], undefined, null, true, state, req)).toBeNull();
-  expect(state.blocked).toBe(true);
 });
 
 test('advertised display-name selection checks shared eligibility and rejects through the ordered HTTP guard', async () => {

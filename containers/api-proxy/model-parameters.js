@@ -17,17 +17,6 @@ function appendModelParameters(model, parameterSuffix) {
   return `${model}${parameterSuffix}`;
 }
 
-function applyModelParametersToResolution(resolution, parameterSuffix) {
-  if (!resolution || !parameterSuffix) return resolution;
-  return {
-    ...resolution,
-    resolvedModel: appendModelParameters(resolution.resolvedModel, parameterSuffix),
-    ...(Array.isArray(resolution.candidates)
-      ? { candidates: resolution.candidates.map(candidate => appendModelParameters(candidate, parameterSuffix)) }
-      : {}),
-  };
-}
-
 function extractQueryEffort(parameterSuffix) {
   if (typeof parameterSuffix !== 'string' || !parameterSuffix.startsWith('?')) return null;
   const params = new URLSearchParams(parameterSuffix.slice(1));
@@ -107,7 +96,6 @@ function applyBodyEffort(parsed, protocol, effort) {
 module.exports = {
   splitModelParameters,
   appendModelParameters,
-  applyModelParametersToResolution,
   extractQueryEffort,
   extractBodyEffort,
   applyBodyEffort,

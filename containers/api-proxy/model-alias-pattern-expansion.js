@@ -6,33 +6,24 @@ const { globMatch } = require('./model-utils');
 const { getRetiredModelBlockState } = require('./guards/retired-model-guard');
 const { isAutomaticModelCandidate } = require('./automatic-model-eligibility');
 const { filterAliasCandidates, selectAliasCandidate } = require('./model-candidate-selection');
-const { getEffectiveAliasCandidates, tryAliasMiddlePowerFallback } = require('./model-middle-power-synthesis');
 
 /**
  * Expand alias patterns for a resolved alias entry and pick the best candidate.
  *
  * @param {object} context - Resolution inputs and shared log/rejection state
  * @param {Function} context.resolveModel - Facade callback for recursive aliases
- * @returns {{ resolvedModel: string, log: string[], fallback?: object } | null}
+ * @returns {{ resolvedModel: string, candidates: string[], aliasKeys: string[], log: string[] } | null}
  */
 function _resolveAliasPatterns(context) {
   const {
     aliasKey, aliasDefinition, requestedModel, aliases, availableModels, currentProvider,
-    newChain, fallbackConfig, log, modelPolicyConfig, resolutionState, resolveModel,
+    newChain, fallbackConfig = null, log, modelPolicyConfig, resolutionState, resolveModel,
   } = context;
   const patterns = aliasDefinition.patterns;
   log.push(`[model-resolver] alias: "${requestedModel}" → [${patterns.join(', ')}]`);
 
   const candidates = [];
-  const automaticCandidates = new Set();
-  const genuineCandidates = new Set();
-  const deprecatedByCandidate = new Map();
-  const nonDeprecatedCandidates = new Set();
   const aliasKeys = new Set([aliasKey]);
-  // Candidates produced by a nested alias's middle-power fallback are synthesized
-  // guesses, not genuine pattern matches. They are kept separate so they can never
-  // out-rank a sibling pattern that actually matched a model.
-  const synthesizedCandidates = [];
 
   for (const pattern of patterns) {
     const slashIdx = pattern.indexOf('/');
@@ -58,19 +49,7 @@ function _resolveAliasPatterns(context) {
       if (sub) {
         log.push(...sub.log);
         for (const key of sub.aliasKeys || []) aliasKeys.add(key);
-        if (sub.fallback && sub.fallback.activated) {
-          synthesizedCandidates.push(sub.resolvedModel);
-        } else {
-          candidates.push(sub.resolvedModel);
-          (sub.automaticReplacement === true ? automaticCandidates : genuineCandidates).add(sub.resolvedModel);
-          if (sub.deprecatedSubstitution) {
-            if (!deprecatedByCandidate.has(sub.resolvedModel)) {
-              deprecatedByCandidate.set(sub.resolvedModel, sub.deprecatedSubstitution);
-            }
-          } else {
-            nonDeprecatedCandidates.add(sub.resolvedModel);
-          }
-        }
+        candidates.push(sub.resolvedModel);
       }
     } else {
       // "provider/modelpattern" ref — only match for the current provider
@@ -101,8 +80,6 @@ function _resolveAliasPatterns(context) {
           continue;
         }
         candidates.push(model);
-        genuineCandidates.add(model);
-        nonDeprecatedCandidates.add(model);
       }
       if (skipped.length > 0) {
         log.push(`[model-resolver] "${pattern}" skipped ${skipped.length} model(s) that cannot be selected automatically: ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? ', …' : ''}`);
@@ -110,16 +87,12 @@ function _resolveAliasPatterns(context) {
     }
   }
 
-  const selectionContext = {
-    ...context, candidates, automaticCandidates, genuineCandidates,
-    deprecatedByCandidate, nonDeprecatedCandidates, aliasKeys, synthesizedCandidates,
-  };
-  Object.assign(selectionContext, getEffectiveAliasCandidates(selectionContext));
+  const selectionContext = { ...context, candidates, aliasKeys };
   const filteredCandidates = filterAliasCandidates(selectionContext);
 
   if (filteredCandidates.length === 0) {
     log.push(`[model-resolver] no candidates found for "${aliasKey}" on provider "${currentProvider}"`);
-    return tryAliasMiddlePowerFallback(selectionContext);
+    return null;
   }
   return selectAliasCandidate({ ...selectionContext, filteredCandidates });
 }

@@ -13,7 +13,6 @@ const {
 } = require('./model-body-rewriter');
 const { sanitizeForLog, logRequest } = require('./logging');
 const { diag } = require('./token-persistence');
-const { getCopilotModelFallbackPolicy } = require('./providers/copilot-auth');
 const {
   ALLOWED_MODELS,
   DISALLOWED_MODELS,
@@ -24,10 +23,14 @@ const { resolveModelSelector } = require('./model-selector');
 const { captureRuntimePricing } = require('./runtime-model-catalog');
 const { pinRequestEligibility, isModelEligible, isModelHarnessEligible } = require('./model-eligibility');
 const { getReasoningScope } = require('./model-reasoning');
+const { getFallbackModels } = require('./model-fallback-chain');
+const { stripRedundantProviderPrefix } = require('./model-utils');
+const { splitModelParameters } = require('./model-parameters');
 
 const MODEL_ALIASES_RAW = (process.env.AWF_MODEL_ALIASES || '').trim() || undefined;
 const MODEL_ALIASES = parseModelAliases(MODEL_ALIASES_RAW);
-const DEFAULT_MODEL_FALLBACK = Object.freeze({ enabled: true, strategy: 'middle_power', excludeEngines: Object.freeze([]) });
+const DEFAULT_MODEL_FALLBACK = Object.freeze({ enabled: true, excludeEngines: Object.freeze([]) });
+const RESOLUTION_REFRESH_COOLDOWN_MS = 30_000;
 
 /**
  * The effective model policy config used during alias resolution.
@@ -47,26 +50,35 @@ function parseExcludeEngines(value) {
   )];
 }
 
-function parseModelFallbackConfig(rawConfig) {
-  if (!rawConfig) return { ...DEFAULT_MODEL_FALLBACK, excludeEngines: [] };
+function parseModelFallbackRaw(rawConfig) {
+  const defaultConfig = { enabled: DEFAULT_MODEL_FALLBACK.enabled, excludeEngines: [] };
+  if (!rawConfig) return { config: defaultConfig, deprecatedStrategy: null };
   try {
     const parsed = JSON.parse(rawConfig);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { ...DEFAULT_MODEL_FALLBACK, excludeEngines: [] };
+      return { config: defaultConfig, deprecatedStrategy: null };
     }
     const enabled = parsed.enabled === undefined ? true : Boolean(parsed.enabled);
-    const strategy = typeof parsed.strategy === 'string' && parsed.strategy.trim()
-      ? parsed.strategy.trim()
-      : DEFAULT_MODEL_FALLBACK.strategy;
     const excludeEngines = parseExcludeEngines(parsed.excludeEngines);
-    return { enabled, strategy, excludeEngines };
+    let deprecatedStrategy = null;
+    if (typeof parsed.strategy === 'string' && parsed.strategy.trim()) {
+      deprecatedStrategy = parsed.strategy.trim();
+    } else if (parsed.strategy !== undefined && parsed.strategy !== null) {
+      deprecatedStrategy = String(parsed.strategy);
+    }
+    return { config: { enabled, excludeEngines }, deprecatedStrategy };
   } catch {
-    return { ...DEFAULT_MODEL_FALLBACK, excludeEngines: [] };
+    return { config: defaultConfig, deprecatedStrategy: null };
   }
 }
 
+function parseModelFallbackConfig(rawConfig) {
+  return parseModelFallbackRaw(rawConfig).config;
+}
+
 const MODEL_FALLBACK_RAW = (process.env.AWF_MODEL_FALLBACK || '').trim() || undefined;
-const MODEL_FALLBACK = parseModelFallbackConfig(MODEL_FALLBACK_RAW);
+const { config: MODEL_FALLBACK, deprecatedStrategy: DEPRECATED_MODEL_FALLBACK_STRATEGY } =
+  parseModelFallbackRaw(MODEL_FALLBACK_RAW);
 
 if (MODEL_ALIASES) {
   logRequest('info', 'startup', {
@@ -80,12 +92,29 @@ if (MODEL_ALIASES) {
   });
 }
 
+if (DEPRECATED_MODEL_FALLBACK_STRATEGY !== null) {
+  logRequest('warn', 'model_fallback_strategy_deprecated', {
+    strategy: sanitizeForLog(DEPRECATED_MODEL_FALLBACK_STRATEGY),
+    message: 'apiProxy.modelFallback.strategy is deprecated and ignored; legacy middle_power fallback has been removed in favor of coding-tier runtime recovery controlled by apiProxy.modelFallback.enabled and excludeEngines.',
+  });
+}
+
 logRequest('info', 'startup', {
   message: 'Model fallback policy loaded',
   model_fallback: MODEL_FALLBACK,
 });
 
 function getModelFallbackPolicyForProvider(provider) {
+  if (!MODEL_FALLBACK.enabled) {
+    return { effective: MODEL_FALLBACK, suppressed: false };
+  }
+  if (getFallbackModels().length > 0) {
+    return {
+      effective: { ...MODEL_FALLBACK, enabled: false },
+      suppressed: true,
+      suppression_reason: 'explicit_fallback_chain',
+    };
+  }
   if (MODEL_FALLBACK.excludeEngines && MODEL_FALLBACK.excludeEngines.includes(provider.toLowerCase())) {
     return {
       effective: { ...MODEL_FALLBACK, enabled: false },
@@ -93,14 +122,19 @@ function getModelFallbackPolicyForProvider(provider) {
       suppression_reason: 'excluded_by_config',
     };
   }
-  if (provider !== 'copilot') {
-    return { effective: MODEL_FALLBACK, suppressed: false };
-  }
-  return getCopilotModelFallbackPolicy(MODEL_FALLBACK, process.env);
+  return { effective: MODEL_FALLBACK, suppressed: false };
 }
 
-function getModelFallbackForProvider(provider) {
-  return getModelFallbackPolicyForProvider(provider).effective;
+function hasStrictFallbackOptOutAlias(aliasModels, requestedModel, provider) {
+  if (!aliasModels) return false;
+  const rawModel = typeof requestedModel === 'string' ? requestedModel : '';
+  const normalizedKey = stripRedundantProviderPrefix(
+    splitModelParameters(rawModel).baseModel,
+    provider,
+  ).toLowerCase();
+  const matchedKey = Object.keys(aliasModels)
+    .find(name => name.toLowerCase() === normalizedKey);
+  return matchedKey !== undefined && aliasModels[matchedKey]?.fallback === false;
 }
 
 function getEffectiveModelFallbackForReflect(adapters) {
@@ -125,7 +159,7 @@ function makeModelBodyTransform(
   isNativeCopilot = false,
 ) {
   const canRouteCopilotAutoResponses = provider === 'copilot' && isNativeCopilot === true;
-  const providerModelFallback = getModelFallbackForProvider(provider);
+  let lastAliasRefreshAt = null;
   const resolvableModels = () => (
     getConfiguredModelCacheKeys
       ? filterAvailableModelsToConfiguredProviders(cachedModels, getConfiguredModelCacheKeys())
@@ -147,9 +181,10 @@ function makeModelBodyTransform(
       await refreshProviderModelsForResolution(provider);
       updateResolutionMetadata();
     };
-    const requestedModel = parseBodyAsObject(body)?.model;
+    const parsedRequestBody = parseBodyAsObject(body);
+    const requestedModel = parsedRequestBody?.model;
     // Keep an explicit incompatible model intact so the normal guard order
-    // reports it; alias or family fallback must not silently replace it.
+    // reports it; alias resolution must not silently replace it.
     if (typeof requestedModel === 'string' && !isModelHarnessEligible(requestedModel, provider, eligibilityRequest)) return null;
     const eligibleIds = route => resolvableModels()[route]?.filter(id =>
       isModelEligible(id, route, eligibilityRequest, { inputMode: 'native' }));
@@ -189,14 +224,18 @@ function makeModelBodyTransform(
     const resolveWithAliases = async (aliasOptions = {}) => {
       let resolved = rewriteModelInBody(
         body, provider, MODEL_ALIASES.models, resolvableModels(),
-        providerModelFallback, MODEL_POLICY_CONFIG, eligibilityRequest, aliasOptions,
+        null, MODEL_POLICY_CONFIG, eligibilityRequest, aliasOptions,
       );
-      if (!resolved || (resolved.fallback && resolved.fallback.activated)) {
-        await refreshModels();
-        resolved = rewriteModelInBody(
-          body, provider, MODEL_ALIASES.models, resolvableModels(),
-          providerModelFallback, MODEL_POLICY_CONFIG, eligibilityRequest, aliasOptions,
-        );
+      if (!resolved) {
+        const now = Date.now();
+        if (lastAliasRefreshAt === null || now - lastAliasRefreshAt >= RESOLUTION_REFRESH_COOLDOWN_MS) {
+          lastAliasRefreshAt = now;
+          await refreshModels();
+          resolved = rewriteModelInBody(
+            body, provider, MODEL_ALIASES.models, resolvableModels(),
+            null, MODEL_POLICY_CONFIG, eligibilityRequest, aliasOptions,
+          );
+        }
       }
       return resolved;
     };
@@ -278,22 +317,18 @@ function makeModelBodyTransform(
     if (!result && MODEL_ALIASES && !aliasesEvaluated) {
       result = await resolveWithAliases();
     }
-    if (req && result?.aliasKeys?.some(aliasKey => {
-      const key = Object.keys(MODEL_ALIASES?.models || {})
-        .find(name => name.toLowerCase() === aliasKey.toLowerCase());
-      return key !== undefined && MODEL_ALIASES.models[key]?.fallback === false;
-    })) {
+    if (req && (
+      result?.aliasKeys?.some(aliasKey => {
+        const key = Object.keys(MODEL_ALIASES?.models || {})
+          .find(name => name.toLowerCase() === aliasKey.toLowerCase());
+        return key !== undefined && MODEL_ALIASES.models[key]?.fallback === false;
+      }) ||
+      (!result && parsedRequestBody && hasStrictFallbackOptOutAlias(MODEL_ALIASES?.models, requestedModel, provider))
+    )) {
       req.awfModelRecoveryDisabled = true;
     }
     if (req) updateResolutionMetadata();
     if (!result) return null;
-    if (req && (result.automaticReplacement === true || result.fallback?.activated === true ||
-        result.fallback?.reason === 'family_version_fallback')) {
-      req.awfResolverFallback = Object.freeze({
-        provider, fromModel: result.originalModel, originalModel: result.originalModel, model: result.resolvedModel,
-        candidates: Object.freeze(Array.isArray(result.candidates) ? [...result.candidates] : [result.resolvedModel]),
-      });
-    }
     if (req && result.eligibilityDecision) {
       req.awfSelectedModelEligibility = Object.freeze({
         model: result.resolvedModel, provider, decision: result.eligibilityDecision,
@@ -310,45 +345,6 @@ function makeModelBodyTransform(
     if (req && result.identity) req.awfModelIdentity = result.identity;
     const originalModel = sanitizeForLog(result.originalModel) || '(none)';
     const resolvedModel = sanitizeForLog(result.resolvedModel);
-    const deprecatedMechanism = result.deprecatedSubstitution ||
-      (providerModelFallback.enabled && result.fallback?.activated ? 'middle_power' : null);
-    if (deprecatedMechanism) {
-      const modelLess = !result.originalModel;
-      logRequest('warn', 'model_substitution_deprecated', {
-        provider,
-        mechanism: deprecatedMechanism,
-        original_model: originalModel,
-        resolved_model: resolvedModel,
-        message: modelLess
-          ? `Implicit ${deprecatedMechanism} substitution for model-less requests is deprecated and will be removed in a future AWF release. Configure apiProxy.models[""] or send a concrete model ID.`
-          : `Implicit ${deprecatedMechanism} substitution ("${originalModel}" → "${resolvedModel}") is deprecated and will be removed in a future AWF release. Configure an explicit apiProxy.models alias, fallbackModels chain, or POST /select-model instead.`,
-      });
-    }
-    if (providerModelFallback.enabled && result.fallback) {
-      if (result.fallback.activated) {
-        logRequest('warn', 'model_fallback_activated', {
-          provider,
-          original_model: originalModel,
-          fallback_model: resolvedModel,
-          reason: result.fallback.reason,
-          available_models_count: result.fallback.available_models_count,
-          selection_method: result.fallback.selection_method,
-        });
-        logRequest('debug', 'model_fallback_candidates', {
-          provider,
-          original_model: originalModel,
-          candidates: result.fallback.candidates,
-          selection_method: result.fallback.selection_method,
-        });
-      } else {
-        logRequest('info', 'model_fallback_skipped', {
-          provider,
-          original_model: originalModel,
-          reason: result.fallback.reason,
-          selection_method: result.fallback.selection_method,
-        });
-      }
-    }
     for (const line of result.log) {
       logRequest('info', 'model_resolution', { message: line, provider });
       diag('model_alias_resolution_step', {

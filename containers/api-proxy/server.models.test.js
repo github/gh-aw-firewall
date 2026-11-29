@@ -347,7 +347,7 @@ describe('makeModelBodyTransform', () => {
     }
   });
 
-  it('emits model_fallback_activated and model_fallback_candidates logs when middle fallback is used', async () => {
+  it('does not synthesize a middle-power fallback when an alias matches no models and emits a deprecated strategy warning at startup', async () => {
     const prevAliases = process.env.AWF_MODEL_ALIASES;
     const prevFallback = process.env.AWF_MODEL_FALLBACK;
     const prevOpenAiKey = process.env.OPENAI_API_KEY;
@@ -370,18 +370,28 @@ describe('makeModelBodyTransform', () => {
         );
       });
 
+      const startupRecords = stdoutSpy.mock.calls
+        .map(([line]) => String(line).trim())
+        .filter(Boolean)
+        .map(line => JSON.parse(line));
+      expect(startupRecords).toContainEqual(expect.objectContaining({
+        event: 'model_fallback_strategy_deprecated',
+        level: 'warn',
+        strategy: 'middle_power',
+      }));
+
       stdoutSpy.mockClear();
       const transformed = await transform(Buffer.from(JSON.stringify({ model: 'sonnet', messages: [] })));
-      expect(transformed).toBeInstanceOf(Buffer);
+      expect(transformed).toBeNull();
       expect(refreshModels).toHaveBeenCalledWith('openai');
 
-      const records = stdoutSpy.mock.calls
+      const requestRecords = stdoutSpy.mock.calls
         .map(([line]) => String(line).trim())
         .filter(Boolean)
         .map(line => JSON.parse(line));
 
-      expect(records.some(r => r.event === 'model_fallback_activated' && r.level === 'warn')).toBe(true);
-      expect(records.some(r => r.event === 'model_fallback_candidates' && r.level === 'debug')).toBe(true);
+      expect(requestRecords.some(r => r.event === 'model_fallback_activated')).toBe(false);
+      expect(requestRecords.some(r => r.event === 'model_fallback_candidates')).toBe(false);
     } finally {
       stdoutSpy.mockRestore();
       if (prevAliases === undefined) delete process.env.AWF_MODEL_ALIASES;
@@ -393,12 +403,12 @@ describe('makeModelBodyTransform', () => {
     }
   });
 
-  it('emits model_fallback_skipped log when normal resolution succeeds', async () => {
+  it('rewrites model-less custom gateway requests via explicit apiProxy.models[""]', async () => {
     const prevAliases = process.env.AWF_MODEL_ALIASES;
     const prevFallback = process.env.AWF_MODEL_FALLBACK;
     const prevOpenAiKey = process.env.OPENAI_API_KEY;
-    process.env.AWF_MODEL_ALIASES = JSON.stringify({ models: { sonnet: ['openai/*sonnet*'] } });
-    process.env.AWF_MODEL_FALLBACK = JSON.stringify({ enabled: true, strategy: 'middle_power' });
+    process.env.AWF_MODEL_ALIASES = JSON.stringify({ models: { '': ['openai/gateway-default'] } });
+    process.env.AWF_MODEL_FALLBACK = JSON.stringify({ enabled: false });
     process.env.OPENAI_API_KEY = 'test-key';
 
     const stdoutSpy = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
@@ -411,18 +421,20 @@ describe('makeModelBodyTransform', () => {
 
       stdoutSpy.mockClear();
       isolatedServer.resetModelCacheState();
-      isolatedServer.cachedModels.openai = ['claude-sonnet-4.6', 'claude-haiku-4.5'];
+      isolatedServer.cachedModels.openai = ['gateway-default', 'other-model'];
 
       const transform = isolatedServer.makeModelBodyTransform('openai');
-      const transformed = await transform(Buffer.from(JSON.stringify({ model: 'sonnet', messages: [] })));
+      const transformed = await transform(Buffer.from(JSON.stringify({ messages: [{ role: 'user', content: 'hi' }] })));
       expect(transformed).toBeInstanceOf(Buffer);
+      expect(JSON.parse(transformed.toString('utf8')).model).toBe('gateway-default');
 
       const records = stdoutSpy.mock.calls
         .map(([line]) => String(line).trim())
         .filter(Boolean)
         .map(line => JSON.parse(line));
 
-      expect(records.some(r => r.event === 'model_fallback_skipped' && r.level === 'info')).toBe(true);
+      expect(records.some(r => r.event === 'model_rewrite' && r.resolved_model === 'gateway-default')).toBe(true);
+      expect(records.some(r => r.event === 'model_substitution_deprecated')).toBe(false);
     } finally {
       stdoutSpy.mockRestore();
       if (prevAliases === undefined) delete process.env.AWF_MODEL_ALIASES;

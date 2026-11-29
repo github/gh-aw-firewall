@@ -11,7 +11,7 @@
  *   - cross-provider alias fan-out
  *
  * resolveModel coverage lives in model-resolver-resolution.test.js.
- * selectMiddlePowerFallback / rewriteModelInBody coverage lives in
+ * rewriteModelInBody and retired legacy fallback coverage live in
  * model-resolver-fallback.test.js.
  */
 
@@ -341,17 +341,14 @@ describe('cross-provider alias fan-out', () => {
     expect(result.candidates.every(c => !c.startsWith('crest-alpha'))).toBe(true);
   });
 
-  it('still reports fallback as not activated when a genuine match wins', () => {
+  it('does not attach legacy fallback metadata when a genuine match wins', () => {
     const result = resolveModel('detection', ghAwAliases, { openai: openaiCatalog }, 'openai');
-    expect(result.fallback.activated).toBe(false);
+    expect(result.fallback).toBeUndefined();
   });
 
-  it('preserves top-level graceful degradation for a directly requested model', () => {
-    // "haiku" requested directly on an OpenAI proxy still substitutes something
-    // rather than failing outright — only nested references are skipped.
+  it('returns null for a directly requested alias that targets only other providers', () => {
     const result = resolveModel('haiku', ghAwAliases, { openai: openaiCatalog }, 'openai');
-    expect(result).not.toBeNull();
-    expect(result.fallback.activated).toBe(true);
+    expect(result).toBeNull();
   });
 
   it('yields no candidate when every nested alias targets another provider', () => {
@@ -364,22 +361,16 @@ describe('cross-provider alias fan-out', () => {
     expect(result).toBeNull();
   });
 
-  it('marks fallback activated when only synthesized candidates exist', () => {
-    // The nested alias DOES name the current provider, so it is eligible for
-    // middle-power fallback — its pattern simply matches nothing. The parent then
-    // has no genuine candidate and must fall through to the synthesized one.
+  it('returns null when nested alias patterns for the current provider match nothing', () => {
     const aliases = {
       parent: ['missing-on-openai'],
       'missing-on-openai': ['openai/no-such-model-*'],
     };
     const result = resolveModel('parent', aliases, { openai: openaiCatalog }, 'openai');
-    expect(result).not.toBeNull();
-    expect(result.fallback.activated).toBe(true);
-    expect(result.fallback.reason).toBe('no_alias_match_and_not_in_available_models');
+    expect(result).toBeNull();
   });
 
-  it('prefers a genuine match over a synthesized one from a sibling pattern', () => {
-    // One child synthesizes (names openai, matches nothing); the other matches for real.
+  it('resolves the genuine sibling when another sibling matches nothing', () => {
     const aliases = {
       parent: ['missing-on-openai', 'gpt-5-nano'],
       'missing-on-openai': ['openai/no-such-model-*'],
@@ -388,7 +379,5 @@ describe('cross-provider alias fan-out', () => {
     const result = resolveModel('parent', aliases, { openai: openaiCatalog }, 'openai');
     expect(result).not.toBeNull();
     expect(result.resolvedModel).toBe('gpt-5-nano-2025-08-07');
-    expect(result.fallback.activated).toBe(false);
-    expect(result.log.some(l => l.includes('ignoring 1 synthesized fallback candidate'))).toBe(true);
   });
 });
