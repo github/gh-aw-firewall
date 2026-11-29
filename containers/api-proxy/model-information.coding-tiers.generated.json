@@ -68,6 +68,9 @@
     "tier": "standard",
     "releaseDate": "2026-09-28"
   },
+  "gemini-3-1-pro-preview": {
+    "tier": "premium"
+  },
   "gemini-3-8-flash": {
     "tier": "lightweight",
     "releaseDate": "2026-09-02"
