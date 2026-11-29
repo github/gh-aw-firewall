@@ -132,6 +132,7 @@ function hasStrictFallbackOptOutAlias(aliasModels, requestedModel, provider) {
     splitModelParameters(rawModel).baseModel,
     provider,
   ).toLowerCase();
+  if (provider === 'copilot' && normalizedKey === 'auto') return false;
   const matchedKey = Object.keys(aliasModels)
     .find(name => name.toLowerCase() === normalizedKey);
   return matchedKey !== undefined && aliasModels[matchedKey]?.fallback === false;
@@ -229,8 +230,8 @@ function makeModelBodyTransform(
       if (!resolved) {
         const now = Date.now();
         if (lastAliasRefreshAt === null || now - lastAliasRefreshAt >= RESOLUTION_REFRESH_COOLDOWN_MS) {
-          lastAliasRefreshAt = now;
           await refreshModels();
+          lastAliasRefreshAt = Date.now();
           resolved = rewriteModelInBody(
             body, provider, MODEL_ALIASES.models, resolvableModels(),
             null, MODEL_POLICY_CONFIG, eligibilityRequest, aliasOptions,

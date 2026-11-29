@@ -1065,6 +1065,59 @@ test('unresolved strict alias with fallback: false still disables automatic runt
   expect(res.writeHead).toHaveBeenCalledWith(404, expect.any(Object));
 });
 
+test('Copilot Chat auto pass-through does not inherit fallback: false from an unused apiProxy.models.auto alias', async () => {
+  load({
+    AWF_MODEL_ALIASES: JSON.stringify({
+      models: { auto: { patterns: ['copilot/gpt-5.4'], fallback: false } },
+    }),
+  });
+  catalog.replaceRuntimeModels('copilot', [
+    record('gpt-5.4', { supportedEndpoints: ['/chat/completions'] }),
+  ]);
+  const transform = require('./model-config').makeModelBodyTransform(
+    'copilot', { copilot: ['gpt-5.4'] }, async () => {}, null, catalog.getRuntimeModels, true,
+  );
+  const { req } = await start(
+    { model: 'auto', messages: [{ role: 'user', content: 'hi' }] },
+    'copilot', '/chat/completions', { transform, host: 'custom.example.com' },
+  );
+  expect(req.awfModelRecoveryDisabled).toBeUndefined();
+  expect(JSON.parse(sent(0)).model).toBe('auto');
+});
+
+test('concurrent alias misses both await the in-flight refresh before cooldown activates', async () => {
+  load({
+    AWF_MODEL_ALIASES: JSON.stringify({
+      models: { strict: { patterns: ['copilot/gpt-5.4'], fallback: false } },
+    }),
+  });
+  const cached = { copilot: [] };
+  let finishRefresh;
+  let pendingRefresh = null;
+  const refresh = jest.fn(() => {
+    if (!pendingRefresh) {
+      pendingRefresh = new Promise(resolve => {
+        finishRefresh = () => {
+          cached.copilot = ['gpt-5.4'];
+          catalog.replaceRuntimeModels('copilot', [record('gpt-5.4', { supportedEndpoints: ['/chat/completions'] })]);
+          resolve();
+        };
+      });
+    }
+    return pendingRefresh;
+  });
+  const transform = require('./model-config').makeModelBodyTransform(
+    'copilot', cached, refresh, null, catalog.getRuntimeModels, true,
+  );
+  const body = Buffer.from(JSON.stringify({ model: 'strict', messages: [] }));
+  const first = transform(body, { method: 'POST', url: '/chat/completions' });
+  const second = transform(body, { method: 'POST', url: '/chat/completions' });
+  finishRefresh();
+  const [res1, res2] = await Promise.all([first, second]);
+  expect(JSON.parse(res1.toString('utf8')).model).toBe('gpt-5.4');
+  expect(JSON.parse(res2.toString('utf8')).model).toBe('gpt-5.4');
+});
+
 test('sequential unavailable gpt-5.99 misses reuse the refreshed catalogue during cooldown instead of refetching every turn', async () => {
   load({
     AWF_MODEL_ALIASES: JSON.stringify({ models: { 'gpt-5': ['copilot/gpt-5*'] } }),
