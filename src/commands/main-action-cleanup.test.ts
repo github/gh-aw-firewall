@@ -95,6 +95,67 @@ describeMainAction(({
   });
 
   describe('external runtime cleanup failures', () => {
+    it.each([
+      ['resolving', false],
+      ['resolving', true],
+      ['rejecting', false],
+      ['rejecting', true],
+    ] as const)('preserves a %s thenable rejection through cleanup (unified=%s)', async (kind, unified) => {
+      const then = jest.fn((resolve: (value: undefined) => void, reject: (error: Error) => void) => {
+        if (kind === 'resolving') resolve(undefined);
+        else reject(new Error('thenable was assimilated'));
+      });
+      const failure = { then };
+      const backend = {
+        runtime: 'cloud-hypervisor',
+        preflight: jest.fn(), start: jest.fn(), exec: jest.fn(),
+        collectDiagnostics: jest.fn(), stop: jest.fn().mockRejectedValue(failure),
+      };
+      const config = {
+        ...MAIN_ACTION_STUB_CONFIG,
+        ...(unified ? { containerRuntime: 'cloud-hypervisor', enclaves: { enabled: true } } : {}),
+      } as WrapperConfig;
+
+      await expect(buildCleanupFn(config, () => true, () => true, backend)()).rejects.toBe(failure);
+
+      expect(then).not.toHaveBeenCalled();
+      expect(dockerHostLifecycle.stopDockerEnclaveLifecycle).toHaveBeenCalledTimes(1);
+      expect(mockedEnclaveHostLifecycle.stopCloudHypervisorEnclaveLifecycle).toHaveBeenCalledTimes(1);
+      expect(mockedDockerManager.preserveIptablesAudit).toHaveBeenCalledTimes(1);
+      expect(mockedEnclaveGithubGateway.disconnectEnclaveGithubGateway).toHaveBeenCalledTimes(unified ? 0 : 1);
+      expect(mockedDockerManager.stopContainers).toHaveBeenCalledTimes(unified ? 0 : 1);
+    });
+
+    it('retains a falsy external runtime rejection after teardown', async () => {
+      const backend = {
+        runtime: 'cloud-hypervisor',
+        preflight: jest.fn(), start: jest.fn(), exec: jest.fn(),
+        collectDiagnostics: jest.fn(), stop: jest.fn().mockRejectedValue(undefined),
+      };
+
+      await expect(buildCleanupFn(MAIN_ACTION_STUB_CONFIG, () => true, () => false, backend)())
+        .rejects.toBeUndefined();
+      expect(mockedDockerManager.preserveIptablesAudit).toHaveBeenCalledTimes(1);
+      expect(mockedDockerManager.stopContainers).toHaveBeenCalledTimes(1);
+    });
+
+    it('prioritizes audit recovery over a thenable runtime rejection', async () => {
+      const failure = { then: jest.fn() };
+      const auditError = new Error('audit recovery failed');
+      const backend = {
+        runtime: 'cloud-hypervisor',
+        preflight: jest.fn(), start: jest.fn(), exec: jest.fn(),
+        collectDiagnostics: jest.fn(), stop: jest.fn().mockRejectedValue(failure),
+      };
+      mockedDockerManager.preserveIptablesAudit.mockImplementationOnce(() => { throw auditError; });
+
+      await expect(buildCleanupFn(MAIN_ACTION_STUB_CONFIG, () => true, () => false, backend)())
+        .rejects.toBe(auditError);
+      expect(failure.then).not.toHaveBeenCalled();
+      expect(mockedEnclaveHostLifecycle.stopCloudHypervisorEnclaveLifecycle).toHaveBeenCalledTimes(1);
+      expect(mockedDockerManager.stopContainers).not.toHaveBeenCalled();
+    });
+
     it.each([false, true])('prioritizes audit recovery over external runtime failure (unified=%s)', async (unified) => {
       const runtimeError = new Error('runtime cleanup failed');
       const auditError = new Error('audit recovery failed');
@@ -599,7 +660,7 @@ describeMainAction(({
       await expect(cleanupExternalRuntime(
         { ...MAIN_ACTION_STUB_CONFIG, diagnosticLogs: true, keepContainers: true },
         backend,
-      )).resolves.toBe(failure);
+      )).resolves.toEqual({ error: failure });
 
       expect(backend.preserve).not.toHaveBeenCalled();
       expect(backend.stop).not.toHaveBeenCalled();

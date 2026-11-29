@@ -5,7 +5,7 @@ import type { WrapperConfig } from '../../types';
 export async function cleanupExternalRuntime(
   config: WrapperConfig,
   backend: ExternalAgentRuntimeBackend | undefined,
-): Promise<unknown> {
+): Promise<{ error: unknown } | undefined> {
   if (!backend) return;
   try {
     if (config.diagnosticLogs) {
@@ -23,6 +23,6 @@ export async function cleanupExternalRuntime(
         : 'External runtime cleanup failed; continuing with infrastructure teardown.',
       error,
     );
-    return error;
+    return { error };
   }
 }

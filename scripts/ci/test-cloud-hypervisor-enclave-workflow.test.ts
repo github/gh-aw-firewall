@@ -84,6 +84,7 @@ describe('Cloud Hypervisor enclave conformance CI boundary', () => {
     const selectors = command.match(/[\w/.-]+\.test\.ts/g)!;
     expect(selectors.length).toBeGreaterThan(20);
     expect(workflow.on.pull_request.paths).toContain('scripts/ci/collect-enclave-smoke-debug/**');
+    expect(workflow.on.pull_request.paths).toContain('src/commands/cleanup/**');
     for (const module of ['projections', 'safe-fs', 'redaction', 'publication', 'cli']) {
       expect(selectors).toContain(`scripts/ci/collect-enclave-smoke-debug/${module}.test.ts`);
     }

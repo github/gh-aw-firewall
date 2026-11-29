@@ -43,7 +43,7 @@ async function runCleanup(
   closeCloudHypervisorEnclaveAdmissions(config);
   closeDockerEnclaveAdmissions(config);
 
-  let externalRuntimeCleanupError: unknown;
+  let externalRuntimeCleanupError: { error: unknown } | undefined;
   if (externalRuntimeBackend) {
     externalRuntimeCleanupError = await cleanupExternalRuntime(config, externalRuntimeBackend);
   }
@@ -72,7 +72,7 @@ async function runCleanup(
   if (auditRecoveryFailure) throw auditRecoveryFailure.error;
   if (externalRuntimeCleanupError
     && config.containerRuntime === 'cloud-hypervisor' && config.enclaves?.enabled) {
-    throw externalRuntimeCleanupError;
+    throw externalRuntimeCleanupError.error;
   }
   if (containersStarted) {
     await disconnectEnclavePeers(config, enclaveAudit);
@@ -80,5 +80,5 @@ async function runCleanup(
   }
 
   await teardownInfrastructure(config, containersStarted, getHostIptablesSetup, !externalRuntimeCleanupError);
-  if (externalRuntimeCleanupError) throw externalRuntimeCleanupError;
+  if (externalRuntimeCleanupError) throw externalRuntimeCleanupError.error;
 }
