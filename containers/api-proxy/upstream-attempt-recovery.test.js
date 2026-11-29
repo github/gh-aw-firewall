@@ -2,7 +2,7 @@
 
 const { createAttemptRecovery } = require('./upstream-attempt-recovery');
 
-function setup({ chain = ['blocked', 'next'], reqOverrides = {}, body: liveBody } = {}) {
+function setup({ chain = ['blocked', 'next'], reqOverrides = {}, body: liveBody, headers: liveHeaders } = {}) {
   const body = Buffer.from('{"model":"first","messages":[]}');
   const req = { method: 'POST', url: '/v1/chat/completions', ...reqOverrides };
   const cancellation = { cancelled: false };
@@ -16,7 +16,7 @@ function setup({ chain = ['blocked', 'next'], reqOverrides = {}, body: liveBody 
     requestHeaders: headers, cancellation,
   }, {
     getBody: () => liveBody || body,
-    getRequestHeaders: () => headers,
+    getRequestHeaders: () => liveHeaders || headers,
     getFallbackModels,
     isFallbackModelPermitted: model => model !== 'blocked',
     sendUpstreamRequest, logRequest,
@@ -42,13 +42,32 @@ test('ordered recovery skips rejected entries, accepts the next candidate, and r
 
 test('origin is pre-budget while same-provider recovery reads the final body lazily', () => {
   const liveBody = Buffer.from('{"model":"first","messages":[],"max_tokens":99}');
-  const { origin, body, onModelFallback, sendUpstreamRequest } = setup({ body: liveBody });
+  const liveHeaders = { 'content-length': String(liveBody.length), 'x-live-header': 'final' };
+  const { origin, body, onModelFallback, sendUpstreamRequest } = setup({
+    body: liveBody, headers: liveHeaders,
+  });
   expect(origin.body).toBe(body);
   expect(origin.sourceBody).toBe(body);
+  expect(origin.requestHeaders).not.toHaveProperty('x-live-header');
   expect(onModelFallback()).toBe(true);
   expect(JSON.parse(sendUpstreamRequest.mock.calls[0][1].body)).toEqual({
     model: 'next', messages: [], max_tokens: 99,
   });
+  expect(sendUpstreamRequest.mock.calls[0][0]).toEqual({
+    'content-length': String(sendUpstreamRequest.mock.calls[0][1].body.length),
+    'x-live-header': 'final',
+  });
+});
+
+test('independent attempts do not share fallback state', () => {
+  const first = setup();
+  const second = setup();
+  expect(first.onModelFallback()).toBe(true);
+  expect(second.onModelFallback()).toBe(true);
+  expect(first.sendUpstreamRequest).toHaveBeenCalledTimes(1);
+  expect(second.sendUpstreamRequest).toHaveBeenCalledTimes(1);
+  expect(first.onModelFallback()).toBe(false);
+  expect(second.onModelFallback()).toBe(false);
 });
 
 test('exhausted ordered chains return control to the original failure handler', () => {
