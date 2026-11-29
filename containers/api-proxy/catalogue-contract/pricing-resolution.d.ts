@@ -80,8 +80,10 @@ export interface CentralPricingFact {
 export interface PricingCapture {
   readonly identity: ModelIdentity | null;
   readonly scope: ModelScope | null;
-  /** Protocol identity; Decisions cannot use ordinary model-level tariffs. */
+  /** Protocol identity; GitHub Copilot Decisions cannot use ordinary model-level tariffs. */
   readonly endpoint?: string;
+  /** Whether the trusted serving backend is GitHub Copilot; unknown is conservative. */
+  readonly githubCopilotBackend?: boolean;
   readonly inputTokens: number;
   /** null means the authoritative loader capture was absent/not reached. */
   readonly time: number | null;

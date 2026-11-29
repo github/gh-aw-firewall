@@ -243,7 +243,7 @@ function createUpstreamResponseHandlers({
     }
 
     setupTokenTracking(proxyRes, body, {
-      requestId, provider, req, res, upstreamPath, startTime, billingInfo,
+      requestId, provider, req, res, targetHost, upstreamPath, startTime, billingInfo,
       initiatorSent, span, isStreaming,
       trackTokenUsage,
       sanitizeForLog,

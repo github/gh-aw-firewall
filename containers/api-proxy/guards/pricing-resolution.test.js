@@ -244,6 +244,17 @@ test.each(['gpt-6-luna', 'gpt-6-luna-decisions'])(
   },
 );
 
+test('custom Copilot backend retains operator prices for Decisions despite GitHub exclusion', () => {
+  process.env.AWF_API_PROXY_PROVIDERS = JSON.stringify({ copilot: { models: {
+    'gpt-6-luna': { cost: { input: 0.000002, output: 0.000004, cache_read: 0 } },
+  } } });
+  const options = { endpoint: 'decisions', githubCopilotBackend: false };
+  expect(charge('gpt-6-luna', options)).toMatchObject({ pricingSource: 'operator' });
+  expect(getAiCreditsReflectState().total).toBeGreaterThan(0);
+  expect(logs.lines.filter(line => line.event === 'unsupported_endpoint_ai_credits_pricing')).toEqual([]);
+  expect(charge('gpt-6-luna', { ...options, githubCopilotBackend: true })).toBeNull();
+});
+
 test.each(['gpt-6-luna-decisions', 'GPT-6-LUNA-DECISIONS', 'gpt-6-luna-decisions?effort=low'])(
   'canonical Decisions-only identity %s stays unpriced with an accurate preflight warning',
   model => {

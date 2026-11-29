@@ -196,6 +196,12 @@ function buildUpstreamPath(reqUrl, targetHost, basePath) {
   return prefix + pathname + targetUrl.search;
 }
 
+function getPricingEndpoint(upstreamPath) {
+  const path = upstreamPath.startsWith('/') ? upstreamPath : `/${upstreamPath}`;
+  const pathname = new URL(`http://localhost${path}`).pathname.replace(/\/+$/, '');
+  return pathname.endsWith('/decisions') ? 'decisions' : undefined;
+}
+
 /**
  * Strip all known Gemini API-key query parameters from a request URL.
  *
@@ -371,6 +377,7 @@ module.exports = {
   parseApiTargetAndBasePath,
   normalizeBasePath,
   buildUpstreamPath,
+  getPricingEndpoint,
   stripGeminiKeyParam,
   shouldStripHeader,
   composeBodyTransforms,

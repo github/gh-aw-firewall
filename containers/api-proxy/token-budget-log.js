@@ -21,6 +21,7 @@ function computeTokenBudgetUsage(context, normalizedUsage, model) {
   const options = Object.hasOwn(context, 'catalogue') ? { catalogue: context.catalogue } : {};
   if (context.runtimeCatalog) options.runtimeCatalog = context.runtimeCatalog;
   if (context.endpoint) options.endpoint = context.endpoint;
+  if (context.githubCopilotBackend !== undefined) options.githubCopilotBackend = context.githubCopilotBackend;
   if (purpose) options.purpose = purpose;
   const aiCreditsUsage = applyAiCreditsUsage(normalizedUsage, model, provider, options);
   if (purpose !== 'routing_classification') applyMaxCacheMissesUsage(normalizedUsage);

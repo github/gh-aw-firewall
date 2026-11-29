@@ -7,6 +7,8 @@ describe('upstream-token', () => {
     '/v1\\decisions',
     '/v1/./decisions',
     '/openai/v1/unused/../decisions///?api-version=test#section',
+    '//decisions',
+    '///decisions',
   ])('uses the normalized upstream Decisions scope at %s, not the caller path', upstreamPath => {
     const { resetAiCreditsGuardForTests, getAiCreditsReflectState } = require('./guards/ai-credits-guard');
     resetAiCreditsGuardForTests();
@@ -29,6 +31,16 @@ describe('upstream-token', () => {
       logs.mockRestore();
       resetAiCreditsGuardForTests();
     }
+  });
+
+  test('accepts a normalized path consisting of multiple slashes', () => {
+    const trackTokenUsage = jest.fn();
+    expect(() => setupTokenTracking({}, Buffer.from('{}'), {
+      requestId: 'req-slashes', provider: 'copilot', req: { url: '/v1/./..//' },
+      upstreamPath: '///', startTime: 123, span: {}, isStreaming: false,
+      trackTokenUsage, sanitizeForLog: value => value, metrics: {}, otel: {}, logRequest: jest.fn(),
+    })).not.toThrow();
+    expect(trackTokenUsage).toHaveBeenCalledTimes(1);
   });
 
   test('extracts request model and wires OTEL usage/span callbacks', () => {

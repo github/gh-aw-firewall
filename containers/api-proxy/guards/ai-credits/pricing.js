@@ -151,6 +151,8 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
       capture.identity = provider
         ? resolveModelIdentity(pricingModel, provider, { scope, policy: { providerPrefix: false } }).identity : null;
       capture.endpoint = getPricingEndpoint(pricingModel, provider, options, capture.identity);
+      capture.githubCopilotBackend = options.githubCopilotBackend ??
+        isGithubCopilotCatalogTarget(deriveCopilotApiTarget(process.env));
       resolution = resolvePricing(capture);
     } catch {
       if (!options.quiet) state.pricingFailure = true;
@@ -163,7 +165,7 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
       throw error;
     }
     if (resolution.missingModelPricing && !options.quiet) {
-      if (provider === PROVIDER_COPILOT && capture.endpoint === 'decisions') {
+      if (provider === PROVIDER_COPILOT && capture.endpoint === 'decisions' && capture.githubCopilotBackend) {
         warnUnsupportedEndpointPricing(state);
       } else {
         warnSelectedModelPricing(model, provider, resolution.result, state);
@@ -241,7 +243,7 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
   function checkModelPricing(model, provider = undefined, options = {}) {
     if (getState().pricingFailure) return buildPricingResolutionError();
     const cache = model && options.pricingCache instanceof Map ? options.pricingCache : null;
-    const cacheKey = cache ? `${provider || ''}\u0000${model}` : null;
+    const cacheKey = cache ? `${provider || ''}\u0000${model}\u0000${options.endpoint || ''}\u0000${options.githubCopilotBackend ?? ''}` : null;
     if (cache && cache.has(cacheKey)) return cache.get(cacheKey);
     try {
       getAiCreditsConfig();
@@ -249,7 +251,8 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
         const selected = resolveModelPricing(model, getState(), provider, 0, { ...options, quiet: true });
         if (selected?.estimate) warnSelectedModelPricing(model, provider, selected);
         else if (!selected || !isModelPriceable(model, provider, options)) {
-          if (provider === PROVIDER_COPILOT && getPricingEndpoint(model, provider, options) === 'decisions') {
+          if (provider === PROVIDER_COPILOT && getPricingEndpoint(model, provider, options) === 'decisions' &&
+              (options.githubCopilotBackend ?? isGithubCopilotCatalogTarget(deriveCopilotApiTarget(process.env)))) {
             warnUnsupportedEndpointPricing();
           } else {
             warnMissingModelPricing(model);

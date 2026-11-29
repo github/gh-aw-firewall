@@ -112,7 +112,8 @@ function resolveCentralTariff(capture, fact) {
  */
 function resolvePricing(capture) {
   // Existing sources do not carry endpoint-scoped Copilot Decisions tariffs.
-  if (capture.scope?.provider === 'copilot' && capture.endpoint === 'decisions') {
+  if (capture.scope?.provider === 'copilot' && capture.endpoint === 'decisions' &&
+      capture.githubCopilotBackend !== false) {
     return outcome(capture, null, undefined, true);
   }
   const { sources, inputTokens } = capture;

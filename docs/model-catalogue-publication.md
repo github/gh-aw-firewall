@@ -68,12 +68,14 @@ unresolved, not zero. No currency, units, tiers or effective dates are invented 
 fit an unverified tariff into the numeric contract.
 
 A Copilot `/v1/decisions` response may identify its model as `gpt-6-luna`.
-Accounting retains the upstream endpoint context and rejects ordinary Copilot
+Accounting retains the upstream endpoint and serving backend context and rejects ordinary Copilot
 prices, runtime model-level prices, configured defaults and median estimates for
 Decisions. Canonical Decisions-only identities are also unresolved without that
 context. `unsupported_endpoint_ai_credits_pricing` warns that usage is unpriced;
 token counts remain recorded, but no zero-dollar charge is emitted. Such usage
 is excluded from AI-credit totals, so budget enforcement can undercount spending.
+This exclusion applies to GitHub Copilot backends, not custom backends using the
+Copilot adapter, whose configured pricing remains eligible.
 
 Ordinary `copilot/gpt-6-luna` tariffs, including estimated legacy components,
 do not establish Decisions pricing. The [native OpenAI Decisions guide](https://developers.openai.com/api/docs/guides/decisions)
