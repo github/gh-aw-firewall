@@ -1,0 +1,48 @@
+name: Missing or incorrect model pricing
+description: Report an AWF pricing catalogue gap or an accounting consumer that cannot resolve a tariff.
+title: "[Pricing]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        AWF maintains model pricing for its proxy and downstream consumers such as gh-aw.
+        Missing pricing is unknown, not free; estimates are not verified billing.
+        Share only redacted accounting metadata, never credentials, prompts, request bodies, or full environment dumps.
+        See [pricing coverage and reporting](https://github.com/github/gh-aw-firewall/blob/main/docs/model-catalogue-publication.md#reporting-missing-or-incorrect-pricing).
+  - type: input
+    id: model
+    attributes:
+      label: Exact model ID
+      description: Include the wire model ID and any returned model ID; redact private deployment identifiers.
+      placeholder: gpt-6-luna
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Provider and accounting scope
+      description: State the serving backend, channel (Copilot API, native API, or BYOK), endpoint, and whether a custom deployment or operator pricing override is in use. Do not include private URLs.
+      placeholder: "copilot / copilot-api / responses; default deployment, no operator override"
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions and pricing catalogue identity
+      description: Include AWF and consumer versions (for example gh-aw), pricing source, snapshot revision/source commit, observation time, and refresh status when available. Use unknown for unavailable fields.
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed accounting and expected behavior
+      description: Include the missing/estimated pricing warning or unresolved-accounting status, redacted token counts (input, cache reads/writes, output/reasoning), and affected tier. Distinguish recorded usage from estimates.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence and related consumer issue
+      description: Link an affected run or consumer issue and any authoritative provider pricing documentation, including currency, units, tier thresholds, and effective dates. If no authoritative price is available, say so rather than guessing.
+    validations:
+      required: true

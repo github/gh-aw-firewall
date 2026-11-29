@@ -42,6 +42,28 @@ describe('offline pricing consumer v1', () => {
     expect(Object.keys(snapshot.imported[0].prices).length).toBeGreaterThan(0);
   });
 
+  it.each([
+    ['gpt-5.6-luna', 200000, ['0.2', '0.02', '0.25', '1.2'], ['0.4', '0.04', '0.5', '1.8']],
+    ['gpt-6-luna', 272000, ['0.1', '0.01', '0.125', '0.5'], ['0.2', '0.02', '0.25', '0.75']],
+  ])('exports %s pricing for downstream accounting without borrowing Decisions tariffs',
+    (id, threshold, basePrices, longPrices) => {
+      const snapshot = readPricingSnapshot(JSON.stringify(getPricingSnapshot()));
+      const record = snapshot.maintained.find(model => model.identity.key === `copilot/${id}`)!;
+      expect(record.identity.rawId).toBe(id);
+      expect(record.tariffs).toHaveLength(2);
+      for (const [tier, prices] of [['default', basePrices], ['long_context', longPrices]] as const) {
+        const tariff = record.tariffs.find(item => item.tier === tier)!;
+        expect(tariff.scope).toEqual({ provider: 'copilot', channel: 'copilot-api' });
+        expect(tariff.currency).toBe('USD');
+        expect(tariff.unit).toBe('USD_PER_1M_TOKENS');
+        expect(['input', 'cachedInput', 'cacheWrite', 'output']
+          .map(field => tariff.components[field as keyof typeof tariff.components]!.price)).toEqual(prices);
+        expect(tariff.promptTokensAbove).toBe(tier === 'long_context' ? threshold : undefined);
+      }
+      expect(snapshot.maintained.some(model => model.identity.rawId === `${id}-decisions`)).toBe(false);
+    },
+  );
+
   it('retains decimal text, absent, unavailable and zero components, and exact scoped identities', () => {
     const snapshot = fixture();
     const model = snapshot.maintained[0];
