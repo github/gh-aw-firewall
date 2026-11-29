@@ -10,12 +10,19 @@ const { evaluateModelEligibility, pinRequestEligibility, proxyEligibilityStore }
 const { NATIVE_PROVIDER_HOSTS, getReasoningScope } = require('./model-reasoning');
 const {
   ROUTING_ENDPOINT_PROTOCOLS,
+  ROUTING_SUPPORTED_EFFORTS,
   buildRoutingCandidates,
   normalizeRoutingAllowNoEffort,
   normalizeRoutingEffortOverride,
   normalizeRoutingEndpoints,
   normalizeRoutingSupportedEfforts,
 } = require('./routing-candidates');
+const {
+  appendModelParameters,
+  extractQueryEffort,
+  extractBodyEffort,
+  applyBodyEffort,
+} = require('./model-parameters');
 const {
   PROTOCOL_TO_CANONICAL_ENDPOINT,
   buildNormalizedCatalogueSnapshot,
@@ -326,6 +333,7 @@ function selectTierFallbackCandidates(options) {
     eligibilityRequest: suppliedEligibilityRequest,
     runtimeCatalog,
     allowEmptySupportedEfforts = false,
+    allowUnknownNoEffort = false,
   } = options;
 
   if (catalogue?.discovery === 'complete' && Array.isArray(catalogue.models) && catalogue.models.length === 0) {
@@ -349,6 +357,7 @@ function selectTierFallbackCandidates(options) {
       allowNoEffort,
       effortOverride,
       allowEmptySupportedEfforts,
+      allowUnknownNoEffort,
       eligibilityRequest,
     });
   } catch (error) {
@@ -631,6 +640,113 @@ async function selectModelForManagement(request, deps) {
   });
 }
 
+/**
+ * Shared proxy-auto ranking helper used by both scoped-auto and Copilot
+ * Responses auto (and `/reflect` scoped-auto candidate projection).
+ *
+ * @param {object} params
+ * @returns {ReadonlyArray<object>}
+ */
+function selectProxyAutoCandidates({
+  provider,
+  canonicalEndpoint,
+  models,
+  records,
+  policy = null,
+  effortOverride = null,
+  options = {},
+}) {
+  if (effortOverride !== null && !ROUTING_SUPPORTED_EFFORTS.includes(effortOverride)) {
+    return EMPTY_CANDIDATES;
+  }
+  const discoveredModels = [...new Set(
+    (models || []).filter(model => typeof model === 'string' && model.length > 0),
+  )];
+  if (discoveredModels.length === 0) return EMPTY_CANDIDATES;
+
+  const catalogue = buildNormalizedCatalogueSnapshot({
+    provider,
+    discoveredModels,
+    runtimeModels: Array.isArray(records) ? records : [],
+    scope: options.scope,
+  });
+
+  return selectTierFallbackCandidates({
+    catalogue,
+    policy: policy || {},
+    endpoints: [canonicalEndpoint],
+    allowNoEffort: true,
+    allowUnknownNoEffort: true,
+    effortOverride,
+    objective: 'default',
+    eligibilityRequest: options.eligibilityRequest,
+    eligibilityScope: options.scope,
+    runtimeCatalog: options.runtimeCatalog,
+    ...(options.codingTiers !== undefined ? { codingTiers: options.codingTiers } : {}),
+  });
+}
+
+/**
+ * Shared proxy-auto rewrite helper: reconciles query/body effort, ranks
+ * candidates via `selectProxyAutoCandidates`, builds `(model, effort)` retry
+ * tuples, and writes the selected model (and effort when no query/body effort
+ * was provided) into a shallow-cloned request body.
+ *
+ * @param {object} params
+ * @returns {{ body: Buffer, originalModel: string, resolvedModel: string, candidates: string[], candidateEntries: ReadonlyArray<object>, log: string[] } | null}
+ */
+function rewriteProxyAutoBody({
+  parsed,
+  originalModel,
+  parameterSuffix,
+  provider,
+  endpoint,
+  canonicalEndpoint,
+  models,
+  records,
+  policy,
+  options = {},
+  logPrefix,
+  stripFields = [],
+}) {
+  const queryEffort = extractQueryEffort(parameterSuffix);
+  const bodyEffort = extractBodyEffort(parsed, endpoint);
+  if (queryEffort !== null && bodyEffort !== null && queryEffort !== bodyEffort) return null;
+  const effortOverride = queryEffort !== null ? queryEffort : bodyEffort;
+
+  const ranked = selectProxyAutoCandidates({
+    provider,
+    canonicalEndpoint,
+    models,
+    records,
+    policy,
+    effortOverride,
+    options,
+  });
+  if (ranked.length === 0) return null;
+
+  const candidates = ranked.map(entry => appendModelParameters(entry.wireModel, parameterSuffix));
+  const candidateEntries = Object.freeze(ranked.map((entry, index) => Object.freeze({
+    model: candidates[index],
+    wireModel: entry.wireModel,
+    effort: entry.effort,
+  })));
+  const resolvedModel = candidates[0];
+  const nextBody = { ...parsed, model: resolvedModel };
+  for (const field of stripFields) delete nextBody[field];
+  if (queryEffort === null && bodyEffort === null && ranked[0].effort !== null) {
+    applyBodyEffort(nextBody, endpoint, ranked[0].effort);
+  }
+  return {
+    body: Buffer.from(JSON.stringify(nextBody), 'utf8'),
+    originalModel,
+    resolvedModel,
+    candidates,
+    candidateEntries,
+    log: [`${logPrefix}: "${originalModel}" → "${resolvedModel}"`],
+  };
+}
+
 module.exports = {
   MAX_CANDIDATE_MODEL_PATTERNS,
   MAX_CANDIDATE_MODEL_PATTERN_LENGTH,
@@ -647,7 +763,9 @@ module.exports = {
   passesStaticModelPreflight,
   rankTierFallbackPool,
   resolveEffectiveFallbackObjective,
+  rewriteProxyAutoBody,
   selectModelForManagement,
+  selectProxyAutoCandidates,
   selectTierFallbackCandidates,
   validateSelectModelRequest,
 };

@@ -217,6 +217,15 @@ function recordModelRecovery({ req, provider, requestedModel, fromModel, toModel
     from_model: sanitizeForLog(fromModel), to_model: sanitizeForLog(toModel),
     from_provider: provider, to_provider: provider, reason,
   });
+  logRequest('warn', 'model_substitution_deprecated', {
+    request_id: requestId,
+    provider,
+    mechanism: 'automatic_model_recovery',
+    original_model: sanitizeForLog(fromModel),
+    resolved_model: sanitizeForLog(toModel),
+    reason,
+    message: `Automatic model-recovery substitution ("${sanitizeForLog(fromModel)}" → "${sanitizeForLog(toModel)}") is deprecated and will be removed in a future AWF release. Configure an explicit fallbackModels chain or POST /select-model instead.`,
+  });
 }
 
 function recoverRequestModel(body, provider, req, requestId, logRequest) {

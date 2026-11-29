@@ -97,11 +97,13 @@ function normalizeModel(id, metadata, provider, scope, records, reasoningOptions
       return [];
     })
     : undefined;
-  const providerProtocols = provider === 'anthropic'
-    ? new Set(['messages'])
-    : provider === 'copilot'
-      ? new Set(['responses', 'chat-completions', 'messages', 'decisions'])
-      : new Set(['responses', 'chat-completions', 'decisions']);
+  const providerProtocols = scope?.deployment !== undefined
+    ? new Set(['responses', 'chat-completions', 'messages', 'decisions'])
+    : provider === 'anthropic'
+      ? new Set(['messages'])
+      : provider === 'copilot'
+        ? new Set(['responses', 'chat-completions', 'messages', 'decisions'])
+        : new Set(['responses', 'chat-completions', 'decisions']);
 
   const normalized = pinModelReasoning(freezeModel({
     id,

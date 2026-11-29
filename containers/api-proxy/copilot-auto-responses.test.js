@@ -1,5 +1,8 @@
 'use strict';
 
+const { buildNormalizedCatalogueSnapshot } = require('./routing-catalogue');
+const { selectTierFallbackCandidates } = require('./tier-model-selector');
+
 let makeModelBodyTransform;
 
 describe('Copilot Responses auto routing', () => {
@@ -8,6 +11,7 @@ describe('Copilot Responses auto routing', () => {
   beforeEach(() => {
     delete process.env.AWF_ALLOWED_MODELS;
     delete process.env.AWF_DISALLOWED_MODELS;
+    delete process.env.AWF_MODEL_ALIASES;
     jest.isolateModules(() => {
       ({ makeModelBodyTransform } = require('./model-config'));
     });
@@ -37,7 +41,7 @@ describe('Copilot Responses auto routing', () => {
     );
   }
 
-  it('routes Responses auto to the highest-version inventory model compatible with Codex', async () => {
+  it('routes Responses auto in coding-tier order (standard before unclassified)', async () => {
     const transform = createTransform();
     const req = { method: 'POST', url: '/v1/responses?stream=true' };
     const body = Buffer.from(JSON.stringify({
@@ -49,11 +53,119 @@ describe('Copilot Responses auto routing', () => {
     const result = await transform(body, req);
 
     expect(JSON.parse(result.toString('utf8'))).toEqual({
-      model: 'gpt-5.4-codex',
+      model: 'gpt-5.3-codex',
       input: 'Hello',
       tools: [{ type: 'custom' }],
     });
-    expect(req.awfModelCandidates).toEqual(['gpt-5.4-codex', 'gpt-5.3-codex']);
+    expect(req.awfModelCandidates).toEqual(['gpt-5.3-codex', 'gpt-5.4-codex']);
+  });
+
+  it('selects non-Codex-named Responses models such as gpt-6.2-sol and matches POST /select-model parity', async () => {
+    const richRecords = [
+      { id: 'gpt-6.2-sol', supportedEndpoints: ['/responses', '/chat/completions'], supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh'] },
+      { id: 'gpt-5.3-codex', supportedEndpoints: ['/responses'], supportedReasoningEfforts: ['low', 'medium', 'high'] },
+      { id: 'gpt-5.5-chat', supportedEndpoints: ['/chat/completions'], supportedReasoningEfforts: ['medium'] },
+    ];
+    const richModels = { copilot: richRecords.map(r => r.id) };
+    const transform = createTransform({ models: richModels, getRuntimeModels: () => richRecords });
+    const req = { method: 'POST', url: '/responses' };
+
+    const result = await transform(Buffer.from(JSON.stringify({ model: 'auto', input: 'Hello' })), req);
+    expect(JSON.parse(result.toString('utf8'))).toEqual({
+      model: 'gpt-6.2-sol',
+      input: 'Hello',
+      reasoning: { effort: 'medium' },
+    });
+
+    const catalogue = buildNormalizedCatalogueSnapshot({
+      provider: 'copilot',
+      discoveredModels: richModels.copilot,
+      runtimeModels: richRecords,
+    });
+    const selectorRanked = selectTierFallbackCandidates({
+      catalogue,
+      endpoints: ['/responses'],
+      allowNoEffort: true,
+      objective: 'default',
+    });
+    expect(req.awfModelCandidates).toEqual(selectorRanked.map(entry => entry.wireModel));
+    expect(req.awfModelCandidateEntries.map(entry => entry.effort)).toEqual(
+      selectorRanked.map(entry => entry.effort),
+    );
+  });
+
+  it.each(['auto?effort=high', 'copilot/auto?effort=high'])('supports parameterized %s on Responses and validates effort support', async model => {
+    const richRecords = [
+      { id: 'gpt-6.2-sol', supportedEndpoints: ['/responses'], supportedReasoningEfforts: ['low', 'medium'] },
+      { id: 'gpt-6.1-sol', supportedEndpoints: ['/responses'], supportedReasoningEfforts: ['low', 'medium', 'high'] },
+    ];
+    const transform = createTransform({
+      models: { copilot: richRecords.map(r => r.id) },
+      getRuntimeModels: () => richRecords,
+    });
+    const req = { method: 'POST', url: '/v1/responses' };
+
+    const result = await transform(Buffer.from(JSON.stringify({ model, input: 'Hello' })), req);
+    expect(JSON.parse(result.toString('utf8'))).toEqual({
+      model: 'gpt-6.1-sol?effort=high',
+      input: 'Hello',
+    });
+    expect(req.awfModelCandidates).toEqual(['gpt-6.1-sol?effort=high']);
+  });
+
+  it('lets explicit custom apiProxy.models.auto overrides take precedence on Responses while leaving bare Chat Completions auto untouched', async () => {
+    process.env.AWF_MODEL_ALIASES = JSON.stringify({
+      models: { auto: ['copilot/gpt-5.4-codex'] },
+    });
+    jest.isolateModules(() => {
+      ({ makeModelBodyTransform } = require('./model-config'));
+    });
+    const transform = createTransform();
+
+    const responsesResult = await transform(
+      Buffer.from(JSON.stringify({ model: 'auto', input: 'Hello' })),
+      { method: 'POST', url: '/responses' },
+    );
+    expect(JSON.parse(responsesResult.toString('utf8')).model).toBe('gpt-5.4-codex');
+
+    const chatResult = await transform(
+      Buffer.from(JSON.stringify({ model: 'auto', messages: [] })),
+      { method: 'POST', url: '/chat/completions' },
+    );
+    expect(chatResult).toBeNull();
+  });
+
+  it('does not fall open into the shared Responses picker when an explicit strict auto override has no match', async () => {
+    process.env.AWF_MODEL_ALIASES = JSON.stringify({
+      models: { auto: { patterns: ['copilot/not-on-this-plan'], fallback: false } },
+    });
+    jest.isolateModules(() => {
+      ({ makeModelBodyTransform } = require('./model-config'));
+    });
+    const transform = createTransform();
+
+    const result = await transform(
+      Buffer.from(JSON.stringify({ model: 'auto', input: 'Hello' })),
+      { method: 'POST', url: '/responses' },
+    );
+    expect(result).toBeNull();
+  });
+
+  it('still uses the shared Responses auto selector when apiProxy.models.auto delegates to copilot/auto', async () => {
+    process.env.AWF_MODEL_ALIASES = JSON.stringify({
+      models: {
+        auto: ['copilot/auto', 'large'],
+        large: ['copilot/gpt-5.5-chat'],
+      },
+    });
+    jest.isolateModules(() => {
+      ({ makeModelBodyTransform } = require('./model-config'));
+    });
+    const transform = createTransform();
+    const req = { method: 'POST', url: '/responses' };
+
+    const result = await transform(Buffer.from(JSON.stringify({ model: 'auto', input: 'Hello' })), req);
+    expect(JSON.parse(result.toString('utf8')).model).toBe('gpt-5.3-codex');
   });
 
   it('skips a disabled higher-version Codex model', async () => {

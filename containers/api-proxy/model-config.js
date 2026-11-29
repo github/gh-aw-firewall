@@ -5,6 +5,7 @@ const {
   filterResolvableAliases,
   filterAvailableModelsToConfiguredProviders,
 } = require('./model-resolver');
+const { hasCustomCopilotAutoAliasOverride } = require('./model-alias-config');
 const {
   rewriteModelInBody,
   isCopilotAutoResponsesRequest,
@@ -22,6 +23,7 @@ const { parseBodyAsObject } = require('./body-utils');
 const { resolveModelSelector } = require('./model-selector');
 const { captureRuntimePricing } = require('./runtime-model-catalog');
 const { pinRequestEligibility, isModelEligible, isModelHarnessEligible } = require('./model-eligibility');
+const { getReasoningScope } = require('./model-reasoning');
 
 const MODEL_ALIASES_RAW = (process.env.AWF_MODEL_ALIASES || '').trim() || undefined;
 const MODEL_ALIASES = parseModelAliases(MODEL_ALIASES_RAW);
@@ -153,11 +155,22 @@ function makeModelBodyTransform(
       isModelEligible(id, route, eligibilityRequest, { inputMode: 'native' }));
     const eligibleRecords = route => (getRuntimeModels(route) || []).filter(record =>
       isModelEligible(record.id, route, eligibilityRequest, { inputMode: 'native' }));
+    const requestScope = getReasoningScope(
+      provider,
+      req?.awfFallbackTarget?.targetHost,
+      req?.awfFallbackTarget?.targetScheme,
+      eligibilityRequest,
+    );
+    const selectorOptions = {
+      scope: requestScope,
+      eligibilityRequest,
+      runtimeCatalog: eligibilityRequest.awfRuntimePricing,
+    };
     let result = null;
     const scopedAuto = parseScopedAutoRequest(body, req, provider);
     if (scopedAuto) {
       const resolveScopedAuto = () => rewriteScopedAutoRequest(
-        scopedAuto, provider, eligibleIds(provider), eligibleRecords(provider), MODEL_POLICY_CONFIG,
+        scopedAuto, provider, eligibleIds(provider), eligibleRecords(provider), MODEL_POLICY_CONFIG, selectorOptions,
       );
       result = resolveScopedAuto();
       if (!result) {
@@ -173,16 +186,38 @@ function makeModelBodyTransform(
       }
       req.awfScopedAuto = true;
     }
-    if (
-      !result &&
+    const resolveWithAliases = async (aliasOptions = {}) => {
+      let resolved = rewriteModelInBody(
+        body, provider, MODEL_ALIASES.models, resolvableModels(),
+        providerModelFallback, MODEL_POLICY_CONFIG, eligibilityRequest, aliasOptions,
+      );
+      if (!resolved || (resolved.fallback && resolved.fallback.activated)) {
+        await refreshModels();
+        resolved = rewriteModelInBody(
+          body, provider, MODEL_ALIASES.models, resolvableModels(),
+          providerModelFallback, MODEL_POLICY_CONFIG, eligibilityRequest, aliasOptions,
+        );
+      }
+      return resolved;
+    };
+    const copilotAutoResponses = !result &&
       canRouteCopilotAutoResponses &&
-      isCopilotAutoResponsesRequest(body, req)
-    ) {
+      isCopilotAutoResponsesRequest(body, req);
+    const hasExplicitCopilotAutoOverride = copilotAutoResponses &&
+      Boolean(MODEL_ALIASES) &&
+      hasCustomCopilotAutoAliasOverride(MODEL_ALIASES.models);
+    let aliasesEvaluated = false;
+    if (hasExplicitCopilotAutoOverride) {
+      aliasesEvaluated = true;
+      result = await resolveWithAliases({ allowCopilotAutoAlias: true });
+    }
+    if (!result && copilotAutoResponses && !hasExplicitCopilotAutoOverride) {
       const getAutoResolution = () => rewriteCopilotAutoResponsesModelInBody(
         body,
         eligibleIds('copilot'),
         eligibleRecords('copilot'),
         MODEL_POLICY_CONFIG,
+        selectorOptions,
       );
       result = getAutoResolution();
       if (!result) {
@@ -190,7 +225,7 @@ function makeModelBodyTransform(
         result = getAutoResolution();
       }
       if (!result) {
-        const error = new Error('No available GitHub Copilot model supports Responses and Codex tools');
+        const error = new Error('No available GitHub Copilot model supports Responses');
         error.statusCode = 503;
         error.code = 'copilot_auto_responses_model_unavailable';
         error.type = 'service_unavailable';
@@ -233,12 +268,8 @@ function makeModelBodyTransform(
         });
       }
     }
-    if (!result && MODEL_ALIASES) {
-      result = rewriteModelInBody(body, provider, MODEL_ALIASES.models, resolvableModels(), providerModelFallback, MODEL_POLICY_CONFIG, eligibilityRequest);
-      if (!result || (result.fallback && result.fallback.activated)) {
-        await refreshModels();
-        result = rewriteModelInBody(body, provider, MODEL_ALIASES.models, resolvableModels(), providerModelFallback, MODEL_POLICY_CONFIG, eligibilityRequest);
-      }
+    if (!result && MODEL_ALIASES && !aliasesEvaluated) {
+      result = await resolveWithAliases();
     }
     if (req && result?.aliasKeys?.some(aliasKey => {
       const key = Object.keys(MODEL_ALIASES?.models || {})
@@ -266,9 +297,26 @@ function makeModelBodyTransform(
     if (req && Array.isArray(result.candidates)) {
       req.awfModelCandidates = result.candidates;
     }
+    if (req && Array.isArray(result.candidateEntries)) {
+      req.awfModelCandidateEntries = result.candidateEntries;
+    }
     if (req && result.identity) req.awfModelIdentity = result.identity;
     const originalModel = sanitizeForLog(result.originalModel) || '(none)';
     const resolvedModel = sanitizeForLog(result.resolvedModel);
+    const deprecatedMechanism = result.deprecatedSubstitution ||
+      (providerModelFallback.enabled && result.fallback?.activated ? 'middle_power' : null);
+    if (deprecatedMechanism) {
+      const modelLess = !result.originalModel;
+      logRequest('warn', 'model_substitution_deprecated', {
+        provider,
+        mechanism: deprecatedMechanism,
+        original_model: originalModel,
+        resolved_model: resolvedModel,
+        message: modelLess
+          ? `Implicit ${deprecatedMechanism} substitution for model-less requests is deprecated and will be removed in a future AWF release. Configure apiProxy.models[""] or send a concrete model ID.`
+          : `Implicit ${deprecatedMechanism} substitution ("${originalModel}" → "${resolvedModel}") is deprecated and will be removed in a future AWF release. Configure an explicit apiProxy.models alias, fallbackModels chain, or POST /select-model instead.`,
+      });
+    }
     if (providerModelFallback.enabled && result.fallback) {
       if (result.fallback.activated) {
         logRequest('warn', 'model_fallback_activated', {

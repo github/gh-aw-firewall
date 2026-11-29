@@ -25,6 +25,7 @@ function filterAliasCandidates({
 
 function selectAliasCandidate({
   filteredCandidates, requestedModel, aliasKeys, automaticCandidates, genuineCandidates,
+  deprecatedByCandidate, nonDeprecatedCandidates,
   resolvedViaSynthesis, fallbackConfig, log,
 }) {
   const { parameterSuffix } = splitModelParameters(requestedModel);
@@ -33,6 +34,9 @@ function selectAliasCandidate({
   unique.sort(compareByVersion);
 
   const resolved = unique[0];
+  const deprecatedSubstitution = deprecatedByCandidate?.has(resolved) && !nonDeprecatedCandidates?.has(resolved)
+    ? deprecatedByCandidate.get(resolved)
+    : undefined;
   log.push(
     `[model-resolver] resolved: "${requestedModel}" → "${resolved}"` +
     (unique.length > 1
@@ -46,6 +50,7 @@ function selectAliasCandidate({
     log,
     aliasKeys: [...aliasKeys],
     ...(automaticCandidates.has(resolved) && !genuineCandidates.has(resolved) ? { automaticReplacement: true } : {}),
+    ...(deprecatedSubstitution ? { deprecatedSubstitution } : {}),
     fallback: fallbackConfig.enabled
       ? {
         activated: resolvedViaSynthesis,

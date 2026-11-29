@@ -1,6 +1,7 @@
 'use strict';
 
 const { parseBodyAsObject } = require('./body-utils');
+const { applyBodyEffort, extractQueryEffort, splitModelParameters } = require('./model-parameters');
 const {
   getFallbackUpstreamEndpoint,
   protocolForPath,
@@ -30,7 +31,7 @@ const ASSESSMENT_PROTOCOLS = Object.freeze({
 
 function createFallbackAssessment({ origin, req, targetHost = origin.targetHost, targetScheme = origin.targetScheme }) {
   const requiredResponseFeatures = getRequiredResponseFeatures(origin.sourceBody, origin.protocol);
-  return (candidate, path, host = targetHost, scheme = targetScheme) => {
+  return (candidate, path, host = targetHost, scheme = targetScheme, sourceBody = origin.sourceBody) => {
     const nativePassthrough = ['gemini', 'vertex'].includes(origin.provider) &&
       candidate.provider === origin.provider && host === origin.targetHost && scheme === origin.targetScheme &&
       getRequestModel(origin.body, origin.upstreamPath)?.location === 'path' &&
@@ -43,7 +44,7 @@ function createFallbackAssessment({ origin, req, targetHost = origin.targetHost,
       }) : null;
     return {
       compatibility: assessRequestCompatibility({
-        body: origin.sourceBody,
+        body: sourceBody,
         source: ASSESSMENT_PROTOCOLS[origin.protocol] || null,
         target: ASSESSMENT_PROTOCOLS[protocolForPath(path)] || null,
         candidate: { provider: candidate.provider, model: candidate.model },
@@ -74,12 +75,15 @@ function createFallbackDecisionObserver({ req, origin }) {
   };
 }
 
-function rebuildCopilotWireApiFallback(sourceBody, nextModel, req, upstreamPath, preserveEndpoint = false) {
+function rebuildCopilotWireApiFallback(sourceBody, nextModel, req, upstreamPath, preserveEndpoint = false, effort = undefined) {
   const requestedEndpoint = endpointForPath(req?.url);
   const parsed = parseBodyAsObject(sourceBody);
   if (!requestedEndpoint || !parsed || typeof parsed.model !== 'string') return null;
 
   parsed.model = nextModel;
+  if (effort !== undefined) {
+    applyBodyEffort(parsed, requestedEndpoint, effort);
+  }
   const nextSourceBody = Buffer.from(JSON.stringify(parsed), 'utf8');
   const plannedEndpoint = endpointForPath(getFallbackUpstreamEndpoint(
     'copilot', nextModel, req.url, preserveEndpoint, req.awfRuntimePricing,
@@ -202,6 +206,22 @@ function createFallbackRetryHandlers({
     const currentIdx = candidates.indexOf(currentModel);
     if (currentIdx < 0 || currentIdx >= candidates.length - 1) return false;
 
+    const candidateEntries = Array.isArray(req.awfModelCandidateEntries)
+      ? new Map(req.awfModelCandidateEntries
+        .filter(entry => entry && typeof entry.model === 'string')
+        .map(entry => [entry.model, entry]))
+      : null;
+    const applyCandidateEffortToBuffer = (rawBody, protocol, entry) => {
+      if (!entry || extractQueryEffort(splitModelParameters(entry.model).parameterSuffix) !== null) {
+        return rawBody;
+      }
+      const obj = parseBodyAsObject(rawBody);
+      if (!obj) return rawBody;
+      applyBodyEffort(obj, protocol, entry.effort ?? null);
+      return Buffer.from(JSON.stringify(obj), 'utf8');
+    };
+    const retryProtocol = protocolForPath(upstreamPath) || origin.protocol;
+
     const exclude = [currentModel];
     let lastDecision = null;
     const skipped = new Set();
@@ -226,36 +246,55 @@ function createFallbackRetryHandlers({
       }
       exclude.push(nextModel);
       const candidate = { provider, model: nextModel };
+      const candidateEntry = candidateEntries?.get(nextModel) || null;
+      const candidateSourceBody = applyCandidateEffortToBuffer(origin.sourceBody, origin.protocol, candidateEntry);
       let assessment;
       try {
-        assessment = assessCandidate(candidate, provider === 'copilot' && wireApiSourceBody
-          ? getFallbackUpstreamEndpoint(provider, nextModel, req.url, false, req.awfRuntimePricing) : upstreamPath);
+        assessment = assessCandidate(
+          candidate,
+          provider === 'copilot' && wireApiSourceBody
+            ? getFallbackUpstreamEndpoint(provider, nextModel, req.url, false, req.awfRuntimePricing)
+            : upstreamPath,
+          targetHost,
+          targetScheme,
+          candidateSourceBody,
+        );
       } catch {
-        assessment = assessCandidate(candidate, null);
+        assessment = assessCandidate(candidate, null, targetHost, targetScheme, candidateSourceBody);
       }
       lastDecision = { candidate, assessment };
       if (assessment.compatibility.status !== 'compatible') {
         observeDecision(candidate, 'skipped', assessment);
         continue;
       }
+      const candidateEffort = candidateEntry &&
+        extractQueryEffort(splitModelParameters(candidateEntry.model).parameterSuffix) === null
+        ? (candidateEntry.effort ?? null)
+        : undefined;
       let wireFallback = null;
       if (provider === 'copilot' && wireApiSourceBody) {
         try {
-          wireFallback = rebuildCopilotWireApiFallback(wireApiSourceBody, nextModel, req, upstreamPath);
+          wireFallback = rebuildCopilotWireApiFallback(
+            wireApiSourceBody, nextModel, req, upstreamPath, false, candidateEffort,
+          );
         } catch {
-          lastDecision = { candidate, assessment: assessCandidate(candidate, null) };
+          lastDecision = { candidate, assessment: assessCandidate(candidate, null, targetHost, targetScheme, candidateSourceBody) };
           observeDecision(candidate, 'skipped', lastDecision.assessment);
           continue;
         }
       }
 
-      const newParsed = parseBodyAsObject(body);
-      if (!newParsed) return false;
-      newParsed.model = nextModel;
-      const newBody = wireFallback?.body || Buffer.from(JSON.stringify(newParsed), 'utf8');
+      let newBody = wireFallback?.body;
+      if (!newBody) {
+        const nextParsed = { ...parsed, model: nextModel };
+        if (candidateEffort !== undefined) {
+          applyBodyEffort(nextParsed, retryProtocol, candidateEffort);
+        }
+        newBody = Buffer.from(JSON.stringify(nextParsed), 'utf8');
+      }
       const retryPath = wireFallback?.upstreamPath || upstreamPath;
       const retryHeaders = rebuildBodyFramingHeaders(requestHeaders, newBody.length);
-      const actualAssessment = assessCandidate(candidate, retryPath);
+      const actualAssessment = assessCandidate(candidate, retryPath, targetHost, targetScheme, candidateSourceBody);
       if (actualAssessment.compatibility.status !== 'compatible') {
         lastDecision = { candidate, assessment: actualAssessment };
         observeDecision(candidate, 'skipped', actualAssessment);

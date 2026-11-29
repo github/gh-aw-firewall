@@ -104,7 +104,18 @@ function tryMiddlePowerFallback(requestedModel, availableModels, currentProvider
   );
   if (middlePowerFallback) {
     log.push(`[model-resolver] middle-power fallback: "${requestedModel}" → "${middlePowerFallback.resolvedModel}"`);
-    return { resolvedModel: middlePowerFallback.resolvedModel, log, fallback: middlePowerFallback.fallback };
+    const guidance = !requestedModel
+      ? 'configure apiProxy.models[""] or send a concrete model ID'
+      : 'configure an explicit apiProxy.models alias, fallbackModels chain, or POST /select-model';
+    log.push(
+      `[model-resolver] deprecated: implicit middle_power fallback will be removed in a future AWF release; ${guidance}`,
+    );
+    return {
+      resolvedModel: middlePowerFallback.resolvedModel,
+      log,
+      fallback: middlePowerFallback.fallback,
+      deprecatedSubstitution: 'middle_power',
+    };
   }
   return null;
 }

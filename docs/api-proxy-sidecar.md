@@ -360,12 +360,16 @@ that catalog even when `chatgpt.com` is allowed, so `auto` can fail with
 This OpenAI-native `auto` limitation is separate from Copilot API-level `auto`
 selectors. For Pi's Chat Completions requests to GitHub Copilot, the sidecar
 omits the unsupported `model: "auto"` field, leaving selection to the upstream.
-For GitHub Copilot Responses requests, including Codex's
-`copilot/auto`, the sidecar selects the highest-version Codex model in the live
-Copilot inventory that advertises Responses support. It keeps the Copilot
-provider and credentials; if the inventory has no eligible model, the sidecar
-returns an explicit error. Custom Copilot/BYOK targets are not rewritten.
-Neither behavior provides [Copilot CLI native Auto routing](#copilot-cli-native-auto-routing-not-supported).
+For GitHub Copilot Responses requests, including bare `auto`, `copilot/auto`,
+and parameterized `auto?effort=...`, the sidecar uses AWF's shared coding-tier
+fallback selector (the same core backing `apiProxy.routing` fallback and
+`POST /select-model`) over models in the live Copilot inventory that advertise
+Responses support, including non-Codex-named Responses models such as
+`gpt-6.2-sol`. Explicit custom `apiProxy.models.auto` overrides take precedence
+normally. It keeps the Copilot provider and credentials; if the inventory has
+no eligible model, the sidecar returns an explicit error. Custom Copilot/BYOK
+targets are not rewritten. Neither behavior provides
+[Copilot CLI native Auto routing](#copilot-cli-native-auto-routing-not-supported).
 
 Since [PR #9005](https://github.com/github/gh-aw-firewall/pull/9005), the
 redundant `<provider>/` prefix strip applied above is unconditional for every
@@ -969,18 +973,26 @@ model using the configured Copilot credentials:
 - Redundant backend prefixes such as `copilot/auto` are accepted. Query suffixes
   are preserved verbatim on the selected model and ranked retry candidates;
   this does not add support for options the selected model/upstream rejects.
-- Selection uses only this backend's live inventory and models whose runtime
-  `supported_endpoints` explicitly includes the requested protocol. A model ID
-  alone or a maintained model-name mapping is not sufficient, particularly for
-  native Messages. Backends that omit endpoint metadata cannot satisfy the
-  picker; AWF does not assume compatibility or switch to another backend.
-- Disabled picker models and models excluded by allow/deny policy are omitted.
-  Anthropic selection prefers the newest compatible Sonnet, then Opus, then
-  Haiku. Other families use highest-version ordering. Copilot Responses requests
-  containing Codex custom tools additionally require a Codex model.
+- Selection uses AWF's shared coding-tier fallback core (matching `POST /select-model`
+  and `apiProxy.routing` fallback) over this backend's live inventory, keeping
+  `model_provider` as a wire-compatibility model-family filter rather than a
+  `/select-model` parameter. On custom deployments, models must advertise live
+  `supported_endpoints` for the requested protocol: plain scoped `auto` (without
+  an effort override) can still select with effort omitted when the deployment
+  omits reasoning-effort metadata, while explicit effort overrides such as
+  `auto?effort=high` require deployment-local evidence for that effort, and
+  custom hosts without live endpoint evidence fail clearly.
+- Disabled picker models, retired models, and models excluded by allow/deny
+  policy or static preflight guards are omitted. Candidate ordering follows the
+  shared coding-tier fallback order (`standard`, then `premium`, then
+  `unclassified`, then `lightweight`, newest release date first) with no
+  Codex-only model-name restriction on Responses (AWF translates `apply_patch`
+  into a standard function tool for any Responses model).
 - AWF removes `model_provider` before forwarding. Scoped requests never use the
   global ordered fallback chain or unconstrained alias/middle-power fallback;
-  endpoint-blocked retries stay within the eligible ranked candidates.
+  endpoint-blocked retries stay within the eligible ranked candidates and carry
+  each candidate's full `(model, effort)` tuple so retrying onto a no-effort
+  model (such as `claude-haiku-4.5`) cleanly strips the effort parameter.
 - Invalid combinations (including a concrete model with `model_provider`)
   return HTTP **400**. No eligible model after one inventory refresh returns
   HTTP **503**, code `scoped_auto_model_unavailable`, with troubleshooting advice.
@@ -1017,6 +1029,14 @@ For authoring syntax, see gh-aw's [inline sub-agent guide](https://github.com/gi
 For failures, see [startup troubleshooting](troubleshooting.md#claudecodex-inline-sub-agent-model-resolution-fails).
 
 ## Model Fallback
+
+> **Deprecation notice:** Implicit unavailable-model substitution (`middle_power`
+> fallback, implicit `gpt-5.<minor>` rewrites in `model-resolver.js`, and
+> automatic `model-recovery.js` substitution) is deprecated and logs a
+> `model_substitution_deprecated` warning whenever it activates. Configure
+> explicit `apiProxy.models` aliases (including `apiProxy.models[""]` for
+> model-less custom callers), explicit ordered `fallbackModels` chains, concrete
+> model IDs, or `POST /select-model` instead.
 
 When a model requested by an agent is unavailable on the target provider, the API proxy can automatically select an alternative using the **middle-power strategy**. This ensures requests complete without interruption.
 

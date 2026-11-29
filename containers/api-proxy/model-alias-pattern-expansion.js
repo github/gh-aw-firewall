@@ -26,6 +26,8 @@ function _resolveAliasPatterns(context) {
   const candidates = [];
   const automaticCandidates = new Set();
   const genuineCandidates = new Set();
+  const deprecatedByCandidate = new Map();
+  const nonDeprecatedCandidates = new Set();
   const aliasKeys = new Set([aliasKey]);
   // Candidates produced by a nested alias's middle-power fallback are synthesized
   // guesses, not genuine pattern matches. They are kept separate so they can never
@@ -61,6 +63,13 @@ function _resolveAliasPatterns(context) {
         } else {
           candidates.push(sub.resolvedModel);
           (sub.automaticReplacement === true ? automaticCandidates : genuineCandidates).add(sub.resolvedModel);
+          if (sub.deprecatedSubstitution) {
+            if (!deprecatedByCandidate.has(sub.resolvedModel)) {
+              deprecatedByCandidate.set(sub.resolvedModel, sub.deprecatedSubstitution);
+            }
+          } else {
+            nonDeprecatedCandidates.add(sub.resolvedModel);
+          }
         }
       }
     } else {
@@ -93,6 +102,7 @@ function _resolveAliasPatterns(context) {
         }
         candidates.push(model);
         genuineCandidates.add(model);
+        nonDeprecatedCandidates.add(model);
       }
       if (skipped.length > 0) {
         log.push(`[model-resolver] "${pattern}" skipped ${skipped.length} model(s) that cannot be selected automatically: ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? ', …' : ''}`);
@@ -101,7 +111,8 @@ function _resolveAliasPatterns(context) {
   }
 
   const selectionContext = {
-    ...context, candidates, automaticCandidates, genuineCandidates, aliasKeys, synthesizedCandidates,
+    ...context, candidates, automaticCandidates, genuineCandidates,
+    deprecatedByCandidate, nonDeprecatedCandidates, aliasKeys, synthesizedCandidates,
   };
   Object.assign(selectionContext, getEffectiveAliasCandidates(selectionContext));
   const filteredCandidates = filterAliasCandidates(selectionContext);

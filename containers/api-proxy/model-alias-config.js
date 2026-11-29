@@ -1,3 +1,6 @@
+const { stripRedundantProviderPrefix } = require('./model-utils');
+const { splitModelParameters } = require('./model-parameters');
+
 /**
  * Parsing and normalization of model alias configuration.
  */
@@ -74,4 +77,30 @@ function resolveAliasDefinition(rawAlias) {
   };
 }
 
-module.exports = { parseModelAliases, resolveAliasDefinition };
+/**
+ * Report whether an alias map defines a custom `auto` override for Copilot
+ * (i.e. an `auto` entry whose patterns do not delegate to Copilot's own `auto`
+ * sentinel). Used so explicit custom `apiProxy.models.auto` overrides take
+ * precedence normally without special-casing legacy multi-provider lists.
+ *
+ * @param {Record<string, string[]|object>|null|undefined} aliases
+ * @returns {boolean}
+ */
+function hasCustomCopilotAutoAliasOverride(aliases) {
+  if (!aliases || typeof aliases !== 'object') return false;
+  const entries = Object.entries(aliases).filter(([name]) => name.toLowerCase() === 'auto');
+  if (entries.length !== 1) return false;
+  const patterns = resolveAliasDefinition(entries[0][1]).patterns;
+  if (patterns.length === 0) return false;
+  const copilotApplicable = patterns.filter(pattern => {
+    if (typeof pattern !== 'string') return false;
+    const slashIdx = pattern.indexOf('/');
+    return slashIdx === -1 || pattern.slice(0, slashIdx).toLowerCase() === 'copilot';
+  });
+  if (copilotApplicable.length === 0) return false;
+  return !copilotApplicable.some(
+    pattern => splitModelParameters(stripRedundantProviderPrefix(pattern, 'copilot')).baseModel.toLowerCase() === 'auto',
+  );
+}
+
+module.exports = { parseModelAliases, resolveAliasDefinition, hasCustomCopilotAutoAliasOverride };

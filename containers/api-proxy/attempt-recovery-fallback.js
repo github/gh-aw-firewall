@@ -38,7 +38,8 @@ function recordFallback(candidate, {
 }, { metrics, logRequest }) {
   const requested = attempted[0];
   const attempt = attempted.length;
-  if (!chain.includes(candidate.entry)) {
+  const isAutomaticRecovery = !chain.includes(candidate.entry);
+  if (isAutomaticRecovery) {
     req.awfAutomaticRecoveryCount = (req.awfAutomaticRecoveryCount ||
       (req.awfRecoveryAttempts ? 1 : 0)) + 1;
   }
@@ -72,6 +73,17 @@ function recordFallback(candidate, {
         `${candidate.provider !== provider ? ` on ${provider}` : ''}; falling back to "${candidate.model}"` +
         `${candidate.provider !== provider ? ` on ${candidate.provider}` : ''}`,
     });
+    if (isAutomaticRecovery) {
+      logRequest('warn', 'model_substitution_deprecated', {
+        request_id: requestId,
+        provider,
+        mechanism: 'automatic_model_recovery',
+        original_model: sanitizeForLog(current.model),
+        resolved_model: sanitizeForLog(candidate.model),
+        reason,
+        message: `Automatic model-recovery substitution ("${sanitizeForLog(current.model)}" → "${sanitizeForLog(candidate.model)}") is deprecated and will be removed in a future AWF release. Configure an explicit fallbackModels chain or POST /select-model instead.`,
+      });
+    }
   }
   if (candidate.provider !== provider) {
     // Active-request accounting follows the serving provider.
