@@ -95,6 +95,7 @@ COPY server.js logging.js metrics.js rate-limiter.js rate-limiter-window.js \
      routing-classifier-attempts.js routing-fallback-policy.js routing-selection-receipts.js \
      routing-planner.js routing-provider-executor.js routing-router-client.js routing-runtime.js routing-persistence.js \
      tier-model-selector.js ./
+COPY management/ ./management/
 COPY guards/ ./guards/
 COPY providers/ ./providers/
 COPY transforms/ ./transforms/
