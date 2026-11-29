@@ -254,6 +254,7 @@ describe('shared diagnosis-maintenance contract', () => {
 
   it('reads the historical runtime blocker as an issue, never as a PR candidate', () => {
     const source = read('.github/workflows/runtime-enclave-doctor-updater.md');
+    expect(source).toContain('supplemental issue\nsearches and reads (including #11665)');
     expect(source).toContain('Issue #11665 is the historical evidence-access blocker, not a pull request');
     expect(source).toContain('`issue_read` (`method: get`, `issue_number: 11665`)');
     expect(source).toContain('never add the issue to the merged-PR queue or PR receipts');
@@ -304,15 +305,22 @@ describe('shared diagnosis-maintenance contract', () => {
 
   it('requires complete associated integrated deltas, not ambiguous final commits', () => {
     const source = read('.github/workflows/runtime-enclave-doctor-updater.md');
+    const config = yaml.load(source.split('---')[1]) as { env: Record<string, string> };
+    expect(config.env.DIAGNOSIS_INTAKE_RUNTIME_MERGE_METADATA).toBe('true');
     for (const fragment of [
       'Validate candidate numbers as positive integers',
       '40-character hexadecimal SHAs',
       'literal Git arguments',
-      'base repository/default branch and full `merge_commit_sha`',
+      'base repository/default branch and exact `updated_at`',
+      'pre-agent intake obtains `merge_commit_sha`',
+      '`runtimeMergeMetadata` for the bounded review queue',
       'ancestor of the frozen snapshot',
       '`git merge-base --is-ancestor`',
       'commit-message PR number is not association',
-      'Missing objects or candidates not yet in the snapshot stay pending',
+      'write a `human-review`\nreceipt',
+      'outside automatic retries',
+      'A changed `updated_at` requeues it',
+      'not an ancestor of the snapshot stay\npending with `needs-evidence`',
       "merge commit's first parent",
       'not the original PR patch',
       'independently verified complete range boundaries and association',

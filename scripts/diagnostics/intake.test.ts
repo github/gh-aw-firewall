@@ -3,9 +3,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-  collectIntake, fetchMergedWindow, fetchSeededMergedPullRequests, fetchUpdatedWindow,
+  collectIntake, fetchMergedWindow, fetchRuntimeMergeMetadata, fetchSeededMergedPullRequests, fetchUpdatedWindow,
   IntakeState, parseSeedPullRequestNumbers, readIntakeJson, readReceipts, Receipt,
-  sanitizeForAgentText, validateState,
+  sanitizeForAgentText, selectRuntimeMetadataCandidates, validateState,
 } from './intake';
 
 jest.mock('child_process', () => ({ execFileSync: jest.fn() }));
@@ -110,6 +110,35 @@ describe('diagnosis merged intake', () => {
       evidence: 'CI-001; https://github.com/org/repo/pull/42',
     }], async () => [], now);
     expect(published.pending).toEqual([]);
+  });
+
+  it('parks human-review receipts without consuming candidates, and requeues changed revisions', async () => {
+    const state = checkpoint();
+    state.pending = [candidate(1), candidate(2)];
+    const parked: Receipt = {
+      number: 1, updatedAt: candidate(1).updated_at, disposition: 'human-review',
+      evidence: `https://github.com/${repository}/pull/1`,
+    };
+    const deferred: Receipt = { ...parked, disposition: 'needs-evidence' };
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'diagnosis-parked-'));
+    try {
+      const file = path.join(directory, 'receipts.json');
+      fs.writeFileSync(file, JSON.stringify([{ ...parked, extra: 'discarded' }]));
+      expect(readReceipts(file)).toEqual([parked]);
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+    const result = await collectIntake(state, [parked, deferred], async () => [], now);
+    expect(result.pending).toEqual([candidate(1), candidate(2)]);
+    expect(result.reviewQueue.humanReview).toEqual([candidate(1)]);
+    expect(result.reviewQueue.firstTime).toEqual([candidate(2)]);
+    expect(result.reviewQueue.deferred).toEqual([]);
+    const changed = candidate(1, '2026-11-09T00:00:00Z');
+    const next = await collectIntake(result, [parked], async () => [changed], now);
+    expect(next.reviewQueue.humanReview).toEqual([]);
+    expect(next.reviewQueue.firstTime).toContainEqual(changed);
+    const retry = await collectIntake(result, [], async () => [], now);
+    expect(retry.reviewQueue.firstTime).toContainEqual(candidate(1));
   });
 
   it('prioritizes first-time reviews and rotates at most ten deferred candidates', async () => {
@@ -272,6 +301,41 @@ describe('diagnosis merged intake', () => {
     }));
     await expect(fetchSeededMergedPullRequests(repository, [11676]))
       .rejects.toThrow('not merged; checkpoint not advanced');
+  });
+
+  it('projects authoritative runtime merge metadata only for matching merged main PR revisions', () => {
+    const sha = 'a'.repeat(40);
+    const pr = {
+      ...candidate(1), merged_at: '2026-11-07T00:00:00Z', merge_commit_sha: sha,
+      base: { ref: 'main', repo: { full_name: repository } }, body: 'UNTRUSTED_BODY',
+    };
+    exec.mockReturnValueOnce(JSON.stringify(pr));
+    expect(fetchRuntimeMergeMetadata(repository, [candidate(1)])).toEqual([
+      { number: 1, updated_at: candidate(1).updated_at, merge_commit_sha: sha },
+    ]);
+    expect(exec.mock.calls[0][1]).toContain(`repos/${repository}/pulls/1`);
+    for (const invalid of [
+      { ...pr, number: 2 }, { ...pr, updated_at: now }, { ...pr, merged_at: null },
+      { ...pr, merge_commit_sha: 'abc' }, { ...pr, merge_commit_sha: null },
+      { ...pr, base: { ref: 'other', repo: { full_name: repository } } },
+      { ...pr, base: { ref: 'main', repo: { full_name: 'other/repo' } } },
+    ]) {
+      exec.mockReturnValueOnce(JSON.stringify(invalid));
+      expect(fetchRuntimeMergeMetadata(repository, [candidate(1)])).toEqual([]);
+    }
+  });
+
+  it('limits runtime metadata fetches to the active bounded queues', () => {
+    const firstTime = Array.from({ length: 60 }, (_, i) => candidate(i + 1));
+    const deferred = Array.from({ length: 12 }, (_, i) => candidate(i + 100));
+    const receipts: Receipt[] = [{
+      number: 1, updatedAt: firstTime[0].updated_at, disposition: 'publication-pending',
+      evidence: `https://github.com/${repository}/pull/1`,
+    }];
+    const selected = selectRuntimeMetadataCandidates({
+      firstTime, deferred, deferredCount: deferred.length, humanReview: [candidate(200)],
+    }, receipts);
+    expect(selected).toEqual([...firstTime.slice(1, 51), ...deferred.slice(0, 10)]);
   });
 
   it('parses only unique positive safe seed PR numbers', () => {
