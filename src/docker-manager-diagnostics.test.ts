@@ -161,31 +161,6 @@ describe('docker-manager diagnostics', () => {
   describe('preserveIptablesAudit', () => {
     const { getDir } = useTempDir('awf-audit-');
 
-    function expectEnclaveAuditPreserved(): void {
-      const auditDir = setupEnclaveAuditFixture(getDir());
-
-      preserveIptablesAudit(getDir(), auditDir);
-
-      expect(mockExecaSync).toHaveBeenCalledWith(
-        'docker',
-        [
-          'cp',
-          'awf-enclave-mcp-server:/var/log/awf-enclave/enclave.jsonl',
-          expect.stringMatching(new RegExp(`/proc/${process.pid}/fd/\\d+/enclave.jsonl$`)),
-        ],
-        expect.objectContaining({ reject: false }),
-      );
-      expect(mockExecaSync).toHaveBeenCalledWith(
-        'docker',
-        [
-          'cp',
-          'awf-enclave-mcp-server:/var/log/awf-enclave/runtime-telemetry.jsonl',
-          expect.stringMatching(new RegExp(`/proc/${process.pid}/fd/\\d+/enclave-runtime.jsonl$`)),
-        ],
-        expect.objectContaining({ reject: false }),
-      );
-    }
-
     linuxIt('should copy iptables audit file when both source and target directory exist', () => {
       const initSignalDir = path.join(getDir(), 'init-signal');
       fs.mkdirSync(initSignalDir, { recursive: true });
@@ -233,24 +208,22 @@ describe('docker-manager diagnostics', () => {
       expect(fs.existsSync(path.join(defaultAuditDir, 'iptables-audit.txt'))).toBe(true);
     });
 
-    it('should copy enclave audit, telemetry, and sessions before cleanup', () => {
-      expectEnclaveAuditPreserved();
+    it.each([
+      ['enclave.jsonl', 'enclave.jsonl'],
+      ['runtime-telemetry.jsonl', 'enclave-runtime.jsonl'],
+      ['enclave-host-executor.jsonl', 'enclave-host-executor.jsonl'],
+      ['sessions', 'enclave-agent-sessions'],
+    ])('should copy enclave %s before cleanup', (source, destination) => {
+      const auditDir = setupEnclaveAuditFixture(getDir());
+
+      preserveIptablesAudit(getDir(), auditDir);
 
       expect(mockExecaSync).toHaveBeenCalledWith(
         'docker',
         [
           'cp',
-          'awf-enclave-mcp-server:/var/log/awf-enclave/enclave-host-executor.jsonl',
-          expect.stringMatching(new RegExp(`/proc/${process.pid}/fd/\\d+/enclave-host-executor.jsonl$`)),
-        ],
-        expect.objectContaining({ reject: false }),
-      );
-      expect(mockExecaSync).toHaveBeenCalledWith(
-        'docker',
-        [
-          'cp',
-          'awf-enclave-mcp-server:/var/log/awf-enclave/sessions',
-          expect.stringMatching(new RegExp(`/proc/${process.pid}/fd/\\d+/enclave-agent-sessions$`)),
+          `awf-enclave-mcp-server:/var/log/awf-enclave/${source}`,
+          expect.stringMatching(new RegExp(`/proc/${process.pid}/fd/\\d+/${destination}$`)),
         ],
         expect.objectContaining({ reject: false }),
       );
@@ -274,14 +247,6 @@ describe('docker-manager diagnostics', () => {
       expect(preserveIptablesAudit(getDir(), auditDir)).toBe(true);
 
       fs.rmSync(resolveEnclavePaths(getDir()).root, { recursive: true, force: true });
-    });
-
-    it('should copy enclave protected audit and runtime telemetry before cleanup', () => {
-      const enclaveRoot = resolveEnclavePaths(getDir()).root;
-
-      expectEnclaveAuditPreserved();
-
-      fs.rmSync(enclaveRoot, { recursive: true, force: true });
     });
 
     it('should not copy enclave audit files when the enclave root is absent', () => {
