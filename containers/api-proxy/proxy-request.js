@@ -361,7 +361,7 @@ function proxyRequest(req, res, targetHost, injectHeaders, provider, basePath = 
       injectHeaders, provider, targetHost, requestId, codexCompatibility, wireApiCompatibility,
     });
 
-    if (enforceGuards({ body, provider, req, res, requestId, startTime, span, inboundBytes })) {
+    if (enforceGuards({ body, provider, req, res, requestId, startTime, span, inboundBytes, upstreamPath, targetHost })) {
       releaseSteering();
       return;
     }

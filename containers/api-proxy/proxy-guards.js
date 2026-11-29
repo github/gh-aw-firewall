@@ -15,6 +15,8 @@ const { writeBlockedRequestDiag } = require('./blocked-request-diagnostics');
 const { buildCommonGuardChecks } = require('./guards/common-guard-checks');
 const { evaluateModelEligibility, buildEligibilityError, getAliasEligibilityRejection } = require('./model-eligibility');
 const { getRequestModel } = require('./model-fallback-chain');
+const { getPricingEndpoint } = require('./proxy-utils');
+const { isGithubCopilotCatalogTarget } = require('./providers/copilot-auth');
 const {
   getMaxRunsBlockState,
   buildMaxRunsExceededError,
@@ -171,12 +173,15 @@ function getCurrentGuardChecks(model, provider, pricingOptions) {
   }, model, provider);
 }
 
-function enforceGuards({ body, provider, req, res, requestId, startTime, span, inboundBytes }) {
+function enforceGuards({ body, provider, req, res, requestId, startTime, span, inboundBytes, upstreamPath, targetHost }) {
   const checkModelMultiplier = req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH';
   const model = checkModelMultiplier ? extractModelFromBody(body) : null;
 
-  const pricingOptions = Object.hasOwn(req, 'awfCatalogue')
-    ? { catalogue: req.awfCatalogue, runtimeCatalog: req.awfRuntimePricing } : undefined;
+  const pricingOptions = {
+    ...(Object.hasOwn(req, 'awfCatalogue') ? { catalogue: req.awfCatalogue, runtimeCatalog: req.awfRuntimePricing } : {}),
+    ...(upstreamPath ? { endpoint: getPricingEndpoint(upstreamPath) } : {}),
+    ...(targetHost ? { githubCopilotBackend: isGithubCopilotCatalogTarget(targetHost) } : {}),
+  };
   const guardChecks = getCurrentGuardChecks(model, provider, pricingOptions);
 
   const deferLocalFallbackGuard = Boolean(

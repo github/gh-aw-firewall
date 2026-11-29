@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogRevision": "b32b39d6f2158838a3fdad844ea4295416a34b76e6b6d9a19a69126d4f7fda32",
+  "catalogRevision": "446669c27e68a6e43200ae092f710008dc2df3d1b469c9cc1c740d0700d8be73",
   "generatedAt": "2026-11-29T12:30:59.460Z",
   "models": [
     {
@@ -8430,6 +8430,16 @@
             }
           },
           "features": {
+            "endpoint_pricing": {
+              "state": "unknown",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing",
+                "revision": "copilot-decisions-pricing-gap-2026-11-29",
+                "at": "2026-11-29T18:04:52Z",
+                "confidence": "verified"
+              }
+            },
             "predicate": {
               "state": "conditional",
               "condition": "One predicate succeeded in the maintainer-reported live Actions job at the pinned revision using Copilot-Integration-Id: agentic-workflows; logs were not independently retrieved. This does not establish choice/score, general account availability or credential eligibility.",

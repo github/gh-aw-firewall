@@ -6,6 +6,15 @@ const os = require('os');
 const path = require('path');
 const { setupServerTestEnv, getStructuredLogs } = require('./test-helpers/server-mock-factories');
 
+let mockGithubBackend = false;
+jest.mock('./providers/copilot-auth', () => {
+  const actual = jest.requireActual('./providers/copilot-auth');
+  return {
+    ...actual,
+    isGithubCopilotCatalogTarget: target => mockGithubBackend || actual.isGithubCopilotCatalogTarget(target),
+  };
+});
+
 jest.mock('./otel', () => ({
   startRequestSpan: () => ({ setAttribute() {}, setAttributes() {}, addEvent() {} }),
   setTokenAttributes() {},
@@ -48,7 +57,7 @@ const decision = {
 };
 
 describe('OpenAI Decisions HTTP conformance', () => {
-  const envKeys = ['AWF_ALLOWED_MODELS', 'AWF_DISALLOWED_MODELS', 'AWF_TOKEN_LOG_DIR', 'AWF_MAX_AI_CREDITS', 'AWF_MAX_RUNS', 'HTTP_PROXY'];
+  const envKeys = ['AWF_ALLOWED_MODELS', 'AWF_DISALLOWED_MODELS', 'AWF_TOKEN_LOG_DIR', 'AWF_MAX_AI_CREDITS', 'AWF_MAX_RUNS', 'AWF_DEFAULT_AI_CREDITS_PRICING', 'HTTP_PROXY'];
   const savedEnv = Object.fromEntries(envKeys.map(key => [key, process.env[key]]));
   let proxy;
   let upstream;
@@ -61,7 +70,9 @@ describe('OpenAI Decisions HTTP conformance', () => {
 
   setupServerTestEnv(() => {
     delete process.env.HTTP_PROXY;
-    process.env.AWF_ALLOWED_MODELS = JSON.stringify(['openai/gpt-6-luna', 'openai/gpt-6-sol', 'copilot/gpt-6-luna']);
+    process.env.AWF_ALLOWED_MODELS = JSON.stringify([
+      'openai/gpt-6-luna', 'openai/gpt-6-sol', 'copilot/gpt-6-luna', 'copilot/gpt-6-luna-decisions', 'copilot/private-model',
+    ]);
     process.env.AWF_DISALLOWED_MODELS = JSON.stringify(['openai/gpt-6-sol']);
     tokenLogDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-decisions-'));
     process.env.AWF_TOKEN_LOG_DIR = tokenLogDir;
@@ -76,6 +87,8 @@ describe('OpenAI Decisions HTTP conformance', () => {
   beforeEach(async () => {
     delete process.env.AWF_MAX_AI_CREDITS;
     delete process.env.AWF_MAX_RUNS;
+    delete process.env.AWF_DEFAULT_AI_CREDITS_PRICING;
+    mockGithubBackend = false;
     proxyCore.resetAiCreditsGuardForTests();
     proxyCore.resetMaxRunsGuardForTests();
     requests = [];
@@ -111,8 +124,9 @@ describe('OpenAI Decisions HTTP conformance', () => {
     await startProviderProxy(adapter);
   }
 
-  async function startCopilotProxy(token) {
+  async function startCopilotProxy(token, githubBackend = false) {
     await new Promise(resolve => proxy.close(resolve));
+    mockGithubBackend = githubBackend;
     const { createCopilotAdapter } = require('./providers/copilot');
     await startProviderProxy(createCopilotAdapter({
       COPILOT_GITHUB_TOKEN: token,
@@ -314,6 +328,62 @@ describe('OpenAI Decisions HTTP conformance', () => {
     await expect(post('/decisions', { model: 'gpt-6-luna', input: 'Evidence', questions }))
       .rejects.toMatchObject({ status: 403, error: { type: 'ai_credits_limit_exceeded' } });
     expect(requests).toHaveLength(1);
+  });
+
+  test('Copilot Decisions returning ordinary Luna remains visibly unpriced, not free', async () => {
+    await startCopilotProxy('gho_' + 'sidecar-placeholder', true);
+    const logs = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    expect(await post('/decisions', {
+      model: 'gpt-6-luna-decisions', input: 'Private evaluation evidence', questions,
+    })).toEqual(decision);
+    expect(getStructuredLogs(logs, 'unsupported_endpoint_ai_credits_pricing')).toEqual([
+      expect.objectContaining({
+        provider: 'copilot', endpoint: 'decisions', reason: 'no_supported_scoped_tariff',
+      }),
+    ]);
+    expect(getStructuredLogs(logs, 'token_budget_usage')).toEqual([]);
+    await closeLogStream();
+    const records = fs.readFileSync(path.join(tokenLogDir, 'token-usage.jsonl'), 'utf8')
+      .trim().split('\n').map(line => JSON.parse(line));
+    const record = records.at(-1);
+    expect(record).toMatchObject({
+      provider: 'copilot', model: 'gpt-6-luna', input_tokens: 1000, output_tokens: 50,
+      cache_read_tokens: 400, cache_write_tokens: 300, path: '/v1/decisions',
+    });
+    expect(record).not.toHaveProperty('ai_credits_this_response');
+    expect(logs.mock.calls.map(([line]) => line).join('')).not.toMatch(/Private evaluation evidence/);
+    expect(proxyCore.getAiCreditsReflectState().total).toBe(0);
+  });
+
+  test('GitHub Decisions preflight warns for ordinary Luna even without response usage', async () => {
+    await startCopilotProxy('gho_' + 'sidecar-placeholder', true);
+    respond = (_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ model: 'gpt-6-luna' }));
+    };
+    const logs = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    await post('/decisions', { model: 'gpt-6-luna', input: 'Evidence', questions });
+    expect(getStructuredLogs(logs, 'unsupported_endpoint_ai_credits_pricing')).toHaveLength(1);
+    expect(getStructuredLogs(logs, 'token_budget_usage')).toEqual([]);
+  });
+
+  test('custom Copilot backend charges configured Decisions prices and enforces the budget', async () => {
+    process.env.AWF_DEFAULT_AI_CREDITS_PRICING = JSON.stringify({
+      input: 2, cachedInput: 0, cacheWrite: 0, output: 4,
+    });
+    process.env.AWF_MAX_AI_CREDITS = '0.001';
+    await startCopilotProxy('gho_' + 'sidecar-placeholder');
+    respond = (_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ...decision, model: 'private-model' }));
+    };
+    const logs = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    await post('/decisions', { model: 'private-model', input: 'Evidence', questions });
+    expect(getStructuredLogs(logs, 'unsupported_endpoint_ai_credits_pricing')).toEqual([]);
+    expect(getStructuredLogs(logs, 'token_budget_usage')).toHaveLength(1);
+    expect(proxyCore.getAiCreditsReflectState().total).toBeGreaterThan(0);
+    await expect(post('/decisions', { model: 'private-model', input: 'Evidence', questions }))
+      .rejects.toMatchObject({ status: 403, error: { type: 'ai_credits_limit_exceeded' } });
   });
 
   test.each([

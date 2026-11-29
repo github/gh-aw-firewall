@@ -1527,6 +1527,16 @@
               }
             },
             "features": {
+              "endpoint_pricing": {
+                "state": "unknown",
+                "provenance": {
+                  "authority": "maintained",
+                  "source": "https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing",
+                  "revision": "copilot-decisions-pricing-gap-2026-11-29",
+                  "at": "2026-11-29T18:04:52Z",
+                  "confidence": "verified"
+                }
+              },
               "predicate": {
                 "state": "conditional",
                 "condition": "One predicate succeeded in the maintainer-reported live Actions job at the pinned revision using Copilot-Integration-Id: agentic-workflows; logs were not independently retrieved. This does not establish choice/score, general account availability or credential eligibility.",
