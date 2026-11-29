@@ -2,6 +2,10 @@ import './main-action-enclave-mocks.test-utils';
 import { mainActionFsMocks } from './main-action-fs-mock.test-utils';
 import { createMainAction, testHelpers } from './main-action';
 import { buildCleanupFn } from './main-action-cleanup';
+import { cleanupExternalRuntime } from './cleanup/external-runtime';
+import { shutdownEnclaves } from './cleanup/enclave-shutdown';
+import { preserveEnclaveAudit, markIncompleteEnclaveAudit } from './cleanup/audit-preservation';
+import { teardownInfrastructure } from './cleanup/infrastructure-teardown';
 import { captureEnclaveStartupDiagnostics } from '../enclave/startup-diagnostics';
 import * as dockerHostLifecycle from '../enclave/docker-lifecycle';
 import * as dynamicDelegation from '../enclave/dynamic-delegation';
@@ -156,6 +160,40 @@ describeMainAction(({
       expect(mockedEnclaveHostLifecycle.stopCloudHypervisorEnclaveLifecycle).toHaveBeenCalledTimes(1);
       expect(mockedDockerManager.preserveIptablesAudit).not.toHaveBeenCalled();
       expect(mockedDockerManager.cleanup).not.toHaveBeenCalled();
+    });
+
+    it('prioritizes VM shutdown failure over Docker shutdown and audit recovery failures', async () => {
+      const vmError = new Error('VM cleanup uncertain');
+      jest.mocked(dockerHostLifecycle.stopDockerEnclaveLifecycle)
+        .mockRejectedValueOnce(new Error('Docker cleanup uncertain'));
+      mockedEnclaveHostLifecycle.stopCloudHypervisorEnclaveLifecycle.mockRejectedValueOnce(vmError);
+      mockedDockerManager.preserveIptablesAudit
+        .mockImplementationOnce(() => { throw new Error('audit recovery failed'); });
+
+      await expect(buildCleanupFn(
+        MAIN_ACTION_STUB_CONFIG, () => true, () => true,
+      )()).rejects.toBe(vmError);
+
+      expect(mockedDockerManager.preserveIptablesAudit).toHaveBeenCalledTimes(1);
+      expect(mockedDockerManager.stopContainers).not.toHaveBeenCalled();
+      expect(mockedDockerManager.cleanup).not.toHaveBeenCalled();
+    });
+
+    it('propagates infrastructure failure instead of a pending generic runtime failure', async () => {
+      const infrastructureError = new Error('work directory cleanup failed');
+      const backend = {
+        runtime: 'cloud-hypervisor',
+        preflight: jest.fn(), start: jest.fn(), exec: jest.fn(),
+        collectDiagnostics: jest.fn(), stop: jest.fn().mockRejectedValue(new Error('runtime cleanup failed')),
+      };
+      mockedDockerManager.cleanup.mockRejectedValueOnce(infrastructureError);
+
+      await expect(buildCleanupFn(
+        MAIN_ACTION_STUB_CONFIG, () => true, () => true, backend,
+      )()).rejects.toBe(infrastructureError);
+
+      expect(mockedDockerManager.stopContainers).toHaveBeenCalledTimes(1);
+      expect(mockedHostIptables.cleanupHostIptables).toHaveBeenCalledTimes(1);
     });
 
     it('closes admissions before external diagnostics and drains Docker before delegation and the broker', async () => {
@@ -545,6 +583,73 @@ describeMainAction(({
 
       // Verify containers were stopped as part of cleanup
       expect(mockedDockerManager.stopContainers).toHaveBeenCalled();
+    });
+  });
+
+  describe('cleanup phase modules', () => {
+    it('reports an external diagnostics failure without attempting further backend cleanup', async () => {
+      const failure = new Error('backend diagnostics failed');
+      const backend = {
+        runtime: 'cloud-hypervisor',
+        preflight: jest.fn(), start: jest.fn(), exec: jest.fn(),
+        collectDiagnostics: jest.fn().mockRejectedValue(failure),
+        stop: jest.fn(), preserve: jest.fn(),
+      };
+
+      await expect(cleanupExternalRuntime(
+        { ...MAIN_ACTION_STUB_CONFIG, diagnosticLogs: true, keepContainers: true },
+        backend,
+      )).resolves.toBe(failure);
+
+      expect(backend.preserve).not.toHaveBeenCalled();
+      expect(backend.stop).not.toHaveBeenCalled();
+      expect(mockedDockerManager.stopContainers).not.toHaveBeenCalled();
+    });
+
+    it('marks a non-Docker delegation failure incomplete and continues broker shutdown', async () => {
+      const audit = { complete: true };
+      jest.mocked(dynamicDelegation.stopEnclaveDynamicDelegation)
+        .mockRejectedValueOnce(new Error('delegation shutdown failed'));
+
+      await shutdownEnclaves(MAIN_ACTION_STUB_CONFIG, true, false, audit);
+
+      expect(audit.complete).toBe(false);
+      expect(mockedEnclaveGateway.shutdownEnclaveGateway).toHaveBeenCalledTimes(1);
+      expect(mockedEnclaveHostLifecycle.stopCloudHypervisorEnclaveLifecycle).not.toHaveBeenCalled();
+      expect(mockedDockerManager.preserveIptablesAudit).not.toHaveBeenCalled();
+    });
+
+    it('separates protected audit recovery from incomplete-marker publication', () => {
+      const config = makeEnclaveConfig({});
+      const audit = { complete: true };
+      mockedDockerManager.preserveIptablesAudit.mockReturnValueOnce(false);
+
+      expect(preserveEnclaveAudit(config, audit)).toBeUndefined();
+      expect(audit.complete).toBe(false);
+      expect(mockOpenSync).not.toHaveBeenCalled();
+
+      markIncompleteEnclaveAudit(config, audit);
+
+      expect(mockOpenSync).toHaveBeenCalledWith(
+        expect.stringContaining('enclave-audit-incomplete.txt'),
+        expect.any(Number),
+        0o600,
+      );
+      expect(mockedDockerManager.stopContainers).not.toHaveBeenCalled();
+    });
+
+    it('tears down enclave state after containers and iptables but before directory cleanup', async () => {
+      await teardownInfrastructure(makeEnclaveConfig({}), true, () => true, true);
+
+      const stopDocker = jest.mocked(dockerHostLifecycle.stopDockerEnclaveLifecycle);
+      expect(mockedDockerManager.stopContainers.mock.invocationCallOrder[0])
+        .toBeLessThan(mockedHostIptables.cleanupHostIptables.mock.invocationCallOrder[0]);
+      expect(mockedHostIptables.cleanupHostIptables.mock.invocationCallOrder[0])
+        .toBeLessThan(stopDocker.mock.invocationCallOrder[0]);
+      expect(stopDocker.mock.invocationCallOrder[0])
+        .toBeLessThan(mockedEnclaveHostLifecycle.stopCloudHypervisorEnclaveLifecycle.mock.invocationCallOrder[0]);
+      expect(mockedEnclaveHostLifecycle.stopCloudHypervisorEnclaveLifecycle.mock.invocationCallOrder[0])
+        .toBeLessThan(mockedDockerManager.cleanup.mock.invocationCallOrder[0]);
     });
   });
 
