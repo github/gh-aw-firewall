@@ -10,9 +10,9 @@
 
 const { parseBodyAsObject } = require('./body-utils');
 const { resolveModel } = require('./model-resolver');
-const { compareByVersion, stripRedundantProviderPrefix } = require('./model-utils');
-const { isModelPermittedByPolicy } = require('./guards/model-policy-guard');
-const { getAutomaticSelectionBlock } = require('./automatic-selection');
+const { stripRedundantProviderPrefix } = require('./model-utils');
+const { splitModelParameters } = require('./model-parameters');
+const { rewriteProxyAutoBody } = require('./tier-model-selector');
 
 /**
  * Attempt to rewrite the "model" field in a JSON request body using the alias map.
@@ -28,7 +28,16 @@ const { getAutomaticSelectionBlock } = require('./automatic-selection');
  * @param {{ allowedModels?: string[]|null, disallowedModels?: string[]|null }|null} [modelPolicyConfig]
  * @returns {{ body: Buffer, originalModel: string, resolvedModel: string, candidates: string[], log: string[], fallback?: object } | null}
  */
-function rewriteModelInBody(body, provider, aliases, availableModels, modelFallbackConfig, modelPolicyConfig, eligibilityRequest) {
+function rewriteModelInBody(
+  body,
+  provider,
+  aliases,
+  availableModels,
+  modelFallbackConfig,
+  modelPolicyConfig,
+  eligibilityRequest,
+  options = {},
+) {
   // Only attempt rewrite for non-empty bodies
   if (!body || body.length === 0) return null;
 
@@ -38,8 +47,13 @@ function rewriteModelInBody(body, provider, aliases, availableModels, modelFallb
   // Determine the requested model. If absent, try the default alias ("").
   const originalModel = typeof parsed.model === 'string' ? parsed.model : '';
 
+  const resolutionState = {
+    blocked: false,
+    ...(options.allowCopilotAutoAlias === true ? { allowCopilotAutoAlias: true } : {}),
+  };
+  const preferDirectRequest = options.allowCopilotAutoAlias !== true;
   const resolution = resolveModel(originalModel, aliases, availableModels, provider, [], modelFallbackConfig, modelPolicyConfig,
-    true, { blocked: false }, eligibilityRequest);
+    preferDirectRequest, resolutionState, eligibilityRequest);
   if (!resolution) return null;
 
   const { resolvedModel, candidates, log } = resolution;
@@ -57,6 +71,7 @@ function rewriteModelInBody(body, provider, aliases, availableModels, modelFallb
     eligibilityDecision: resolution.eligibilityDecision,
     aliasKeys: resolution.aliasKeys || [],
     ...(resolution.automaticReplacement === true ? { automaticReplacement: true } : {}),
+    ...(resolution.deprecatedSubstitution ? { deprecatedSubstitution: resolution.deprecatedSubstitution } : {}),
   };
 }
 
@@ -96,47 +111,31 @@ function isCopilotAutoResponsesRequest(body, req) {
   }
   if (pathname !== '/responses' && pathname !== '/v1/responses') return false;
   const parsed = parseBodyAsObject(body);
-  return typeof parsed?.model === 'string' &&
-    stripRedundantProviderPrefix(parsed.model, 'copilot').toLowerCase() === 'auto';
+  if (typeof parsed?.model !== 'string') return false;
+  const stripped = stripRedundantProviderPrefix(parsed.model, 'copilot');
+  const { baseModel } = splitModelParameters(stripped);
+  return typeof baseModel === 'string' && baseModel.toLowerCase() === 'auto';
 }
 
-function rewriteCopilotAutoResponsesModelInBody(body, availableModels, modelRecords, modelPolicyConfig) {
-  const available = new Set(
-    (availableModels || []).filter(model => typeof model === 'string').map(model => model.toLowerCase()),
-  );
-  const recordsById = new Map(
-    (modelRecords || [])
-      .filter(record => typeof record?.id === 'string')
-      .map(record => [record.id.toLowerCase(), record]),
-  );
-  const candidates = [...available]
-    .map(id => recordsById.get(id))
-    .filter(record => record &&
-      getAutomaticSelectionBlock(record) === null &&
-      /(?:^|[-.])codex(?:$|[-.])/i.test(record.id) &&
-      Array.isArray(record.supportedEndpoints) &&
-      record.supportedEndpoints.some(endpoint => ['/responses', '/v1/responses', 'responses'].includes(endpoint)) &&
-      isModelPermittedByPolicy(
-        record.id,
-        modelPolicyConfig?.allowedModels,
-        modelPolicyConfig?.disallowedModels,
-        'copilot',
-      ))
-    .map(record => record.id)
-    .sort(compareByVersion);
-  if (candidates.length === 0) return null;
-
+function rewriteCopilotAutoResponsesModelInBody(body, availableModels, modelRecords, modelPolicyConfig, options = {}) {
   const parsed = parseBodyAsObject(body);
+  if (!parsed || typeof parsed.model !== 'string') return null;
+
   const originalModel = parsed.model;
-  const resolvedModel = candidates[0];
-  parsed.model = resolvedModel;
-  return {
-    body: Buffer.from(JSON.stringify(parsed), 'utf8'),
+  const { parameterSuffix } = splitModelParameters(stripRedundantProviderPrefix(originalModel, 'copilot'));
+  return rewriteProxyAutoBody({
+    parsed,
     originalModel,
-    resolvedModel,
-    candidates,
-    log: [`[model-resolver] Copilot Responses auto: "${originalModel}" → "${resolvedModel}"`],
-  };
+    parameterSuffix,
+    provider: 'copilot',
+    endpoint: 'responses',
+    canonicalEndpoint: '/responses',
+    models: availableModels,
+    records: modelRecords,
+    policy: modelPolicyConfig,
+    options,
+    logPrefix: '[model-resolver] Copilot Responses auto',
+  });
 }
 
 module.exports = {

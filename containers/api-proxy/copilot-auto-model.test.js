@@ -39,6 +39,24 @@ describe('Copilot auto model handling', () => {
     expect(parseBody(result.body)).toEqual({ model: 'auto', input: 'Hello' });
   });
 
+  it('strips the redundant provider prefix and preserves parameterized auto on Codex Responses requests', async () => {
+    const adapter = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'test-token' });
+    const body = Buffer.from(JSON.stringify({
+      model: 'copilot/auto?effort=high',
+      input: 'Hello',
+    }));
+
+    const result = await transformRequestBody(
+      body,
+      'copilot',
+      { method: 'POST', url: '/responses' },
+      'req-codex-auto-effort',
+      adapter.getBodyTransform(),
+    );
+
+    expect(parseBody(result.body)).toEqual({ model: 'auto?effort=high', input: 'Hello' });
+  });
+
   it('preserves concrete models', async () => {
     const adapter = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'test-token' });
 

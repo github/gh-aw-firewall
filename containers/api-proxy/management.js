@@ -382,7 +382,7 @@ function createManagementHandlers(deps) {
           models,
           model_metadata: modelMetadata,
           automatic_model_selection: reflectScopedAuto(
-            adapter.name, models, privateRoutingModelMetadata, modelPolicy,
+            adapter.name, models, privateRoutingModelMetadata, modelPolicy, { scope },
           ),
           ...(adapter.name === 'copilot' ? {
             copilot_native_auto: {

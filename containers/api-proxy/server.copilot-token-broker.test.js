@@ -68,8 +68,8 @@ describe('production Copilot auto transform wiring', () => {
       const transformed = await transform(Buffer.from(JSON.stringify(body)), req);
       const result = JSON.parse(transformed.toString());
       if (responses) {
-        expect(result).toEqual({ ...body, model: 'gpt-5.4-codex' });
-        expect(req.awfModelCandidates).toEqual(['gpt-5.4-codex', 'gpt-5.3-codex']);
+        expect(result).toEqual({ ...body, model: 'gpt-5.3-codex' });
+        expect(req.awfModelCandidates).toEqual(['gpt-5.3-codex', 'gpt-5.4-codex']);
       } else {
         if (model === 'auto') expect(result.model).toBeUndefined();
         else expect(result.model).toBe(model);

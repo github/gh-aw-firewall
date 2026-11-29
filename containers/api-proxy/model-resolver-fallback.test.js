@@ -259,3 +259,128 @@ describe('selectMiddlePowerFallback pricing independence', () => {
     expect(predicate).not.toHaveBeenCalled();
   });
 });
+
+describe('legacy implicit substitution deprecation warnings', () => {
+  const originalEnv = { ...process.env };
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+    jest.restoreAllMocks();
+  });
+
+  it('marks middle_power, gpt-5.<minor> family alias, and gpt-5.<minor> version fallback as deprecated and guides model-less callers to apiProxy.models[""]', () => {
+    const modelLess = rewriteModelInBody(
+      Buffer.from(JSON.stringify({ messages: [] })),
+      'openai',
+      {},
+      { openai: ['gpt-5.4', 'gpt-4.1'] },
+      { enabled: true, strategy: 'middle_power' },
+    );
+    expect(modelLess.deprecatedSubstitution).toBe('middle_power');
+    expect(modelLess.log.some(line => line.includes('deprecated') && line.includes('apiProxy.models[""]'))).toBe(true);
+
+    const familyAlias = rewriteModelInBody(
+      Buffer.from(JSON.stringify({ model: 'gpt-5.99', messages: [] })),
+      'openai',
+      { 'gpt-5': ['openai/gpt-5*'] },
+      { openai: ['gpt-5.4'] },
+      { enabled: false, strategy: 'middle_power' },
+    );
+    expect(familyAlias.resolvedModel).toBe('gpt-5.4');
+    expect(familyAlias.deprecatedSubstitution).toBe('gpt5_minor_family_alias');
+    expect(familyAlias.log.some(line => line.includes('deprecated'))).toBe(true);
+
+    const versionFallback = rewriteModelInBody(
+      Buffer.from(JSON.stringify({ model: 'gpt-5.99', messages: [] })),
+      'openai',
+      {},
+      { openai: ['gpt-5.4', 'gpt-4.1'] },
+      { enabled: false, strategy: 'middle_power' },
+    );
+    expect(versionFallback.resolvedModel).toBe('gpt-5.4');
+    expect(versionFallback.deprecatedSubstitution).toBe('gpt5_minor_version_fallback');
+    expect(versionFallback.log.some(line => line.includes('deprecated'))).toBe(true);
+  });
+
+  it('emits structured model_substitution_deprecated warnings via makeModelBodyTransform for legacy substitution', async () => {
+    const logged = [];
+    jest.spyOn(process.stdout, 'write').mockImplementation(chunk => {
+      try { logged.push(JSON.parse(String(chunk))); } catch { /* ignore */ }
+      return true;
+    });
+    process.env.AWF_MODEL_ALIASES = JSON.stringify({
+      models: {
+        'gpt-5': ['openai/gpt-5*'],
+        preferred: ['gpt-5.8'],
+      },
+    });
+    let makeModelBodyTransform;
+    jest.isolateModules(() => {
+      ({ makeModelBodyTransform } = require('./model-config'));
+    });
+
+    const transform = makeModelBodyTransform(
+      'openai',
+      { openai: ['gpt-5.4', 'gpt-4.1'] },
+      jest.fn(),
+      () => new Set(['openai']),
+      () => [{ id: 'gpt-5.4' }, { id: 'gpt-4.1' }],
+    );
+
+    await transform(Buffer.from(JSON.stringify({ messages: [] })), { method: 'POST', url: '/chat/completions' });
+    await transform(Buffer.from(JSON.stringify({ model: 'gpt-5.99', messages: [] })), { method: 'POST', url: '/chat/completions' });
+    await transform(Buffer.from(JSON.stringify({ model: 'preferred', messages: [] })), { method: 'POST', url: '/chat/completions' });
+
+    const deprecationEvents = logged.filter(entry => entry.event === 'model_substitution_deprecated' && entry.level === 'warn');
+    expect(deprecationEvents).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        mechanism: 'middle_power',
+        message: expect.stringContaining('apiProxy.models[""]'),
+      }),
+      expect.objectContaining({
+        mechanism: 'gpt5_minor_family_alias',
+        original_model: 'gpt-5.99',
+      }),
+      expect.objectContaining({
+        mechanism: 'gpt5_minor_family_alias',
+        original_model: 'preferred',
+      }),
+    ]));
+  });
+
+  it('emits model_substitution_deprecated when automatic model-recovery.js activates', () => {
+    const { recoverRequestModel } = require('./model-recovery');
+    const logRequest = jest.fn();
+    const req = {
+      method: 'POST',
+      url: '/chat/completions',
+      awfModelCatalogAuthoritative: true,
+      awfRuntimePricing: {
+        copilot: [
+          {
+            id: 'gpt-5.4',
+            supportedEndpoints: ['/chat/completions'],
+            capabilities: { type: 'chat', supports: { tool_calls: true } },
+          },
+        ],
+      },
+    };
+    const recovered = recoverRequestModel(
+      Buffer.from(JSON.stringify({ model: 'gpt-missing', messages: [{ role: 'user', content: 'hi' }] })),
+      'copilot',
+      req,
+      'req-deprecated-recovery',
+      logRequest,
+    );
+    expect(JSON.parse(recovered.toString('utf8')).model).toBe('gpt-5.4');
+    expect(logRequest).toHaveBeenCalledWith(
+      'warn',
+      'model_substitution_deprecated',
+      expect.objectContaining({
+        mechanism: 'automatic_model_recovery',
+        original_model: 'gpt-missing',
+        resolved_model: 'gpt-5.4',
+      }),
+    );
+  });
+});

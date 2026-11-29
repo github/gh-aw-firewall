@@ -114,7 +114,7 @@ function protocolFor(provider, effort, protocols, allowedProtocols = null) {
   const available = allowedProtocols
     ? protocols.filter(protocol => allowedProtocols.has(protocol))
     : protocols;
-  if (provider === 'anthropic') {
+  if (provider === 'anthropic' && (!allowedProtocols || allowedProtocols.has('messages'))) {
     return available.includes('messages') ? 'messages' : null;
   }
   if (effort === undefined) {
@@ -156,6 +156,7 @@ function getModelRoutingChoices(providerModel, provider, allowedProtocols = null
     allowedEfforts = null,
     allowNoEffort = true,
     effortOverride = null,
+    allowUnknownNoEffort = false,
   } = effortConstraints;
   const decision = getModelReasoning(providerModel, provider);
 
@@ -189,6 +190,25 @@ function getModelRoutingChoices(providerModel, provider, allowedProtocols = null
     // can run on any of its supported protocols (preserving chat-completions > responses > messages).
     const omitted = admitChoice(undefined, allowedProtocols || ALL_ROUTING_PROTOCOLS);
     return omitted ? [omitted] : [];
+  }
+  if (
+    allowUnknownNoEffort &&
+    allowNoEffort &&
+    hasLiveEndpointMetadata(providerModel) &&
+    (
+      decision.support === 'absent' ||
+      (
+        decision.support === 'unknown' &&
+        Array.isArray(decision.observations) &&
+        decision.observations.length > 0 &&
+        decision.observations.every(obs => obs.provenance?.field === 'capabilities.supports')
+      )
+    )
+  ) {
+    // Deployment-local custom hosts and live records without reasoning-effort
+    // metadata can still satisfy plain effort-free proxy auto selection.
+    const protocol = protocolFor(provider, undefined, candidateProtocols, allowedProtocols || ALL_ROUTING_PROTOCOLS);
+    return protocol && candidateProtocols.includes(protocol) ? [{ effort: undefined, protocol }] : [];
   }
   return [];
 }
@@ -274,10 +294,15 @@ function buildRoutingCandidates({
   allowNoEffort,
   effortOverride,
   allowEmptySupportedEfforts = false,
+  allowUnknownNoEffort = false,
   eligibilityRequest = {},
 }) {
   const provider = catalogue?.provider;
-  const providerInfo = Object.hasOwn(PROVIDERS, provider) ? PROVIDERS[provider] : null;
+  const providerInfo = Object.hasOwn(PROVIDERS, provider)
+    ? PROVIDERS[provider]
+    : (allowUnknownNoEffort && typeof provider === 'string' && provider
+      ? { canonical: provider, alias: provider }
+      : null);
   if (!catalogue || !providerInfo || catalogue.configured !== true) {
     throw createRoutingError('provider_unavailable', 'The selected provider is not configured');
   }
@@ -322,6 +347,7 @@ function buildRoutingCandidates({
     allowedEfforts,
     allowNoEffort: normalizedAllowNoEffort,
     effortOverride: normalizedEffortOverride,
+    allowUnknownNoEffort,
   };
   const pairs = [];
   for (const providerModel of permittedModels.values()) {

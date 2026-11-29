@@ -705,6 +705,72 @@ describe('upstream-http', () => {
     }
   });
 
+  test.each(['claude-haiku-4.5', 'CLAUDE-HAIKU-4.5'])(
+    'carries full (model, effort) retry tuples and strips effort cleanly when retrying to a no-effort model (%s)',
+    haikuWireModel => {
+      const haikuRecord = {
+        id: haikuWireModel,
+        supportedEndpoints: ['/v1/messages'],
+        capabilities: { supports: { reasoningEffort: false } },
+      };
+      replaceRuntimeModels('copilot', [
+        { id: 'claude-sonnet-4.6', supportedEndpoints: ['/v1/messages'], supportedReasoningEfforts: ['low', 'medium', 'high'] },
+        haikuRecord,
+      ]);
+      const proxyReq = { on: jest.fn(), write: jest.fn(), end: jest.fn() };
+      const responseCallbacks = [];
+      const httpsRequest = jest.fn((_options, callback) => {
+        responseCallbacks.push(callback);
+        return proxyReq;
+      });
+      const handleUpstreamResponse = jest.fn();
+      const sendUpstreamRequest = createSendUpstreamRequest({
+        https: { request: httpsRequest },
+        proxyAgent: {},
+        handleUpstreamResponse,
+        sleep: jest.fn(),
+        otel: { endSpanError: jest.fn() },
+        handleRequestError: jest.fn(),
+        metrics: { increment: jest.fn(), observe: jest.fn() },
+      });
+      const req = {
+        method: 'POST',
+        url: '/v1/messages',
+        awfScopedAuto: true,
+        awfCatalogue: Object.freeze({ revision: 'request-pinned' }),
+        awfRuntimePricing: Object.freeze({
+          copilot: [
+            { id: 'claude-sonnet-4.6', supportedEndpoints: ['/v1/messages'], supportedReasoningEfforts: ['low', 'medium', 'high'] },
+            haikuRecord,
+          ],
+        }),
+        awfModelCandidates: ['claude-sonnet-4.6', haikuWireModel],
+        awfModelCandidateEntries: [
+          { model: 'claude-sonnet-4.6', wireModel: 'claude-sonnet-4.6', effort: 'medium' },
+          { model: haikuWireModel, wireModel: haikuWireModel, effort: null },
+        ],
+      };
+      sendUpstreamRequest({}, createContext({
+        body: Buffer.from(JSON.stringify({
+          model: 'claude-sonnet-4.6',
+          output_config: { effort: 'medium' },
+          messages: [],
+        })),
+        upstreamPath: '/v1/messages',
+        req,
+      }));
+      responseCallbacks[0]({ statusCode: 400, headers: {} });
+      expect(handleUpstreamResponse.mock.calls[0][2].onModelEndpointBlockedRetry()).toBe(true);
+      expect(httpsRequest).toHaveBeenCalledTimes(2);
+      const retryBody = JSON.parse(proxyReq.write.mock.calls[1][0].toString('utf8'));
+      expect(retryBody).toEqual({
+        model: haikuWireModel,
+        messages: [],
+      });
+      expect(retryBody).not.toHaveProperty('output_config');
+    },
+  );
+
   test('reframes and re-signs endpoint-blocked fallback bodies', () => {
     const proxyReq = { on: jest.fn(), write: jest.fn(), end: jest.fn() };
     const responseCallbacks = [];

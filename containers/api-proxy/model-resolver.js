@@ -22,7 +22,7 @@
  */
 
 const { globMatch, extractVersionNumbers, compareByVersion, stripRedundantProviderPrefix } = require('./model-utils');
-const { parseModelAliases, resolveAliasDefinition } = require('./model-alias-config');
+const { parseModelAliases, resolveAliasDefinition, hasCustomCopilotAutoAliasOverride } = require('./model-alias-config');
 const { _resolveAliasPatterns } = require('./model-alias-pattern-expansion');
 const { _isModelPermittedByPolicy, _isModelHarnessPermitted } = require('./model-policy');
 const { splitModelParameters, appendModelParameters, applyModelParametersToResolution } = require('./model-parameters');
@@ -93,10 +93,14 @@ function _resolveDirectMatch(key, requestedModel, currentProvider, availableMode
       const sorted = [...new Set(permittedCandidates)].sort(compareByVersion);
       const fallback = sorted[0];
       log.push(`[model-resolver] requested model "${requestedModel}" not available, falling back to "${fallback}"`);
+      log.push(
+        `[model-resolver] deprecated: implicit gpt-5.<minor> substitution ("${requestedModel}" → "${fallback}") will be removed in a future AWF release; configure an explicit apiProxy.models alias, fallbackModels chain, or POST /select-model instead`,
+      );
       return {
         resolvedModel: appendModelParameters(fallback, parameterSuffix),
         log,
         automaticReplacement: true,
+        deprecatedSubstitution: 'gpt5_minor_version_fallback',
         fallback: fallbackConfig.enabled
           ? { activated: false, selection_method: 'middle_power_median', reason: 'family_version_fallback' }
           : undefined,
@@ -253,7 +257,11 @@ function _resolveModel(
   // than the raw "<provider>/model" string. The raw input remains available
   // above as `originalRequestedModel` for anything that needs the true input.
   const normalizedRequestedModel = appendModelParameters(baseModel, parameterSuffix);
-  if (currentProvider === 'copilot' && key === 'auto') {
+  if (
+    currentProvider === 'copilot' &&
+    key === 'auto' &&
+    !(resolutionState.allowCopilotAutoAlias === true && hasCustomCopilotAutoAliasOverride(aliases))
+  ) {
     if (!_isModelPermittedByPolicy(baseModel, modelPolicyConfig, currentProvider)) {
       log.push(`[model-resolver] model policy blocked dynamic model: "${baseModel}"`);
       return null;
@@ -302,6 +310,7 @@ function _resolveModel(
 
   // Find alias entry (case-insensitive)
   let aliasEntry = findRoutingAlias(aliases, key);
+  let usedGpt5FamilyAlias = false;
 
   if (!aliasEntry) {
     // Family fallback: treat gpt-5.<minor> as gpt-5 when only the family alias
@@ -311,7 +320,11 @@ function _resolveModel(
     if (familyAlias) {
       aliasEntry = findRoutingAlias(aliases, familyAlias);
       if (aliasEntry) {
+        usedGpt5FamilyAlias = true;
         log.push(`[model-resolver] fallback alias: "${originalRequestedModel}" → "${aliasEntry[0]}"`);
+        log.push(
+          `[model-resolver] deprecated: implicit gpt-5.<minor> family alias rewrite ("${originalRequestedModel}" → "${aliasEntry[0]}") will be removed in a future AWF release; request the "${aliasEntry[0]}" alias explicitly or configure fallbackModels`,
+        );
       }
     }
   }
@@ -329,10 +342,14 @@ function _resolveModel(
 
   const [aliasKey, aliasRaw] = aliasEntry;
   const aliasDefinition = resolveAliasDefinition(aliasRaw);
-  return _resolveAliasPatterns({
+  const aliasResolution = _resolveAliasPatterns({
     aliasKey, aliasDefinition, requestedModel: normalizedRequestedModel, aliases, availableModels,
     currentProvider, newChain, fallbackConfig, log, modelPolicyConfig, resolutionState, resolveModel,
   });
+  if (aliasResolution && usedGpt5FamilyAlias && !aliasResolution.deprecatedSubstitution) {
+    return { ...aliasResolution, deprecatedSubstitution: 'gpt5_minor_family_alias' };
+  }
+  return aliasResolution;
 }
 
 function filterResolvableAliases(aliases, availableModels, configuredProviders) {
