@@ -4,16 +4,18 @@
 
 export interface ApiProxyModelOptions {
   /**
-   * Model fallback policy for unresolved model selections in the API proxy.
+   * Automatic same-provider coding-tier runtime recovery policy for the API proxy.
    *
-   * When enabled, if direct model selection and alias resolution both fail,
-   * the proxy selects a "middle-power" model (median by capability tier) from
-   * available provider models as a safety fallback.
+   * When enabled (and no explicit `fallbackModels` chain is configured), retired
+   * or unavailable concrete models recover automatically using AWF's shared
+   * coding-tier ranking. Legacy `strategy` values such as `'middle_power'` are
+   * accepted as a deprecated no-op with a startup warning.
    *
-   * @default { enabled: true, strategy: 'middle_power' }
+   * @default { enabled: true, excludeEngines: [] }
    */
   modelFallback?: {
     enabled?: boolean;
+    /** @deprecated Accepted as a no-op for backward compatibility; runtime recovery uses coding-tier order. */
     strategy?: 'middle_power';
     excludeEngines?: string[];
   };

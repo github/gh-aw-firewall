@@ -328,7 +328,7 @@ AWF settings MAY be supplied via config files, including stdin (`--config -`).
 - `container.tty` → `--tty`
 - `container.dockerHost` → `--docker-host`
 - `container.dockerHostPathPrefix` → `--docker-host-path-prefix`
-- `container.runnerToolCachePath` → *(config-only; checked first for optional read-only runner tool cache mount, before `RUNNER_TOOL_CACHE` and `/home/runner/work/_tool` auto-detection)*
+- `container.runnerToolCachePath` → *(config-only; checked first for optional read-only runner tool cache mount, before `RUNNER_TOOL_CACHE` and `~/work/_tool` auto-detection under the effective home; see [`runner-tool-cache.ts`](../src/runner-tool-cache.ts))*
 - `container.mounts[]` → `-v, --mount` *(repeatable; each array entry maps to one Docker volume mount in `/host_path:/container_path[:ro|rw]` format (both paths must be absolute; host path must exist); in chroot mode, container paths are automatically prefixed with `/host`. With ARC/DinD, `--docker-host-path-prefix` translates the bind-mount host source only, not the container destination or paths in the agent command. Sysroot staging can drop automatic mounts whose sources are not daemon-visible; explicitly mount required shared paths. See [docs/arc-dind.md](./arc-dind.md#staging-recipe))*
 - `container.containerRuntime` → `--container-runtime` *(user-facing runtime name: `"gvisor"` for an OCI runtime in Compose, `"sbx"` for a Docker sbx microVM, `"cloud-hypervisor"` for the explicit Cloud Hypervisor v53.0 workload preview (GitHub-hosted Ubuntu x86_64 KVM runners only; see §4.2), or `"nvx"` for the explicit NVX/OpenVMM one-shot workload preview (Linux x86_64 KVM-only; see [docs/nvx-security-design.md](./nvx-security-design.md#runtime-registration-opt-in-preview)). gVisor translates to `"runsc"` and injects `extra_hosts` for its DNS workaround. For sbx, Cloud Hypervisor, and NVX, infrastructure stays in Compose while the primary agent runs in a microVM.)*
 - `filesystem.allowWrite[]` → *(config-only; no CLI equivalent; narrows existing writable host binds to the listed guest-visible absolute paths, see §4.1)*
@@ -2204,21 +2204,22 @@ apiProxy:
 
 *This section is normative.*
 
-When `apiProxy.modelFallback` is configured, the API proxy provides automatic
-model selection when a requested model is unavailable. The fallback mechanism
-ensures requests complete gracefully without requiring explicit agent-side
-handling.
+When `apiProxy.modelFallback` is enabled (and no explicit
+`apiProxy.fallbackModels` chain is configured), the API proxy provides automatic
+same-provider coding-tier runtime recovery when a requested model is retired or
+unavailable. Legacy pre-dispatch `middle_power` fallback and hardcoded
+`gpt-5.<minor>` rewrites in `model-resolver.js` have been removed.
 
 ### 12.1 Configuration
 
-Model fallback is controlled via `apiProxy.modelFallback`:
+Automatic runtime recovery is controlled via `apiProxy.modelFallback`:
 
 ```json
 {
   "apiProxy": {
     "modelFallback": {
       "enabled": true,
-      "strategy": "middle_power"
+      "excludeEngines": []
     }
   }
 }
@@ -2226,63 +2227,45 @@ Model fallback is controlled via `apiProxy.modelFallback`:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `enabled` | boolean | `true` | Enable/disable the fallback mechanism |
-| `strategy` | string | `middle_power` | Selection strategy (`middle_power` is currently the only strategy) |
-| `excludeEngines` | string[] | `[]` | Engines for which middle-power fallback is suppressed (e.g. `["openai"]`). Excluded engines receive native model-unavailable errors instead of silent rewrites. |
+| `enabled` | boolean | `true` | Enable/disable automatic same-provider coding-tier runtime recovery |
+| `strategy` | string | *(deprecated)* | Deprecated no-op (for example `"middle_power"`). Accepted in config and `AWF_MODEL_FALLBACK` for backward compatibility with existing compiled lockfiles and emits a `model_fallback_strategy_deprecated` startup warning. |
+| `excludeEngines` | string[] | `[]` | Engines for which automatic runtime recovery is suppressed (e.g. `["openai"]`). Excluded engines fail closed on unavailable models instead of recovering automatically. |
 
-### 12.2 Middle-Power Strategy
+### 12.2 Coding-Tier Runtime Recovery
 
-When `strategy` is `middle_power`, the proxy selects the median capability-tier
-model from the available models for the current provider.
-
-**Capability tiers** are assigned based on model family and version:
-
-| Provider | Tier 5 | Tier 4 | Tier 3 | Tier 1 |
-|----------|--------|--------|--------|--------|
-| Anthropic | `claude-opus*` | `claude-sonnet*` | `claude-haiku*` | (other) |
-| OpenAI / Copilot | `gpt-5*` | `gpt-4*`, `gpt-4o*` | `gpt-3.5*` | (other) |
-| Gemini | (reserved) | (reserved) | (reserved) | (all) |
-
-**Selection algorithm:**
-1. Sort available models by capability tier (highest first), then lexicographically
-2. Select the median model from the sorted list
-3. Log the selection with the reason and full candidate list
-
-**Example:**
-```
-Available: ['gpt-3.5-turbo', 'gpt-5.2', 'gpt-4.1']
-Sorted:   ['gpt-5.2' (tier 5), 'gpt-4.1' (tier 4), 'gpt-3.5-turbo' (tier 3)]
-Median:   gpt-4.1 (index 1 of 0-2)
-```
+When no explicit `apiProxy.fallbackModels` chain is configured and
+`apiProxy.modelFallback.enabled` is `true` for the provider, runtime recovery
+ranks compatible same-provider candidates using AWF's shared coding-tier order
+(`standard`, `premium`, `unclassified`, `lightweight`, `none`, newest
+`releaseDate` first, exact wire ID tie-breaker). Every candidate must satisfy
+model policy, automatic-selection eligibility, request protocol/feature
+compatibility, reasoning effort constraints, and budget guards.
 
 ### 12.3 Activation Conditions
 
-The fallback is activated when:
+Automatic runtime recovery is activated when:
 
-1. **Direct match fails**: The requested model is not found in the available
-   models list for the provider.
-2. **Family version fallback doesn't apply**: For `gpt-5.*` models on OpenAI,
-   if a lower `gpt-5.*` version is available, use that before triggering
-   middle-power fallback.
-3. **Alias has no candidates**: An alias pattern matched but produced no
-   resolvable models on the current provider.
+1. **Retired or catalog-unavailable primary (pre-dispatch)**: The requested
+   model is retired or absent from an authoritative Copilot catalogue. Custom
+   and BYOK catalogues are not presumed authoritative for deployment absence.
+2. **Upstream model error**: The upstream returns a `400`/`404` reporting
+   `model_not_supported`, `model_not_found`, or `model_endpoint_incompatible`.
 
-The fallback is **NOT** activated when:
-- A direct model match is found (return it immediately)
-- A family version fallback is available (for `gpt-5.*` only)
-- The fallback is disabled (`enabled: false`)
-- An alias has `fallback: false` (see §12.4)
+Automatic runtime recovery is **NOT** activated when:
+- An exact model match or explicit `apiProxy.models` alias resolves and the
+  upstream accepts it
+- An explicit `apiProxy.fallbackModels` chain is configured (the explicit chain
+  owns recovery exclusively)
+- Recovery is disabled (`enabled: false`)
 - The provider is in the `excludeEngines` list
-- Copilot engine in standard mode (no BYOK env vars): the Copilot CLI is
-  authoritative for its own model catalogue, so retired/restricted model names
-  should fail fast with a clear upstream error rather than being silently
-  rewritten to a middle-power fallback
-- Copilot BYOK that still targets a GitHub Copilot catalog host (for example
-  `api.githubcopilot.com`): the catalog remains authoritative, so fallback is
-  still suppressed
-- Copilot is configured for a BYOK non-`githubcopilot` target (for example Azure
-  OpenAI deployment endpoints), where deployment names are provider-local and
-  must not be rewritten to catalog model IDs
+- The request resolved through an alias with `fallback: false` (see §12.4)
+- The request is a scoped-auto request, routing-classifier request, or
+  non-inference/WebSocket request
+
+Concrete unavailable models (including unavailable `gpt-5.<minor>` IDs) are not
+rewritten in `model-resolver.js`. Explicit `apiProxy.models` aliases (including
+explicit `gpt-5` and `apiProxy.models[""]` for model-less custom gateway
+requests) continue to resolve directly.
 
 ### 12.3.1 Custom-agent selectors at the firewall boundary
 
@@ -2305,7 +2288,7 @@ switch backends or become part of the upstream model ID.
 Unqualified display names must be unique within that provider's available
 catalog. Ambiguous or unknown display/qualified selectors fail with an actionable
 `unsupported_model_selector` error, including when discovery is unavailable;
-they never trigger an unrelated middle-power fallback. Explicit `apiProxy.models`
+they never trigger automatic fallback synthesis. Explicit `apiProxy.models`
 aliases take precedence over advertised display names, but canonical catalog IDs
 remain authoritative. No spaces-to-hyphens rewriting is performed, and catalog
 deployment IDs (including IDs with spaces or parentheses) take precedence over
@@ -2318,8 +2301,8 @@ Copilot/GH-AW surface; they are not implemented by the firewall.
 
 ### 12.4 Extended Alias Syntax
 
-Model aliases now support an extended syntax that permits per-alias fallback
-control:
+Model aliases support an extended syntax that permits per-alias recovery
+opt-out:
 
 **Legacy syntax** (string array):
 ```json
@@ -2329,7 +2312,7 @@ control:
   }
 }
 ```
-Fallback is **enabled** by default for legacy syntax.
+Automatic runtime recovery is **enabled** by default for legacy syntax.
 
 **Extended syntax** (object with patterns):
 ```json
@@ -2346,29 +2329,26 @@ Fallback is **enabled** by default for legacy syntax.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `patterns` | string[] | — | Glob patterns to match against available models |
-| `fallback` | boolean | `true` | Enable fallback for this alias if no candidates are found |
+| `fallback` | boolean | `true` | Enable automatic runtime recovery for requests resolved through this alias |
 
-When `fallback: false`, if the alias patterns produce no candidates, the
-resolution returns `null` instead of activating middle-power fallback.
+When `fallback: false`, requests resolved through that alias do not activate
+automatic runtime recovery on failure.
 
 ### 12.5 Introspection
 
-The health endpoint (`GET /health`) includes a `model_fallback` field in the
-response:
+The `/reflect` endpoint includes `model_fallback` and `model_fallback_effective`
+fields describing the active runtime recovery configuration and per-provider
+suppression (for example via `excludeEngines` or when an explicit
+`apiProxy.fallbackModels` chain owns recovery):
 
 ```json
 {
-  "status": "healthy",
-  "service": "awf-api-proxy",
   "model_fallback": {
     "enabled": true,
-    "strategy": "middle_power"
+    "excludeEngines": []
   }
 }
 ```
-
-The `/reflect` endpoint does not include fallback state by design (it is static
-per run).
 
 ### 12.6 Pre-Startup Model Validation
 
@@ -2412,10 +2392,9 @@ See [sub-agent model resolution](api-proxy-sidecar.md#gh-aw-inline-sub-agent-mod
 
 ### 12.7 Ordered Fallback Models
 
-When `apiProxy.fallbackModels` is configured, the API proxy retries a failed
-request with the next model in an ordered list. The middle-power fallback above
-picks a model when the request is *resolved*. This chain applies after the
-upstream has *rejected* the model.
+When `apiProxy.fallbackModels` is configured, the API proxy uses this ordered
+list as the exclusive recovery chain for both pre-dispatch retired/unavailable
+checks and upstream model failures.
 
 ```json
 {
@@ -2501,7 +2480,7 @@ well as the model, without restarting the agent:
    patterns), retired models, multiplier caps, and budgets. A candidate that a
    guard rejects is skipped; switching providers never bypasses a veto.
 4. Only configured entries are used, in order. When a target body transform
-   (such as alias resolution or the middle-power fallback) would substitute a
+   (such as alias resolution) would substitute a
    different model, the configured model is kept and a
    `model_fallback_substitution_blocked` warning is logged.
 5. Failure eligibility is unchanged: only failures that occur before any
@@ -2547,10 +2526,9 @@ yet, use HTTP `503` and `"retryable": true`.
 
 Whenever the proxy chooses a model the caller did not name, it MUST consider
 only models that can be selected automatically. This covers models matched by
-an alias pattern containing `*`, family-version replacement, middle-power
-fallback, provider-scoped `auto`, Copilot `auto` on Responses, and automatic
-recovery. It also governs which aliases are advertised via `/reflect` and
-`models.json`.
+an alias pattern containing `*`, provider-scoped `auto`, Copilot `auto` on
+Responses, and automatic recovery. It also governs which aliases are advertised
+via `/reflect` and `models.json`.
 
 A model cannot be selected automatically when the provider's own model list
 for the run says so:
@@ -3161,11 +3139,11 @@ are configured (`apiProxy.models`):
 
 | Event | Trigger | Key fields |
 |-------|---------|------------|
-| `model_resolution` | Every request where a model alias resolves | `requested_model`, `resolved_model`, `provider`, `resolution_log[]` |
-| `model_rewrite` | Every request where the model field is rewritten | `original_model`, `rewritten_model`, `provider` |
-| `model_fallback_activated` | Fallback strategy selected a replacement | `reason`, `selected`, `candidates[]` |
-| `model_fallback_skipped` | Fallback was available but explicitly suppressed | `reason`, `requested_model` |
-| `model_fallback_candidates` | Informational: available fallback models | `candidates[]`, `strategy` |
+| `model_resolution` | Every request where a model alias resolves | `message`, `provider` |
+| `model_rewrite` | Every request where the model field is rewritten | `original_model`, `resolved_model`, `provider` |
+| `model_fallback` | Runtime recovery or ordered fallback switched models | `requested_model`, `from_model`, `to_model`, `provider`, `reason` |
+| `model_fallback_skipped` | A fallback candidate was skipped due to policy, compatibility, or guard checks | `reason`, `provider`, `model` |
+| `model_fallback_strategy_deprecated` | Legacy `apiProxy.modelFallback.strategy` was supplied at startup (ignored as a no-op) | `strategy`, `message` |
 
 These events are written by `logRequest()` in `containers/api-proxy/logging.js`.
 

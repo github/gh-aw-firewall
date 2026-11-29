@@ -10,6 +10,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
 import { privateSocketTestHelpers } from './private-host-sockets';
+import { normalizeEnclavesConfig } from './parsers/enclave-parser';
 
 // Create mock functions (must remain per-file — jest.mock() is hoisted before imports)
 
@@ -260,6 +261,32 @@ describe('generateDockerCompose', () => {
       );
       expect(agentEnvironment.AWF_ROUTING_CONFIG).toBeUndefined();
       expect(result.networks['awf-routing']).toMatchObject({ internal: true });
+    });
+
+    it.each([false, true])('keeps combined feature networks ordered and isolated (networkIsolation=%s)', (networkIsolation) => {
+      const result = generateDockerCompose(routedConfig({
+        networkIsolation,
+        images: undefined,
+        enclaves: normalizeEnclavesConfig([{ agent: { model: 'test-model' }, repos: [] }]),
+      }), { ...mockNetworkConfig, proxyIp: '172.30.0.30' });
+
+      expect(Object.keys(result.networks)).toEqual([
+        'awf-net',
+        ...(networkIsolation ? ['awf-ext'] : []),
+        'awf-enclave-agent',
+        'awf-enclave-agent-egress',
+        'awf-enclave-mcp-control',
+        'awf-routing',
+      ]);
+      expect(result.services.agent.networks).toEqual({
+        'awf-net': { ipv4_address: mockNetworkConfig.agentIp },
+      });
+      expect(Object.keys(result.services['enclave-agent-api-proxy'].networks!)).toEqual([
+        'awf-enclave-agent', 'awf-enclave-agent-egress',
+      ]);
+      expect(Object.keys(result.services['enclave-mcp-server'].networks!)).toEqual(['awf-enclave-mcp-control']);
+      expect(Object.keys(result.services.router.networks!)).toEqual(['awf-routing']);
+      expect(Object.keys(result.services['api-proxy'].networks!)).toEqual(['awf-net', 'awf-routing']);
     });
 
     it('keeps cloud-hypervisor routing on the host proxy and private router bridge', () => {

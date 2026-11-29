@@ -15,6 +15,8 @@ const { resolveModelIdentity } = require('../../model-identity');
 const { lookupExactModelEndpoints } = require('../../model-api-mapping');
 const exact = require('../../catalogue-contract/exact-pricing');
 
+const PRICING_REPORT_URL = 'https://github.com/github/gh-aw-firewall/issues/new?template=pricing.yml';
+
 // Conservative fallback pricing ($/1M tokens) used when the model is the
 // 'unknown' sentinel — i.e., both response and request omitted the model name.
 // Uses claude-sonnet-4 level rates so credits are tracked rather than lost.
@@ -192,6 +194,7 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
       ...(estimate.family ? { family: sanitizeForLog(estimate.family).slice(0, 120) } : {}),
       donor_count: estimate.donorCount, component_donors: estimate.componentDonors,
       sources: estimate.sources,
+      report_url: PRICING_REPORT_URL,
       message: 'Model pricing is unavailable; using a same-backend per-component median accounting estimate. ' +
         'Estimated usage counts toward AI-credit totals and budgets; this is not verified provider billing.',
     });
@@ -227,6 +230,7 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
     if (state.warnedUnknownModels.has(model)) return;
     logRequest('warn', 'unknown_model_ai_credits_pricing', {
       modelProvided: Boolean(model),
+      report_url: PRICING_REPORT_URL,
       message: 'Model-specific pricing is unavailable from the pricing catalogs. ' +
         'Configured defaultAiCreditsPricing will be used if available; otherwise, without eligible same-backend median donors, ' +
         'unpriced usage is excluded from AI-credit totals and budget enforcement may undercount spending.',

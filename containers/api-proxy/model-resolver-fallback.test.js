@@ -1,11 +1,6 @@
 /**
- * Tests for selectMiddlePowerFallback() and rewriteModelInBody() in
- * model-resolver.js / model-body-rewriter.js.
- *
- * Consolidates the selectMiddlePowerFallback coverage that was previously
- * split between two non-adjacent describe blocks in model-resolver.test.js:
- *   - basic fallback selection
- *   - price filtering
+ * Tests for rewriteModelInBody() and retired legacy resolver fallback removal
+ * in model-resolver.js / model-body-rewriter.js / model-config.js.
  *
  * Tests for parseModelAliases, filterResolvableAliases,
  * filterAvailableModelsToConfiguredProviders, and cross-provider alias
@@ -13,92 +8,80 @@
  * model-resolver-resolution.test.js.
  */
 
-const { selectMiddlePowerFallback, resolveModel } = require('./model-resolver');
+const modelResolver = require('./model-resolver');
+const modelDiscovery = require('./model-discovery');
+const { resolveModel } = modelResolver;
 const { rewriteModelInBody } = require('./model-body-rewriter');
 
-describe('automatic fallback provenance', () => {
-  const models = { copilot: ['gpt-5.4', 'gpt-4.1'] };
-  const enabled = { enabled: true, strategy: 'middle_power' };
-
-  it('propagates a selected nested family replacement without changing ranking', () => {
-    const result = resolveModel('outer', { outer: ['gpt-5.9', 'copilot/gpt-4.1'] }, models, 'copilot', [], enabled);
-    expect(result).toMatchObject({
-      resolvedModel: 'gpt-5.4', candidates: ['gpt-5.4', 'gpt-4.1'], automaticReplacement: true,
-    });
-    const rewritten = rewriteModelInBody(Buffer.from('{"model":"outer","messages":[]}'),
-      'copilot', { outer: ['gpt-5.9', 'copilot/gpt-4.1'] }, models, enabled);
-    expect(rewritten).toMatchObject({ originalModel: 'outer', automaticReplacement: true });
+describe('retired legacy resolver fallbacks', () => {
+  it('removes selectMiddlePowerFallback and capability-tier sorting exports', () => {
+    expect(modelResolver.selectMiddlePowerFallback).toBeUndefined();
+    expect(modelDiscovery.getModelCapabilityTier).toBeUndefined();
+    expect(modelDiscovery.getTierSortedModels).toBeUndefined();
   });
 
-  it('does not mark a genuine sibling authorizing the same selected model', () => {
-    const result = resolveModel('outer', { outer: ['gpt-5.9', 'copilot/gpt-5.4'] }, models, 'copilot', [], enabled);
-    expect(result.resolvedModel).toBe('gpt-5.4');
-    expect(result.automaticReplacement).toBeUndefined();
-    expect(result.fallback.activated).toBe(false);
-  });
+  it('does not rewrite unavailable gpt-5.<minor> via a gpt-5 alias or highest gpt-5.x fallback', () => {
+    const aliases = { 'gpt-5': ['openai/gpt-5*'] };
+    const models = { openai: ['gpt-5.2', 'gpt-5.4', 'gpt-4.1'] };
 
-  it('does not mark ordinary aliases or native direct matches', () => {
-    const direct = resolveModel('gpt-5.4', {}, models, 'copilot', [], enabled);
-    const alias = resolveModel('outer', { outer: ['copilot/gpt-5.4'] }, models, 'copilot', [], enabled);
-    expect(direct.automaticReplacement).toBeUndefined();
-    expect(alias.automaticReplacement).toBeUndefined();
-  });
-});
-
-describe('selectMiddlePowerFallback', () => {
-  it('sorts Anthropic tiers as opus > sonnet > haiku and picks median', () => {
-    const result = selectMiddlePowerFallback(
-      'unknown',
-      { anthropic: ['claude-haiku-4-5', 'claude-opus-4-1', 'claude-sonnet-4-5'] },
-      'anthropic',
-      'no_alias_match_and_not_in_available_models',
-      { enabled: true, strategy: 'middle_power' }
-    );
-    expect(result.fallback.candidates.map(c => c.model)).toEqual([
-      'claude-opus-4-1',
-      'claude-sonnet-4-5',
-      'claude-haiku-4-5',
-    ]);
-    expect(result.resolvedModel).toBe('claude-sonnet-4-5');
-  });
-
-  it('sorts OpenAI/Copilot tiers as gpt-5 > gpt-4 > gpt-3.5 and picks median', () => {
-    const result = selectMiddlePowerFallback(
-      'unknown',
-      { openai: ['gpt-3.5-turbo', 'gpt-5.2', 'gpt-4.1'] },
+    expect(resolveModel('gpt-5.99', aliases, models, 'openai')).toBeNull();
+    expect(resolveModel('gpt-5.99', {}, models, 'openai')).toBeNull();
+    expect(rewriteModelInBody(
+      Buffer.from(JSON.stringify({ model: 'gpt-5.99', messages: [] })),
       'openai',
-      'no_alias_match_and_not_in_available_models',
-      { enabled: true, strategy: 'middle_power' }
-    );
-    expect(result.fallback.candidates.map(c => c.model)).toEqual([
-      'gpt-5.2',
-      'gpt-4.1',
-      'gpt-3.5-turbo',
-    ]);
-    expect(result.resolvedModel).toBe('gpt-4.1');
+      aliases,
+      models,
+    )).toBeNull();
+
+    // Explicit gpt-5 alias still resolves through its configured patterns.
+    const explicitAlias = resolveModel('gpt-5', aliases, models, 'openai');
+    expect(explicitAlias).not.toBeNull();
+    expect(explicitAlias.resolvedModel).toBe('gpt-5.4');
   });
 
-  it('uses lexicographic sorting for unknown providers and picks median', () => {
-    const result = selectMiddlePowerFallback(
-      'unknown',
-      { gemini: ['z-model', 'a-model', 'm-model'] },
-      'gemini',
-      'no_alias_match_and_not_in_available_models',
-      { enabled: true, strategy: 'middle_power' }
-    );
-    expect(result.fallback.candidates.map(c => c.model)).toEqual(['a-model', 'm-model', 'z-model']);
-    expect(result.resolvedModel).toBe('m-model');
+  it('does not synthesize a middle-power fallback for unknown or model-less requests without apiProxy.models[""]', () => {
+    const models = { openai: ['gpt-5.4', 'gpt-4.1', 'gpt-3.5-turbo'] };
+    expect(resolveModel('unknown-model', {}, models, 'openai')).toBeNull();
+    expect(rewriteModelInBody(
+      Buffer.from(JSON.stringify({ messages: [] })),
+      'openai',
+      {},
+      models,
+    )).toBeNull();
   });
 
-  it('returns null when no models are available for provider', () => {
-    const result = selectMiddlePowerFallback(
-      'unknown',
-      { copilot: [] },
-      'copilot',
-      'no_alias_match_and_not_in_available_models',
-      { enabled: true, strategy: 'middle_power' }
-    );
-    expect(result).toBeNull();
+  it('accepts legacy apiProxy.modelFallback.strategy as a deprecated no-op with a startup warning', () => {
+    const originalEnv = { ...process.env };
+    const logged = [];
+    jest.spyOn(process.stdout, 'write').mockImplementation(chunk => {
+      try { logged.push(JSON.parse(String(chunk))); } catch { /* ignore */ }
+      return true;
+    });
+
+    try {
+      process.env.AWF_MODEL_FALLBACK = JSON.stringify({
+        enabled: true,
+        strategy: 'middle_power',
+        excludeEngines: ['openai'],
+      });
+      let modelConfig;
+      jest.isolateModules(() => {
+        modelConfig = require('./model-config');
+      });
+
+      expect(modelConfig.MODEL_FALLBACK).toEqual({
+        enabled: true,
+        excludeEngines: ['openai'],
+      });
+      expect(logged).toContainEqual(expect.objectContaining({
+        level: 'warn',
+        event: 'model_fallback_strategy_deprecated',
+        strategy: 'middle_power',
+      }));
+    } finally {
+      process.env = { ...originalEnv };
+      jest.restoreAllMocks();
+    }
   });
 });
 
@@ -163,14 +146,13 @@ describe('rewriteModelInBody', () => {
     expect(result).toBeNull();
   });
 
-  it('should rewrite to middle-power fallback when alias cannot be resolved', () => {
+  it('should return null when an unknown model cannot be resolved instead of synthesizing a fallback', () => {
     const body = Buffer.from(JSON.stringify({ model: 'unknown-alias', messages: [] }));
     const result = rewriteModelInBody(body, 'copilot', aliases, availableModels);
-    expect(result).not.toBeNull();
-    expect(result.fallback.activated).toBe(true);
+    expect(result).toBeNull();
   });
 
-  it('should rewrite to highest available gpt-5 model when requested minor is unavailable', () => {
+  it('should leave an unavailable gpt-5.<minor> model untouched in the resolver', () => {
     const body = Buffer.from(JSON.stringify({ model: 'gpt-5.5', messages: [] }));
     const result = rewriteModelInBody(
       body,
@@ -178,11 +160,7 @@ describe('rewriteModelInBody', () => {
       aliases,
       { copilot: ['gpt-5.2', 'gpt-5.4', 'gpt-4.1'] }
     );
-    expect(result).not.toBeNull();
-    expect(result.originalModel).toBe('gpt-5.5');
-    expect(result.resolvedModel).toBe('gpt-5.4');
-    const parsed = JSON.parse(result.body.toString('utf8'));
-    expect(parsed.model).toBe('gpt-5.4');
+    expect(result).toBeNull();
   });
 
   it('should try the default alias when model field is absent', () => {
@@ -217,138 +195,8 @@ describe('rewriteModelInBody', () => {
   });
 });
 
-describe('selectMiddlePowerFallback pricing independence', () => {
-  const catalog = [
-    'crest-alpha-0416-block-a',
-    'crest-alpha-0418-block-b',
-    'crest-alpha-0420-block-c',
-    'crest-alpha-0422-block-d',
-    'gpt-4-turbo',
-  ];
-  it('keeps models without pricing in the fallback pool', () => {
-    const result = selectMiddlePowerFallback(
-      'something', { openai: catalog }, 'openai', 'test',
-      { enabled: true, strategy: 'middle_power' }
-    );
-    expect(result.resolvedModel).toMatch(/^crest-alpha/);
-    expect(result.fallback.used_price_filter).toBe(false);
-    expect(result.fallback.candidates.map(candidate => candidate.model).sort()).toEqual([...catalog].sort());
-  });
-
-  it('selects a fallback when no available models have pricing', () => {
-    const result = selectMiddlePowerFallback(
-      'something', { openai: catalog.slice(0, -1) }, 'openai', 'test',
-      { enabled: true, strategy: 'middle_power' }
-    );
-    expect(result.resolvedModel).toMatch(/^crest-alpha/);
-    expect(result.fallback.candidates).toHaveLength(4);
-    expect(result.fallback.used_price_filter).toBe(false);
-  });
-
-  it('ignores a legacy priceability predicate', () => {
-    const predicate = jest.fn(() => false);
-    const withPredicate = selectMiddlePowerFallback(
-      'something', { openai: catalog }, 'openai', 'test',
-      { enabled: true, strategy: 'middle_power', isModelPriceable: predicate }
-    );
-    const withoutPredicate = selectMiddlePowerFallback(
-      'something', { openai: catalog }, 'openai', 'test',
-      { enabled: true, strategy: 'middle_power' }
-    );
-    expect(withPredicate).toEqual(withoutPredicate);
-    expect(predicate).not.toHaveBeenCalled();
-  });
-});
-
-describe('legacy implicit substitution deprecation warnings', () => {
-  const originalEnv = { ...process.env };
-
-  afterEach(() => {
-    process.env = { ...originalEnv };
-    jest.restoreAllMocks();
-  });
-
-  it('marks middle_power, gpt-5.<minor> family alias, and gpt-5.<minor> version fallback as deprecated and guides model-less callers to apiProxy.models[""]', () => {
-    const modelLess = rewriteModelInBody(
-      Buffer.from(JSON.stringify({ messages: [] })),
-      'openai',
-      {},
-      { openai: ['gpt-5.4', 'gpt-4.1'] },
-      { enabled: true, strategy: 'middle_power' },
-    );
-    expect(modelLess.deprecatedSubstitution).toBe('middle_power');
-    expect(modelLess.log.some(line => line.includes('deprecated') && line.includes('apiProxy.models[""]'))).toBe(true);
-
-    const familyAlias = rewriteModelInBody(
-      Buffer.from(JSON.stringify({ model: 'gpt-5.99', messages: [] })),
-      'openai',
-      { 'gpt-5': ['openai/gpt-5*'] },
-      { openai: ['gpt-5.4'] },
-      { enabled: false, strategy: 'middle_power' },
-    );
-    expect(familyAlias.resolvedModel).toBe('gpt-5.4');
-    expect(familyAlias.deprecatedSubstitution).toBe('gpt5_minor_family_alias');
-    expect(familyAlias.log.some(line => line.includes('deprecated'))).toBe(true);
-
-    const versionFallback = rewriteModelInBody(
-      Buffer.from(JSON.stringify({ model: 'gpt-5.99', messages: [] })),
-      'openai',
-      {},
-      { openai: ['gpt-5.4', 'gpt-4.1'] },
-      { enabled: false, strategy: 'middle_power' },
-    );
-    expect(versionFallback.resolvedModel).toBe('gpt-5.4');
-    expect(versionFallback.deprecatedSubstitution).toBe('gpt5_minor_version_fallback');
-    expect(versionFallback.log.some(line => line.includes('deprecated'))).toBe(true);
-  });
-
-  it('emits structured model_substitution_deprecated warnings via makeModelBodyTransform for legacy substitution', async () => {
-    const logged = [];
-    jest.spyOn(process.stdout, 'write').mockImplementation(chunk => {
-      try { logged.push(JSON.parse(String(chunk))); } catch { /* ignore */ }
-      return true;
-    });
-    process.env.AWF_MODEL_ALIASES = JSON.stringify({
-      models: {
-        'gpt-5': ['openai/gpt-5*'],
-        preferred: ['gpt-5.8'],
-      },
-    });
-    let makeModelBodyTransform;
-    jest.isolateModules(() => {
-      ({ makeModelBodyTransform } = require('./model-config'));
-    });
-
-    const transform = makeModelBodyTransform(
-      'openai',
-      { openai: ['gpt-5.4', 'gpt-4.1'] },
-      jest.fn(),
-      () => new Set(['openai']),
-      () => [{ id: 'gpt-5.4' }, { id: 'gpt-4.1' }],
-    );
-
-    await transform(Buffer.from(JSON.stringify({ messages: [] })), { method: 'POST', url: '/chat/completions' });
-    await transform(Buffer.from(JSON.stringify({ model: 'gpt-5.99', messages: [] })), { method: 'POST', url: '/chat/completions' });
-    await transform(Buffer.from(JSON.stringify({ model: 'preferred', messages: [] })), { method: 'POST', url: '/chat/completions' });
-
-    const deprecationEvents = logged.filter(entry => entry.event === 'model_substitution_deprecated' && entry.level === 'warn');
-    expect(deprecationEvents).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        mechanism: 'middle_power',
-        message: expect.stringContaining('apiProxy.models[""]'),
-      }),
-      expect.objectContaining({
-        mechanism: 'gpt5_minor_family_alias',
-        original_model: 'gpt-5.99',
-      }),
-      expect.objectContaining({
-        mechanism: 'gpt5_minor_family_alias',
-        original_model: 'preferred',
-      }),
-    ]));
-  });
-
-  it('does not emit model_substitution_deprecated when automatic model-recovery.js activates', () => {
+describe('runtime recovery does not emit legacy substitution deprecation logs', () => {
+  it('recovers via coding-tier model-recovery.js without emitting model_substitution_deprecated', () => {
     const { recoverRequestModel } = require('./model-recovery');
     const logRequest = jest.fn();
     const req = {
@@ -366,7 +214,7 @@ describe('legacy implicit substitution deprecation warnings', () => {
       },
     };
     const recovered = recoverRequestModel(
-      Buffer.from(JSON.stringify({ model: 'gpt-missing', messages: [{ role: 'user', content: 'hi' }] })),
+      Buffer.from(JSON.stringify({ model: 'gpt-5.99', messages: [{ role: 'user', content: 'hi' }] })),
       'copilot',
       req,
       'req-retained-recovery',
@@ -377,7 +225,7 @@ describe('legacy implicit substitution deprecation warnings', () => {
       'warn',
       'model_fallback',
       expect.objectContaining({
-        from_model: 'gpt-missing',
+        from_model: 'gpt-5.99',
         to_model: 'gpt-5.4',
       }),
     );

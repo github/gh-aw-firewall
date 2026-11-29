@@ -7,26 +7,22 @@ const { compareByVersion } = require('./model-utils');
 const { splitModelParameters, appendModelParameters } = require('./model-parameters');
 
 function filterAliasCandidates({
-  effectiveCandidates, modelPolicyConfig, currentProvider, resolutionState, log,
+  candidates, modelPolicyConfig, currentProvider, resolutionState, log,
 }) {
-  // Keep genuine matches visible until admission so rejected matches cannot
-  // activate the missing-model middle-power synthesis path.
-  const filteredCandidates = effectiveCandidates.filter(c =>
+  const filteredCandidates = candidates.filter(c =>
     _isModelPermittedByPolicy(c, modelPolicyConfig, currentProvider) &&
     _isModelHarnessPermitted(c, currentProvider, resolutionState));
-  if (effectiveCandidates.length > 0 && filteredCandidates.length === 0) resolutionState.blocked = true;
+  if (candidates.length > 0 && filteredCandidates.length === 0) resolutionState.blocked = true;
 
-  if (filteredCandidates.length < effectiveCandidates.length) {
-    const blocked = effectiveCandidates.filter(c => !filteredCandidates.includes(c));
+  if (filteredCandidates.length < candidates.length) {
+    const blocked = candidates.filter(c => !filteredCandidates.includes(c));
     log.push(`[model-resolver] model eligibility filtered out ${blocked.length} candidate(s): ${blocked.slice(0, 5).join(', ')}${blocked.length > 5 ? ', …' : ''}`);
   }
   return filteredCandidates;
 }
 
 function selectAliasCandidate({
-  filteredCandidates, requestedModel, aliasKeys, automaticCandidates, genuineCandidates,
-  deprecatedByCandidate, nonDeprecatedCandidates,
-  resolvedViaSynthesis, fallbackConfig, log,
+  filteredCandidates, requestedModel, aliasKeys, log,
 }) {
   const { parameterSuffix } = splitModelParameters(requestedModel);
   // Deduplicate, sort by version (highest first), and pick the best
@@ -34,9 +30,6 @@ function selectAliasCandidate({
   unique.sort(compareByVersion);
 
   const resolved = unique[0];
-  const deprecatedSubstitution = deprecatedByCandidate?.has(resolved) && !nonDeprecatedCandidates?.has(resolved)
-    ? deprecatedByCandidate.get(resolved)
-    : undefined;
   log.push(
     `[model-resolver] resolved: "${requestedModel}" → "${resolved}"` +
     (unique.length > 1
@@ -49,17 +42,6 @@ function selectAliasCandidate({
     candidates: unique.map(candidate => appendModelParameters(candidate, parameterSuffix)),
     log,
     aliasKeys: [...aliasKeys],
-    ...(automaticCandidates.has(resolved) && !genuineCandidates.has(resolved) ? { automaticReplacement: true } : {}),
-    ...(deprecatedSubstitution ? { deprecatedSubstitution } : {}),
-    fallback: fallbackConfig.enabled
-      ? {
-        activated: resolvedViaSynthesis,
-        selection_method: 'middle_power_median',
-        reason: resolvedViaSynthesis
-          ? 'no_alias_match_and_not_in_available_models'
-          : 'normal_resolution_succeeded',
-      }
-      : undefined,
   };
 }
 

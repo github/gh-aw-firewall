@@ -208,7 +208,7 @@ describe('transformRequestBody Codex custom-tool translation routing', () => {
       } finally { clearRuntimeModels(); }
     });
 
-  test('the real resolver marks synthesized fallback, but not an explicitly authorized alias match', async () => {
+  test('an unavailable gpt-5.<minor> passes through the resolver to runtime recovery while an explicitly authorized alias translates directly', async () => {
     const saved = process.env.AWF_MODEL_ALIASES;
     process.env.AWF_MODEL_ALIASES = JSON.stringify({ models: {
       direct: ['copilot/gpt-5.4'],
@@ -226,10 +226,10 @@ describe('transformRequestBody Codex custom-tool translation routing', () => {
         const body = model => Buffer.from(JSON.stringify({ model, messages: [
           { role: 'developer', content: 'instruction' }, { role: 'user', content: 'hello' },
         ] }));
-        const automatic = { method: 'POST', url: '/chat/completions' };
+        const automatic = { method: 'POST', url: '/chat/completions', awfModelCatalogAuthoritative: true };
         await expect(transformRequestBody(body('gpt-5.3'), 'copilot', automatic, 'resolver-auto', transform))
           .rejects.toMatchObject({ code: 'model_recovery_exhausted' });
-        expect(automatic.awfResolverFallback).toMatchObject({ fromModel: 'gpt-5.3', model: 'gpt-5.4' });
+        expect(automatic.awfResolverFallback).toBeUndefined();
         const authorized = { method: 'POST', url: '/chat/completions' };
         const result = await transformRequestBody(body('direct'), 'copilot', authorized, 'resolver-alias', transform);
         expect(authorized.awfResolverFallback).toBeUndefined();

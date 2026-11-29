@@ -44,6 +44,7 @@ on:
       - 'src/parsers/enclave-parser.ts'
       - 'src/commands/main-action*'
       - 'src/commands/main-action/**'
+      - 'src/commands/cleanup/**'
       - 'src/cli-workflow*'
       - 'src/workflow-stages/**'
       - 'src/services/enclave-mcp-*'

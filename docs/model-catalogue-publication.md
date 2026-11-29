@@ -85,6 +85,45 @@ See [AWF #12330](https://github.com/github/gh-aw-firewall/issues/12330) for the 
 blocker and [gh-aw #82243](https://github.com/github/gh-aw/issues/82243) for the separate
 catalogue-wiring gap. This change does not resolve that downstream wiring issue.
 
+### Reporting missing or incorrect pricing
+
+Report catalogue gaps in
+[github/gh-aw-firewall using the pricing issue form](https://github.com/github/gh-aw-firewall/issues/new?template=pricing.yml),
+and link the affected consumer issue or run. Include the exact wire/returned
+model ID, serving provider, channel, endpoint, default/custom deployment and
+override status, AWF/consumer versions, pricing source and snapshot revision,
+observation/refresh status, and redacted token counts and accounting outcome.
+Use `unknown` for unavailable metadata. Never attach credentials, prompts,
+request bodies, private deployment URLs, or full environment dumps. Supply
+authoritative tariff evidence with currency, units, tiers and effective dates
+when available; do not invent a price.
+
+The proxy's `estimated_model_ai_credits_pricing` and
+`unknown_model_ai_credits_pricing` warnings include a `report_url` pointing to
+that form. The link contains no request data and does not automatically submit
+an issue. Estimates count toward budgets but are not verified billing; usage
+with no eligible price or estimate remains excluded, not free.
+
+**Luna is already covered:** the maintained Copilot catalogue and exported
+pricing snapshot contain `copilot/gpt-5.6-luna` and `copilot/gpt-6-luna`, including
+their long-context tiers. Preserve each component's evidence: the base rates
+retain estimated legacy provenance, not newly verified billing. These entries
+do not establish a tariff for `gpt-6-luna-decisions` or the native Decisions
+endpoint. Do not substitute Decisions' protocol-specific zero-output pricing
+for normal Copilot calls.
+
+A downstream report of Luna tokens without pricing, such as
+[gh-aw#82004](https://github.com/github/gh-aw/pull/82004), must first distinguish
+a missing catalogue input from a missing AWF tariff. Evaluation and daily
+guardrail jobs need the same validated, pinned AWF snapshot as other accounting
+consumers. If the required scoped tariff exists there, report the
+loading/propagation failure in the consumer repository and cross-link the AWF
+issue; adding another AWF price will not fix a job that receives no catalogue.
+Missing accounting must remain visibly unresolved or estimated, never silently
+become zero consumption. Reviewed catalogue corrections follow the existing
+source maintenance, `models:generate`/`models:check`, and publication process
+below; pricing updates do not require a firewall release.
+
 ### Independently published pricing consumer contract v1
 
 AWF is the maintained pricing authority. Downstream consumers, including gh-aw,

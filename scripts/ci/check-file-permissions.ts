@@ -229,7 +229,7 @@ function checkWriteFileSyncInTempDirs(findings: Finding[]): void {
  * that may have been created by Docker containers running as different UIDs (root,
  * proxy UID 13, remapped rootless UIDs).
  */
-function checkCleanupOperationsErrorHandling(findings: Finding[]): void {
+export function checkCleanupOperationsErrorHandling(findings: Finding[], sourceDir = SRC_DIR): void {
   const CLEANUP_FILES = [
     'artifact-preservation.ts',
     'artifact-enclave-handoff.ts',
@@ -250,13 +250,14 @@ function checkCleanupOperationsErrorHandling(findings: Finding[]): void {
     'openSync', 'writeSync',
   ];
 
-  const sourceFiles = getAllSourceFiles(SRC_DIR);
+  const sourceFiles = getAllSourceFiles(sourceDir);
 
   for (const filePath of sourceFiles) {
     if (isTestFile(filePath)) continue;
 
     const basename = path.basename(filePath);
-    if (!CLEANUP_FILES.includes(basename)) continue;
+    if (!CLEANUP_FILES.includes(basename) &&
+        !path.relative(sourceDir, filePath).startsWith(`artifact-preservation${path.sep}`)) continue;
 
     const content = fs.readFileSync(filePath, 'utf-8');
     const lines = content.split('\n');
@@ -874,4 +875,4 @@ function main(): void {
   }
 }
 
-main();
+if (require.main === module) main();

@@ -132,11 +132,13 @@ it('retains provider-native slash IDs and their identity after consuming one red
     .toMatchObject({ resolvedModel: `${nativeId}?effort=high`, identity: { rawId: nativeId } });
 });
 
-it('does not implicitly capture specialized variants with the legacy GPT family alias', () => {
+it('does not implicitly capture gpt-5.<minor> or specialized variants with a gpt-5 alias or version fallback', () => {
   expect(resolveModel('gpt-5.5-cyber', { 'gpt-5': ['openai/gpt-5*'] },
     { openai: ['gpt-5.6'] }, 'openai', [], noFallback)).toBeNull();
-  expect(resolveModel('gpt-5.9', {}, { openai: ['gpt-5.5-cyber', 'gpt-5.4'] },
-    'openai', [], noFallback).resolvedModel).toBe('gpt-5.4');
+  expect(resolveModel('gpt-5.9', { 'gpt-5': ['openai/gpt-5*'] },
+    { openai: ['gpt-5.5-cyber', 'gpt-5.4'] }, 'openai', [], noFallback)).toBeNull();
+  expect(resolveModel('gpt-5', { 'gpt-5': ['openai/gpt-5*'] },
+    { openai: ['gpt-5.5-cyber', 'gpt-5.4'] }, 'openai', [], noFallback).resolvedModel).toBe('gpt-5.5-cyber');
 });
 
 describe('request pipeline with bundled identity aliases and no routing aliases', () => {

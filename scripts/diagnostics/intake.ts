@@ -47,7 +47,7 @@ export interface IntakeState {
 export interface Receipt {
   number: number;
   updatedAt: string;
-  disposition: 'covered' | 'proposed' | 'no-impact' | 'needs-evidence' | 'publication-pending';
+  disposition: 'covered' | 'proposed' | 'no-impact' | 'needs-evidence' | 'publication-pending' | 'human-review';
   evidence: string;
   deferredAttemptedAt?: string;
 }
@@ -56,6 +56,7 @@ export interface ReviewQueue {
   firstTime: Candidate[];
   deferred: Candidate[];
   deferredCount: number;
+  humanReview: Candidate[];
 }
 
 export interface IntakeCollection extends IntakeState {
@@ -106,7 +107,7 @@ export function validateReceipts(receipts: Receipt[]): void {
   if (!Array.isArray(receipts)) throw new Error('Intake receipts must be an array');
   for (const receipt of receipts) {
     if (!Number.isSafeInteger(receipt.number) || receipt.number < 1 ||
-      !['covered', 'proposed', 'no-impact', 'needs-evidence', 'publication-pending'].includes(receipt.disposition) ||
+      !['covered', 'proposed', 'no-impact', 'needs-evidence', 'publication-pending', 'human-review'].includes(receipt.disposition) ||
       !hasStructuredEvidence(receipt.evidence)) {
       throw new Error('Every intake receipt requires a disposition and specific review evidence');
     }
@@ -126,7 +127,7 @@ function normalizeReceiptEvidence(value: unknown): string | undefined {
     while (end > start && punctuation.includes(candidate.charAt(end - 1))) end--;
     const reference = candidate.slice(start, end);
     if (/^[A-Z]{1,6}-\d{1,4}$/.test(reference) || /^[A-Z]\d{1,4}$/.test(reference) ||
-      /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+\/(?:pull|issues)\/[1-9]\d*$/.test(reference)) {
+      /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+\/(?:(?:pull|issues)\/[1-9]\d*|commit\/[a-f0-9]{40})$/.test(reference)) {
       references.add(reference);
       continue;
     }
@@ -151,7 +152,7 @@ function normalizeReceipt(value: unknown): Receipt | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const receipt = value as Partial<Receipt>;
   if (!Number.isSafeInteger(receipt.number) || (receipt.number ?? 0) < 1 ||
-    !['covered', 'proposed', 'no-impact', 'needs-evidence', 'publication-pending'].includes(receipt.disposition ?? '') ||
+    !['covered', 'proposed', 'no-impact', 'needs-evidence', 'publication-pending', 'human-review'].includes(receipt.disposition ?? '') ||
     !normalizeReceiptEvidence(receipt.evidence) ||
     typeof receipt.updatedAt !== 'string' ||
     (receipt.deferredAttemptedAt !== undefined && typeof receipt.deferredAttemptedAt !== 'string')) return undefined;
@@ -242,11 +243,12 @@ export async function collectIntake(
   if (instant(now) < instant(state.since)) throw new Error('Intake clock precedes checkpoint');
   const previousUpdatedSince = state.updatedSince ?? state.since;
   if (instant(now) < instant(previousUpdatedSince)) throw new Error('Intake clock precedes update checkpoint');
-  const receiptStatus = new Map<string, { completed: boolean; needsEvidence: boolean }>();
+  const receiptStatus = new Map<string, { completed: boolean; needsEvidence: boolean; humanReview: boolean }>();
   for (const receipt of receipts) {
     const key = `${receipt.number}:${receipt.updatedAt}`;
-    const status = receiptStatus.get(key) ?? { completed: false, needsEvidence: false };
+    const status = receiptStatus.get(key) ?? { completed: false, needsEvidence: false, humanReview: false };
     if (receipt.disposition === 'needs-evidence') status.needsEvidence = true;
+    else if (receipt.disposition === 'human-review') status.humanReview = true;
     else if (receipt.disposition !== 'publication-pending') status.completed = true;
     receiptStatus.set(key, status);
   }
@@ -283,9 +285,12 @@ export async function collectIntake(
   }
   const allPending = [...pending.values()].sort((a, b) =>
     a.updated_at.localeCompare(b.updated_at) || a.number - b.number);
-  const deferred = allPending.filter((candidate) =>
+  const humanReview = allPending.filter((candidate) =>
+    receiptStatus.get(`${candidate.number}:${candidate.updated_at}`)?.humanReview);
+  const eligible = allPending.filter((candidate) => !humanReview.includes(candidate));
+  const deferred = eligible.filter((candidate) =>
     receiptStatus.get(`${candidate.number}:${candidate.updated_at}`)?.needsEvidence);
-  const firstTime = allPending.filter((candidate) => !deferred.includes(candidate));
+  const firstTime = eligible.filter((candidate) => !deferred.includes(candidate));
   const latestDeferredAttempt = receipts.reduce<Receipt | undefined>((latest, receipt) => {
     const attemptedAt = receipt.deferredAttemptedAt;
     const latestAttemptedAt = latest?.deferredAttemptedAt;
@@ -316,8 +321,43 @@ export async function collectIntake(
       firstTime,
       deferred: deferredReview,
       deferredCount: deferred.length,
+      humanReview,
     },
   };
+}
+
+export function fetchRuntimeMergeMetadata(
+  repository: string,
+  candidates: Candidate[],
+): Array<{ number: number; updated_at: string; merge_commit_sha: string }> {
+  const metadata: Array<{ number: number; updated_at: string; merge_commit_sha: string }> = [];
+  for (const candidate of candidates) {
+    validateCandidate(candidate, repository);
+    const pr = api<{
+      number: number; updated_at: string; merged_at: string | null; merge_commit_sha: string | null;
+      base: { ref: string; repo: { full_name: string } | null } | null;
+    }>([
+      '--jq', '{number,updated_at,merged_at,merge_commit_sha,base:{ref:.base.ref,repo:{full_name:.base.repo.full_name}}}',
+      `repos/${repository}/pulls/${candidate.number}`,
+    ]);
+    if (pr.number === candidate.number && pr.updated_at === candidate.updated_at &&
+      typeof pr.merged_at === 'string' && pr.base?.ref === 'main' &&
+      pr.base.repo?.full_name === repository && typeof pr.merge_commit_sha === 'string' &&
+      /^[a-f0-9]{40}$/.test(pr.merge_commit_sha)) {
+      metadata.push({ number: pr.number, updated_at: pr.updated_at, merge_commit_sha: pr.merge_commit_sha });
+    }
+  }
+  return metadata;
+}
+
+export function selectRuntimeMetadataCandidates(queue: ReviewQueue, receipts: Receipt[]): Candidate[] {
+  const publicationPending = new Set(receipts.filter(receipt => receipt.disposition === 'publication-pending')
+    .map(receipt => `${receipt.number}:${receipt.updatedAt}`));
+  return [
+    ...queue.firstTime.filter(candidate =>
+      !publicationPending.has(`${candidate.number}:${candidate.updated_at}`)).slice(0, 50),
+    ...queue.deferred.slice(0, DEFERRED_REVIEW_LIMIT),
+  ];
 }
 
 function api<T>(args: string[]): T {
@@ -455,6 +495,8 @@ async function main(): Promise<void> {
   const collected = await collectIntake(state, receipts,
     (since, until) => fetchMergedWindow(repository, since, until), now,
     (since, until) => fetchUpdatedWindow(repository, since, until), seedCandidates);
+  const runtimeMergeMetadata = process.env.DIAGNOSIS_INTAKE_RUNTIME_MERGE_METADATA === 'true'
+    ? fetchRuntimeMergeMetadata(repository, selectRuntimeMetadataCandidates(collected.reviewQueue, receipts)) : undefined;
   fs.writeFileSync(path.join(outputDir, 'scan-since.txt'), `${state.since}\n`);
   const { reviewQueue, ...checkpointState } = collected;
   const safeForAgents = {
@@ -464,7 +506,9 @@ async function main(): Promise<void> {
       firstTime: reviewQueue.firstTime.map(toSafeCandidate),
       deferred: reviewQueue.deferred.map(toSafeCandidate),
       deferredCount: reviewQueue.deferredCount,
+      humanReview: reviewQueue.humanReview.map(toSafeCandidate),
     },
+    ...(runtimeMergeMetadata ? { runtimeMergeMetadata } : {}),
   };
   fs.writeFileSync(path.join(outputDir, 'candidates.json'), JSON.stringify(safeForAgents, null, 2) + '\n');
   fs.writeFileSync(`${statePath}.tmp`, JSON.stringify(checkpointState, null, 2) + '\n', { flag: 'wx' });

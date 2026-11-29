@@ -53,8 +53,8 @@ function resolveAliasSelection(selector, aliasKey, provider, ids, aliases, suffi
 
 /**
  * Resolve an already-selected scalar against the active provider catalogue.
- * Unknown API/deployment IDs remain provider-local; UI selectors never use
- * family-version or middle-power fallback and are never synthesized.
+ * Unknown API/deployment IDs remain provider-local; UI selectors are never
+ * synthesized.
  */
 function resolveModelSelector(selector, provider, modelIds, records, aliases = {}, modelPolicy = null, eligibilityRequest) {
   if (Array.isArray(selector)) {

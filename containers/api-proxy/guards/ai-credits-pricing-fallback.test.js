@@ -132,6 +132,46 @@ describe('AI credit pricing fallback and model resolution', () => {
     },
   );
 
+  it.each([
+    ['gpt-5.6-luna', 200000, 'default', 3.9965],
+    ['gpt-5.6-luna', 200001, 'long_context', 7.98704],
+    ['gpt-6-luna', 272000, 'default', 2.71725],
+    ['gpt-6-luna', 272001, 'long_context', 5.43202],
+  ])('accounts for %s cache usage at %s input tokens using its %s tier',
+    (model, inputTokens, tier, expectedCredits) => {
+      process.env.AWF_MAX_AI_CREDITS = '10';
+      resetAiCreditsGuardForTests();
+      const { lines } = collectLogOutput();
+
+      expect(isModelPriceable(model, PROVIDER_COPILOT, { catalogue: null })).toBe(true);
+      expect(checkModelPricing(model, PROVIDER_COPILOT, { catalogue: null })).toBeNull();
+      const usage = applyAiCreditsUsage({
+        input_tokens_include_cache: true,
+        input_tokens: inputTokens,
+        cache_read_tokens: 1000,
+        cache_write_tokens: 500,
+        output_tokens: 100,
+      }, model, PROVIDER_COPILOT, { catalogue: null });
+
+      expect(usage).toMatchObject({
+        aiCreditsThisResponse: expectedCredits,
+        pricingSource: 'curated',
+        pricingTier: tier,
+        fallbackPricingUsed: false,
+      });
+      expect(getAiCreditsReflectState().by_model[model]).toMatchObject({
+        total: expectedCredits,
+        pricing_source: 'curated',
+        pricing_tier: tier,
+      });
+      expect(getAiCreditsBlockState()).toMatchObject({
+        totalAiCredits: expectedCredits,
+        maxExceeded: false,
+      });
+      expect(lines.filter(line => line.level === 'warn')).toEqual([]);
+    },
+  );
+
   it('resolves gpt-6.1-sol with OpenAI pricing despite fallback-only provider overlays', () => {
     process.env.AWF_MAX_AI_CREDITS = '10';
     process.env.AWF_API_PROXY_PROVIDERS = JSON.stringify({
@@ -503,6 +543,25 @@ describe('AI credit pricing fallback and model resolution', () => {
   });
 
   describe('missing model pricing warnings', () => {
+    it.each([
+      ['copilot', 'estimated_model_ai_credits_pricing'],
+      ['unpriced-backend', 'unknown_model_ai_credits_pricing'],
+    ])('links %s pricing gaps to AWF without logging caller-supplied model data', (provider, event) => {
+      const model = 'private-model\ncaller-data';
+      const { lines } = collectLogOutput();
+
+      expect(checkModelPricing(model, provider, { catalogue: null })).toBeNull();
+      expect(checkModelPricing(model, provider, { catalogue: null })).toBeNull();
+
+      expect(lines).toEqual([expect.objectContaining({
+        level: 'warn',
+        event,
+        report_url: 'https://github.com/github/gh-aw-firewall/issues/new?template=pricing.yml',
+      })]);
+      expect(JSON.stringify(lines)).not.toContain('private-model');
+      expect(JSON.stringify(lines)).not.toContain('caller-data');
+    });
+
     it('warns once and charges estimated usage when maxAiCredits is active', () => {
       process.env.AWF_MAX_AI_CREDITS = '10';
       process.env.AWF_MODEL_PRICING_CATALOG = JSON.stringify({
