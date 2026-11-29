@@ -711,8 +711,25 @@ function rewriteProxyAutoBody({
 }) {
   const queryEffort = extractQueryEffort(parameterSuffix);
   const bodyEffort = extractBodyEffort(parsed, endpoint);
-  if (queryEffort !== null && bodyEffort !== null && queryEffort !== bodyEffort) return null;
+  if (queryEffort !== null && bodyEffort !== null && queryEffort !== bodyEffort) {
+    const error = new Error(
+      `Conflicting reasoning effort values between model parameter ("${queryEffort}") and request body ("${bodyEffort}")`,
+    );
+    error.statusCode = 400;
+    error.code = 'invalid_reasoning_effort';
+    error.type = 'invalid_request_error';
+    throw error;
+  }
   const effortOverride = queryEffort !== null ? queryEffort : bodyEffort;
+  if (effortOverride !== null && !ROUTING_SUPPORTED_EFFORTS.includes(effortOverride)) {
+    const error = new Error(
+      `Unsupported reasoning effort "${effortOverride}"; expected one of: ${ROUTING_SUPPORTED_EFFORTS.join(', ')}`,
+    );
+    error.statusCode = 400;
+    error.code = 'invalid_reasoning_effort';
+    error.type = 'invalid_request_error';
+    throw error;
+  }
 
   const ranked = selectProxyAutoCandidates({
     provider,

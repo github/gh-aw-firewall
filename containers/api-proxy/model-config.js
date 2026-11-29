@@ -161,16 +161,16 @@ function makeModelBodyTransform(
       req?.awfFallbackTarget?.targetScheme,
       eligibilityRequest,
     );
-    const selectorOptions = {
+    const getSelectorOptions = () => ({
       scope: requestScope,
       eligibilityRequest,
       runtimeCatalog: eligibilityRequest.awfRuntimePricing,
-    };
+    });
     let result = null;
     const scopedAuto = parseScopedAutoRequest(body, req, provider);
     if (scopedAuto) {
       const resolveScopedAuto = () => rewriteScopedAutoRequest(
-        scopedAuto, provider, eligibleIds(provider), eligibleRecords(provider), MODEL_POLICY_CONFIG, selectorOptions,
+        scopedAuto, provider, eligibleIds(provider), eligibleRecords(provider), MODEL_POLICY_CONFIG, getSelectorOptions(),
       );
       result = resolveScopedAuto();
       if (!result) {
@@ -210,6 +210,13 @@ function makeModelBodyTransform(
     if (hasExplicitCopilotAutoOverride) {
       aliasesEvaluated = true;
       result = await resolveWithAliases({ allowCopilotAutoAlias: true });
+      if (!result) {
+        const error = new Error('Configured apiProxy.models.auto override has no eligible model for GitHub Copilot Responses');
+        error.statusCode = 503;
+        error.code = 'copilot_auto_responses_model_unavailable';
+        error.type = 'service_unavailable';
+        throw error;
+      }
     }
     if (!result && copilotAutoResponses && !hasExplicitCopilotAutoOverride) {
       const getAutoResolution = () => rewriteCopilotAutoResponsesModelInBody(
@@ -217,7 +224,7 @@ function makeModelBodyTransform(
         eligibleIds('copilot'),
         eligibleRecords('copilot'),
         MODEL_POLICY_CONFIG,
-        selectorOptions,
+        getSelectorOptions(),
       );
       result = getAutoResolution();
       if (!result) {

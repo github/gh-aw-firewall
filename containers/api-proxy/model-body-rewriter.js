@@ -51,8 +51,9 @@ function rewriteModelInBody(
     blocked: false,
     ...(options.allowCopilotAutoAlias === true ? { allowCopilotAutoAlias: true } : {}),
   };
+  const preferDirectRequest = options.allowCopilotAutoAlias !== true;
   const resolution = resolveModel(originalModel, aliases, availableModels, provider, [], modelFallbackConfig, modelPolicyConfig,
-    true, resolutionState, eligibilityRequest);
+    preferDirectRequest, resolutionState, eligibilityRequest);
   if (!resolution) return null;
 
   const { resolvedModel, candidates, log } = resolution;

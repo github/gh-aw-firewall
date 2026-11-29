@@ -113,21 +113,30 @@ describe('Copilot Responses auto routing', () => {
     expect(req.awfModelCandidates).toEqual(['gpt-6.1-sol?effort=high']);
   });
 
-  it('lets explicit custom apiProxy.models.auto overrides take precedence on Responses while leaving bare Chat Completions auto untouched', async () => {
+  it('lets explicit custom apiProxy.models.auto overrides take precedence on Responses even when inventory includes auto, while leaving bare Chat Completions auto untouched', async () => {
     process.env.AWF_MODEL_ALIASES = JSON.stringify({
       models: { auto: ['copilot/gpt-5.4-codex'] },
     });
     jest.isolateModules(() => {
       ({ makeModelBodyTransform } = require('./model-config'));
     });
-    const transform = createTransform();
 
-    const responsesResult = await transform(
+    const transformWithAutoInInventory = createTransform({
+      models: { copilot: ['auto', ...models.copilot] },
+    });
+    const responsesResult = await transformWithAutoInInventory(
       Buffer.from(JSON.stringify({ model: 'auto', input: 'Hello' })),
       { method: 'POST', url: '/responses' },
     );
     expect(JSON.parse(responsesResult.toString('utf8')).model).toBe('gpt-5.4-codex');
 
+    const chatWithAutoInInventory = await transformWithAutoInInventory(
+      Buffer.from(JSON.stringify({ model: 'auto', messages: [] })),
+      { method: 'POST', url: '/chat/completions' },
+    );
+    expect(JSON.parse(chatWithAutoInInventory.toString('utf8')).model).toBe('auto');
+
+    const transform = createTransform();
     const chatResult = await transform(
       Buffer.from(JSON.stringify({ model: 'auto', messages: [] })),
       { method: 'POST', url: '/chat/completions' },
@@ -135,20 +144,99 @@ describe('Copilot Responses auto routing', () => {
     expect(chatResult).toBeNull();
   });
 
-  it('does not fall open into the shared Responses picker when an explicit strict auto override has no match', async () => {
+  it.each([
+    ['unmatched Copilot override', { patterns: ['copilot/not-on-this-plan'], fallback: false }],
+    ['provider-inapplicable override', { patterns: ['openai/gpt-5.4'], fallback: false }],
+  ])('rejects locally when an explicit strict auto override (%s) has no match', async (_label, autoAlias) => {
     process.env.AWF_MODEL_ALIASES = JSON.stringify({
-      models: { auto: { patterns: ['copilot/not-on-this-plan'], fallback: false } },
+      models: { auto: autoAlias },
     });
     jest.isolateModules(() => {
       ({ makeModelBodyTransform } = require('./model-config'));
     });
     const transform = createTransform();
 
-    const result = await transform(
+    await expect(transform(
       Buffer.from(JSON.stringify({ model: 'auto', input: 'Hello' })),
       { method: 'POST', url: '/responses' },
+    )).rejects.toMatchObject({
+      statusCode: 503,
+      code: 'copilot_auto_responses_model_unavailable',
+    });
+  });
+
+  it.each([
+    ['conflicting query and body effort', { model: 'auto?effort=high', reasoning: { effort: 'low' }, input: 'Hello' }],
+    ['unrecognized query effort', { model: 'auto?effort=turbo', input: 'Hello' }],
+  ])('rejects %s with HTTP 400 without triggering inventory refresh', async (_label, payload) => {
+    const refresh = jest.fn();
+    const transform = createTransform({ refresh });
+
+    await expect(transform(
+      Buffer.from(JSON.stringify(payload)),
+      { method: 'POST', url: '/responses' },
+    )).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'invalid_reasoning_effort',
+    });
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('reads refreshed runtime pricing snapshot on post-refresh Responses retry', async () => {
+    process.env.AWF_MAX_AI_CREDITS = '10';
+    let runtimeCatalog;
+    let makeTransform;
+    jest.isolateModules(() => {
+      runtimeCatalog = require('./runtime-model-catalog');
+      ({ makeModelBodyTransform: makeTransform } = require('./model-config'));
+    });
+    const unpriced = runtimeCatalog.parseProviderModelMetadata('copilot', {
+      data: [{ id: 'custom-responses-model', supported_endpoints: ['/responses'] }],
+    });
+    const priced = runtimeCatalog.parseProviderModelMetadata('copilot', {
+      data: [{
+        id: 'custom-responses-model',
+        supported_endpoints: ['/responses'],
+        billing: {
+          token_prices: {
+            batch_size: 1_000_000,
+            default: {
+              input_price: 100,
+              output_price: 600,
+              cache_read_price: 10,
+              cache_write_price: 20,
+            },
+          },
+        },
+      }],
+    });
+    runtimeCatalog.replaceRuntimeModels('copilot', unpriced);
+    const cache = { copilot: ['custom-responses-model'] };
+    const refresh = jest.fn(async () => {
+      runtimeCatalog.replaceRuntimeModels('copilot', priced);
+    });
+    const transform = makeTransform(
+      'copilot',
+      cache,
+      refresh,
+      () => new Set(['copilot']),
+      runtimeCatalog.getRuntimeModels,
+      true,
     );
-    expect(result).toBeNull();
+    const req = {
+      method: 'POST',
+      url: '/responses',
+      awfRuntimePricing: runtimeCatalog.captureRuntimePricing(),
+    };
+
+    try {
+      const result = await transform(Buffer.from(JSON.stringify({ model: 'auto', input: 'Hello' })), req);
+      expect(JSON.parse(result.toString('utf8')).model).toBe('custom-responses-model');
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      runtimeCatalog.clearRuntimeModels();
+      delete process.env.AWF_MAX_AI_CREDITS;
+    }
   });
 
   it('still uses the shared Responses auto selector when apiProxy.models.auto delegates to copilot/auto', async () => {

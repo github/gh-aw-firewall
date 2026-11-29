@@ -209,8 +209,13 @@ function createFallbackRetryHandlers({
     const candidateEntries = Array.isArray(req.awfModelCandidateEntries)
       ? new Map(req.awfModelCandidateEntries
         .filter(entry => entry && typeof entry.model === 'string')
-        .map(entry => [entry.model, entry]))
+        .map(entry => [entry.model.toLowerCase(), entry]))
       : null;
+    const candidateWireSpelling = new Map(
+      candidates
+        .filter(candidate => typeof candidate === 'string')
+        .map(candidate => [candidate.toLowerCase(), candidate]),
+    );
     const applyCandidateEffortToBuffer = (rawBody, protocol, entry) => {
       if (!entry || extractQueryEffort(splitModelParameters(entry.model).parameterSuffix) !== null) {
         return rawBody;
@@ -239,14 +244,17 @@ function createFallbackRetryHandlers({
       return permitted;
     };
     for (;;) {
-      const nextModel = selectNextFallbackModel(candidates.slice(currentIdx + 1), exclude, provider, permitCandidate);
-      if (!nextModel) {
+      const selectedModel = selectNextFallbackModel(candidates.slice(currentIdx + 1), exclude, provider, permitCandidate);
+      if (!selectedModel) {
         if (lastDecision && !onModelFallback) observeDecision(lastDecision.candidate, 'exhausted', lastDecision.assessment);
         return false;
       }
-      exclude.push(nextModel);
+      exclude.push(selectedModel);
+      const selectedKey = selectedModel.toLowerCase();
+      const candidateEntry = candidateEntries?.get(selectedKey) || null;
+      const nextModel = candidateEntry?.model || candidateWireSpelling.get(selectedKey) || selectedModel;
+      if (nextModel !== selectedModel) exclude.push(nextModel);
       const candidate = { provider, model: nextModel };
-      const candidateEntry = candidateEntries?.get(nextModel) || null;
       const candidateSourceBody = applyCandidateEffortToBuffer(origin.sourceBody, origin.protocol, candidateEntry);
       let assessment;
       try {

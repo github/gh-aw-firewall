@@ -265,6 +265,15 @@ describe('provider-scoped automatic selection', () => {
   });
 
   it.each([
+    { model: 'auto?effort=turbo', model_provider: 'anthropic', messages: [] },
+    { model: 'auto?effort=high', model_provider: 'anthropic', output_config: { effort: 'low' }, messages: [] },
+  ])('rejects invalid or conflicting scoped-auto effort with HTTP 400: %j', body => {
+    expect(() => resolve(body)).toThrow(
+      expect.objectContaining({ statusCode: 400, code: 'invalid_reasoning_effort' }),
+    );
+  });
+
+  it.each([
     { method: 'GET', url: '/v1/messages' },
     { method: 'POST', url: '/auto' },
     { method: 'POST', url: '/v1/messages/count_tokens' },

@@ -92,14 +92,9 @@ function hasCustomCopilotAutoAliasOverride(aliases) {
   if (entries.length !== 1) return false;
   const patterns = resolveAliasDefinition(entries[0][1]).patterns;
   if (patterns.length === 0) return false;
-  const copilotApplicable = patterns.filter(pattern => {
-    if (typeof pattern !== 'string') return false;
-    const slashIdx = pattern.indexOf('/');
-    return slashIdx === -1 || pattern.slice(0, slashIdx).toLowerCase() === 'copilot';
-  });
-  if (copilotApplicable.length === 0) return false;
-  return !copilotApplicable.some(
-    pattern => splitModelParameters(stripRedundantProviderPrefix(pattern, 'copilot')).baseModel.toLowerCase() === 'auto',
+  return !patterns.some(
+    pattern => typeof pattern === 'string' &&
+      splitModelParameters(stripRedundantProviderPrefix(pattern, 'copilot')).baseModel.toLowerCase() === 'auto',
   );
 }
 
