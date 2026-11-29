@@ -126,7 +126,7 @@ function normalizeReceiptEvidence(value: unknown): string | undefined {
     while (end > start && punctuation.includes(candidate.charAt(end - 1))) end--;
     const reference = candidate.slice(start, end);
     if (/^[A-Z]{1,6}-\d{1,4}$/.test(reference) || /^[A-Z]\d{1,4}$/.test(reference) ||
-      /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+\/(?:pull|issues)\/[1-9]\d*$/.test(reference)) {
+      /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+\/(?:(?:pull|issues)\/[1-9]\d*|commit\/[a-f0-9]{40})$/.test(reference)) {
       references.add(reference);
       continue;
     }
