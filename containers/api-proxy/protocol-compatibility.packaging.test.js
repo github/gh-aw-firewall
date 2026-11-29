@@ -23,6 +23,7 @@ test('contracts and declarations load with translators from the actual Docker CO
     const dockerfile = fs.readFileSync(path.join(__dirname, 'Dockerfile'), 'utf8').replace(/\\\n/g, ' ');
     const copies = dockerfile.split('\n').map(line => /^COPY (.+) (\.\/\S*)$/.exec(line)).filter(Boolean);
     expect(copies.some(copy => copy[1] === 'protocol-compatibility/')).toBe(true);
+    expect(copies.some(copy => copy[1] === 'management/')).toBe(true);
     for (const [, sources, destination] of copies) {
       for (const source of sources.trim().split(/\s+/)) {
         const names = source === 'package*.json'

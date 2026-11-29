@@ -12,6 +12,7 @@ on:
       - 'scripts/ci/assert-model-routing-selection.cjs'
       - 'containers/api-proxy/fixtures/routing-contract/**'
       - 'containers/api-proxy/management.js'
+      - 'containers/api-proxy/management/**'
       - 'containers/api-proxy/guards/model-policy-guard.js'
       - 'containers/api-proxy/proxy-guards.js'
       - 'containers/api-proxy/proxy-request.js'
