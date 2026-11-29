@@ -995,7 +995,7 @@ describe('upstream-http', () => {
         otel: { endSpanError: jest.fn(), endSpan: jest.fn() },
         handleRequestError: jest.fn(),
         metrics: { gaugeDec: jest.fn(), increment: jest.fn(), observe: jest.fn() },
-        getFallbackModels: () => ['fallback-model'],
+        getFallbackModels: () => (fallbackType === 'ordered fallback' ? ['fallback-model'] : []),
       });
       const req = {
         method: 'POST',

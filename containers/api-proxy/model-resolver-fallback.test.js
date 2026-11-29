@@ -348,7 +348,7 @@ describe('legacy implicit substitution deprecation warnings', () => {
     ]));
   });
 
-  it('emits model_substitution_deprecated when automatic model-recovery.js activates', () => {
+  it('does not emit model_substitution_deprecated when automatic model-recovery.js activates', () => {
     const { recoverRequestModel } = require('./model-recovery');
     const logRequest = jest.fn();
     const req = {
@@ -369,18 +369,22 @@ describe('legacy implicit substitution deprecation warnings', () => {
       Buffer.from(JSON.stringify({ model: 'gpt-missing', messages: [{ role: 'user', content: 'hi' }] })),
       'copilot',
       req,
-      'req-deprecated-recovery',
+      'req-retained-recovery',
       logRequest,
     );
     expect(JSON.parse(recovered.toString('utf8')).model).toBe('gpt-5.4');
     expect(logRequest).toHaveBeenCalledWith(
       'warn',
-      'model_substitution_deprecated',
+      'model_fallback',
       expect.objectContaining({
-        mechanism: 'automatic_model_recovery',
-        original_model: 'gpt-missing',
-        resolved_model: 'gpt-5.4',
+        from_model: 'gpt-missing',
+        to_model: 'gpt-5.4',
       }),
+    );
+    expect(logRequest).not.toHaveBeenCalledWith(
+      'warn',
+      'model_substitution_deprecated',
+      expect.anything(),
     );
   });
 });

@@ -6,7 +6,8 @@ const { rejectInvalidReasoningEffort, rejectEnclaveBudgetAttempt } = require('./
 const { signOutboundRequest, buildUpstreamRequestOptions } = require('./upstream-dispatch-transport');
 const { handleDispatchUpstreamResponse } = require('./upstream-dispatch-response');
 const { MODEL_NOT_SUPPORTED_RETRY_DELAYS_MS } = require('./upstream-dispatch-retry');
-const { logRequestShape } = require('./logging');
+const { logRequestShape, sanitizeForLog } = require('./logging');
+const { buildRetiredModelError } = require('./guards/retired-model-guard');
 const { redactCredentialError } = require('./credential-protection');
 const { createInvocationModelBudget } = require('./enclave-model-budget');
 const { applyRequestTraceHeaders } = require('./request-headers');
@@ -51,10 +52,6 @@ function createDispatchUpstreamRequest({
     if (cancellation.cancelled) cancellation.onCancel();
     if (cancellation.cancelled) return;
 
-    if (rejectInvalidReasoningEffort({
-      body, provider, upstreamPath, req, res, targetHost, targetScheme, requestId, startTime, span,
-    }, { metrics, otel, logRequest })) return;
-
     const recovery = createAttemptRecovery({
       body, targetHost, upstreamPath, req, res, provider, requestId, startTime, span, requestSigner,
       hasRetried, modelNotSupportedRetryCount, targetScheme, codexCompatibility,
@@ -65,6 +62,61 @@ function createDispatchUpstreamRequest({
       getFallbackModels, getProviderAdapter, isFallbackModelPermitted,
       sendUpstreamRequest, failBrokerAuth, metrics, otel, logRequest,
     });
+
+    const localFallback = !attemptedModels && req.awfLocalFallbackState ? req.awfLocalFallbackState : null;
+    if (localFallback) {
+      delete req.awfLocalFallbackState;
+      const failLocalFallback = () => {
+        if (cancellation.cancelled || res.headersSent) return;
+        const duration = Date.now() - startTime;
+        metrics.gaugeDec('active_requests', { provider });
+        metrics.increment('requests_total', { provider, method: req.method, status_class: '4xx' });
+        const isRetired = localFallback.reason === 'retired_model';
+        const errorCode = isRetired ? 'retired_model' : 'model_recovery_exhausted';
+        const errorBody = isRetired
+          ? buildRetiredModelError({
+            model: sanitizeForLog(localFallback.model),
+            suggestion: localFallback.suggestion,
+          })
+          : {
+            error: {
+              message: `Model '${sanitizeForLog(localFallback.model)}' is unavailable and no compatible configured fallback model is available`,
+              type: 'invalid_request_error',
+              code: 'model_recovery_exhausted',
+            },
+          };
+        logRequest?.('warn', isRetired ? 'retired_model' : 'model_fallback_exhausted', {
+          request_id: requestId,
+          provider,
+          model: sanitizeForLog(localFallback.model),
+          ...(localFallback.suggestion ? { suggestion: localFallback.suggestion } : {}),
+          status: 400,
+          duration_ms: duration,
+        });
+        otel.endSpan(span, 400);
+        if (req.awfRouting) {
+          req.awfRouting.localError = {
+            code: errorCode,
+            type: isRetired ? 'retired_model' : 'invalid_request_error',
+          };
+        }
+        res.writeHead(400, { 'Content-Type': 'application/json', 'X-Request-ID': requestId });
+        res.end(JSON.stringify(errorBody));
+      };
+      if (recovery.onModelFallback && recovery.onModelFallback({
+        statusCode: null,
+        reason: localFallback.reason,
+        abandon: failLocalFallback,
+      })) {
+        return;
+      }
+      failLocalFallback();
+      return;
+    }
+
+    if (rejectInvalidReasoningEffort({
+      body, provider, upstreamPath, req, res, targetHost, targetScheme, requestId, startTime, span,
+    }, { metrics, otel, logRequest })) return;
     const budgetAttempt = modelBudget.beginAttempt({
       authorization: req.headers?.authorization,
       method: req.method,

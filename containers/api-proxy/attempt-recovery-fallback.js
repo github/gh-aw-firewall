@@ -34,11 +34,12 @@ function createFallbackDecisionTracking({ origin, requestId, exclude }, {
 }
 
 function recordFallback(candidate, {
-  req, attempted, chain, current, provider, requestId, reason, statusCode, failures,
+  req, attempted, fallbackSource, chain, current, provider, requestId, reason, statusCode, failures,
 }, { metrics, logRequest }) {
   const requested = attempted[0];
   const attempt = attempted.length;
-  const isAutomaticRecovery = !chain.includes(candidate.entry);
+  const isAutomaticRecovery = fallbackSource === 'automatic' ||
+    (!fallbackSource && !chain.includes(candidate.entry));
   if (isAutomaticRecovery) {
     req.awfAutomaticRecoveryCount = (req.awfAutomaticRecoveryCount ||
       (req.awfRecoveryAttempts ? 1 : 0)) + 1;
@@ -73,17 +74,6 @@ function recordFallback(candidate, {
         `${candidate.provider !== provider ? ` on ${provider}` : ''}; falling back to "${candidate.model}"` +
         `${candidate.provider !== provider ? ` on ${candidate.provider}` : ''}`,
     });
-    if (isAutomaticRecovery) {
-      logRequest('warn', 'model_substitution_deprecated', {
-        request_id: requestId,
-        provider,
-        mechanism: 'automatic_model_recovery',
-        original_model: sanitizeForLog(current.model),
-        resolved_model: sanitizeForLog(candidate.model),
-        reason,
-        message: `Automatic model-recovery substitution ("${sanitizeForLog(current.model)}" → "${sanitizeForLog(candidate.model)}") is deprecated and will be removed in a future AWF release. Configure an explicit fallbackModels chain or POST /select-model instead.`,
-      });
-    }
   }
   if (candidate.provider !== provider) {
     // Active-request accounting follows the serving provider.
@@ -97,8 +87,9 @@ function createModelFallback(context, dependencies, state) {
     targetHost, upstreamPath, req, res, provider, requestId, startTime, span, requestSigner,
     hasRetried, modelNotSupportedRetryCount, targetScheme, codexCompatibility,
     wireApiCompatibility, wireApiSourceBody, wireApiEndpointRetryAttempted,
-    protocolTranslation, cancellation, origin, isPermitted, chain, automaticRecovery, current, attempted,
+    protocolTranslation, cancellation, origin, isPermitted, fallbackSource, chain, automaticRecovery, current, attempted,
   } = context;
+  const isAutomaticSource = fallbackSource ? fallbackSource === 'automatic' : automaticRecovery;
   const {
     getBody, getRequestHeaders, getProviderAdapter, sendUpstreamRequest, failBrokerAuth,
     metrics, otel, logRequest, assessCandidate, observeDecision,
@@ -115,7 +106,7 @@ function createModelFallback(context, dependencies, state) {
     };
     const failures = [...origin.failures, failure];
     const candidates = buildFallbackCandidates({
-      chain, automaticRecovery, reason, req, attempted, provider, origin, isPermitted,
+      fallbackSource, chain, automaticRecovery: isAutomaticSource, reason, req, attempted, provider, origin, isPermitted,
     });
     const exclude = new Set();
     const { recordExhaustion, logSkip } = createFallbackDecisionTracking(
@@ -144,7 +135,7 @@ function createModelFallback(context, dependencies, state) {
 
     const giveUp = () => {
       recordExhaustion();
-      if (!(automaticRecovery && reason === 'model_not_supported') && typeof abandon === 'function') {
+      if (!(isAutomaticSource && ['model_not_supported', 'model_endpoint_incompatible'].includes(reason)) && typeof abandon === 'function') {
         abandon();
         return;
       }
@@ -249,7 +240,7 @@ function createModelFallback(context, dependencies, state) {
     };
 
     if (tryCandidates()) return true;
-    if (automaticRecovery && reason === 'model_not_supported') {
+    if (isAutomaticSource && ['model_not_supported', 'model_endpoint_incompatible'].includes(reason)) {
       giveUp();
       return true;
     }

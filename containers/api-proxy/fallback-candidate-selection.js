@@ -26,17 +26,18 @@ function selectFallbackCandidate(candidates, {
 }
 
 function buildFallbackCandidates({
-  chain, automaticRecovery, reason, req, attempted, provider, origin, isPermitted,
+  fallbackSource, chain, automaticRecovery, reason, req, attempted, provider, origin, isPermitted,
 }) {
-  const automaticModels = automaticRecovery &&
-    ['model_not_supported', 'model_endpoint_incompatible'].includes(reason) &&
+  const source = fallbackSource || (Array.isArray(chain) && chain.length > 0 ? 'explicit' : (automaticRecovery ? 'automatic' : 'none'));
+  if (source === 'explicit') return [...chain];
+  if (source !== 'automatic') return [];
+  return ['model_not_supported', 'model_endpoint_incompatible'].includes(reason) &&
     (req.awfAutomaticRecoveryCount || (req.awfRecoveryAttempts ? 1 : 0)) < MAX_AUTOMATIC_RECOVERIES
     ? getAutomaticRecoveryCandidates({
       model: attempted[0].model, provider,
       body: origin.sourceBody, url: req.url, req, isPermitted,
     }).map(model => `${provider}/${model}`)
     : [];
-  return [...chain, ...automaticModels];
 }
 
 module.exports = { getRouteRejection, selectFallbackCandidate, buildFallbackCandidates };

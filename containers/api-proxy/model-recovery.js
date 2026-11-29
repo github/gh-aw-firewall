@@ -7,7 +7,7 @@ const { getRetiredModelBlockState } = require('./guards/retired-model-guard');
 const { getCurrentGuardChecks } = require('./proxy-guards');
 const { parsePositiveNumber } = require('./guards/guard-utils');
 const { resolveModelIdentity } = require('./model-identity');
-const { compareByVersion } = require('./model-utils');
+const { getFallbackModels } = require('./model-fallback-chain');
 const { sanitizeForLog } = require('./logging');
 const { MODEL_FALLBACK } = require('./model-config');
 const { isModelPriceable } = require('./guards/ai-credits-guard');
@@ -18,8 +18,19 @@ const {
 const { assessRequestCompatibility } = require('./protocol-compatibility/assessment');
 const { getRequestReasoning, getReasoningScope } = require('./model-reasoning');
 const { getAutomaticSelectionBlock } = require('./automatic-selection');
+const {
+  DEFAULT_CODING_TIERS,
+  lookupTierInfo,
+  orderTierModels,
+} = require('./routing-fallback-order');
 
 const MAX_AUTOMATIC_RECOVERIES = 3;
+const VERIFIED_NATIVE_CODING_TIERS = new Set(['standard', 'premium', 'lightweight']);
+const NATIVE_CODING_ENDPOINT_SUPPORTS = Object.freeze({
+  streaming: true,
+  tool_calls: true,
+  parallel_tool_calls: true,
+});
 
 function isAutomaticRecoveryEnabled(provider, req) {
   return MODEL_FALLBACK.enabled &&
@@ -28,6 +39,12 @@ function isAutomaticRecoveryEnabled(provider, req) {
     !req?.awfScopedAuto &&
     req?.awfRequestContext?.purpose !== 'routing_classification' &&
     !!protocolForUrl(req?.url);
+}
+
+function getFallbackSource(provider, req, chain = getFallbackModels()) {
+  if (Array.isArray(chain) && chain.length > 0) return 'explicit';
+  if (isAutomaticRecoveryEnabled(provider, req)) return 'automatic';
+  return 'none';
 }
 
 function recoveryRecords(provider, req) {
@@ -40,8 +57,8 @@ function nativeModel(model, provider) {
   return resolveModelIdentity(model, provider).wireId;
 }
 
-function getModelUnavailability(model, provider, req) {
-  if (!model || !isAutomaticRecoveryEnabled(provider, req)) return null;
+function detectLocalModelUnavailability(model, provider, req) {
+  if (!model) return null;
   const retired = getRetiredModelBlockState(model, provider);
   // Absence from a custom provider catalogue does not prove a deployment is
   // unavailable. Those backends recover only after an upstream model error.
@@ -62,6 +79,11 @@ function getModelUnavailability(model, provider, req) {
     return { reason: 'model_unavailable' };
   }
   return null;
+}
+
+function getModelUnavailability(model, provider, req) {
+  if (!model || !isAutomaticRecoveryEnabled(provider, req)) return null;
+  return detectLocalModelUnavailability(model, provider, req);
 }
 
 function protocolForUrl(url) {
@@ -92,7 +114,17 @@ function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req
   if (record.supportedEndpoints && !record.supportedEndpoints.some(endpoint =>
     typeof endpoint === 'string' && !endpoint.includes(':') &&
     protocolForUrl(`/${endpoint.replace(/^\/?(?:v1\/)?/, '').replace('chat_completions', 'chat/completions')}`) === protocol)) return false;
-  const supports = record.capabilities?.supports || {};
+  // Native OpenAI and Anthropic /v1/models return ID-only records without
+  // Copilot's capabilities.supports object. When a candidate has exact-ID
+  // native protocol evidence (verified above) and a verified coding tier,
+  // admit standard streaming and function-tool requests while continuing to
+  // fail closed on unverified models and unsupported exotic content types.
+  const isVerifiedNativeCodingModel = !record.capabilities?.supports &&
+    (provider === 'openai' || provider === 'anthropic') &&
+    scope.deployment === undefined &&
+    VERIFIED_NATIVE_CODING_TIERS.has(lookupTierInfo(record.id, provider, DEFAULT_CODING_TIERS).tier);
+  const supports = record.capabilities?.supports ||
+    (isVerifiedNativeCodingModel ? NATIVE_CODING_ENDPOINT_SUPPORTS : {});
   const effort = protocol === 'responses' ? parsed.reasoning?.effort
     : protocol === 'messages' ? parsed.output_config?.effort : parsed.reasoning_effort;
   if (effort !== undefined && !model.efforts?.includes(effort)) return false;
@@ -107,8 +139,13 @@ function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req
     : parsed.max_tokens ?? parsed.max_completion_tokens ?? parsed.max_output_tokens;
   const requiredOutput = requestedOutput ??
     (Number.isFinite(originalOutputLimit) ? originalOutputLimit : undefined);
-  if (requiredOutput !== undefined &&
-      (!Number.isFinite(outputLimit) || outputLimit < requiredOutput)) return false;
+  if (requiredOutput !== undefined) {
+    if (Number.isFinite(outputLimit)) {
+      if (outputLimit < requiredOutput) return false;
+    } else if (!isVerifiedNativeCodingModel || (model.contextWindow && requiredOutput > model.contextWindow)) {
+      return false;
+    }
+  }
 
   const coreFields = new Set([
     'model', 'messages', 'input', 'instructions', 'system', 'max_tokens',
@@ -168,11 +205,10 @@ function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req
 }
 
 function getAutomaticRecoveryCandidates({ model, provider, body, url, req, isPermitted }) {
-  if (!isAutomaticRecoveryEnabled(provider, req)) return [];
+  if (getFallbackSource(provider, req) !== 'automatic') return [];
   const parsed = parseBodyAsObject(body);
   const records = recoveryRecords(provider, req);
   const originalRecord = records.find(record => record.id.toLowerCase() === nativeModel(model, provider).toLowerCase());
-  const suggestion = getRetiredModelBlockState(model, provider)?.suggestion.toLowerCase();
   const pricingOptions = {
     catalogue: req?.awfCatalogue, runtimeCatalog: req?.awfRuntimePricing,
     // Accounting estimates must not change automatic execution-model selection.
@@ -194,14 +230,13 @@ function getAutomaticRecoveryCandidates({ model, provider, body, url, req, isPer
       ? isPermitted(candidate, route)
       : getCurrentGuardChecks(candidate, provider, pricingOptions)
         .every(guard => !guard.isBlocked(guard.block)));
-  return records.filter(record =>
+  const compatible = records.filter(record =>
     record.id.toLowerCase() !== nativeModel(model, provider).toLowerCase() &&
     !getRetiredModelBlockState(record.id, provider, { inputMode: 'native' }) &&
     isRecoveryCompatible(record, provider, parsed, url, originalRecord, req) &&
     permitted(record.id, provider))
-    .map(record => record.id)
-    .sort((left, right) =>
-      (left.toLowerCase() === suggestion ? -1 : right.toLowerCase() === suggestion ? 1 : compareByVersion(left, right)));
+    .map(record => record.id);
+  return orderTierModels(compatible, { provider });
 }
 
 function recordModelRecovery({ req, provider, requestedModel, fromModel, toModel, reason, requestId, logRequest }) {
@@ -217,15 +252,6 @@ function recordModelRecovery({ req, provider, requestedModel, fromModel, toModel
     from_model: sanitizeForLog(fromModel), to_model: sanitizeForLog(toModel),
     from_provider: provider, to_provider: provider, reason,
   });
-  logRequest('warn', 'model_substitution_deprecated', {
-    request_id: requestId,
-    provider,
-    mechanism: 'automatic_model_recovery',
-    original_model: sanitizeForLog(fromModel),
-    resolved_model: sanitizeForLog(toModel),
-    reason,
-    message: `Automatic model-recovery substitution ("${sanitizeForLog(fromModel)}" → "${sanitizeForLog(toModel)}") is deprecated and will be removed in a future AWF release. Configure an explicit fallbackModels chain or POST /select-model instead.`,
-  });
 }
 
 function recoverRequestModel(body, provider, req, requestId, logRequest) {
@@ -233,9 +259,27 @@ function recoverRequestModel(body, provider, req, requestId, logRequest) {
   if (typeof parsed?.model !== 'string') return null;
   if (getAliasEligibilityRejection(parsed.model, provider, req)) return null;
   if (!isModelHarnessEligible(parsed.model, provider, req)) return null;
-  const state = getModelUnavailability(parsed.model, provider, req);
+  const fallbackSource = getFallbackSource(provider, req);
+  if (fallbackSource === 'none') return null;
+  if (req?.awfScopedAuto || req?.awfTrustedService || req?.awfRequestContext?.purpose === 'routing_classification') {
+    return null;
+  }
+  const state = detectLocalModelUnavailability(parsed.model, provider, req);
   if (!state) return null;
   if (getCurrentGuardChecks(null, provider).some(guard => guard.isBlocked(guard.block))) return null;
+  if (fallbackSource === 'explicit') {
+    // Explicit fallback chains are the sole replacement source for locally
+    // detected unavailability too; hand off to upstream dispatch's explicit
+    // chain runner rather than substituting from automatic recovery or letting
+    // the local retirement guard fail before trying the chain.
+    req.awfLocalFallbackState = Object.freeze({
+      reason: state.reason,
+      ...(state.suggestion ? { suggestion: state.suggestion } : {}),
+      model: parsed.model,
+      provider,
+    });
+    return null;
+  }
   const fromModel = parsed.model;
   const protocol = protocolForUrl(req.url);
   const source = protocol === 'chat-completions' ? 'chat_completions'
@@ -297,8 +341,10 @@ function recoverRequestModel(body, provider, req, requestId, logRequest) {
 module.exports = {
   MAX_AUTOMATIC_RECOVERIES,
   isAutomaticRecoveryEnabled,
+  getFallbackSource,
   recoveryRecords,
   protocolForUrl,
+  detectLocalModelUnavailability,
   getModelUnavailability,
   getAutomaticRecoveryCandidates,
   isRecoveryCompatible,

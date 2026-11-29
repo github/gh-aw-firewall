@@ -218,6 +218,10 @@ function translateWireApi(context) {
   if (provider === 'copilot' && req.method === 'POST' && endpointForPath(req.url) &&
       !req.awfRecoveryAttempts) {
     context.wireApiSourceBody = Buffer.from(body);
+    // When a locally unavailable primary is handing off to an explicit fallback
+    // chain, skip primary-specific wire translation and let fallback translate
+    // for the chosen candidate.
+    if (req.awfLocalFallbackState) return;
     const translated = resolverEndpoint && endpointForPath(resolverEndpoint) === endpointForPath(req.url)
       ? null : translateCopilotWireApi(body, req.url, resolverEndpoint ? { upstreamEndpoint: endpointForPath(resolverEndpoint) } : {});
     if (translated) {
