@@ -54,6 +54,29 @@ const fixture = () => ({
 const time = '2026-10-22T23:00:00Z';
 
 describe('versioned publication producer', () => {
+  it('publishes the Copilot Decisions pricing blocker without borrowing native or ordinary tariffs', () => {
+    const snapshot = readSnapshot(buildSnapshotV2(catalogue, 'a'.repeat(40), time));
+    const copilot = snapshot.models.find((model: { identity: { key: string } }) =>
+      model.identity.key === 'copilot/gpt-6-luna-decisions');
+    expect(copilot.protocols).toEqual(catalogue.models.find((model: { identity: { key: string } }) =>
+      model.identity.key === copilot.identity.key).protocols);
+    expect(copilot.protocols[0].features.endpoint_pricing).toMatchObject({
+      state: 'unknown',
+      provenance: {
+        authority: 'maintained',
+        source: 'https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing',
+        revision: 'copilot-decisions-pricing-gap-2026-11-29',
+      },
+    });
+    expect(copilot).not.toHaveProperty('tariffs');
+    const native = snapshot.models.find((model: { identity: { key: string } }) =>
+      model.identity.key === 'openai/gpt-6-luna');
+    expect(native.protocols.find((entry: { protocol: string }) =>
+      entry.protocol === 'decisions').features.endpoint_pricing.state).toBe('conditional');
+    expect(getPricingSnapshot().maintained.some((model: { identity: { key: string } }) =>
+      model.identity.key === copilot.identity.key)).toBe(false);
+  });
+
   it('publishes only maintained pricing/harness/protocol facts, not assembled or staged authority', () => {
     const bytes = buildSnapshotV2(catalogue, 'a'.repeat(40), time);
     const snapshot = readSnapshot(bytes);

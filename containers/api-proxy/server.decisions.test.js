@@ -61,7 +61,9 @@ describe('OpenAI Decisions HTTP conformance', () => {
 
   setupServerTestEnv(() => {
     delete process.env.HTTP_PROXY;
-    process.env.AWF_ALLOWED_MODELS = JSON.stringify(['openai/gpt-6-luna', 'openai/gpt-6-sol', 'copilot/gpt-6-luna']);
+    process.env.AWF_ALLOWED_MODELS = JSON.stringify([
+      'openai/gpt-6-luna', 'openai/gpt-6-sol', 'copilot/gpt-6-luna', 'copilot/gpt-6-luna-decisions',
+    ]);
     process.env.AWF_DISALLOWED_MODELS = JSON.stringify(['openai/gpt-6-sol']);
     tokenLogDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-decisions-'));
     process.env.AWF_TOKEN_LOG_DIR = tokenLogDir;
@@ -314,6 +316,31 @@ describe('OpenAI Decisions HTTP conformance', () => {
     await expect(post('/decisions', { model: 'gpt-6-luna', input: 'Evidence', questions }))
       .rejects.toMatchObject({ status: 403, error: { type: 'ai_credits_limit_exceeded' } });
     expect(requests).toHaveLength(1);
+  });
+
+  test('Copilot Decisions returning ordinary Luna remains visibly unpriced, not free', async () => {
+    await startCopilotProxy('gho_' + 'sidecar-placeholder');
+    const logs = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    expect(await post('/decisions', {
+      model: 'gpt-6-luna-decisions', input: 'Private evaluation evidence', questions,
+    })).toEqual(decision);
+    expect(getStructuredLogs(logs, 'unsupported_endpoint_ai_credits_pricing')).toEqual([
+      expect.objectContaining({
+        provider: 'copilot', endpoint: 'decisions', reason: 'no_supported_scoped_tariff',
+      }),
+    ]);
+    expect(getStructuredLogs(logs, 'token_budget_usage')).toEqual([]);
+    await closeLogStream();
+    const records = fs.readFileSync(path.join(tokenLogDir, 'token-usage.jsonl'), 'utf8')
+      .trim().split('\n').map(line => JSON.parse(line));
+    const record = records.at(-1);
+    expect(record).toMatchObject({
+      provider: 'copilot', model: 'gpt-6-luna', input_tokens: 1000, output_tokens: 50,
+      cache_read_tokens: 400, cache_write_tokens: 300, path: '/v1/decisions',
+    });
+    expect(record).not.toHaveProperty('ai_credits_this_response');
+    expect(logs.mock.calls.map(([line]) => line).join('')).not.toMatch(/Private evaluation evidence/);
+    expect(proxyCore.getAiCreditsReflectState().total).toBe(0);
   });
 
   test.each([

@@ -39,7 +39,7 @@ function fresh(provenance, time, maxAge) {
 
 function resolveCentralTariff(capture, fact) {
   if (!fact || !capture.scope || capture.scope.provider !== 'copilot' ||
-      capture.scope.channel !== 'copilot-api') return null;
+      capture.scope.channel !== 'copilot-api' || capture.endpoint === 'decisions') return null;
   const { record, source, revision } = fact;
   const { time, maxAge, inputTokens, scope } = capture;
   if (!record || record.identity.provider !== scope.provider ||
@@ -111,6 +111,10 @@ function resolveCentralTariff(capture, fact) {
  * Each reached source is read once. Matching remains adapter-owned.
  */
 function resolvePricing(capture) {
+  // Existing sources do not carry endpoint-scoped Copilot Decisions tariffs.
+  if (capture.scope?.provider === 'copilot' && capture.endpoint === 'decisions') {
+    return outcome(capture, null, undefined, true);
+  }
   const { sources, inputTokens } = capture;
   let result = selectPricingFact(reached(sources, 'operator'), inputTokens);
   if (!result) result = selectPricingFact(reached(sources, 'configured'), inputTokens);
@@ -249,6 +253,7 @@ function outcome(capture, result, componentSources, missingModelPricing) {
   return {
     identity: capture.identity,
     scope: capture.scope,
+    ...(capture.endpoint ? { endpoint: capture.endpoint } : {}),
     capturedAt: capture.time,
     result,
     missingModelPricing,

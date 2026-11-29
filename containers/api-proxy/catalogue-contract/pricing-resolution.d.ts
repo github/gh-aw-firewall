@@ -80,6 +80,8 @@ export interface CentralPricingFact {
 export interface PricingCapture {
   readonly identity: ModelIdentity | null;
   readonly scope: ModelScope | null;
+  /** Protocol identity; Decisions cannot use ordinary model-level tariffs. */
+  readonly endpoint?: string;
   readonly inputTokens: number;
   /** null means the authoritative loader capture was absent/not reached. */
   readonly time: number | null;
@@ -98,6 +100,7 @@ export interface PricingResult extends PricingMetadata {
 export interface PricingResolution {
   identity: ModelIdentity | null;
   scope: ModelScope | null;
+  endpoint?: string;
   capturedAt: number | null;
   result: PricingResult | null;
   /** Emit the existing missing-price warning outside the side-effect-free resolver. */
@@ -116,7 +119,7 @@ export interface PricingResolution {
 export function resolvePricing(capture: PricingCapture): PricingResolution;
 export function selectPricingFact(fact: PricingFact | null, tokens: number, preferredTier?: string): PricingResult | null;
 export function resolveCentralTariff(
-  capture: Pick<PricingCapture, 'scope' | 'inputTokens' | 'time' | 'maxAge'>,
+  capture: Pick<PricingCapture, 'scope' | 'endpoint' | 'inputTokens' | 'time' | 'maxAge'>,
   fact: CentralPricingFact | null,
 ):
   { result: PricingResult; componentSources: PricingResolution['componentSources'] } | null;

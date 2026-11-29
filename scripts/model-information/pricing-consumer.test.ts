@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { getPricingSnapshot, readPricingSnapshot, PricingSnapshot } from '../../shared/model-information/pricing-consumer';
 
 const { json, digest } = require('../../shared/model-information/publication-contract.cjs');
-const { resolveCentralTariff } = require('../../shared/model-information/pricing-resolution');
+const { resolveCentralTariff, resolvePricing } = require('../../shared/model-information/pricing-resolution');
 const root = path.resolve(__dirname, '../..');
 const filename = 'shared/model-information/pricing-consumer.v1.generated.json';
 type Mutable<T> = T extends object ? { -readonly [K in keyof T]: Mutable<T[K]> } : T;
@@ -16,6 +16,29 @@ const seal = (snapshot: Mutable<PricingSnapshot>) => {
 };
 
 describe('offline pricing consumer v1', () => {
+  it('leaves Copilot Decisions unpriced and rejects ordinary Luna tariffs in that endpoint scope', () => {
+    const snapshot = getPricingSnapshot();
+    expect(snapshot.maintained.some(model =>
+      model.identity.key === 'copilot/gpt-6-luna-decisions')).toBe(false);
+    const ordinary = snapshot.maintained.find(model => model.identity.key === 'copilot/gpt-6-luna')!;
+    expect(ordinary.tariffs.length).toBeGreaterThan(0);
+    const capture = {
+      identity: ordinary.identity, scope: { provider: 'copilot', channel: 'copilot-api' },
+      endpoint: 'decisions', inputTokens: 1000,
+      time: Date.parse('2026-11-29T18:04:52Z'), maxAge: 90 * 24 * 3600 * 1000,
+    };
+    const fact = { record: ordinary, source: 'offline-fixture', revision: snapshot.revision };
+    expect(resolveCentralTariff(capture, fact)).toBeNull();
+    const sources = Object.fromEntries([
+      'operator', 'configured', 'runtime', 'central', 'curated', 'imported',
+      'selector', 'configuredDefault', 'median', 'sentinel',
+    ].map(name => [name, () => { throw new Error(`Unscoped source reached: ${name}`); }]));
+    expect(resolvePricing({ ...capture, sources })).toMatchObject({
+      endpoint: 'decisions', result: null, missingModelPricing: true, componentSources: {},
+    });
+    expect(resolveCentralTariff({ ...capture, endpoint: undefined }, fact)).not.toBeNull();
+  });
+
   it('projects existing authorities losslessly, without staged facts or runtime observations', () => {
     const snapshot = getPricingSnapshot();
     const catalogue = require('../../shared/model-information/catalog.generated.json');

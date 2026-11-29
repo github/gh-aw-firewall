@@ -51,6 +51,40 @@ compiler integration in github/gh-aw#70728).
 
 ## Active canonical fallback pricing
 
+### Copilot Luna Decisions pricing blocker
+
+As of 2026-11-29, the [official Copilot rate card](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing)
+does not publish a Decisions-specific tariff for `copilot/gpt-6-luna-decisions`.
+Its input, output, cache-read, cache-write and reasoning prices, currency, units,
+tier thresholds and effective dates all remain unknown. The review timestamp
+is not a tariff effective date. Obtain an authoritative Copilot Decisions rate
+card from GitHub's billing owners before adding numeric prices.
+
+`shared/model-information/sources/decisions.json` records
+`decisions.features.endpoint_pricing.state: "unknown"` for this Copilot identity.
+The existing catalogue publication v2 preserves that protocol-scoped blocker.
+The pricing consumer v1 snapshot deliberately has no tariff for it: absence means
+unresolved, not zero. No currency, units, tiers or effective dates are invented to
+fit an unverified tariff into the numeric contract.
+
+A Copilot `/v1/decisions` response may identify its model as `gpt-6-luna`.
+Accounting retains the upstream endpoint context and rejects ordinary Copilot
+prices, runtime model-level prices, configured defaults and median estimates for
+Decisions. Canonical Decisions-only identities are also unresolved without that
+context. `unsupported_endpoint_ai_credits_pricing` warns that usage is unpriced;
+token counts remain recorded, but no zero-dollar charge is emitted. Such usage
+is excluded from AI-credit totals, so budget enforcement can undercount spending.
+
+Ordinary `copilot/gpt-6-luna` tariffs, including estimated legacy components,
+do not establish Decisions pricing. The [native OpenAI Decisions guide](https://developers.openai.com/api/docs/guides/decisions)
+is separate provider/endpoint evidence, not a Copilot tariff, and is not copied
+into Copilot accounting. A verified endpoint tariff will require a versioned
+contract preserving provider, channel, endpoint and request/returned model
+identity; existing v1 model-level rates must not be reinterpreted.
+See [AWF #12330](https://github.com/github/gh-aw-firewall/issues/12330) for the pricing
+blocker and [gh-aw #82243](https://github.com/github/gh-aw/issues/82243) for the separate
+catalogue-wiring gap. This change does not resolve that downstream wiring issue.
+
 ### Independently published pricing consumer contract v1
 
 AWF is the maintained pricing authority. Downstream consumers, including gh-aw,

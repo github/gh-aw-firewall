@@ -225,6 +225,30 @@ test('maintained/import matching preserves source normalization without cross-ba
   expect(resolvePricing.mock.results.at(-1).value.result.source).toBe('models.dev');
 });
 
+test.each(['gpt-6-luna', 'gpt-6-luna-decisions'])(
+  'Copilot Decisions model %s stays unresolved despite ordinary runtime/central/default prices',
+  model => {
+    process.env.AWF_DEFAULT_AI_CREDITS_PRICING = JSON.stringify(rates);
+    const catalog = runtime();
+    catalog.copilot[0].id = model;
+    const options = { endpoint: 'decisions', runtimeCatalog: catalog, catalogue: central({ model }) };
+    expect(charge(model, options)).toBeNull();
+    expect(charge(model, options)).toBeNull();
+    expect(isModelPriceable(model, 'copilot', options)).toBe(false);
+    expect(getAiCreditsReflectState().total).toBe(0);
+    expect(logs.lines.filter(line => line.event === 'unsupported_endpoint_ai_credits_pricing'))
+      .toEqual([expect.objectContaining({
+        provider: 'copilot', endpoint: 'decisions', reason: 'no_supported_scoped_tariff',
+      })]);
+    expect(logs.lines.some(line => line.event === 'estimated_model_ai_credits_pricing')).toBe(false);
+  },
+);
+
+test('canonical Decisions-only identity cannot use unscoped prices even without endpoint context', () => {
+  expect(charge('gpt-6-luna-decisions')).toBeNull();
+  expect(charge('gpt-6-luna').pricingSource).toBe('curated');
+});
+
 test('selector/default/sentinel and concrete-unpriced accounting retain warnings and budget behavior', () => {
   const selector = charge('auto');
   expect(selector).toMatchObject({ pricingSource: 'dynamic_selector_fallback', fallbackPricingUsed: true });

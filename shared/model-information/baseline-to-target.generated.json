@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogRevision": "12273e256c8decd76882e19d44b56ce36b16c41f3b339f801165455f2629f3f5",
+  "catalogRevision": "602e7f122428d10960ae031a18a28caa6c90d97bbb3ccc3d001c7026169e7d75",
   "activation": "staged: phases 4, 5 and 6",
   "differences": [
     {
@@ -6131,6 +6131,16 @@
                   }
                 },
                 "features": {
+                  "endpoint_pricing": {
+                    "state": "unknown",
+                    "provenance": {
+                      "authority": "maintained",
+                      "source": "https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing",
+                      "revision": "copilot-decisions-pricing-gap-2026-11-29",
+                      "at": "2026-11-29T18:04:52Z",
+                      "confidence": "verified"
+                    }
+                  },
                   "predicate": {
                     "state": "conditional",
                     "condition": "One predicate succeeded in the maintainer-reported live Actions job at the pinned revision using Copilot-Integration-Id: agentic-workflows; logs were not independently retrieved. This does not establish choice/score, general account availability or credential eligibility.",
@@ -8197,6 +8207,16 @@
                   }
                 },
                 "features": {
+                  "endpoint_pricing": {
+                    "state": "unknown",
+                    "provenance": {
+                      "authority": "maintained",
+                      "source": "https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing",
+                      "revision": "copilot-decisions-pricing-gap-2026-11-29",
+                      "at": "2026-11-29T18:04:52Z",
+                      "confidence": "verified"
+                    }
+                  },
                   "predicate": {
                     "state": "conditional",
                     "condition": "One predicate succeeded in the maintainer-reported live Actions job at the pinned revision using Copilot-Integration-Id: agentic-workflows; logs were not independently retrieved. This does not establish choice/score, general account availability or credential eligibility.",

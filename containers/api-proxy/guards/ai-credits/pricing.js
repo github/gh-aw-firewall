@@ -12,6 +12,7 @@ const { getConfiguredPricingFact } = require('../../model-pricing-catalog');
 const { PROVIDER_COPILOT } = require('../../provider-names');
 const { resolvePricing } = require('../../catalogue-contract/pricing-resolution');
 const { resolveModelIdentity } = require('../../model-identity');
+const { lookupExactModelEndpoints } = require('../../model-api-mapping');
 const exact = require('../../catalogue-contract/exact-pricing');
 
 // Conservative fallback pricing ($/1M tokens) used when the model is the
@@ -138,6 +139,10 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
     try {
       capture.identity = provider
         ? resolveModelIdentity(pricingModel, provider, { scope, policy: { providerPrefix: false } }).identity : null;
+      const endpoints = provider === PROVIDER_COPILOT
+        ? lookupExactModelEndpoints(capture.identity?.rawId || pricingModel, provider)?.endpoints : null;
+      capture.endpoint = options.endpoint ||
+        (endpoints?.length === 1 && endpoints[0] === 'decisions' ? 'decisions' : undefined);
       resolution = resolvePricing(capture);
     } catch {
       if (!options.quiet) state.pricingFailure = true;
@@ -150,7 +155,20 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
       throw error;
     }
     if (resolution.missingModelPricing && !options.quiet) {
-      warnSelectedModelPricing(model, provider, resolution.result, state);
+      if (provider === PROVIDER_COPILOT && capture.endpoint === 'decisions') {
+        const key = 'copilot:decisions:unpriced';
+        if (!state.warnedUnknownModels.has(key)) {
+          logRequest('warn', 'unsupported_endpoint_ai_credits_pricing', {
+            provider: PROVIDER_COPILOT, endpoint: 'decisions',
+            reason: 'no_supported_scoped_tariff',
+            message: 'Copilot Decisions pricing is unknown; ordinary model tariffs and fallback estimates are not applicable. ' +
+              'Unpriced usage is excluded from AI-credit totals and budget enforcement may undercount spending.',
+          });
+          state.warnedUnknownModels.add(key);
+        }
+      } else {
+        warnSelectedModelPricing(model, provider, resolution.result, state);
+      }
     }
     return resolution.result ? { ...resolution.result, componentSources: resolution.componentSources } : null;
   }
