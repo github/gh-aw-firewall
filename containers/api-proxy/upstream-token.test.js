@@ -43,6 +43,30 @@ describe('upstream-token', () => {
     expect(trackTokenUsage).toHaveBeenCalledTimes(1);
   });
 
+  test.each([
+    ['/decisions', '/v1/responses', false],
+    ['/responses', '/v1/decisions', true],
+  ])('uses the wire-compatible upstream endpoint %s for pricing', (upstreamEndpoint, upstreamPath, priced) => {
+    const { resetAiCreditsGuardForTests } = require('./guards/ai-credits-guard');
+    resetAiCreditsGuardForTests();
+    const trackTokenUsage = jest.fn();
+    const logs = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    try {
+      setupTokenTracking({}, Buffer.from('{}'), {
+        requestId: 'req-wire', provider: 'copilot', req: { url: '/v1/responses' },
+        upstreamPath, targetHost: 'api.githubcopilot.com', startTime: 123, span: {}, isStreaming: false,
+        wireApiCompatibility: { requestedEndpoint: '/responses', upstreamEndpoint },
+        trackTokenUsage, sanitizeForLog: value => value, metrics: {},
+        otel: { setTokenAttributes: jest.fn(), setBudgetAttributes: jest.fn() }, logRequest: jest.fn(),
+      });
+      const result = trackTokenUsage.mock.calls[0][1].onUsage({ input_tokens: 1000 }, 'gpt-6-luna');
+      expect(Boolean(result)).toBe(priced);
+    } finally {
+      logs.mockRestore();
+      resetAiCreditsGuardForTests();
+    }
+  });
+
   test('extracts request model and wires OTEL usage/span callbacks', () => {
     const trackTokenUsage = jest.fn();
     const otel = {
