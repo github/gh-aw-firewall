@@ -1,0 +1,39 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { checkCleanupOperationsErrorHandling } from './check-file-permissions';
+
+describe('cleanup operation checks', () => {
+  let sourceDir: string;
+
+  beforeEach(() => {
+    sourceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-cleanup-check-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(sourceDir, { recursive: true, force: true });
+  });
+
+  it('checks artifact preservation modules and existing cleanup files, but not unrelated or test files', () => {
+    const artifactDir = path.join(sourceDir, 'artifact-preservation');
+    fs.mkdirSync(artifactDir);
+    for (const file of ['audit.ts', 'directory-preserve.ts', 'ignored.test.ts']) {
+      fs.writeFileSync(path.join(artifactDir, file), 'fs.readdirSync(dir);\n');
+    }
+    fs.writeFileSync(path.join(artifactDir, 'guarded.ts'), 'try {\n  fs.renameSync(a, b);\n} catch {}\n');
+    fs.writeFileSync(path.join(sourceDir, 'artifact-preservation.ts'), 'fs.rmSync(dir);\n');
+    fs.writeFileSync(path.join(sourceDir, 'unrelated.ts'), 'fs.readdirSync(dir);\n');
+    fs.mkdirSync(path.join(sourceDir, 'artifact-preservation-extra'));
+    fs.writeFileSync(path.join(sourceDir, 'artifact-preservation-extra', 'unrelated.ts'), 'fs.readdirSync(dir);\n');
+
+    const findings: Parameters<typeof checkCleanupOperationsErrorHandling>[0] = [];
+    checkCleanupOperationsErrorHandling(findings, sourceDir);
+
+    expect(findings.map(f => path.relative(sourceDir, path.resolve(f.file))).sort()).toEqual([
+      'artifact-preservation.ts',
+      path.join('artifact-preservation', 'audit.ts'),
+      path.join('artifact-preservation', 'directory-preserve.ts'),
+    ].sort());
+    expect(findings.every(f => f.pattern === 'cleanup-op-unguarded')).toBe(true);
+  });
+});
