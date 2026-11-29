@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "provenance": {
     "authority": "maintained",
-    "source": "https://platform.claude.com/docs/en/about-claude/models/overview",
-    "revision": "b4d409998da30dcee94ed7499d10d34a7da3de80454ff657af8383fe12c5d0a4",
-    "at": "2026-11-28T12:31:30.804Z",
+    "source": "https://ai.google.dev/gemini-api/docs/models?hl=en",
+    "revision": "4383dbcef15ffa7c1179acbc9d20a486854bc10e0ab073d84997e096450bc48c",
+    "at": "2026-11-29T00:49:01.566Z",
     "confidence": "verified"
   },
   "entries": [
@@ -236,6 +236,16 @@
         {
           "url": "https://github.blog/changelog/2026-09-28-claude-sonnet-5-5-in-github-copilot/",
           "quote": "It is designed for well-scoped everyday work like building features and fixing bugs."
+        }
+      ]
+    },
+    {
+      "lookupId": "gemini-3-1-pro-preview",
+      "codingTier": "premium",
+      "evidence": [
+        {
+          "url": "https://ai.google.dev/gemini-api/docs/models?hl=en",
+          "quote": "* [Gemini 3.1 Pro](/docs/models/gemini-3.1-pro-preview) * `gemini-3.1-pro-preview`"
         }
       ]
     },
