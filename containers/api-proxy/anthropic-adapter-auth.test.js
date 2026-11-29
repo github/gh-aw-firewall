@@ -42,6 +42,32 @@ describe('createAnthropicAdapter — OIDC getAuthHeaders', () => {
     adapter.getOidcProvider().shutdown();
   });
 
+  it('normalizes auth mode and provider names before selecting Anthropic OIDC', () => {
+    const { adapter, provider } = createReadyOidcAdapter({
+      AWF_AUTH_TYPE: ' GITHUB-OIDC ',
+      AWF_AUTH_PROVIDER: ' Anthropic ',
+    });
+
+    expect(adapter.getAuthHeaders(fakeReq).Authorization).toBe(
+      ['Bearer', 'sk-ant-oat01-token'].join(' ')
+    );
+    expect(adapter.getReflectionInfo().auth_type).toBe('github-oidc/anthropic');
+    provider.shutdown();
+  });
+
+  it('does not fall back to a static key while an OIDC token is unavailable', () => {
+    const adapter = createAnthropicAdapter({ ...oidcEnv, ANTHROPIC_API_KEY: 'sk-ant-static' });
+
+    expect(adapter.getAuthHeaders(fakeReq)).toEqual({});
+    expect(adapter.getValidationProbe()).toEqual({
+      skip: true,
+      reason: 'OIDC auth; token not yet available',
+    });
+    expect(adapter.getModelsFetchConfig()).toBeNull();
+    expect(adapter.getUnconfiguredResponse().body.error.retryable).toBe(true);
+    adapter.getOidcProvider().shutdown();
+  });
+
   it('passes AWF_AUTH_ANTHROPIC_TOKEN_URL to Anthropic OIDC provider', () => {
     const adapter = createAnthropicAdapter({
       ...oidcEnv,
