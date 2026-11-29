@@ -91,6 +91,112 @@ describeMainAction(({
   });
 
   describe('external runtime cleanup failures', () => {
+    it.each([false, true])('prioritizes audit recovery over external runtime failure (unified=%s)', async (unified) => {
+      const runtimeError = new Error('runtime cleanup failed');
+      const auditError = new Error('audit recovery failed');
+      const backend = {
+        runtime: 'cloud-hypervisor',
+        preflight: jest.fn(), start: jest.fn(), exec: jest.fn(),
+        collectDiagnostics: jest.fn(), stop: jest.fn().mockRejectedValue(runtimeError),
+      };
+      mockedDockerManager.preserveIptablesAudit.mockImplementationOnce(() => { throw auditError; });
+      const cleanup = buildCleanupFn(
+        {
+          ...MAIN_ACTION_STUB_CONFIG,
+          ...(unified ? { containerRuntime: 'cloud-hypervisor', enclaves: { enabled: true } } : {}),
+        } as WrapperConfig,
+        () => true, () => true, backend,
+      );
+
+      await expect(cleanup()).rejects.toBe(auditError);
+
+      expect(mockedEnclaveHostLifecycle.stopCloudHypervisorEnclaveLifecycle).toHaveBeenCalled();
+      expect(mockedEnclaveGithubGateway.disconnectEnclaveGithubGateway).not.toHaveBeenCalled();
+      expect(mockedDockerManager.stopContainers).not.toHaveBeenCalled();
+      expect(mockedHostIptables.cleanupHostIptables).not.toHaveBeenCalled();
+      expect(mockedDockerManager.cleanup).not.toHaveBeenCalled();
+    });
+
+    it.each(['docker', 'delegation', 'cloud-hypervisor'])('retains the %s lifecycle failure when audit recovery also fails', async (phase) => {
+      const lifecycleError = new Error(`${phase} cleanup uncertain`);
+      const auditError = new Error('audit recovery failed');
+      if (phase === 'docker') {
+        jest.mocked(dockerHostLifecycle.stopDockerEnclaveLifecycle).mockRejectedValueOnce(lifecycleError);
+        jest.mocked(dynamicDelegation.stopEnclaveDynamicDelegation)
+          .mockRejectedValueOnce(new Error('delegation also failed'));
+      } else if (phase === 'delegation') {
+        jest.mocked(dynamicDelegation.stopEnclaveDynamicDelegation).mockRejectedValueOnce(lifecycleError);
+      } else {
+        mockedEnclaveHostLifecycle.stopCloudHypervisorEnclaveLifecycle.mockRejectedValueOnce(lifecycleError);
+      }
+      jest.mocked(dockerHostLifecycle.isDockerEnclaveSelected).mockReturnValueOnce(true);
+      mockedDockerManager.preserveIptablesAudit.mockImplementationOnce(() => { throw auditError; });
+
+      await expect(buildCleanupFn(
+        MAIN_ACTION_STUB_CONFIG, () => true, () => true,
+      )()).rejects.toBe(lifecycleError);
+
+      expect(dynamicDelegation.stopEnclaveDynamicDelegation).toHaveBeenCalledTimes(1);
+      expect(mockedEnclaveHostLifecycle.stopCloudHypervisorEnclaveLifecycle).toHaveBeenCalledTimes(1);
+      expect(mockedDockerManager.preserveIptablesAudit).toHaveBeenCalledTimes(1);
+      expect(mockedEnclaveGithubGateway.disconnectEnclaveGithubGateway).not.toHaveBeenCalled();
+      expect(mockedDockerManager.stopContainers).not.toHaveBeenCalled();
+      expect(mockedDockerManager.cleanup).not.toHaveBeenCalled();
+    });
+
+    it('stops the host lifecycle even when reading container state fails', async () => {
+      const failure = new Error('container state unavailable');
+      await expect(buildCleanupFn(
+        MAIN_ACTION_STUB_CONFIG,
+        () => { throw failure; },
+        () => false,
+      )()).rejects.toBe(failure);
+
+      expect(dockerHostLifecycle.stopDockerEnclaveLifecycle).not.toHaveBeenCalled();
+      expect(mockedEnclaveHostLifecycle.stopCloudHypervisorEnclaveLifecycle).toHaveBeenCalledTimes(1);
+      expect(mockedDockerManager.preserveIptablesAudit).not.toHaveBeenCalled();
+      expect(mockedDockerManager.cleanup).not.toHaveBeenCalled();
+    });
+
+    it('closes admissions before external diagnostics and drains Docker before delegation and the broker', async () => {
+      const events: string[] = [];
+      jest.mocked(dockerHostLifecycle.closeDockerEnclaveAdmissions)
+        .mockImplementationOnce(() => { events.push('close-docker'); });
+      mockedEnclaveHostLifecycle.closeCloudHypervisorEnclaveAdmissions
+        .mockImplementationOnce(() => { events.push('close-vm'); });
+      jest.mocked(dockerHostLifecycle.stopDockerEnclaveLifecycle)
+        .mockImplementationOnce(async () => { events.push('docker'); });
+      jest.mocked(dynamicDelegation.stopEnclaveDynamicDelegation)
+        .mockImplementationOnce(async () => { events.push('delegation'); });
+      mockedEnclaveGateway.shutdownEnclaveGateway
+        .mockImplementationOnce(async () => { events.push('broker'); });
+      mockedEnclaveHostLifecycle.stopCloudHypervisorEnclaveLifecycle
+        .mockImplementationOnce(async () => { events.push('vm'); });
+      mockedDockerManager.preserveIptablesAudit
+        .mockImplementationOnce(() => { events.push('audit'); return true; });
+      mockedEnclaveGithubGateway.disconnectEnclaveGithubGateway
+        .mockImplementationOnce(async () => { events.push('disconnect'); });
+      mockedDockerManager.stopContainers.mockImplementationOnce(async () => { events.push('containers'); });
+      mockedHostIptables.cleanupHostIptables.mockImplementationOnce(async () => { events.push('iptables'); });
+      mockedDockerManager.cleanup.mockImplementationOnce(async () => { events.push('workdir'); });
+      const backend = {
+        runtime: 'cloud-hypervisor',
+        preflight: jest.fn(), start: jest.fn(), exec: jest.fn(),
+        collectDiagnostics: jest.fn(async () => { events.push('diagnostics'); }),
+        stop: jest.fn(async () => { events.push('external'); }),
+      };
+
+      await buildCleanupFn(
+        { ...MAIN_ACTION_STUB_CONFIG, diagnosticLogs: true },
+        () => true, () => true, backend,
+      )();
+
+      expect(events).toEqual([
+        'close-vm', 'close-docker', 'diagnostics', 'external', 'docker', 'delegation',
+        'broker', 'vm', 'audit', 'disconnect', 'containers', 'iptables', 'workdir',
+      ]);
+    });
+
     it.each([false, true])('drains Docker host executions before broker/network teardown (keep=%s)', async (keepContainers) => {
       const cleanup = testHelpers.buildCleanupFn(
         { ...MAIN_ACTION_STUB_CONFIG, keepContainers }, () => true, () => false,
@@ -545,6 +651,38 @@ describeMainAction(({
       expect(mockedDockerManager.stopContainers).toHaveBeenCalledTimes(1);
       expect(mockedHostIptables.cleanupHostIptables).toHaveBeenCalledTimes(1);
       expect(mockedDockerManager.cleanup).toHaveBeenCalledTimes(1);
+    });
+
+    it('shares a rejected cleanup promise without repeating teardown', async () => {
+      const failure = new Error('container teardown failed');
+      mockedDockerManager.stopContainers.mockRejectedValueOnce(failure);
+      const performCleanup = buildCleanupFn(MAIN_ACTION_STUB_CONFIG, () => true, () => true);
+      const firstRun = performCleanup();
+
+      expect(performCleanup('SIGTERM')).toBe(firstRun);
+      await expect(firstRun).rejects.toBe(failure);
+      await expect(performCleanup()).rejects.toBe(failure);
+      expect(mockedDockerManager.stopContainers).toHaveBeenCalledTimes(1);
+      expect(mockedHostIptables.cleanupHostIptables).not.toHaveBeenCalled();
+    });
+
+    it('marks a failed peer disconnect incomplete before stopping containers', async () => {
+      const failure = new Error('peer disconnect failed');
+      mockedEnclaveGithubGateway.disconnectEnclaveGithubGateway.mockRejectedValueOnce(failure);
+
+      await buildCleanupFn(makeEnclaveConfig({}), () => true, () => false)();
+
+      expect(mockedLogger.warn).toHaveBeenCalledWith(
+        'Compiler-owned shared MCP gateway could not be disconnected cleanly.',
+        failure,
+      );
+      expect(mockOpenSync).toHaveBeenCalledWith(
+        expect.stringContaining('enclave-audit-incomplete.txt'),
+        expect.any(Number),
+        0o600,
+      );
+      expect(mockOpenSync.mock.invocationCallOrder[0])
+        .toBeLessThan(mockedDockerManager.stopContainers.mock.invocationCallOrder[0]);
     });
 
     it('preserves audits after an enclave drain failure', async () => {
