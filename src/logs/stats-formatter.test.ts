@@ -104,8 +104,8 @@ describe('stats-formatter', () => {
       expect(output).toContain('2 blocked');
       expect(output).toContain('2 unique domains');
       expect(output).toContain('| Domain | Allowed | Denied |');
-      expect(output).toContain('| github.com |');
-      expect(output).toContain('| evil.com |');
+      expect(output).toContain('| github.com | 5 | 0 |');
+      expect(output).toContain('| evil.com | 3 | 2 |');
     });
 
     it('should use collapsible details section with title in summary', () => {
