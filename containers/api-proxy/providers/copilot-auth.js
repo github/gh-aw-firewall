@@ -229,46 +229,6 @@ function isGithubCopilotCatalogTarget(rawTarget) {
     || isGhecCopilotApiTarget(target);
 }
 
-function getCopilotModelFallbackPolicy(modelFallback, env = process.env) {
-  if (!modelFallback.enabled) {
-    return { effective: modelFallback, suppressed: false };
-  }
-
-  const hasByokHints = Boolean(
-    (env.COPILOT_PROVIDER_TYPE || '').trim()
-    || (env.COPILOT_PROVIDER_BASE_URL || '').trim()
-    || (env.COPILOT_PROVIDER_API_KEY || '').trim()
-  );
-
-  // Suppress unconstrained middle-power alias fallback on authoritative
-  // Copilot catalogues. Request-level model recovery separately checks
-  // endpoint/features, policy and budgets against the discovered catalogue.
-  if (!hasByokHints) {
-    return {
-      effective: { ...modelFallback, enabled: false },
-      suppressed: true,
-      suppression_reason: 'copilot_standard_authoritative',
-    };
-  }
-
-  // BYOK pointing at a GitHub Copilot catalog target — still suppress because
-  // the catalog is authoritative.
-  if (isGithubCopilotCatalogTarget(env.COPILOT_API_TARGET)) {
-    return {
-      effective: { ...modelFallback, enabled: false },
-      suppressed: true,
-      suppression_reason: 'copilot_catalog_target_authoritative',
-    };
-  }
-
-  // BYOK pointing at a non-GitHub target (Azure, custom OpenAI, etc.)
-  return {
-    effective: { ...modelFallback, enabled: false },
-    suppressed: true,
-    suppression_reason: 'copilot_byok_non_githubcopilot_target',
-  };
-}
-
 /**
  * Detect whether the current environment is a GHES (GitHub Enterprise Server) instance.
  *
@@ -371,7 +331,6 @@ module.exports = {
   classifyGithubServerHost,
   getGitHubTokenAuthPrefix,
   copilotTargetRequiresGitHubTokenPrefix,
-  getCopilotModelFallbackPolicy,
   // Exported for unit-test access only; not part of the public API.
   _testing: {
     stripBearerPrefix,
@@ -385,6 +344,5 @@ module.exports = {
     classifyGithubServerHost,
     getGitHubTokenAuthPrefix,
     copilotTargetRequiresGitHubTokenPrefix,
-    getCopilotModelFallbackPolicy,
   },
 };

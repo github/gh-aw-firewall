@@ -989,7 +989,7 @@ model using the configured Copilot credentials:
   Codex-only model-name restriction on Responses (AWF translates `apply_patch`
   into a standard function tool for any Responses model).
 - AWF removes `model_provider` before forwarding. Scoped requests never use the
-  global ordered fallback chain or unconstrained alias/middle-power fallback;
+  global ordered fallback chain or automatic runtime recovery;
   endpoint-blocked retries stay within the eligible ranked candidates and carry
   each candidate's full `(model, effort)` tuple so retrying onto a no-effort
   model (such as `claude-haiku-4.5`) cleanly strips the effort parameter.
@@ -1030,74 +1030,73 @@ For failures, see [startup troubleshooting](troubleshooting.md#claudecodex-inlin
 
 ## Model Fallback
 
-> **Deprecation notice:** Legacy pre-dispatch `middle_power` fallback and
-> implicit `gpt-5.<minor>` rewrites in `model-resolver.js` are deprecated and
-> log a `model_substitution_deprecated` warning whenever they activate.
-> Configure explicit `apiProxy.models` aliases (including `apiProxy.models[""]`
-> for model-less custom callers), explicit ordered `fallbackModels` chains,
-> concrete model IDs, or `POST /select-model` instead. Same-provider runtime
-> recovery (`model-recovery.js`) remains supported and ranks replacements using
-> AWF's shared coding-tier order.
+When a concrete model requested by an agent is unavailable on the target
+provider, the API proxy recovers at runtime using either an explicit ordered
+`apiProxy.fallbackModels` chain or same-provider automatic coding-tier recovery
+controlled by `apiProxy.modelFallback`.
 
-When a model requested by an agent is unavailable on the target provider, the API proxy can automatically select an alternative using the **middle-power strategy**. This ensures requests complete without interruption.
+> **Legacy pre-dispatch fallback removal:** Pre-dispatch `middle_power` fallback
+> and hardcoded `gpt-5.<minor>` rewrites in `model-resolver.js` have been
+> removed. Concrete unavailable models pass through `model-resolver.js`
+> untouched and are handled uniformly by explicit `apiProxy.fallbackModels` or
+> coding-tier runtime recovery (`model-recovery.js`). Explicit `apiProxy.models`
+> aliases (including explicit `gpt-5` and `apiProxy.models[""]` for model-less
+> custom callers) remain supported. Legacy `apiProxy.modelFallback.strategy`
+> (such as `"middle_power"`) is accepted as a deprecated no-op and logs a
+> `model_fallback_strategy_deprecated` startup warning so existing compiled
+> lockfiles continue to work.
 
 ### Configuration
 
-Enable model fallback in your AWF config or via CLI:
+Configure automatic runtime recovery in your AWF config:
 
 **Config file:**
 ```yaml
 apiProxy:
   modelFallback:
     enabled: true
-    strategy: middle_power
+    excludeEngines: []
 ```
 
 **CLI:**
-Currently, model fallback is enabled by default when the API proxy is active. Set `apiProxy.modelFallback.enabled: false` in the config file to disable it.
+Automatic runtime recovery is enabled by default when no explicit
+`apiProxy.fallbackModels` chain is configured. Set
+`apiProxy.modelFallback.enabled: false` (or list providers in
+`apiProxy.modelFallback.excludeEngines`) to disable it.
 
-### How it works
+### How resolution and recovery interact
 
-When a model request is not found:
-
-1. The proxy checks if an exact model match exists on the provider — if so, use it
-2. For `gpt-5.*` requests on OpenAI, check if a lower `gpt-5.*` version is available — if so, use it
-3. Check if a model alias can resolve the request — if so, use the result
-4. **Activate fallback** (if enabled): Select the median-tier model from all available models
-   - Sorts models by capability tier: **Opus/GPT-5** (tier 5) → **Sonnet/GPT-4** (tier 4) → **Haiku/GPT-3.5** (tier 3) → others
-   - Selects the middle model from this sorted list
-   - Logs the fallback reason and full candidate list
-
-For Copilot BYOK configurations that target non-`githubcopilot` endpoints (for
-example Azure OpenAI deployment URLs), middle-power fallback is automatically
-suppressed to avoid rewriting provider-specific deployment names.
-
-**Example:**
-```
-Agent requests: "unknown-model" on Anthropic
-Available models: ["claude-haiku-4-5", "claude-opus-4-1", "claude-sonnet-4-5"]
-Sorted by tier: ["claude-opus-4-1" (tier 5), "claude-sonnet-4-5" (tier 4), "claude-haiku-4-5" (tier 3)]
-Selected: claude-sonnet-4-5 (median)
-Reason: no_alias_match_and_not_in_available_models
-```
+1. **Exact model matches** already advertised by the active provider pass
+   through unchanged.
+2. **Explicit aliases** in `apiProxy.models` (including explicit `gpt-5` and
+   `apiProxy.models[""]` for model-less custom gateway requests) expand their
+   configured patterns and pick the highest-version eligible match.
+3. **Unavailable concrete models** (including unavailable `gpt-5.<minor>` IDs)
+   are not rewritten in `model-resolver.js`. Instead, if `apiProxy.fallbackModels`
+   is configured that chain owns recovery; otherwise, when
+   `apiProxy.modelFallback.enabled` is `true` and the provider is not in
+   `excludeEngines`, runtime recovery (`model-recovery.js`) selects the highest
+   compatible coding-tier replacement. When `apiProxy.modelFallback.enabled` is
+   `false` (or the provider is excluded), unavailable concrete models fail
+   closed.
 
 ### Models that can be chosen automatically
 
-Alias patterns containing `*`, family-version replacement, and middle-power
-fallback skip any model that the provider's own model list marks as unable to
-serve an agent: a Copilot model not enabled in the model picker, or a model
-whose `supported_endpoints` include none of Chat Completions, Responses, or
-Messages (for example a Decisions-only evaluation model). Models without that
-metadata stay eligible. A model ID requested directly, or an alias entry
-written without `*`, is never skipped. `/reflect` reports the decision per
+Alias patterns containing `*`, scoped `auto`, Copilot `auto` on Responses, and
+automatic runtime recovery skip any model that the provider's own model list
+marks as unable to serve an agent: a Copilot model not enabled in the model
+picker, or a model whose `supported_endpoints` include none of Chat Completions,
+Responses, or Messages (for example a Decisions-only evaluation model). Models
+without that metadata stay eligible. A model ID requested directly, or an alias
+entry written without `*`, is never skipped. `/reflect` reports the decision per
 model in `routing_models[].automatic_selection_eligible`. See
 [the configuration spec](awf-config-spec.md#128-automatic-selection-is-restricted-to-models-that-can-serve-an-agent).
 
 ### Extended Alias Syntax
 
-Model aliases now support per-alias fallback control:
+Model aliases support per-alias recovery opt-out:
 
-**Legacy syntax** (string array) — fallback is **enabled**:
+**Legacy syntax** (string array), runtime recovery is **enabled**:
 ```yaml
 apiProxy:
   models:
@@ -1110,13 +1109,14 @@ apiProxy:
   models:
     fast:
       patterns: ["copilot/gpt-4*", "openai/gpt-4*"]
-      fallback: false  # Disable fallback for this alias
+      fallback: false  # Disable runtime recovery for this alias
     sonnet:
       patterns: ["copilot/*sonnet*"]
-      fallback: true   # Enable fallback (default)
+      fallback: true   # Enable runtime recovery (default)
 ```
 
-When `fallback: false`, if the alias patterns produce no candidates, resolution fails instead of trying middle-power fallback.
+When `fallback: false`, requests resolved through that alias opt out of
+automatic runtime recovery.
 
 ### Disabling Fallback
 
@@ -1327,7 +1327,7 @@ The `/health` endpoint returns a JSON object that includes a `models_fetch_compl
   "providers": { "openai": true, "anthropic": false, "gemini": false, "copilot": false },
   "key_validation": { "complete": true, "results": { "openai": "valid" } },
   "models_fetch_complete": true,
-  "model_fallback": { "enabled": true, "strategy": "middle_power" },
+  "model_fallback": { "enabled": true, "excludeEngines": [] },
   "metrics_summary": { "total_requests": 0, "success_rate": 100, "avg_latency_ms": 0 },
   "rate_limits": {}
 }

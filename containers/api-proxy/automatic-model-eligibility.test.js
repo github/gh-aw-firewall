@@ -1,7 +1,7 @@
 'use strict';
 
 const { isAutomaticModelEligible } = require('./automatic-model-eligibility');
-const { resolveModel, filterResolvableAliases, selectMiddlePowerFallback } = require('./model-resolver');
+const { resolveModel, filterResolvableAliases } = require('./model-resolver');
 const { clearRuntimeModels, replaceRuntimeModels } = require('./runtime-model-catalog');
 const { buildRoutingModelMetadata } = require('./management');
 const { reflectScopedAuto } = require('./scoped-auto-model');
@@ -39,7 +39,7 @@ describe('provider-metadata automatic selection eligibility', () => {
   test('applies exclusions to metadata exposed through every backend', () => {
     for (const provider of ['openai', 'anthropic', 'google']) {
       replaceRuntimeModels(provider, [{ id: 'excluded', modelPickerEnabled: false }]);
-      expect(selectMiddlePowerFallback('unknown', { [provider]: ['excluded'] }, provider, 'missing')).toBeNull();
+      expect(resolveModel('any', { any: [`${provider}/*`] }, { [provider]: ['excluded'] }, provider)).toBeNull();
     }
   });
 });
@@ -81,19 +81,14 @@ describe('automatic resolver choices', () => {
     });
   });
 
-  test('family-version replacement skips the newest excluded model', () => {
-    expect(resolveModel('gpt-5.9', {}, models, 'copilot').resolvedModel).toBe('gpt-5.5');
+  test('preserves direct match for excluded model without synthesizing unavailable gpt-5.<minor>', () => {
+    expect(resolveModel('gpt-5.9', {}, models, 'copilot')).toBeNull();
     expect(resolveModel('gpt-5.4', {}, models, 'copilot').resolvedModel).toBe('gpt-5.4');
   });
 
-  test('middle-power fallback uses only eligible candidates, including alias synthesis', () => {
-    for (const result of [
-      selectMiddlePowerFallback('unknown', models, 'copilot', 'missing', { enabled: true }),
-      resolveModel('unknown', {}, models, 'copilot'),
-      resolveModel('missing', { missing: ['copilot/not-found*'] }, models, 'copilot'),
-    ]) {
-      expect(result.fallback.candidates.map(candidate => candidate.model).sort()).toEqual(['gpt-5.3', 'gpt-5.5']);
-    }
+  test('does not synthesize replacements for unknown models or unmatched aliases', () => {
+    expect(resolveModel('unknown', {}, models, 'copilot')).toBeNull();
+    expect(resolveModel('missing', { missing: ['copilot/not-found*'] }, models, 'copilot')).toBeNull();
   });
 
   test('uses the request snapshot rather than a later global catalogue', () => {
@@ -107,7 +102,7 @@ describe('automatic resolver choices', () => {
   test('returns no automatic replacement when all available models are excluded', () => {
     const excludedModels = { copilot: models.copilot.slice(0, 2) };
     expect(resolveModel('unknown', {}, excludedModels, 'copilot')).toBeNull();
-    expect(selectMiddlePowerFallback('unknown', excludedModels, 'copilot', 'missing')).toBeNull();
+    expect(resolveModel('large', aliases, excludedModels, 'copilot')).toBeNull();
   });
 
   test('retains existing behavior when metadata is missing', () => {

@@ -94,6 +94,7 @@ export interface AwfFileConfig {
     requestedModel?: string;
     modelFallback?: {
       enabled?: boolean;
+      /** @deprecated Accepted as a no-op for backward compatibility; runtime recovery uses coding-tier order. */
       strategy?: 'middle_power';
       excludeEngines?: string[];
     };

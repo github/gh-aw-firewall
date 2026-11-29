@@ -43,10 +43,9 @@ describe('provider filtering module', () => {
       const resolver = require('./model-resolver');
       expect(Object.keys(resolver).sort()).toEqual([
         'compareByVersion', 'extractVersionNumbers', 'filterAvailableModelsToConfiguredProviders',
-        'filterResolvableAliases', 'globMatch', 'parseModelAliases', 'resolveModel', 'selectMiddlePowerFallback',
+        'filterResolvableAliases', 'globMatch', 'parseModelAliases', 'resolveModel',
       ]);
       expect(resolver.parseModelAliases).toBe(require('./model-alias-config').parseModelAliases);
-      expect(require('./model-fallback').resolveAliasDefinition).toBe(require('./model-alias-config').resolveAliasDefinition);
       const aliases = { team: ['openai/gpt-5'], missing: ['openai/absent'] };
       expect(resolver.filterResolvableAliases(aliases, { openai: ['gpt-5'] }, ['openai'])).toEqual({
         team: aliases.team,

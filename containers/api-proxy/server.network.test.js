@@ -709,16 +709,15 @@ describe('reflectEndpoints', () => {
     const result = reflectEndpoints();
     expect(result.model_fallback).toEqual({
       enabled: true,
-      strategy: 'middle_power',
       excludeEngines: [],
     });
     expect(result.model_fallback_effective).toEqual({
-      openai: { enabled: true, strategy: 'middle_power', excludeEngines: [], suppressed: false },
-      anthropic: { enabled: true, strategy: 'middle_power', excludeEngines: [], suppressed: false },
-      copilot: { enabled: false, strategy: 'middle_power', excludeEngines: [], suppressed: true, suppression_reason: 'copilot_standard_authoritative' },
-      gemini: { enabled: true, strategy: 'middle_power', excludeEngines: [], suppressed: false },
-      vertex: { enabled: true, strategy: 'middle_power', excludeEngines: [], suppressed: false },
-      foundry: { enabled: true, strategy: 'middle_power', excludeEngines: [], suppressed: false },
+      openai: { enabled: true, excludeEngines: [], suppressed: false },
+      anthropic: { enabled: true, excludeEngines: [], suppressed: false },
+      copilot: { enabled: true, excludeEngines: [], suppressed: false },
+      gemini: { enabled: true, excludeEngines: [], suppressed: false },
+      vertex: { enabled: true, excludeEngines: [], suppressed: false },
+      foundry: { enabled: true, excludeEngines: [], suppressed: false },
     });
   });
 
@@ -746,7 +745,7 @@ describe('reflectEndpoints', () => {
     });
   });
 
-  it('should expose Copilot fallback suppression in reflect output for BYOK non-githubcopilot targets', () => {
+  it('should reflect model fallback without legacy middle_power suppression on Copilot targets', () => {
     const prevTarget = process.env.COPILOT_API_TARGET;
     const prevProviderType = process.env.COPILOT_PROVIDER_TYPE;
     const prevProviderBase = process.env.COPILOT_PROVIDER_BASE_URL;
@@ -764,13 +763,11 @@ describe('reflectEndpoints', () => {
       });
 
       const reflect = isolatedServer.reflectEndpoints();
-      expect(reflect.model_fallback).toEqual({ enabled: true, strategy: 'middle_power', excludeEngines: [] });
+      expect(reflect.model_fallback).toEqual({ enabled: true, excludeEngines: [] });
       expect(reflect.model_fallback_effective.copilot).toEqual({
-        enabled: false,
-        strategy: 'middle_power',
+        enabled: true,
         excludeEngines: [],
-        suppressed: true,
-        suppression_reason: 'copilot_byok_non_githubcopilot_target',
+        suppressed: false,
       });
     } finally {
       if (prevTarget === undefined) delete process.env.COPILOT_API_TARGET;
@@ -784,7 +781,7 @@ describe('reflectEndpoints', () => {
     }
   });
 
-  it('should suppress fallback for standard Copilot (no BYOK hints)', () => {
+  it('should keep unified runtime recovery enabled for standard Copilot by default', () => {
     const hintVars = [
       'COPILOT_PROVIDER_TYPE',
       'COPILOT_PROVIDER_BASE_URL',
@@ -802,11 +799,9 @@ describe('reflectEndpoints', () => {
 
       const result = isolatedServer.reflectEndpoints();
       expect(result.model_fallback_effective.copilot).toEqual({
-        enabled: false,
-        strategy: 'middle_power',
+        enabled: true,
         excludeEngines: [],
-        suppressed: true,
-        suppression_reason: 'copilot_standard_authoritative',
+        suppressed: false,
       });
     } finally {
       for (const [name, value] of Object.entries(prevValues)) {
@@ -816,7 +811,7 @@ describe('reflectEndpoints', () => {
     }
   });
 
-  it('should suppress fallback for engines in excludeEngines config', () => {
+  it('should suppress fallback for engines in excludeEngines config and accept legacy strategy as a no-op', () => {
     const prevFallback = process.env.AWF_MODEL_FALLBACK;
     process.env.AWF_MODEL_FALLBACK = JSON.stringify({
       enabled: true,
@@ -831,16 +826,18 @@ describe('reflectEndpoints', () => {
       });
 
       const reflect = isolatedServer.reflectEndpoints();
+      expect(reflect.model_fallback).toEqual({
+        enabled: true,
+        excludeEngines: ['openai', 'anthropic'],
+      });
       expect(reflect.model_fallback_effective.openai).toEqual({
         enabled: false,
-        strategy: 'middle_power',
         excludeEngines: ['openai', 'anthropic'],
         suppressed: true,
         suppression_reason: 'excluded_by_config',
       });
       expect(reflect.model_fallback_effective.anthropic).toEqual({
         enabled: false,
-        strategy: 'middle_power',
         excludeEngines: ['openai', 'anthropic'],
         suppressed: true,
         suppression_reason: 'excluded_by_config',
@@ -848,11 +845,41 @@ describe('reflectEndpoints', () => {
       // Gemini not in excludeEngines — should NOT be suppressed
       expect(reflect.model_fallback_effective.gemini).toEqual({
         enabled: true,
-        strategy: 'middle_power',
         excludeEngines: ['openai', 'anthropic'],
         suppressed: false,
       });
     } finally {
+      if (prevFallback === undefined) delete process.env.AWF_MODEL_FALLBACK;
+      else process.env.AWF_MODEL_FALLBACK = prevFallback;
+    }
+  });
+
+  it('should mark automatic recovery suppressed in reflect output when an explicit fallbackModels chain is configured', () => {
+    const prevChain = process.env.AWF_FALLBACK_MODELS;
+    const prevFallback = process.env.AWF_MODEL_FALLBACK;
+    process.env.AWF_FALLBACK_MODELS = JSON.stringify(['gpt-5.4']);
+    process.env.AWF_MODEL_FALLBACK = JSON.stringify({ enabled: true });
+
+    try {
+      let isolatedServer;
+      jest.isolateModules(() => {
+        isolatedServer = require('./server');
+      });
+
+      const reflect = isolatedServer.reflectEndpoints();
+      expect(reflect.model_fallback).toEqual({
+        enabled: true,
+        excludeEngines: [],
+      });
+      expect(reflect.model_fallback_effective.copilot).toEqual({
+        enabled: false,
+        excludeEngines: [],
+        suppressed: true,
+        suppression_reason: 'explicit_fallback_chain',
+      });
+    } finally {
+      if (prevChain === undefined) delete process.env.AWF_FALLBACK_MODELS;
+      else process.env.AWF_FALLBACK_MODELS = prevChain;
       if (prevFallback === undefined) delete process.env.AWF_MODEL_FALLBACK;
       else process.env.AWF_MODEL_FALLBACK = prevFallback;
     }

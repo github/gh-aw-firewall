@@ -24,9 +24,9 @@ const { rewriteProxyAutoBody } = require('./tier-model-selector');
  * @param {string} provider - Current provider (e.g. "copilot")
  * @param {Record<string, string[]|{patterns: string[], fallback?: boolean}>} aliases - Parsed alias map
  * @param {Record<string, string[]|null>} availableModels - Cached models per provider
- * @param {{ enabled?: boolean, strategy?: string }} [modelFallbackConfig]
+ * @param {object|null} [modelFallbackConfig] - Deprecated unused parameter kept for positional caller compatibility
  * @param {{ allowedModels?: string[]|null, disallowedModels?: string[]|null }|null} [modelPolicyConfig]
- * @returns {{ body: Buffer, originalModel: string, resolvedModel: string, candidates: string[], log: string[], fallback?: object } | null}
+ * @returns {{ body: Buffer, originalModel: string, resolvedModel: string, candidates: string[], log: string[] } | null}
  */
 function rewriteModelInBody(
   body,
@@ -66,12 +66,10 @@ function rewriteModelInBody(
   const newBody = Buffer.from(JSON.stringify(parsed), 'utf8');
 
   return {
-    body: newBody, originalModel, resolvedModel, candidates, log, fallback: resolution.fallback,
+    body: newBody, originalModel, resolvedModel, candidates, log,
     identity: resolution.identity, wireId: resolution.wireId, matchKind: resolution.matchKind,
     eligibilityDecision: resolution.eligibilityDecision,
     aliasKeys: resolution.aliasKeys || [],
-    ...(resolution.automaticReplacement === true ? { automaticReplacement: true } : {}),
-    ...(resolution.deprecatedSubstitution ? { deprecatedSubstitution: resolution.deprecatedSubstitution } : {}),
   };
 }
 

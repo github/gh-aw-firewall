@@ -4,8 +4,8 @@
  * Which discovered models AWF may choose on the caller's behalf.
  *
  * Automatic selection covers every choice the caller did not name explicitly:
- * alias wildcard matches, family-version and middle-power fallback, scoped
- * auto, and automatic recovery. A model is excluded only when the provider's
+ * alias wildcard matches, scoped auto, and automatic recovery. A model is
+ * excluded only when the provider's
  * own model list for this run says it cannot serve an agent turn; a model
  * without that evidence stays selectable, so incomplete metadata never empties
  * a catalogue. Explicitly requested models and exact alias entries are not

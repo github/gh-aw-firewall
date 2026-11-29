@@ -562,26 +562,27 @@
         },
         "modelFallback": {
           "type": "object",
-          "description": "Model fallback policy for unresolved model selections. Enabled by default as a safety net.",
+          "description": "Automatic same-provider coding-tier runtime recovery policy when no explicit fallbackModels chain is configured. Enabled by default.",
           "additionalProperties": false,
           "properties": {
             "enabled": {
               "type": "boolean",
-              "description": "Enable or disable middle-power fallback when model resolution fails."
+              "description": "Enable or disable automatic same-provider coding-tier runtime recovery when a requested model is retired or unavailable."
             },
             "strategy": {
               "type": "string",
               "enum": [
                 "middle_power"
               ],
-              "description": "Fallback selection strategy. Currently only 'middle_power' is supported."
+              "deprecated": true,
+              "description": "Deprecated no-op accepted for backward compatibility with existing compiled lockfiles. Legacy middle_power fallback has been removed; automatic runtime recovery always uses coding-tier ordering."
             },
             "excludeEngines": {
               "type": "array",
               "items": {
                 "type": "string"
               },
-              "description": "List of engine/provider names for which middle-power fallback is suppressed. Use this to let specific providers handle model-unavailable errors natively instead of rewriting to a fallback model."
+              "description": "List of engine/provider names for which automatic runtime recovery is suppressed. Excluded providers fail closed on unavailable models instead of recovering automatically."
             }
           }
         },
