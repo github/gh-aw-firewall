@@ -39,8 +39,21 @@ function createProtocolTranslation({
     }
     const retryBody = wireFallback?.body || rewritten.body;
     const retryPath = wireFallback?.upstreamPath || rewritten.upstreamPath;
+    const nextWireApiCompatibility = wireFallback
+      ? wireFallback.wireApiCompatibility
+      : carryForwardWireApiCompatibility(wireApiCompatibility);
+    const needsIdentityEncoding = Boolean(
+      nextWireApiCompatibility && !nextWireApiCompatibility.passthrough,
+    );
+    const buildRetryHeaders = () => {
+      const headers = retryBody === body
+        ? { ...requestHeaders }
+        : rebuildBodyFramingHeaders(requestHeaders, retryBody.length);
+      if (needsIdentityEncoding) headers['accept-encoding'] = 'identity';
+      return headers;
+    };
     return { assessment: assessCandidate(candidate, retryPath), dispatch: () => sendUpstreamRequest(
-      retryBody === body ? requestHeaders : rebuildBodyFramingHeaders(requestHeaders, retryBody.length),
+      retryBody === body && !needsIdentityEncoding ? requestHeaders : buildRetryHeaders(),
       {
         body: retryBody, targetHost, upstreamPath: retryPath,
         req, res, provider, requestId, startTime, span, requestBytes: retryBody.length, requestSigner,
@@ -50,9 +63,7 @@ function createProtocolTranslation({
         codexCompatibility: retryBody === body
           ? codexCompatibility
           : carryForwardCodexCompatibility(codexCompatibility),
-        wireApiCompatibility: wireFallback
-          ? wireFallback.wireApiCompatibility
-          : carryForwardWireApiCompatibility(wireApiCompatibility),
+        wireApiCompatibility: nextWireApiCompatibility,
         wireApiSourceBody: wireFallback?.wireApiSourceBody || wireApiSourceBody,
         wireApiEndpointRetryAttempted,
         attemptedModels: nextAttempts(candidate),
@@ -82,8 +93,18 @@ function createProtocolTranslation({
     }
     const retryBody = wireFallback?.body || rewritten.body;
     const retryPath = wireFallback?.upstreamPath || rewritten.upstreamPath;
+    const nextWireApiCompatibility = wireFallback
+      ? wireFallback.wireApiCompatibility
+      : carryForwardWireApiCompatibility(origin.wireApiCompatibility);
+    const buildOriginHeaders = () => {
+      const headers = rebuildBodyFramingHeaders(origin.requestHeaders, retryBody.length);
+      if (nextWireApiCompatibility && !nextWireApiCompatibility.passthrough) {
+        headers['accept-encoding'] = 'identity';
+      }
+      return headers;
+    };
     return { assessment: assessCandidate(candidate, retryPath, origin.targetHost, origin.targetScheme),
-      dispatch: () => sendUpstreamRequest(rebuildBodyFramingHeaders(origin.requestHeaders, retryBody.length), {
+      dispatch: () => sendUpstreamRequest(buildOriginHeaders(), {
       body: retryBody, targetHost: origin.targetHost,
       upstreamPath: retryPath,
       req, res, provider: origin.provider, requestId, startTime, span, requestBytes: retryBody.length,
@@ -92,9 +113,7 @@ function createProtocolTranslation({
       modelNotSupportedRetryCount: 0,
       targetScheme: origin.targetScheme,
       codexCompatibility: carryForwardCodexCompatibility(origin.codexCompatibility),
-      wireApiCompatibility: wireFallback
-        ? wireFallback.wireApiCompatibility
-        : carryForwardWireApiCompatibility(origin.wireApiCompatibility),
+      wireApiCompatibility: nextWireApiCompatibility,
       wireApiSourceBody: wireFallback?.wireApiSourceBody || origin.wireApiSourceBody,
       wireApiEndpointRetryAttempted: origin.wireApiEndpointRetryAttempted,
       attemptedModels: nextAttempts(candidate),

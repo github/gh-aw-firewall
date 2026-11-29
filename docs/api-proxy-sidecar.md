@@ -1178,10 +1178,14 @@ from `/models` is enforced; on native OpenAI and Anthropic (whose `/v1/models`
 responses return ID-only records), verified coding-tier models (`standard`,
 `premium`, `lightweight`) with exact-ID protocol evidence in
 `native-protocols.json` are admitted for standard streaming and function-tool
-requests when `assessRequestCompatibility` passes, while unverified models and
-unsupported exotic content types (such as audio or video) continue to fail
-closed. Every replacement passes the existing allow/deny, multiplier,
-credit-pricing, and budget guards. Enclave capability
+requests on Anthropic `/v1/messages` and OpenAI `/v1/responses` (and
+streaming-only on OpenAI `/v1/chat/completions`, since models like
+`gpt-6.2-sol` require `/responses` for tool calling) when known capacity bounds
+and `assessRequestCompatibility` pass, while unverified models, models lacking
+capacity metadata for a requested limit, and unsupported exotic content types
+(such as audio or video) continue to fail closed. Every replacement passes the
+existing allow/deny, multiplier, credit-pricing, and budget guards. Enclave
+capability
 checks and per-attempt reservations still run before each upstream dispatch.
 Requests whose model remains available are unchanged by this recovery path.
 

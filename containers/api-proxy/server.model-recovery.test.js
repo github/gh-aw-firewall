@@ -360,6 +360,65 @@ test('fails closed on native OpenAI/Anthropic ID-only records for unverified mod
     undefined,
     nativeOpenAiReq,
   )).toBe(false);
+  // OpenAI models like gpt-6.2-sol require /responses for tool calling, not /chat/completions.
+  expect(isRecoveryCompatible(
+    { id: 'gpt-6.2-sol' },
+    'openai',
+    { model: 'gpt-5.99', messages: [], stream: true, tools: [{ type: 'function', function: { name: 'read_file' } }] },
+    '/v1/chat/completions',
+    undefined,
+    nativeOpenAiReq,
+  )).toBe(false);
+  // Missing capacity metadata fails closed when a max_tokens limit is requested.
+  expect(isRecoveryCompatible(
+    { id: 'claude-haiku-4-5-20251001' },
+    'anthropic',
+    { model: 'claude-missing', messages: [], max_tokens: 5_000_000, stream: true },
+    '/v1/messages',
+    undefined,
+    { awfFallbackTarget: { targetHost: 'api.anthropic.com', targetScheme: 'https' } },
+  )).toBe(false);
+});
+
+test('forces accept-encoding: identity when deferred explicit fallback translates Copilot Chat to Responses', async () => {
+  load({ AWF_FALLBACK_MODELS: 'responses-only', AWF_MODEL_FALLBACK: '{"enabled":false}' });
+  catalog.replaceRuntimeModels('copilot', [
+    record('responses-only', { supportedEndpoints: ['/responses'] }),
+  ]);
+  await start(
+    { model: 'gpt-5-codex', messages: [{ role: 'user', content: 'hi' }] },
+    'copilot',
+    '/v1/chat/completions',
+    { headers: { 'accept-encoding': 'gzip' } },
+  );
+  expect(requests).toHaveLength(1);
+  expect(requests[0].options.path).toBe('/v1/responses');
+  expect(requests[0].options.headers['accept-encoding']).toBe('identity');
+  expect(JSON.parse(sent(0)).model).toBe('responses-only');
+});
+
+test('defers primary model-policy guard so retired primary can reach permitted explicit fallbackModels', async () => {
+  load({
+    AWF_FALLBACK_MODELS: 'chosen-1',
+    AWF_ALLOWED_MODELS: JSON.stringify(['chosen-1']),
+    AWF_MODEL_FALLBACK: '{"enabled":false}',
+  });
+  catalog.replaceRuntimeModels('copilot', [record('chosen-1')]);
+  await start({ model: 'gpt-5-codex', messages: [{ role: 'user', content: 'hi' }] });
+  expect(requests).toHaveLength(1);
+  expect(JSON.parse(sent(0)).model).toBe('chosen-1');
+});
+
+test('does not intercept non-inference routes such as /v1/decisions for pre-dispatch explicit fallback', async () => {
+  load({ AWF_FALLBACK_MODELS: 'chosen-1', AWF_MODEL_FALLBACK: '{"enabled":false}' });
+  catalog.replaceRuntimeModels('copilot', [record('chosen-1')]);
+  const { bytes } = await start(
+    { model: 'decision-model', input: 'allow?' },
+    'copilot',
+    '/v1/decisions',
+  );
+  expect(requests).toHaveLength(1);
+  expect(sent(0)).toEqual(bytes);
 });
 
 test('skips primary-specific Copilot wire translation when a retired primary hands off to an explicit Chat fallback', async () => {

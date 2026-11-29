@@ -31,6 +31,9 @@ const NATIVE_CODING_ENDPOINT_SUPPORTS = Object.freeze({
   tool_calls: true,
   parallel_tool_calls: true,
 });
+const NATIVE_OPENAI_CHAT_SUPPORTS = Object.freeze({
+  streaming: true,
+});
 
 function isAutomaticRecoveryEnabled(provider, req) {
   return MODEL_FALLBACK.enabled &&
@@ -117,14 +120,19 @@ function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req
   // Native OpenAI and Anthropic /v1/models return ID-only records without
   // Copilot's capabilities.supports object. When a candidate has exact-ID
   // native protocol evidence (verified above) and a verified coding tier,
-  // admit standard streaming and function-tool requests while continuing to
-  // fail closed on unverified models and unsupported exotic content types.
+  // admit standard streaming/function-tool requests on Anthropic /v1/messages
+  // and OpenAI /v1/responses, and streaming-only on OpenAI /v1/chat/completions
+  // (where models like gpt-6.2-sol require /responses for tool calling).
   const isVerifiedNativeCodingModel = !record.capabilities?.supports &&
     (provider === 'openai' || provider === 'anthropic') &&
     scope.deployment === undefined &&
     VERIFIED_NATIVE_CODING_TIERS.has(lookupTierInfo(record.id, provider, DEFAULT_CODING_TIERS).tier);
-  const supports = record.capabilities?.supports ||
-    (isVerifiedNativeCodingModel ? NATIVE_CODING_ENDPOINT_SUPPORTS : {});
+  const nativeDefaultSupports = isVerifiedNativeCodingModel
+    ? (provider === 'openai' && protocol === 'chat-completions'
+      ? NATIVE_OPENAI_CHAT_SUPPORTS
+      : NATIVE_CODING_ENDPOINT_SUPPORTS)
+    : {};
+  const supports = record.capabilities?.supports || nativeDefaultSupports;
   const effort = protocol === 'responses' ? parsed.reasoning?.effort
     : protocol === 'messages' ? parsed.output_config?.effort : parsed.reasoning_effort;
   if (effort !== undefined && !model.efforts?.includes(effort)) return false;
@@ -142,7 +150,7 @@ function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req
   if (requiredOutput !== undefined) {
     if (Number.isFinite(outputLimit)) {
       if (outputLimit < requiredOutput) return false;
-    } else if (!isVerifiedNativeCodingModel || (model.contextWindow && requiredOutput > model.contextWindow)) {
+    } else if (!isVerifiedNativeCodingModel || !Number.isFinite(model.contextWindow) || requiredOutput > model.contextWindow) {
       return false;
     }
   }
@@ -261,7 +269,12 @@ function recoverRequestModel(body, provider, req, requestId, logRequest) {
   if (!isModelHarnessEligible(parsed.model, provider, req)) return null;
   const fallbackSource = getFallbackSource(provider, req);
   if (fallbackSource === 'none') return null;
-  if (req?.awfScopedAuto || req?.awfTrustedService || req?.awfRequestContext?.purpose === 'routing_classification') {
+  if (
+    !protocolForUrl(req?.url) ||
+    req?.awfScopedAuto ||
+    req?.awfTrustedService ||
+    req?.awfRequestContext?.purpose === 'routing_classification'
+  ) {
     return null;
   }
   const state = detectLocalModelUnavailability(parsed.model, provider, req);

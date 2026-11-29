@@ -188,7 +188,12 @@ function enforceGuards({ body, provider, req, res, requestId, startTime, span, i
     if (!guard.isBlocked(guard.block)) continue;
     if (
       deferLocalFallbackGuard &&
-      (guard.eventName === 'retired_model' || guard.eventName === 'pricing_resolution_error')
+      (
+        guard.eventName === 'retired_model' ||
+        guard.eventName === 'model_policy_violation' ||
+        guard.eventName === 'model_multiplier_cap_exceeded' ||
+        guard.eventName === 'pricing_resolution_error'
+      )
     ) {
       continue;
     }
