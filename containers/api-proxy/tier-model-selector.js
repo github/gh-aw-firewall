@@ -334,6 +334,7 @@ function selectTierFallbackCandidates(options) {
     runtimeCatalog,
     allowEmptySupportedEfforts = false,
     allowUnknownNoEffort = false,
+    requiresTools = false,
   } = options;
 
   if (catalogue?.discovery === 'complete' && Array.isArray(catalogue.models) && catalogue.models.length === 0) {
@@ -358,6 +359,7 @@ function selectTierFallbackCandidates(options) {
       effortOverride,
       allowEmptySupportedEfforts,
       allowUnknownNoEffort,
+      requiresTools,
       eligibilityRequest,
     });
   } catch (error) {
@@ -619,6 +621,7 @@ async function selectModelForManagement(request, deps) {
     eligibilityStore,
     eligibilityScope: scope,
     allowEmptySupportedEfforts: true,
+    requiresTools: true,
   });
 
   if (candidates.length === 0) {

@@ -2789,9 +2789,12 @@ than converted into an effortless choice.
 When `apiProxy.routing.endpoints` is provided (for example `["/responses"]` for
 Codex, `["/v1/messages"]` for Claude, `["/responses", "/chat/completions"]` for
 Copilot CLI, or all three for Pi), AWF treats it as an unordered allowlist and
-intersects each model's advertised endpoints with that list before offering
-candidates to the classifier, the router, or the routing fallback. A model that
-does not support any listed endpoint is excluded from the pool (failing with
+intersects each model's endpoints that are suitable for an agent with that list
+before offering candidates to the classifier, the router, or the routing
+fallback. For example, native OpenAI `gpt-6.2-sol` supports Chat Completions for
+plain requests, but is only eligible on `/responses` for automatic launches
+because it requires that endpoint for tool calls. A model with no eligible
+endpoint in the list is excluded from the pool (failing with
 `no_route` if no choice remains), and each surviving candidate's protocol is
 chosen from the intersection using AWF's deterministic effort-aware preference
 order (Chat Completions, Responses, then Messages for effortless choices;

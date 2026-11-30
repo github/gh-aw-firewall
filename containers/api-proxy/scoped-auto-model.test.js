@@ -82,6 +82,20 @@ describe('provider-scoped automatic selection', () => {
     }).resolvedModel).toBe(expected);
   });
 
+  it('keeps native GPT-6.2 Sol eligible for plain Chat Completions requests', () => {
+    const result = resolve({
+      model: 'auto',
+      model_provider: 'openai',
+      messages: [{ role: 'user', content: 'Hello' }],
+    }, {
+      provider: 'openai',
+      req: { method: 'POST', url: '/v1/chat/completions' },
+      models: ['gpt-6.2-sol'],
+      records: [],
+    });
+    expect(JSON.parse(result.body)).toMatchObject({ model: 'gpt-6.2-sol', reasoning_effort: 'medium' });
+  });
+
   it('allows non-Codex-named Responses models such as gpt-6.2-sol even with custom tools', () => {
     const result = resolve({
       model: 'auto', model_provider: 'openai', tools: [{ type: 'custom', name: 'apply_patch' }],

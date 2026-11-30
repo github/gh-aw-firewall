@@ -1469,6 +1469,14 @@ The management port (10000) exposes a sandbox-local, read-only `POST /select-mod
 
 **Supported providers:** `copilot` (GitHub Copilot catalog target), native `openai` (`https://api.openai.com`), and native `anthropic` (`https://api.anthropic.com`). Custom or unsupported deployments (Gemini, Vertex, Foundry, Copilot BYOK, custom OpenAI/Anthropic hosts) return `unsupported_provider` and never inherit native OpenAI or Anthropic facts.
 
+An available endpoint is not necessarily suitable for a tool-using agent. Both
+`POST /select-model` and `apiProxy.routing` exclude native OpenAI `gpt-6.2-sol`
+from Chat Completions because its tool calls require `/responses`. When
+`/responses` is allowed, the model remains eligible there. If Chat Completions
+is the only allowed endpoint and no other model qualifies, `POST /select-model`
+returns `no_eligible_candidate`. Exact model pins and plain Chat Completions
+requests are unchanged.
+
 **Request bounds:** 16 KiB maximum body size (`413`, `Connection: close`), 5-second body read timeout (`408`, `Connection: close`), closed JSON schema rejecting unknown fields (`400`), at most 64 `candidate_models` patterns of up to 128 characters each, and linear-time non-backtracking wildcard matching.
 
 ```bash

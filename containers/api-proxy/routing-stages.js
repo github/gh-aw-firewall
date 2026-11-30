@@ -139,6 +139,7 @@ function createRoutingStages({ signal, deadline, clock, random }) {
         endpoints: config.endpoints,
         supportedEfforts: config.supportedEfforts,
         allowNoEffort: config.allowNoEffort,
+        requiresTools: true,
         eligibilityRequest,
       });
     },

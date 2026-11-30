@@ -549,6 +549,36 @@ describe('shared tier-fallback core and POST /select-model', () => {
     });
   });
 
+  it('selects native GPT-6.2 Sol only through Responses on POST /select-model', async () => {
+    const handlers = makeManagementHandlers({
+      adapters: [createOpenAIAdapter({ OPENAI_API_KEY: 'sk-test' })],
+      cachedModels: { openai: ['gpt-6.2-sol'] },
+    });
+    const srv = await createTestServer(handlers);
+    try {
+      const body = { provider: 'openai', supported_efforts: ['medium'] };
+      const chatOnly = await sendHttpRequest(srv.port, {
+        body: { ...body, endpoints: ['/chat/completions'] },
+      });
+      expect(chatOnly.statusCode).toBe(200);
+      expect(chatOnly.json).toEqual({ status: 'no_eligible_candidate', provider: 'openai' });
+
+      const responsesAllowed = await sendHttpRequest(srv.port, {
+        body: { ...body, endpoints: ['/chat/completions', '/responses'] },
+      });
+      expect(responsesAllowed.statusCode).toBe(200);
+      expect(responsesAllowed.json).toMatchObject({
+        status: 'selected',
+        provider: 'openai',
+        wire_model: 'gpt-6.2-sol',
+        endpoint: '/responses',
+        effort: 'medium',
+      });
+    } finally {
+      await srv.close();
+    }
+  });
+
   describe('supported_efforts, allow_no_effort, and mode: "optional" handling', () => {
     it.each([null, [], ['max']])(
       'produces omitted-effort choice for mode: "optional" gpt-5.4-mini when supported_efforts is %j and allow_no_effort is true',
