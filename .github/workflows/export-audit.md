@@ -16,7 +16,7 @@ permissions:
   issues: read
 
 max-turns: 6
-model: auto
+model: router
 engine:
   id: copilot
 sandbox:

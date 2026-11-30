@@ -14,11 +14,11 @@ const issuesSourcePath = path.join(workflowsDir, 'smoke-enclave-issues-read.md')
 const issuesLockPath = path.join(workflowsDir, 'smoke-enclave-issues-read.lock.yml');
 const dynamicSourcePath = path.join(workflowsDir, 'smoke-enclave-dynamic-issues-read.md');
 const dynamicLockPath = path.join(workflowsDir, 'smoke-enclave-dynamic-issues-read.lock.yml');
-const compilerVersion = 'v1.4.1';
+const compilerVersion = 'v1.4.2';
 const sourceDocumentedCompilerVersion = 'v1.2.3';
-const setupAction = 'github/gh-aw-actions/setup@367d4dc4e89caf85422092845006e4a4a660d926';
+const setupAction = 'github/gh-aw-actions/setup@d7852d91d5d1d13e7848771edab8bd1792a08651';
 const gatewayImage =
-  'ghcr.io/github/gh-aw-mcpg:v0.5.15@sha256:3f6567e6db31d820e43031fa17a745e5a056fd074604192a884ac12a443ff5c1';
+  'ghcr.io/github/gh-aw-mcpg:v0.5.16@sha256:cd50cfae3acce5985985aee3964902c9358dcc809f1b68b8168cfe29b761b059';
 
 function countOccurrences(content: string, value: string): number {
   return content.split(value).length - 1;
