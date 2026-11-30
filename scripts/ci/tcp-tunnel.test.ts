@@ -62,52 +62,40 @@ function waitForTunnelReady(child: ChildProcess): Promise<void> {
   });
 }
 
-function connect(host: string, port: number): Promise<void> {
+// Reads the full response from the tunnel. Resolves only with bytes the peer
+// actually sent, so a tunnel that accepts TCP but never relays fails here.
+function readResponse(host: string, port: number): Promise<string> {
   return new Promise((resolve, reject) => {
-    let settled = false;
     const socket = net.connect({ host, port });
+    let data = '';
     const timeout = setTimeout(() => {
-      if (settled) {
-        return;
-      }
-      settled = true;
       socket.destroy();
-      reject(new Error(`Timed out connecting to ${host}:${port}`));
+      reject(new Error(`Timed out reading from ${host}:${port}`));
     }, 1000);
 
-    socket.on('connect', () => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      clearTimeout(timeout);
-      socket.destroy();
-      resolve();
+    socket.on('data', (chunk: Buffer) => {
+      data += chunk.toString();
     });
-
+    socket.on('end', () => {
+      clearTimeout(timeout);
+      resolve(data);
+    });
+    socket.on('close', () => {
+      clearTimeout(timeout);
+      resolve(data);
+    });
     socket.on('error', (error: NodeJS.ErrnoException) => {
-      if (settled) {
-        return;
-      }
-      if (error.code === 'ECONNRESET') {
-        settled = true;
-        clearTimeout(timeout);
-        resolve();
-        return;
-      }
-      settled = true;
       clearTimeout(timeout);
       reject(error);
     });
   });
 }
 
-async function connectWithRetry(host: string, port: number, attempts = 5): Promise<void> {
+async function readResponseWithRetry(host: string, port: number, attempts = 5): Promise<string> {
   let lastError: unknown;
   for (let i = 0; i < attempts; i += 1) {
     try {
-      await connect(host, port);
-      return;
+      return await readResponse(host, port);
     } catch (error) {
       lastError = error;
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -117,11 +105,7 @@ async function connectWithRetry(host: string, port: number, attempts = 5): Promi
 }
 
 describe('cli-proxy tcp tunnel', () => {
-  it('binds localhost tunnel on both IPv4 and IPv6 loopback when IPv6 is available', async () => {
-    if (!await supportsIpv6Loopback()) {
-      return;
-    }
-
+  it('relays the upstream payload on IPv4 loopback and on IPv6 loopback when available', async () => {
     const upstream = await createTcpServer('127.0.0.1');
     const tunnelPort = await getFreePort('127.0.0.1');
     const tunnelScript = path.join(process.cwd(), 'containers/cli-proxy/tcp-tunnel.js');
@@ -131,14 +115,33 @@ describe('cli-proxy tcp tunnel', () => {
 
     try {
       await waitForTunnelReady(tunnel);
-      await connect('127.0.0.1', tunnelPort);
-      await connectWithRetry('::1', tunnelPort);
+      expect(await readResponse('127.0.0.1', tunnelPort)).toBe('ok');
+      if (await supportsIpv6Loopback()) {
+        expect(await readResponseWithRetry('::1', tunnelPort)).toBe('ok');
+      }
     } finally {
       tunnel.kill('SIGTERM');
       await Promise.all([
         new Promise((resolve) => tunnel.once('exit', resolve)),
         new Promise((resolve) => upstream.server.close(() => resolve(undefined))),
       ]);
+    }
+  }, 30_000);
+
+  it('does not fabricate a response when the configured upstream is unreachable', async () => {
+    const deadUpstreamPort = await getFreePort('127.0.0.1');
+    const tunnelPort = await getFreePort('127.0.0.1');
+    const tunnelScript = path.join(process.cwd(), 'containers/cli-proxy/tcp-tunnel.js');
+    const tunnel = spawn(process.execPath, [tunnelScript, String(tunnelPort), '127.0.0.1', String(deadUpstreamPort)], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    try {
+      await waitForTunnelReady(tunnel);
+      expect(await readResponse('127.0.0.1', tunnelPort)).toBe('');
+    } finally {
+      tunnel.kill('SIGTERM');
+      await new Promise((resolve) => tunnel.once('exit', resolve));
     }
   }, 30_000);
 });
