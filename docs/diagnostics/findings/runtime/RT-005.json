@@ -16,8 +16,8 @@
   "status": "fixed",
   "rootCause": "copy_system_ca_bundle() staged only /host/etc/ssl/certs/java/cacerts, so a JDK symlink into adoptium/cacerts (or another vendor directory) had no preserved target once the read-only overlay covered /etc/ssl/certs. Current main iterates /host/etc/ssl/certs/*/cacerts, copies symlink targets through the chroot with relative paths preserved, and skips a link whose target is not a regular file. The fix is on the default branch via #12066; release scope and live GitHub-hosted acceptance are not verified here.",
   "probe": {
-    "command": "docker exec awf-agent sh -c 'ls -l /usr/lib/jvm/*/lib/security/cacerts 2>/dev/null; ls -l /run/awf-lib/trust/certs 2>/dev/null'",
-    "expect": "Each JDK cacerts symlink resolves to a readable /etc/ssl/certs/<vendor>/cacerts path, and /run/awf-lib/trust/certs contains the matching vendor keystore. A dangling link or a missing staged vendor directory reproduces the overlay gap; listing only names does not prove the keystore contents are non-empty.",
+    "command": "docker exec awf-agent chroot /host /bin/sh -c 'ls -l /usr/lib/jvm/*/lib/security/cacerts; status=$?; ls -l /run/awf-lib/trust/certs/*/cacerts || status=$?; exit \"$status\"'",
+    "expect": "Compare each JDK cacerts symlink target with the staged /run/awf-lib/trust/certs/<vendor>/cacerts files. A missing matching vendor store indicates the overlay gap. Listings alone do not prove that symlinks resolve, the files are readable, or the keystores contain trust anchors.",
     "readOnly": true,
     "secretSafe": true
   },
