@@ -34,6 +34,12 @@ const NATIVE_CODING_ENDPOINT_SUPPORTS = Object.freeze({
 const NATIVE_OPENAI_CHAT_SUPPORTS = Object.freeze({
   streaming: true,
 });
+// Exact API IDs with both controls in the pinned Codex catalogue:
+// https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/models-manager/models.json
+const NATIVE_OPENAI_RESPONSES_OUTPUT_CONTROL_MODELS = new Set([
+  'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-astra',
+  'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5',
+]);
 
 function isAutomaticRecoveryEnabled(provider, req) {
   return MODEL_FALLBACK.enabled &&
@@ -97,6 +103,16 @@ function protocolForUrl(url) {
   return null;
 }
 
+function hasResponsesContinuation(parsed, req) {
+  const metadata = parsed.client_metadata;
+  return parsed.previous_response_id != null || parsed.conversation != null ||
+    parsed.reasoning?.encrypted_content != null || metadata?.parent_response_id != null ||
+    metadata?.['x-codex-turn-state'] != null || req.headers?.['x-codex-turn-state'] != null ||
+    // The Responses API accepts item references with just an ID.
+    (Array.isArray(parsed.input) && parsed.input.some(item =>
+      typeof item?.id === 'string' && item.type == null && item.content == null));
+}
+
 // Automatic recovery is deliberately stricter than explicit fallback: unknown
 // capabilities are not evidence that a replacement can preserve a feature.
 function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req = {}) {
@@ -109,6 +125,9 @@ function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req
     req.awfFallbackTarget?.targetScheme,
     req,
   );
+  const nativeOpenAIResponses = provider === 'openai' && protocol === 'responses' &&
+    scope.channel === 'native-api' && scope.deployment === undefined;
+  if (nativeOpenAIResponses && hasResponsesContinuation(parsed, req)) return false;
   const reasoningOptions = scope.deployment === undefined
     ? undefined
     : { scope: getReasoningScope(provider), maintained: false };
@@ -133,6 +152,8 @@ function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req
       : NATIVE_CODING_ENDPOINT_SUPPORTS)
     : {};
   const supports = record.capabilities?.supports || nativeDefaultSupports;
+  const verifiedNativeOutputControls = nativeOpenAIResponses && isVerifiedNativeCodingModel &&
+    NATIVE_OPENAI_RESPONSES_OUTPUT_CONTROL_MODELS.has(record.id);
   const effort = protocol === 'responses' ? parsed.reasoning?.effort
     : protocol === 'messages' ? parsed.output_config?.effort : parsed.reasoning_effort;
   if (effort !== undefined && !model.efforts?.includes(effort)) return false;
@@ -162,7 +183,21 @@ function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req
     'output_config', 'response_format', 'text',
   ]);
   for (const [field, value] of Object.entries(parsed)) {
-    if (value !== null && !coreFields.has(field) && supports[field] !== true) return false;
+    if (value === null || coreFields.has(field)) continue;
+    if (nativeOpenAIResponses) {
+      if (field === 'store' && value === false) continue;
+      if (field === 'include') {
+        // Requesting encrypted reasoning output does not replay prior reasoning.
+        const supportsReasoning = model.efforts?.some(effort => effort !== 'none');
+        if (!Array.isArray(value) || !value.every(feature =>
+          feature === 'reasoning.encrypted_content' && supportsReasoning)) return false;
+        continue;
+      }
+      if (field === 'prompt_cache_key' && typeof value === 'string') continue;
+      if (field === 'client_metadata' && typeof value === 'object' && !Array.isArray(value) &&
+          Object.values(value).every(item => typeof item === 'string')) continue;
+    }
+    if (supports[field] !== true) return false;
   }
   if (parsed.stream === true && supports.streaming !== true) return false;
   if (parsed.parallel_tool_calls === true && supports.parallel_tool_calls !== true) return false;
@@ -173,8 +208,12 @@ function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req
       supports.structured_outputs !== true) return false;
   if (parsed.text?.format?.type && parsed.text.format.type !== 'text' &&
       supports.structured_outputs !== true) return false;
-  if (parsed.text && Object.keys(parsed.text).some(key => key !== 'format' && supports[key] !== true)) return false;
-  if (parsed.reasoning && Object.keys(parsed.reasoning).some(key => key !== 'effort' && supports[key] !== true)) return false;
+  if (parsed.text && Object.entries(parsed.text).some(([key, value]) =>
+    key !== 'format' && supports[key] !== true &&
+    !(verifiedNativeOutputControls && key === 'verbosity' && ['low', 'medium', 'high'].includes(value)))) return false;
+  if (parsed.reasoning && Object.entries(parsed.reasoning).some(([key, value]) =>
+    key !== 'effort' && supports[key] !== true &&
+    !(verifiedNativeOutputControls && key === 'summary' && value === 'auto'))) return false;
   if (parsed.output_config && Object.keys(parsed.output_config).some(key => key !== 'effort' && supports[key] !== true)) return false;
 
   if (Array.isArray(parsed.tools)) {
@@ -191,6 +230,9 @@ function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req
   while (pendingContent.length > 0) {
     const value = pendingContent.pop();
     if (!value || typeof value !== 'object') continue;
+    // Disabling storage does not make model-bound input replayable.
+    if (nativeOpenAIResponses && (value.encrypted_content != null || value.encrypted_function_args != null ||
+        ['item_reference', 'reasoning', 'compaction', 'context_compaction'].includes(value.type))) return false;
     if ((value.tool_calls || value.tool_call_id || value.type === 'tool_use' ||
         value.type === 'tool_result' || value.type === 'function_call' ||
         value.type === 'function_call_output') && supports.tool_calls !== true) return false;
