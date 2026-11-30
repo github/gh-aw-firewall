@@ -36,6 +36,6 @@ describe('contribution-check workflow', () => {
     const source = fs.readFileSync(sourcePath, 'utf-8');
 
     expect(source).toContain('max-turns: 4');
-    expect(source).toContain('model: auto');
+    expect(source).toContain('model: router');
   });
 });

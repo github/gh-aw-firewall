@@ -117,6 +117,12 @@ describe('mapAwfFileConfigToCliOptions', () => {
     }).filesystemAllowWrite).toEqual([]);
   });
 
+  it('maps filesystem.privateHostSocketDirs to the repeatable CLI option', () => {
+    expect(mapAwfFileConfigToCliOptions({
+      filesystem: { privateHostSocketDirs: ['/run/private-broker'] },
+    }).privateHostSocketDir).toEqual(['/run/private-broker']);
+  });
+
   it('returns undefined for unset optional fields', () => {
     const result = mapAwfFileConfigToCliOptions({});
 

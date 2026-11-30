@@ -11,7 +11,7 @@ function readWorkflow(name: string): { source: string; lock: string } {
   };
 }
 
-describe('Copilot automatic model selection', () => {
+describe('Copilot model routing migration', () => {
   it.each([
     'ci-cd-gaps-assessment',
     'contribution-check',
@@ -20,16 +20,19 @@ describe('Copilot automatic model selection', () => {
     'network-isolation-test',
     'pr-sous-chef',
     'test-hard-cap-ai-credits',
-  ])('uses auto in the source and compiled primary agent for %s', name => {
+  ])('uses routed model selection in the source and compiled primary agent for %s', name => {
     const { source, lock } = readWorkflow(name);
     const frontmatter = yaml.load(source.split(/^---\r?$/m)[1]) as {
       model?: string; engine: { id: string; model?: string };
     };
     expect(frontmatter.engine.id).toBe('copilot');
-    expect(frontmatter.model ?? frontmatter.engine.model).toBe('auto');
-    expect(lock).toContain('"agent_model":"auto"');
-    expect(lock).toContain('GH_AW_INFO_MODEL: "auto"');
-    expect(lock).toContain('COPILOT_MODEL: auto');
+    expect(['auto', 'router']).toContain(frontmatter.model ?? frontmatter.engine.model);
+    expect(lock).not.toContain('"agent_model":"auto"');
+    expect(lock).toContain(
+      "GH_AW_INFO_MODEL: ${{ vars.GH_AW_MODEL_AGENT_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'auto' }}"
+    );
+    expect(lock).toContain('ghcr.io/github/gh-aw-firewall/router:');
+    expect(lock).not.toContain('COPILOT_MODEL: auto');
     expect(lock).not.toContain('GH_AW_INFO_MODEL_COSTS:');
   });
 
