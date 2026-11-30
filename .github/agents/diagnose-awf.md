@@ -107,6 +107,8 @@ Reuse these instead of duplicating their commands:
 | Cloud Hypervisor enclave stops before rootfs-digest and rootfs-attestation | RT-003 | runtime | fixed |
 | preflight-session-log permission-denied | RT-004 | runtime | fixed |
 | session-log preflight fails before the enclave engine launches | RT-004 | runtime | fixed |
+| trustAnchors parameter must be non-empty | RT-005 | runtime | fixed |
+| JDK cacerts symlink target is missing inside the agent chroot | RT-005 | runtime | fixed |
 | TCP_DENIED | NET-001 | network | workaround |
 | 403 Forbidden returned by the proxy for an outbound request | NET-001 | network | workaround |
 | curl: (56) Received HTTP code 403 from proxy after CONNECT | NET-001 | network | workaround |
@@ -332,6 +334,19 @@ Reuse these instead of duplicating their commands:
 - **Action:** Use matching staging and guest code from the writer-identity fix: root-owned 0700 session-state, 0600 transcript, exact trusted transcript export and append-open validation. Engine children remain permanently non-root. Do not chmod arbitrary host paths, broaden exports or disable root squashing globally. Live VM/provider acceptance remains separate.
 - **Related:** CI-003
 - **Provenance:** pull-request: https://github.com/github/gh-aw-firewall/pull/11275 · code: src/cloud-hypervisor/enclave-invocation-staging.ts · code: containers/enclave/agent-entrypoint.py · code: guest/microvm-supervisor/runtime_linux.go · test: guest/microvm-supervisor/session_log_linux_test.go · test: src/enclave/invocation-staging.test.ts · doc: docs/cloud-hypervisor-foundation.md#public-fixture-enclave-debugging
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+
+### RT-005 — JVM HTTPS fails after the chroot CA overlay hides Adoptium or Debian JDK cacerts targets
+
+- **Boundary:** runtime · **Status:** fixed
+- **Affects:** runner=github-hosted, runtime=chroot, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** trustAnchors parameter must be non-empty · JDK cacerts symlink target is missing inside the agent chroot
+- **Discriminating conditions:** The agent runs a JVM tool whose cacerts is a symlink into /etc/ssl/certs/<vendor>/cacerts (for example adoptium/cacerts from Temurin, or java/cacerts on Debian-family images) · The chroot CA overlay mounts /etc/ssl/certs over the host store, so the symlink target is hidden unless the trust staging copied that keystore
+- **Root cause:** copy_system_ca_bundle() staged only /host/etc/ssl/certs/java/cacerts, so a JDK symlink into adoptium/cacerts (or another vendor directory) had no preserved target once the read-only overlay covered /etc/ssl/certs. Current main iterates /host/etc/ssl/certs/*/cacerts, copies symlink targets through the chroot with relative paths preserved, and skips a link whose target is not a regular file. The fix is on the default branch via #12066; release scope and live GitHub-hosted acceptance are not verified here.
+- **Safe probe:** `docker exec awf-agent chroot /host /bin/sh -c 'ls -l /usr/lib/jvm/*/lib/security/cacerts; status=$?; ls -l /run/awf-lib/trust/certs/*/cacerts || status=$?; exit "$status"'` → Compare each JDK cacerts symlink target with the staged /run/awf-lib/trust/certs/<vendor>/cacerts files. A missing matching vendor store indicates the overlay gap. Listings alone do not prove that symlinks resolve, the files are readable, or the keystores contain trust anchors.
+- **Action:** Use AWF source that includes the vendor-aware Java store preservation in containers/agent/entrypoint.sh copy_system_ca_bundle() (#12066) and confirm the chroot-trust smoke fixture passes for both java and adoptium vendors. Do not widen the overlay, mount the host /tmp, or copy host keystores into a writable host path. If a JDK still reports empty trust anchors, collect the symlink target and the staged directory listing before asserting a cause, because a non-regular target is intentionally skipped.
+- **Provenance:** pull-request: Preserve Adoptium Java trust stores in the CA overlay (https://github.com/github/gh-aw-firewall/pull/12066) · code: copy_system_ca_bundle() vendor-aware Java store staging (containers/agent/entrypoint.sh) · test: Java and Adoptium fixture cases (tests/entrypoint-phase-functions.test.sh) · test: Adoptium keystore preservation smoke (scripts/security/chroot-trust-smoke.sh) · doc: Java keystore preservation in the CA overlay (docs/troubleshooting.md)
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
 
 ## Boundary: network
