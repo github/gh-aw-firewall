@@ -223,7 +223,7 @@ describe('model-api-mapping', () => {
         reasoningEfforts: ['low', 'medium', 'high', 'max'],
         contextWindowTokens: 1_000_000,
       });
-      expect(lookupModelRoutingMetadata('claude-haiku-4-5-20251001', 'anthropic')).toBeNull();
+      expect(lookupModelRoutingMetadata('claude-haiku-4-5-20990101', 'anthropic')).toBeNull();
     });
   });
 

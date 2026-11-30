@@ -1,7 +1,7 @@
 {
   "title": "Model-to-API Endpoint Mapping",
   "description": "Maps AI model families to supported API endpoints and includes maintained task-routing effort/context metadata for selected model IDs.",
-  "lastUpdated": "2026-11-28T18:00:00Z",
+  "lastUpdated": "2026-11-30T20:37:41Z",
   "sources": {
     "openai": "https://developers.openai.com/api/docs/models",
     "openai_routing": "https://developers.openai.com/api/docs/models/gpt-5.4",
@@ -1775,10 +1775,34 @@
           "patterns": [
             "claude-haiku-4*"
           ],
+          "routingPatterns": [
+            "claude-haiku-4-5",
+            "claude-haiku-4-5-20251001"
+          ],
           "endpoints": [
             "messages"
           ],
-          "notes": "Includes claude-haiku-4-5. Fast/cheap. 200K token context."
+          "routing": {
+            "reasoningEfforts": [],
+            "contextWindowTokens": 200000,
+            "reasoningMode": "forbidden"
+          },
+          "routingEvidence": {
+            "at": "2026-11-30T20:37:41Z",
+            "scope": {
+              "provider": "anthropic",
+              "channel": "native-api"
+            },
+            "sources": [
+              "https://platform.claude.com/docs/en/models/haiku-4-5/overview"
+            ],
+            "modelIds": [
+              "claude-haiku-4-5",
+              "claude-haiku-4-5-20251001"
+            ],
+            "conditions": "Native Haiku 4.5 has a 200,000-token context window and does not support output_config.effort on the Messages API. Manual extended thinking uses a separate token budget."
+          },
+          "notes": "Only the reviewed Haiku 4.5 alias and snapshot inherit these routing facts."
         },
         {
           "family": "claude-3.5-sonnet",

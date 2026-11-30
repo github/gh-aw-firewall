@@ -1511,6 +1511,8 @@ curl -sS -X POST http://172.30.0.30:10000/select-model \
 - `catalog_unavailable`: `{ "status": "catalog_unavailable", "provider": "...", "discovery_state": "failed" | "pending" }` when provider discovery failed or remained `pending` after the bounded readiness wait
 - `no_eligible_candidate`: `{ "status": "no_eligible_candidate", "provider": "..." }` when the provider is supported and `ready` (including ready-but-empty `[]`), but no candidate passes policy, `candidate_models`, endpoints, effort, or static preflight guards (`max-model-multiplier`, verified pricing under `AWF_MAX_AI_CREDITS`, retired-model, latched pricing-failure, and harness eligibility checks)
 
+For example, the native Anthropic `claude-haiku-4-5-20251001` and its `claude-haiku-4-5` alias can be selected on `/v1/messages` with `effort: null`. Both `/select-model` and router fallback omit effort for these IDs. An explicit effort override or `allow_no_effort: false` excludes them from `/select-model`; unknown effort support is not treated as verified support for omission.
+
 #### Model decision diagnostics: agent workflow
 
 `model_decision_diagnostics` is an additive, schema-validated diagnostic view;
