@@ -6,222 +6,19 @@ import type { WrapperConfig } from './types';
 import { AGENT_CONTAINER_NAME } from './constants';
 import { getLocalDockerEnv } from './docker-host';
 import { normalizeDockerHostPathPrefix } from './services/host-path-prefix';
-import { resolvePathThroughExistingAncestor } from './enclave/mount-policy';
+import {
+  BOOTSTRAP_ENV, BOOTSTRAP_PATH, BOOTSTRAP_TARGETS, CHROOT_GATE_VERSION,
+  COMMAND_GATE, CONTROL_DIR, ENTRYPOINT, ENTRYPOINT_PATH, wrapPrivateHostSocketCommand,
+} from './private-host-socket-gate';
+import {
+  assertAgentMountsIsolated, assertDisjoint, assertNestedTargetHasNoSymlink,
+  assertRootOverlayBackingsIsolated, contains, coordinate, dockerStoragePaths,
+  failure, inspectHostSource, overlaps, parseSocketMountInfo, readPrivateDirectories,
+} from './private-host-socket-mounts';
+import type { MountIdentity } from './private-host-socket-mounts';
+import { assertAgentContainerInspection } from './private-host-socket-inspection';
 
-const CONTROL_DIR = '/run/awf-private-host-sockets';
-const PRIVATE_FILESYSTEMS = new Set(['ext4', 'xfs', 'tmpfs']);
-const INSPECTABLE_FILESYSTEMS = new Set([
-  ...PRIVATE_FILESYSTEMS, 'proc', 'sysfs', 'devtmpfs', 'devpts', 'mqueue',
-  'cgroup', 'cgroup2', 'securityfs', 'debugfs', 'tracefs', 'configfs',
-  'hugetlbfs', 'bpf', 'binfmt_misc', 'ramfs',
-  'pstore', 'efivarfs', 'fusectl',
-]);
-// Reject caller loader/hooks before the first process. The entrypoint's AWF-owned
-// one-shot-token preload is trusted startup code and intentionally survives the
-// command gate. Like the entrypoint, it must never spoof release or launch user code.
-const BOOTSTRAP_ENV = [
-  'LD_PRELOAD', 'LD_LIBRARY_PATH', 'LD_AUDIT', 'GCONV_PATH', 'GLIBC_TUNABLES',
-  'BASH_ENV', 'ENV', 'NODE_OPTIONS', 'SHELLOPTS', 'BASHOPTS', 'PS4',
-];
-const BOOTSTRAP_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
-const BOOTSTRAP_TARGETS = ['/usr', '/bin', '/sbin', '/lib', '/lib64', '/etc', CONTROL_DIR];
-const ENTRYPOINT_PATH = '/usr/local/bin/entrypoint.sh';
-const CHROOT_GATE_VERSION = 'AWF_PRIVATE_HOST_SOCKET_GATE_V1';
-const ENTRYPOINT = [
-  '/bin/bash', '--noprofile', '--norc', '-p', '-c',
-  `for ((n=0; n<1200; n++)); do
-  if [ -f ${CONTROL_DIR}/allow-setup ]; then
-    unset_args=()
-    while IFS= read -r -d '' entry; do
-      key=\${entry%%=*}
-      case "$key" in BASH_FUNC_*%%) unset_args+=(-u "$key");; esac
-    done </proc/self/environ || exit 125
-    export ${CHROOT_GATE_VERSION}=1
-    exec /usr/bin/env "\${unset_args[@]}" ${ENTRYPOINT_PATH} "$@"
-  fi
-  /bin/sleep 0.1
-done
-printf '%s\\n' 'Private host socket isolation was not established; agent not started.' >&2
-exit 125`,
-  'awf-private-host-sockets',
-];
-const COMMAND_GATE = [
-  '/bin/bash', '--noprofile', '--norc', '-p', '-c',
-  `: >${CONTROL_DIR}/probe/ready || exit 125
-for ((n=0; n<1200; n++)); do
-  if [ -f ${CONTROL_DIR}/allow ]; then exec "$@"; fi
-  /bin/sleep 0.1
-done
-printf '%s\\n' 'Final private host socket isolation was not established; command not started.' >&2
-exit 125`,
-  'awf-private-host-socket-command',
-];
-function wrapPrivateHostSocketCommand(command: string[]): string[] {
-  return [...COMMAND_GATE, ...command];
-}
-
-interface MountIdentity {
-  device: string;
-  root: string;
-  mountPoint: string;
-  filesystem: string;
-  propagation: string[];
-  superOptions: string[];
-}
-
-interface PrivateDirectory {
-  original: string;
-  resolved: string;
-  identity: MountIdentity;
-  ancestors: string[];
-}
-
-function failure(reason: string): Error {
-  return new Error(`Private host socket isolation could not be established: ${reason}`);
-}
-
-function contains(parent: string, child: string): boolean {
-  const relative = path.relative(parent, child);
-  return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('../'));
-}
-
-function overlaps(left: string, right: string): boolean {
-  return contains(left, right) || contains(right, left);
-}
-
-function decodeMountPath(value: string): string {
-  return value.replace(/\\([0-7]{3})/g, (_, octal: string) => String.fromCharCode(parseInt(octal, 8)));
-}
-
-/** Kernel filesystem coordinates also identify bind aliases that realpath cannot resolve. */
-export function parseSocketMountInfo(text: string): MountIdentity[] {
-  const lines = text.trim().split('\n');
-  return lines.map(line => {
-    const fields = line.split(' ');
-    const separator = fields.indexOf('-');
-    if (separator < 6 || fields.length < separator + 4 || !/^\d+:\d+$/.test(fields[2])) {
-      throw failure('uninspectable mount table');
-    }
-    const root = decodeMountPath(fields[3]);
-    const mountPoint = decodeMountPath(fields[4]);
-    const filesystem = fields[separator + 1];
-    // Host Docker namespace handles have roots such as "net:[4026532273]".
-    // They are not filesystem paths; coordinate() still refuses to export them.
-    if ((!path.isAbsolute(root) && filesystem !== 'nsfs') || !path.isAbsolute(mountPoint)) {
-      throw failure('invalid mount path');
-    }
-    return {
-      device: fields[2], root, mountPoint, filesystem,
-      propagation: fields.slice(6, separator),
-      superOptions: fields[separator + 3].split(','),
-    };
-  });
-}
-
-function coordinate(candidate: string, mounts: MountIdentity[]): MountIdentity {
-  if (candidate.split('/').some(component => component === '.' || component === '..')) {
-    throw failure('path traversal components are unsupported');
-  }
-  // existsSync alone would mistake a dangling symlink or an inaccessible path
-  // for a missing source. Require realpath on every existing ancestor.
-  let ancestor = candidate;
-  for (;;) {
-    try {
-      fs.lstatSync(ancestor);
-      fs.realpathSync.native(ancestor);
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      const parent = path.dirname(ancestor);
-      if (parent === ancestor) throw error;
-      // lstat succeeds for a dangling symlink: it must not be treated as absent.
-      try {
-        if (fs.lstatSync(ancestor).isSymbolicLink()) throw failure('dangling mount-source symlink');
-      } catch (statError) {
-        if ((statError as NodeJS.ErrnoException).code !== 'ENOENT') throw statError;
-      }
-      ancestor = parent;
-    }
-  }
-  const resolved = resolvePathThroughExistingAncestor(candidate);
-  const covering = mounts.filter(mount => contains(mount.mountPoint, resolved))
-    .sort((left, right) => right.mountPoint.length - left.mountPoint.length)[0];
-  if (covering && mounts.filter(mount => mount.mountPoint === covering.mountPoint).length !== 1) {
-    throw failure('ambiguous stacked host mounts');
-  }
-  if (!covering || !INSPECTABLE_FILESYSTEMS.has(covering.filesystem) || covering.filesystem === 'proc') {
-    throw failure('unsupported host filesystem');
-  }
-  return { ...covering, root: path.join(covering.root, path.relative(covering.mountPoint, resolved)) };
-}
-
-function assertDisjoint(roots: PrivateDirectory[], mounts: MountIdentity[]): void {
-  for (const mount of mounts) {
-    if (roots.some(root => root.identity.device === mount.device && overlaps(root.identity.root, mount.root))) {
-      throw failure(`agent-visible mount "${mount.mountPoint}" overlaps a private directory`);
-    }
-  }
-}
-
-function inspectHostSource(source: string, mounts: MountIdentity[]): MountIdentity[] {
-  const identity = coordinate(source, mounts);
-  const resolved = resolvePathThroughExistingAncestor(source);
-  const nested = mounts.filter(mount => contains(resolved, mount.mountPoint));
-  if (nested.some(mount => !INSPECTABLE_FILESYSTEMS.has(mount.filesystem) || mount.filesystem === 'proc')) {
-    throw failure('unsupported nested host filesystem');
-  }
-  return [identity, ...nested];
-}
-
-function assertAgentMountsIsolated(roots: PrivateDirectory[], mounts: MountIdentity[], rootMount: MountIdentity): void {
-  const currentRoots = mounts.filter(mount => mount.mountPoint === '/');
-  if (currentRoots.length !== 1 || JSON.stringify(currentRoots[0]) !== JSON.stringify(rootMount)) {
-    throw failure('container root mount changed during setup');
-  }
-  if (mounts.some(mount =>
-    mount.propagation.length !== 0
-    || (!INSPECTABLE_FILESYSTEMS.has(mount.filesystem)
-      && !(mount.filesystem === 'overlay' && rootMount.filesystem === 'overlay' && mount.device === rootMount.device))
-  )) throw failure('unsupported or propagating post-setup agent mounts');
-  assertDisjoint(roots, mounts);
-}
-
-function assertRootOverlayBackingsIsolated(
-  roots: PrivateDirectory[], rootMount: MountIdentity, hostMounts: MountIdentity[], storagePaths: string[],
-): void {
-  if (rootMount.filesystem !== 'overlay') return;
-  const storage = storagePaths.map(storagePath => coordinate(storagePath, hostMounts));
-  const backings = rootMount.superOptions.flatMap(option => {
-    if (option.startsWith('lowerdir=')) return option.slice('lowerdir='.length).split(':');
-    if (option.startsWith('upperdir=') || option.startsWith('workdir=')) return [option.slice(option.indexOf('=') + 1)];
-    return [];
-  });
-  if (!rootMount.superOptions.some(option => option.startsWith('lowerdir=')) || backings.length === 0) {
-    throw failure('uninspectable container overlay backing paths');
-  }
-  for (const backing of backings) {
-    const resolved = fs.realpathSync.native(decodeMountPath(backing));
-    if (!path.isAbsolute(resolved) || !fs.statSync(resolved).isDirectory()) throw failure('invalid overlay backing path');
-    const identity = coordinate(resolved, hostMounts);
-    if (!storage.some(candidate => identity.device === candidate.device && contains(candidate.root, identity.root))) {
-      throw failure('overlay backing outside verified Docker storage');
-    }
-    assertDisjoint(roots, inspectHostSource(resolved, hostMounts));
-  }
-}
-
-function dockerStoragePaths(info: { DockerRootDir?: unknown; Driver?: unknown; DriverStatus?: unknown } | null): string[] {
-  if (!info || typeof info.DockerRootDir !== 'string' || !path.isAbsolute(info.DockerRootDir)) {
-    throw failure('uninspectable Docker storage');
-  }
-  const paths = [info.DockerRootDir];
-  if (info.Driver === 'overlayfs' && Array.isArray(info.DriverStatus)
-    && info.DriverStatus.some(entry => Array.isArray(entry)
-      && entry[0] === 'driver-type' && entry[1] === 'io.containerd.snapshotter.v1')) {
-    paths.push('/var/lib/containerd');
-  }
-  return paths;
-}
+export { parseSocketMountInfo } from './private-host-socket-mounts';
 
 function assertDockerSocketDisjoint(config: WrapperConfig, hostMounts: MountIdentity[], agentMounts: MountIdentity[]): void {
   for (const socket of new Set([privateSocketDockerHost(config)!.slice('unix://'.length), '/run/docker.sock', '/var/run/docker.sock'])) {
@@ -232,44 +29,6 @@ function assertDockerSocketDisjoint(config: WrapperConfig, hostMounts: MountIden
       throw failure('an agent mount exposes the Docker control socket');
     }
   }
-}
-
-function ancestorIdentities(resolved: string): string[] {
-  const identities: string[] = [];
-  for (let current = resolved;; current = path.dirname(current)) {
-    const stat = fs.statSync(current, { bigint: true });
-    identities.push(`${stat.dev}:${stat.ino}`);
-    if (current === '/') return identities;
-  }
-}
-
-function assertSocketLinks(directory: string): void {
-  for (const name of fs.readdirSync(directory)) {
-    const entry = path.join(directory, name);
-    const stat = fs.lstatSync(entry);
-    if (stat.isSymbolicLink() || (stat.isSocket() && stat.nlink !== 1)) {
-      throw failure('private directories must not contain symlinks or hard-linked sockets');
-    }
-    if (stat.isDirectory()) assertSocketLinks(entry);
-  }
-}
-
-function readPrivateDirectories(config: WrapperConfig, mounts: MountIdentity[]): PrivateDirectory[] {
-  return (config.privateHostSocketDirs ?? []).map(original => {
-    if (typeof original !== 'string' || !path.isAbsolute(original)) throw failure('directories must be absolute');
-    if (original.split('/').some(component => component === '.' || component === '..')) {
-      throw failure('path traversal components are unsupported');
-    }
-    const resolved = fs.realpathSync.native(original);
-    if (!fs.statSync(resolved).isDirectory()) throw failure('a declared directory does not exist');
-    const identity = coordinate(resolved, mounts);
-    if (!PRIVATE_FILESYSTEMS.has(identity.filesystem)) throw failure('unsupported private-directory filesystem');
-    if (mounts.some(mount => mount.mountPoint !== resolved && contains(resolved, mount.mountPoint))) {
-      throw failure('private directories must not contain descendant mounts');
-    }
-    assertSocketLinks(resolved);
-    return { original, resolved, identity, ancestors: ancestorIdentities(resolved) };
-  });
 }
 
 export function privateSocketDockerHost(config: WrapperConfig): string | undefined {
@@ -308,19 +67,6 @@ export function assertPrivateHostSocketRuntime(config: WrapperConfig): void {
     const guestTarget = target === '/host' ? '/' : target.startsWith('/host/') ? target.slice('/host'.length) : target;
     if (BOOTSTRAP_TARGETS.some(protectedTarget => overlaps(protectedTarget, guestTarget))) {
       throw failure('custom mounts may not replace trusted bootstrap paths');
-    }
-  }
-}
-
-function assertNestedTargetHasNoSymlink(source: string, parent: string, target: string): void {
-  let current = source;
-  for (const component of path.relative(parent, target).split(path.sep)) {
-    current = path.join(current, component);
-    try {
-      if (fs.lstatSync(current).isSymbolicLink()) throw failure(`symlink in composed mount target "${target}"`);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
-      throw error;
     }
   }
 }
@@ -411,29 +157,9 @@ export function preparePrivateHostSocketIsolation(config: WrapperConfig): (() =>
       timeout: 10_000, maxBuffer: 1024 * 1024,
     };
     const result = await execa('docker', ['inspect', AGENT_CONTAINER_NAME], dockerOptions);
-    const inspected = JSON.parse(result.stdout);
-    if (!Array.isArray(inspected) || inspected.length !== 1) throw failure('invalid container inspection');
+    const inspected: unknown = JSON.parse(result.stdout);
+    assertAgentContainerInspection(inspected);
     const container = inspected[0];
-    const hostConfig = container.HostConfig;
-    if (
-      !/^[a-f0-9]{64}$/.test(container.Id) || !container.State?.Running
-      || !Number.isSafeInteger(container.State.Pid) || container.State.Pid <= 0
-      || hostConfig?.Runtime !== 'runc' || hostConfig.Privileged
-      || hostConfig.PidMode || (hostConfig.IpcMode && hostConfig.IpcMode !== 'private')
-      || hostConfig.NetworkMode === 'host' || hostConfig.NetworkMode?.startsWith('container:')
-      || hostConfig.VolumesFrom?.length
-      || JSON.stringify(container.Config?.Entrypoint) !== JSON.stringify(ENTRYPOINT)
-      || !Array.isArray(container.Config?.Cmd) || container.Config.Cmd.length <= COMMAND_GATE.length
-      || !COMMAND_GATE.every((argument, index) => container.Config.Cmd[index] === argument)
-      || !Array.isArray(container.Config?.Env)
-      || BOOTSTRAP_ENV.some(key => container.Config.Env.some((entry: string) =>
-        entry.startsWith(`${key}=`) && entry !== `${key}=`))
-      || !container.Config.Env.includes(`PATH=${BOOTSTRAP_PATH}`)
-      || !Array.isArray(container.Mounts)
-      || container.Mounts.some((mount: { Type: string; Driver?: string }) =>
-        !['bind', 'volume', 'tmpfs'].includes(mount.Type)
-        || (mount.Type === 'volume' && mount.Driver !== 'local'))
-    ) throw failure('unsupported actual container topology');
 
     const hostMounts = parseSocketMountInfo(fs.readFileSync('/proc/self/mountinfo', 'utf8'));
     for (const mount of container.Mounts as Array<{ Type: string; Source?: string }>) {
