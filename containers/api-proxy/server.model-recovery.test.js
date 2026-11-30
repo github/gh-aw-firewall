@@ -348,6 +348,9 @@ describe('native OpenAI Codex recovery', () => {
     ['stored response', { previous_response_id: 'resp_1' }],
     ['stored conversation', { conversation: 'conv_1' }],
     ['item reference', { input: [...body.input, { type: 'item_reference', id: 'msg_1' }] }],
+    ['untyped item reference', { input: [...body.input, { id: 'msg_1' }] }],
+    ['Codex parent response metadata', { client_metadata: { ...body.client_metadata, parent_response_id: 'resp_1' } }],
+    ['Codex turn state header', {}, { headers: { 'x-codex-turn-state': 'opaque' } }],
     ['encrypted reasoning input', {
       input: [...body.input, { type: 'reasoning', summary: [], encrypted_content: 'opaque' }],
     }],
@@ -355,8 +358,8 @@ describe('native OpenAI Codex recovery', () => {
       input: [...body.input, { type: 'message', role: 'assistant', content: [], encrypted_content: 'opaque' }],
     }],
     ['unverified response include', { include: [...body.include, 'output.encrypted_content'] }],
-  ])('does not retry a request with %s on a different model', async (_label, fields) => {
-    const { res } = await start({ ...body, ...fields }, 'openai', '/v1/responses', { host: 'api.openai.com' });
+  ])('does not retry a request with %s on a different model', async (_label, fields, options = {}) => {
+    const { res } = await start({ ...body, ...fields }, 'openai', '/v1/responses', { host: 'api.openai.com', ...options });
     await reject(0, 404, 'model_not_found');
 
     expect(requests).toHaveLength(1);

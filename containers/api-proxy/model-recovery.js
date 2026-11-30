@@ -97,6 +97,16 @@ function protocolForUrl(url) {
   return null;
 }
 
+function hasResponsesContinuation(parsed, req) {
+  const metadata = parsed.client_metadata;
+  return parsed.previous_response_id != null || parsed.conversation != null ||
+    parsed.reasoning?.encrypted_content != null || metadata?.parent_response_id != null ||
+    metadata?.['x-codex-turn-state'] != null || req.headers?.['x-codex-turn-state'] != null ||
+    // The Responses API accepts item references with just an ID.
+    (Array.isArray(parsed.input) && parsed.input.some(item =>
+      typeof item?.id === 'string' && item.type == null && item.content == null));
+}
+
 // Automatic recovery is deliberately stricter than explicit fallback: unknown
 // capabilities are not evidence that a replacement can preserve a feature.
 function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req = {}) {
@@ -111,8 +121,7 @@ function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req
   );
   const nativeOpenAIResponses = provider === 'openai' && protocol === 'responses' &&
     scope.channel === 'native-api' && scope.deployment === undefined;
-  if (nativeOpenAIResponses && (parsed.previous_response_id != null || parsed.conversation != null ||
-      parsed.reasoning?.encrypted_content != null)) return false;
+  if (nativeOpenAIResponses && hasResponsesContinuation(parsed, req)) return false;
   const reasoningOptions = scope.deployment === undefined
     ? undefined
     : { scope: getReasoningScope(provider), maintained: false };
