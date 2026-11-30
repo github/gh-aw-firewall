@@ -1,0 +1,35 @@
+{
+  "$schema": "../../schema.json",
+  "id": "RT-005",
+  "boundary": "runtime",
+  "title": "JVM HTTPS fails after the chroot CA overlay hides Adoptium or Debian JDK cacerts targets",
+  "symptoms": [
+    "trustAnchors parameter must be non-empty",
+    "JDK cacerts symlink target is missing inside the agent chroot"
+  ],
+  "conditions": [
+    "The agent runs a JVM tool whose cacerts is a symlink into /etc/ssl/certs/<vendor>/cacerts (for example adoptium/cacerts from Temurin, or java/cacerts on Debian-family images)",
+    "The chroot CA overlay mounts /etc/ssl/certs over the host store, so the symlink target is hidden unless the trust staging copied that keystore"
+  ],
+  "affects": { "runner": "github-hosted", "runtime": "chroot", "provider": "any", "authMode": "any" },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "fixed",
+  "rootCause": "copy_system_ca_bundle() staged only /host/etc/ssl/certs/java/cacerts, so a JDK symlink into adoptium/cacerts (or another vendor directory) had no preserved target once the read-only overlay covered /etc/ssl/certs. Current main iterates /host/etc/ssl/certs/*/cacerts, copies symlink targets through the chroot with relative paths preserved, and skips a link whose target is not a regular file. The fix is on the default branch via #12066; release scope and live GitHub-hosted acceptance are not verified here.",
+  "probe": {
+    "command": "docker exec awf-agent chroot /host /bin/sh -c 'ls -l /usr/lib/jvm/*/lib/security/cacerts; status=$?; ls -l /run/awf-lib/trust/certs/*/cacerts || status=$?; exit \"$status\"'",
+    "expect": "Compare each JDK cacerts symlink target with the staged /run/awf-lib/trust/certs/<vendor>/cacerts files. A missing matching vendor store indicates the overlay gap. Listings alone do not prove that symlinks resolve, the files are readable, or the keystores contain trust anchors.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Use AWF source that includes the vendor-aware Java store preservation in containers/agent/entrypoint.sh copy_system_ca_bundle() (#12066) and confirm the chroot-trust smoke fixture passes for both java and adoptium vendors. Do not widen the overlay, mount the host /tmp, or copy host keystores into a writable host path. If a JDK still reports empty trust anchors, collect the symlink target and the staged directory listing before asserting a cause, because a non-regular target is intentionally skipped.",
+  "references": [
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/12066", "title": "Preserve Adoptium Java trust stores in the CA overlay" },
+    { "kind": "code", "ref": "containers/agent/entrypoint.sh", "title": "copy_system_ca_bundle() vendor-aware Java store staging" },
+    { "kind": "test", "ref": "tests/entrypoint-phase-functions.test.sh", "title": "Java and Adoptium fixture cases" },
+    { "kind": "test", "ref": "scripts/security/chroot-trust-smoke.sh", "title": "Adoptium keystore preservation smoke" },
+    { "kind": "doc", "ref": "docs/troubleshooting.md", "title": "Java keystore preservation in the CA overlay" }
+  ],
+  "related": [],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2026-12-09"
+}
