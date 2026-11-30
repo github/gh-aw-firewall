@@ -321,7 +321,8 @@ describe('native OpenAI Codex recovery', () => {
     tools: [{ type: 'function', name: 'read_file', parameters: { type: 'object' }, strict: false }],
     tool_choice: 'auto',
     parallel_tool_calls: true,
-    reasoning: { effort: 'high' },
+    reasoning: { effort: 'high', summary: 'auto' },
+    text: { verbosity: 'low' },
     store: false,
     stream: true,
     include: ['reasoning.encrypted_content'],
@@ -344,6 +345,19 @@ describe('native OpenAI Codex recovery', () => {
     expect(JSON.parse(sent(1))).toEqual({ ...body, model: 'gpt-6.2-sol' });
   });
 
+  test('requires model-specific evidence for the summary and verbosity options', () => {
+    const { isRecoveryCompatible } = require('./model-recovery');
+    const { reasoning, text, ...base } = body;
+    const request = { ...base, model: 'gpt-5.99', reasoning: { effort: reasoning.effort } };
+    const candidate = { id: 'gpt-5.4-mini' };
+    const req = { awfFallbackTarget: { targetHost: 'api.openai.com', targetScheme: 'https' } };
+    expect(isRecoveryCompatible(candidate, 'openai', request, '/v1/responses', undefined, req)).toBe(true);
+    for (const options of [{ reasoning }, { text }]) {
+      expect(isRecoveryCompatible(candidate, 'openai', { ...request, ...options },
+        '/v1/responses', undefined, req)).toBe(false);
+    }
+  });
+
   test.each([
     ['stored response', { previous_response_id: 'resp_1' }],
     ['stored conversation', { conversation: 'conv_1' }],
@@ -358,6 +372,8 @@ describe('native OpenAI Codex recovery', () => {
       input: [...body.input, { type: 'message', role: 'assistant', content: [], encrypted_content: 'opaque' }],
     }],
     ['unverified response include', { include: [...body.include, 'output.encrypted_content'] }],
+    ['unverified reasoning summary mode', { reasoning: { ...body.reasoning, summary: 'future' } }],
+    ['unverified text verbosity', { text: { verbosity: 'future' } }],
   ])('does not retry a request with %s on a different model', async (_label, fields, options = {}) => {
     const { res } = await start({ ...body, ...fields }, 'openai', '/v1/responses', { host: 'api.openai.com', ...options });
     await reject(0, 404, 'model_not_found');

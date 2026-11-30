@@ -1192,6 +1192,8 @@ Requests whose model remains available are unchanged by this recovery path.
 On native OpenAI Responses, `store: false` does not prevent automatic recovery.
 A replacement with verified reasoning support can honor Codex's
 `include: ["reasoning.encrypted_content"]` without changing the requested effort.
+Automatic reasoning summaries and text verbosity also require verified support
+on the replacement model.
 The retry preserves the include, prompt cache key, and client metadata. Stored
 response or conversation references, item references, replayed reasoning or
 encrypted input, and server-issued Codex turn state still prevent automatic

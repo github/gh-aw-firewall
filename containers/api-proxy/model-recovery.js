@@ -34,6 +34,12 @@ const NATIVE_CODING_ENDPOINT_SUPPORTS = Object.freeze({
 const NATIVE_OPENAI_CHAT_SUPPORTS = Object.freeze({
   streaming: true,
 });
+// Exact API IDs with both controls in the pinned Codex catalogue:
+// https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/models-manager/models.json
+const NATIVE_OPENAI_RESPONSES_OUTPUT_CONTROL_MODELS = new Set([
+  'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-astra',
+  'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5',
+]);
 
 function isAutomaticRecoveryEnabled(provider, req) {
   return MODEL_FALLBACK.enabled &&
@@ -146,6 +152,8 @@ function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req
       : NATIVE_CODING_ENDPOINT_SUPPORTS)
     : {};
   const supports = record.capabilities?.supports || nativeDefaultSupports;
+  const verifiedNativeOutputControls = nativeOpenAIResponses && isVerifiedNativeCodingModel &&
+    NATIVE_OPENAI_RESPONSES_OUTPUT_CONTROL_MODELS.has(record.id);
   const effort = protocol === 'responses' ? parsed.reasoning?.effort
     : protocol === 'messages' ? parsed.output_config?.effort : parsed.reasoning_effort;
   if (effort !== undefined && !model.efforts?.includes(effort)) return false;
@@ -200,8 +208,12 @@ function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req
       supports.structured_outputs !== true) return false;
   if (parsed.text?.format?.type && parsed.text.format.type !== 'text' &&
       supports.structured_outputs !== true) return false;
-  if (parsed.text && Object.keys(parsed.text).some(key => key !== 'format' && supports[key] !== true)) return false;
-  if (parsed.reasoning && Object.keys(parsed.reasoning).some(key => key !== 'effort' && supports[key] !== true)) return false;
+  if (parsed.text && Object.entries(parsed.text).some(([key, value]) =>
+    key !== 'format' && supports[key] !== true &&
+    !(verifiedNativeOutputControls && key === 'verbosity' && ['low', 'medium', 'high'].includes(value)))) return false;
+  if (parsed.reasoning && Object.entries(parsed.reasoning).some(([key, value]) =>
+    key !== 'effort' && supports[key] !== true &&
+    !(verifiedNativeOutputControls && key === 'summary' && value === 'auto'))) return false;
   if (parsed.output_config && Object.keys(parsed.output_config).some(key => key !== 'effort' && supports[key] !== true)) return false;
 
   if (Array.isArray(parsed.tools)) {
