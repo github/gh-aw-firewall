@@ -1054,8 +1054,9 @@ describe('shared tier-fallback core and POST /select-model', () => {
       const copilotAdapter = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
       const discovered = Array.from({ length: 300 }, (_, i) => `custom-model-${i}`);
       discovered.push('gpt-6.2-sol');
+      let idReads = 0;
       const runtime = discovered.map(id => ({
-        id,
+        get id() { idReads += 1; return id; },
         supportedEndpoints: ['/responses'],
         supportedReasoningEfforts: ['low', 'medium', 'high'],
       }));
@@ -1068,7 +1069,6 @@ describe('shared tier-fallback core and POST /select-model', () => {
       });
       const srv = await createTestServer(handlers);
       try {
-        const firstStart = performance.now();
         const first = await sendHttpRequest(srv.port, {
           body: {
             provider: 'copilot',
@@ -1077,12 +1077,12 @@ describe('shared tier-fallback core and POST /select-model', () => {
             supported_efforts: ['medium'],
           },
         });
-        const firstMs = performance.now() - firstStart;
         expect(first.statusCode).toBe(200);
         expect(first.json.wire_model).toBe('gpt-6.2-sol');
-        expect(firstMs).toBeLessThan(250);
+        expect(idReads).toBeGreaterThanOrEqual(runtime.length);
+        expect(idReads).toBeLessThanOrEqual(runtime.length * 10);
 
-        const secondStart = performance.now();
+        const readsAfterFirst = idReads;
         const second = await sendHttpRequest(srv.port, {
           body: {
             provider: 'copilot',
@@ -1091,10 +1091,9 @@ describe('shared tier-fallback core and POST /select-model', () => {
             supported_efforts: ['medium'],
           },
         });
-        const secondMs = performance.now() - secondStart;
         expect(second.statusCode).toBe(200);
         expect(second.json.wire_model).toBe('gpt-6.2-sol');
-        expect(secondMs).toBeLessThan(100);
+        expect(idReads).toBe(readsAfterFirst);
 
         // Replacing the snapshot arrays invalidates the cached normalized snapshot.
         activeDiscovered = ['claude-haiku-4.5'];
