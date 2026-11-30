@@ -24,9 +24,9 @@ It does not export `$HOME`, so the home allow/deny lists are never used to
 build a guest export for this runtime. The enclave private-root preflight does
 read the policy's home and system paths, but only to check that AWF-private
 state does not overlap any agent-visible path.
-`MicrovmWorkspaceImage` (`src/microvm/workspace.ts`) does read `home.toolSubdirs`
-and `credentials.entries`, but it has no production call site today; it is
-exercised only by its own tests.
+`MicrovmWorkspaceImage` (`src/microvm/workspace.ts`) does read the narrowed
+`HOME_TOOL_PATHS` derived from `home.toolSubdirs` and `credentials.entries`, but
+it has no production call site today; it is exercised only by its own tests.
 
 Mount visibility does not grant engine file scope. A mounted input directory
 still requires host read/traverse permissions and any engine-specific grant,
@@ -243,8 +243,8 @@ production export path (`src/cloud-hypervisor/exports.ts`) never exports
 `workspace-and-tool-cache` policy only), `$RUNNER_TEMP/gh-aw`, and `/tmp/gh-aw`
 are exposed to the guest — so host credential dotfiles are simply
 never part of the guest export, independent of `credentials.entries`.
-`MicrovmWorkspaceImage` (`src/microvm/workspace.ts`) does read
-`home.toolSubdirs` and exclude `credentials.entries` when staging a workspace
+`MicrovmWorkspaceImage` (`src/microvm/workspace.ts`) does read the narrowed
+`HOME_TOOL_PATHS` and exclude `credentials.entries` when staging a workspace
 image, but it has no production call site; it exists only for its own test
 coverage. If it is wired up for Cloud Hypervisor in the future, this doc
 should be updated accordingly.

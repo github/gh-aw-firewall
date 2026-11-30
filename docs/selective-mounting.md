@@ -100,11 +100,14 @@ use one with `filesystem.allowWrite`, first expose only the required directory
 with a narrow custom volume mount; the whole host `/tmp` remains prohibited.
 
 **What gets hidden:** known credential paths are overlaid with `/dev/null:ro`
-at direct and `/host` destinations when mountable. Missing paths under
-read-only binds may have unmountable overlays pruned; they must not exist
-behind that bind. Other credential locations outside mounted directories
-remain invisible. A custom bind or symlink alias can defeat an otherwise
-narrow mount policy and must be reviewed separately.
+at direct and `/host` destinations when mountable. An overlay whose target is
+missing behind a bind that the runner can inspect is pruned, for read-only and
+read-write binds alike, because AWF does not create credential placeholders on
+the host. Existing credential paths stay masked regardless of bind mode, and a
+credential path created behind a bind after that startup check is not masked.
+Other credential locations outside mounted directories remain invisible. A
+custom bind or symlink alias can defeat an otherwise narrow mount policy and
+must be reviewed separately.
 
 **Additional security:**
 - Docker socket hidden by default: `/dev/null:/host/var/run/docker.sock:ro` and
