@@ -5,7 +5,7 @@ on:
 permissions:
   copilot-requests: write
   contents: read
-model: auto
+model: router
 engine:
   id: copilot
   args:

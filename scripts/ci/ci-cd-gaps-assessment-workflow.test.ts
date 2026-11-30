@@ -16,8 +16,10 @@ describe('ci-cd gaps assessment workflow config', () => {
   it('compiles model and turn budget into lock workflow', () => {
     const lock = fs.readFileSync(lockPath, 'utf-8');
 
-    expect(lock).toContain('"agent_model":"auto"');
-    expect(lock).toContain('COPILOT_MODEL: auto');
+    expect(lock).not.toContain('"agent_model":"auto"');
+    expect(lock).toContain(
+      "GH_AW_INFO_MODEL: ${{ vars.GH_AW_MODEL_AGENT_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'auto' }}"
+    );
     expect(lock).toContain('GH_AW_MAX_TURNS: 4');
   });
 });

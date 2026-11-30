@@ -16,7 +16,7 @@ max-turns: 4
 concurrency:
   group: "contribution-check-${{ github.event.pull_request.number || github.ref }}"
   cancel-in-progress: true
-model: auto
+model: router
 engine:
   id: copilot
 tools:
