@@ -132,7 +132,7 @@ function protocolFor(provider, effort, protocols, allowedProtocols = null) {
   return null;
 }
 
-function getModelRoutingChoices(providerModel, provider, allowedProtocols = null, effortConstraints = {}) {
+function getModelRoutingChoices(providerModel, provider, allowedProtocols = null, constraints = {}) {
   if (
     providerModel.familyPatternEndpointsOnly === true ||
     providerModel.automaticSelectionEligible === false ||
@@ -150,14 +150,20 @@ function getModelRoutingChoices(providerModel, provider, allowedProtocols = null
     );
     candidateProtocols = candidateProtocols.filter(protocol => exactProtocols.has(protocol));
   }
-  if (candidateProtocols.length === 0) return [];
 
   const {
     allowedEfforts = null,
     allowNoEffort = true,
     effortOverride = null,
     allowUnknownNoEffort = false,
-  } = effortConstraints;
+    requiresTools = false,
+  } = constraints;
+  if (requiresTools && provider === 'openai' && providerModel.id === 'gpt-6.2-sol') {
+    // Native GPT-6.2 Sol supports plain Chat Completions, but tool calls require Responses.
+    candidateProtocols = candidateProtocols.filter(protocol => protocol !== 'chat-completions');
+  }
+  if (candidateProtocols.length === 0) return [];
+
   const decision = getModelReasoning(providerModel, provider);
 
   const admitChoice = (effort, protocolFilter = allowedProtocols) => {
@@ -295,6 +301,7 @@ function buildRoutingCandidates({
   effortOverride,
   allowEmptySupportedEfforts = false,
   allowUnknownNoEffort = false,
+  requiresTools = false,
   eligibilityRequest = {},
 }) {
   const provider = catalogue?.provider;
@@ -343,17 +350,18 @@ function buildRoutingCandidates({
     throw createRoutingError('no_route', 'No available model matches routing.candidateModels');
   }
 
-  const effortConstraints = {
+  const constraints = {
     allowedEfforts,
     allowNoEffort: normalizedAllowNoEffort,
     effortOverride: normalizedEffortOverride,
     allowUnknownNoEffort,
+    requiresTools,
   };
   const pairs = [];
   for (const providerModel of permittedModels.values()) {
     const nativeName = stripRedundantProviderPrefix(providerModel.id, providerInfo.canonical);
     if (!isModelEligible(nativeName, provider, eligibilityRequest, { inputMode: 'native' })) continue;
-    for (const { effort, protocol } of getModelRoutingChoices(providerModel, provider, allowedProtocols, effortConstraints)) {
+    for (const { effort, protocol } of getModelRoutingChoices(providerModel, provider, allowedProtocols, constraints)) {
       pairs.push({
         model: `${providerInfo.canonical}/${nativeName}`,
         effort,
