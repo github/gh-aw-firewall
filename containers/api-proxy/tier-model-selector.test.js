@@ -360,6 +360,54 @@ describe('shared tier-fallback core and POST /select-model', () => {
       }
     });
 
+    it.each(['claude-haiku-4-5-20251001', 'claude-haiku-4-5'])(
+      'selects native %s on Messages only when effort can be omitted',
+      async model => {
+        const provider = 'anthropic';
+        const adapter = createAnthropicAdapter({ ANTHROPIC_API_KEY: 'sk-ant-test' });
+        const discoveredModels = [model];
+        const runtimeModels = [{ id: model }];
+        const endpoints = ['/v1/messages'];
+        const supportedEfforts = ['low', 'medium', 'high'];
+        const handlers = makeManagementHandlers({
+          adapters: [adapter],
+          cachedModels: { [provider]: discoveredModels },
+          routingModelMetadata: { [provider]: runtimeModels },
+        });
+        const srv = await createTestServer(handlers);
+        const body = { provider, endpoints, supported_efforts: supportedEfforts };
+        const expected = { provider, wire_model: model, endpoint: '/v1/messages' };
+        try {
+          const resp = await sendHttpRequest(srv.port, { body });
+          expect(resp.statusCode).toBe(200);
+          expect(resp.json).toEqual({
+            status: 'selected',
+            ...expected,
+            effort: null,
+            tier: 'lightweight',
+            selection_source: 'tier_fallback',
+          });
+
+          for (const constraint of [{ effort_override: 'high' }, { allow_no_effort: false }]) {
+            const excluded = await sendHttpRequest(srv.port, { body: { ...body, ...constraint } });
+            expect(excluded.statusCode).toBe(200);
+            expect(excluded.json).toEqual({ status: 'no_eligible_candidate', provider });
+          }
+        } finally {
+          await srv.close();
+        }
+
+        const routed = await runRoutingControllerFallback({
+          provider, adapter, discoveredModels, runtimeModels, endpoints, supportedEfforts,
+        });
+        expect(routed).toMatchObject({
+          ok: true,
+          selection: { ...expected, fallback_tier: 'lightweight', selection_source: 'fallback' },
+        });
+        expect(routed.selection.choice).not.toHaveProperty('effort');
+      },
+    );
+
     it('awaits pending paginated Anthropic discovery (FW-3b1) and selects a page-two model matching routing fallback', async () => {
       jest.resetModules();
       let releasePage2;
