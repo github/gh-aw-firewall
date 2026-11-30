@@ -25,8 +25,9 @@ build a guest export for this runtime. The enclave private-root preflight does
 read the policy's home and system paths, but only to check that AWF-private
 state does not overlap any agent-visible path.
 `MicrovmWorkspaceImage` (`src/microvm/workspace.ts`) does read the narrowed
-`HOME_TOOL_PATHS` derived from `home.toolSubdirs` and `credentials.entries`, but
-it has no production call site today; it is exercised only by its own tests.
+`HOME_TOOL_PATHS` from `home.toolSubdirs` via `home.narrowPaths`, and separately
+excludes `credentials.entries` while staging; it has no production call site today,
+and it is exercised only by its own tests.
 
 Mount visibility does not grant engine file scope. A mounted input directory
 still requires host read/traverse permissions and any engine-specific grant,
