@@ -258,6 +258,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | RT-002 | runtime | Cloud Hypervisor enclave storage inherits shared mount propagation | fixed | [`findings/runtime/RT-002.json`](./findings/runtime/RT-002.json) |
 | RT-003 | runtime | Shared enclave rootfs exceeds the host verification storage ceiling | fixed | [`findings/runtime/RT-003.json`](./findings/runtime/RT-003.json) |
 | RT-004 | runtime | Cloud Hypervisor enclave transcript writer fails session-log preflight | fixed | [`findings/runtime/RT-004.json`](./findings/runtime/RT-004.json) |
+| RT-005 | runtime | JVM HTTPS fails after the chroot CA overlay hides Adoptium or Debian JDK cacerts targets | fixed | [`findings/runtime/RT-005.json`](./findings/runtime/RT-005.json) |
 | NET-001 | network | Squid denies a request because the domain is not in the allowlist | workaround | [`findings/network/NET-001.json`](./findings/network/NET-001.json) |
 | NET-002 | network | DNS resolution fails because the resolver is not in the trusted DNS server list | workaround | [`findings/network/NET-002.json`](./findings/network/NET-002.json) |
 | NET-003 | network | Custom provider upstream port is lost or rejected by Squid | fixed | [`findings/network/NET-003.json`](./findings/network/NET-003.json) |
@@ -324,6 +325,8 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | Cloud Hypervisor enclave stops before rootfs-digest and rootfs-attestation | RT-003 | runtime | fixed |
 | preflight-session-log permission-denied | RT-004 | runtime | fixed |
 | session-log preflight fails before the enclave engine launches | RT-004 | runtime | fixed |
+| trustAnchors parameter must be non-empty | RT-005 | runtime | fixed |
+| JDK cacerts symlink target is missing inside the agent chroot | RT-005 | runtime | fixed |
 | TCP_DENIED | NET-001 | network | workaround |
 | 403 Forbidden returned by the proxy for an outbound request | NET-001 | network | workaround |
 | curl: (56) Received HTTP code 403 from proxy after CONNECT | NET-001 | network | workaround |
