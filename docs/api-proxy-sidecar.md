@@ -1189,6 +1189,13 @@ capability
 checks and per-attempt reservations still run before each upstream dispatch.
 Requests whose model remains available are unchanged by this recovery path.
 
+On native OpenAI Responses, `store: false` does not prevent automatic recovery.
+A replacement with verified reasoning support can honor Codex's
+`include: ["reasoning.encrypted_content"]` without changing the requested effort.
+The retry preserves the include, prompt cache key, and client metadata. Stored
+response or conversation references, item references, and replayed reasoning
+or encrypted input still prevent automatic substitution even with `store: false`.
+
 Each substitution emits a structured `model_fallback` warning containing the
 requested/from/to model, provider, and retirement/unavailability reason, without
 prompts or credentials. Token usage and routing evidence retain the replacement

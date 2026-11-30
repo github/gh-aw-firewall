@@ -288,7 +288,7 @@ test('uses explicit fallbackModels exclusively for authoritative Copilot pre-dis
   expect(JSON.parse(sent(0)).model).toBe('chosen-1');
 });
 
-test('recovers streaming function-tool requests on native OpenAI using ID-only /v1/models records with max_output_tokens without injecting effort', async () => {
+test.each([{}, { store: false }])('recovers native OpenAI streaming tool requests with ID-only records and no injected effort (%j)', async (fields) => {
   catalog.replaceRuntimeModels('openai', [
     { id: 'unclassified-native' },
     { id: 'gpt-5.3-codex' },
@@ -300,6 +300,7 @@ test('recovers streaming function-tool requests on native OpenAI using ID-only /
     max_output_tokens: 4096,
     stream: true,
     tools: [{ type: 'function', name: 'read_file', parameters: {} }],
+    ...fields,
   };
   await start(body, 'openai', '/v1/responses', { host: 'api.openai.com' });
   await reject(0, 404, 'model_not_found');
@@ -310,6 +311,58 @@ test('recovers streaming function-tool requests on native OpenAI using ID-only /
   expect(retried.max_output_tokens).toBe(4096);
   expect(retried.stream).toBe(true);
   expect(retried.tools).toEqual(body.tools);
+  expect(retried.store).toBe(fields.store);
+});
+
+describe('native OpenAI Codex recovery', () => {
+  const body = {
+    model: 'gpt-5.3-codex',
+    input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Fix the bug' }] }],
+    tools: [{ type: 'function', name: 'read_file', parameters: { type: 'object' }, strict: false }],
+    tool_choice: 'auto',
+    parallel_tool_calls: true,
+    reasoning: { effort: 'high' },
+    store: false,
+    stream: true,
+    include: ['reasoning.encrypted_content'],
+    prompt_cache_key: 'test-session',
+    client_metadata: { session_id: 'test-session', 'x-codex-installation-id': 'test-installation' },
+  };
+
+  beforeEach(() => {
+    catalog.replaceRuntimeModels('openai', [{ id: 'gpt-6.2-sol' }]);
+  });
+
+  test('retries a stateless turn on the same endpoint, changing only the model', async () => {
+    const { bytes } = await start(body, 'openai', '/v1/responses', { host: 'api.openai.com' });
+    expect(sent()).toEqual(bytes);
+
+    await reject(0, 404, 'model_not_found');
+
+    expect(requests).toHaveLength(2);
+    expect(requests[1].options.path).toBe('/v1/responses');
+    expect(JSON.parse(sent(1))).toEqual({ ...body, model: 'gpt-6.2-sol' });
+  });
+
+  test.each([
+    ['stored response', { previous_response_id: 'resp_1' }],
+    ['stored conversation', { conversation: 'conv_1' }],
+    ['item reference', { input: [...body.input, { type: 'item_reference', id: 'msg_1' }] }],
+    ['encrypted reasoning input', {
+      input: [...body.input, { type: 'reasoning', summary: [], encrypted_content: 'opaque' }],
+    }],
+    ['encrypted assistant message', {
+      input: [...body.input, { type: 'message', role: 'assistant', content: [], encrypted_content: 'opaque' }],
+    }],
+    ['unverified response include', { include: [...body.include, 'output.encrypted_content'] }],
+  ])('does not retry a request with %s on a different model', async (_label, fields) => {
+    const { res } = await start({ ...body, ...fields }, 'openai', '/v1/responses', { host: 'api.openai.com' });
+    await reject(0, 404, 'model_not_found');
+
+    expect(requests).toHaveLength(1);
+    expect(res.writeHead).toHaveBeenCalledWith(502, expect.any(Object));
+    expect(JSON.parse(res.end.mock.calls[0][0]).error.code).toBe('model_fallback_exhausted');
+  });
 });
 
 test('recovers streaming function-tool requests on native Anthropic using ID-only /v1/models records with required max_tokens in coding-tier order', async () => {

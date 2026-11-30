@@ -109,6 +109,10 @@ function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req
     req.awfFallbackTarget?.targetScheme,
     req,
   );
+  const nativeOpenAIResponses = provider === 'openai' && protocol === 'responses' &&
+    scope.channel === 'native-api' && scope.deployment === undefined;
+  if (nativeOpenAIResponses && (parsed.previous_response_id != null || parsed.conversation != null ||
+      parsed.reasoning?.encrypted_content != null)) return false;
   const reasoningOptions = scope.deployment === undefined
     ? undefined
     : { scope: getReasoningScope(provider), maintained: false };
@@ -162,7 +166,21 @@ function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req
     'output_config', 'response_format', 'text',
   ]);
   for (const [field, value] of Object.entries(parsed)) {
-    if (value !== null && !coreFields.has(field) && supports[field] !== true) return false;
+    if (value === null || coreFields.has(field)) continue;
+    if (nativeOpenAIResponses) {
+      if (field === 'store' && value === false) continue;
+      if (field === 'include') {
+        // Requesting encrypted reasoning output does not replay prior reasoning.
+        const supportsReasoning = model.efforts?.some(effort => effort !== 'none');
+        if (!Array.isArray(value) || !value.every(feature =>
+          feature === 'reasoning.encrypted_content' && supportsReasoning)) return false;
+        continue;
+      }
+      if (field === 'prompt_cache_key' && typeof value === 'string') continue;
+      if (field === 'client_metadata' && typeof value === 'object' && !Array.isArray(value) &&
+          Object.values(value).every(item => typeof item === 'string')) continue;
+    }
+    if (supports[field] !== true) return false;
   }
   if (parsed.stream === true && supports.streaming !== true) return false;
   if (parsed.parallel_tool_calls === true && supports.parallel_tool_calls !== true) return false;
@@ -191,6 +209,9 @@ function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req
   while (pendingContent.length > 0) {
     const value = pendingContent.pop();
     if (!value || typeof value !== 'object') continue;
+    // Disabling storage does not make model-bound input replayable.
+    if (nativeOpenAIResponses && (value.encrypted_content != null || value.encrypted_function_args != null ||
+        ['item_reference', 'reasoning', 'compaction', 'context_compaction'].includes(value.type))) return false;
     if ((value.tool_calls || value.tool_call_id || value.type === 'tool_use' ||
         value.type === 'tool_result' || value.type === 'function_call' ||
         value.type === 'function_call_output') && supports.tool_calls !== true) return false;
