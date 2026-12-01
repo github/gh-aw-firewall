@@ -108,6 +108,19 @@ describe('mapAwfFileConfigToCliOptions', () => {
     expect(result.topologyAttach).toEqual(['mcp-gateway', 'difc-proxy']);
   });
 
+  it.each([undefined, []])('does not populate an empty agent allowlist for a gateway (%j)', (allowDomains) => {
+    const result = mapAwfFileConfigToCliOptions({
+      network: {
+        allowDomains,
+        isolation: true,
+        topologyAttach: ['mcp-gateway'],
+      },
+    });
+
+    expect(result.allowDomains).toBeUndefined();
+    expect(result.topologyAttach).toEqual(['mcp-gateway']);
+  });
+
   it('maps filesystem.allowWrite without collapsing an empty boundary', () => {
     expect(mapAwfFileConfigToCliOptions({
       filesystem: { allowWrite: ['/workspace', '/tmp/gh-aw/agent'] },
