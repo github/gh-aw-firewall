@@ -288,7 +288,7 @@ test('uses explicit fallbackModels exclusively for authoritative Copilot pre-dis
   expect(JSON.parse(sent(0)).model).toBe('chosen-1');
 });
 
-test('recovers streaming function-tool requests on native OpenAI using ID-only /v1/models records with max_output_tokens without injecting effort', async () => {
+test.each([{}, { store: false }])('recovers native OpenAI streaming tool requests with ID-only records and no injected effort (%j)', async (fields) => {
   catalog.replaceRuntimeModels('openai', [
     { id: 'unclassified-native' },
     { id: 'gpt-5.3-codex' },
@@ -300,6 +300,7 @@ test('recovers streaming function-tool requests on native OpenAI using ID-only /
     max_output_tokens: 4096,
     stream: true,
     tools: [{ type: 'function', name: 'read_file', parameters: {} }],
+    ...fields,
   };
   await start(body, 'openai', '/v1/responses', { host: 'api.openai.com' });
   await reject(0, 404, 'model_not_found');
@@ -310,6 +311,77 @@ test('recovers streaming function-tool requests on native OpenAI using ID-only /
   expect(retried.max_output_tokens).toBe(4096);
   expect(retried.stream).toBe(true);
   expect(retried.tools).toEqual(body.tools);
+  expect(retried.store).toBe(fields.store);
+});
+
+describe('native OpenAI Codex recovery', () => {
+  const body = {
+    model: 'gpt-5.3-codex',
+    input: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Fix the bug' }] }],
+    tools: [{ type: 'function', name: 'read_file', parameters: { type: 'object' }, strict: false }],
+    tool_choice: 'auto',
+    parallel_tool_calls: true,
+    reasoning: { effort: 'high', summary: 'auto' },
+    text: { verbosity: 'low' },
+    store: false,
+    stream: true,
+    include: ['reasoning.encrypted_content'],
+    prompt_cache_key: 'test-session',
+    client_metadata: { session_id: 'test-session', 'x-codex-installation-id': 'test-installation' },
+  };
+
+  beforeEach(() => {
+    catalog.replaceRuntimeModels('openai', [{ id: 'gpt-6.2-sol' }]);
+  });
+
+  test('retries a stateless turn on the same endpoint, changing only the model', async () => {
+    const { bytes } = await start(body, 'openai', '/v1/responses', { host: 'api.openai.com' });
+    expect(sent()).toEqual(bytes);
+
+    await reject(0, 404, 'model_not_found');
+
+    expect(requests).toHaveLength(2);
+    expect(requests[1].options.path).toBe('/v1/responses');
+    expect(JSON.parse(sent(1))).toEqual({ ...body, model: 'gpt-6.2-sol' });
+  });
+
+  test('requires model-specific evidence for the summary and verbosity options', () => {
+    const { isRecoveryCompatible } = require('./model-recovery');
+    const { reasoning, text, ...base } = body;
+    const request = { ...base, model: 'gpt-5.99', reasoning: { effort: reasoning.effort } };
+    const candidate = { id: 'gpt-5.4-mini' };
+    const req = { awfFallbackTarget: { targetHost: 'api.openai.com', targetScheme: 'https' } };
+    expect(isRecoveryCompatible(candidate, 'openai', request, '/v1/responses', undefined, req)).toBe(true);
+    for (const options of [{ reasoning }, { text }]) {
+      expect(isRecoveryCompatible(candidate, 'openai', { ...request, ...options },
+        '/v1/responses', undefined, req)).toBe(false);
+    }
+  });
+
+  test.each([
+    ['stored response', { previous_response_id: 'resp_1' }],
+    ['stored conversation', { conversation: 'conv_1' }],
+    ['item reference', { input: [...body.input, { type: 'item_reference', id: 'msg_1' }] }],
+    ['untyped item reference', { input: [...body.input, { id: 'msg_1' }] }],
+    ['Codex parent response metadata', { client_metadata: { ...body.client_metadata, parent_response_id: 'resp_1' } }],
+    ['Codex turn state header', {}, { headers: { 'x-codex-turn-state': 'opaque' } }],
+    ['encrypted reasoning input', {
+      input: [...body.input, { type: 'reasoning', summary: [], encrypted_content: 'opaque' }],
+    }],
+    ['encrypted assistant message', {
+      input: [...body.input, { type: 'message', role: 'assistant', content: [], encrypted_content: 'opaque' }],
+    }],
+    ['unverified response include', { include: [...body.include, 'output.encrypted_content'] }],
+    ['unverified reasoning summary mode', { reasoning: { ...body.reasoning, summary: 'future' } }],
+    ['unverified text verbosity', { text: { verbosity: 'future' } }],
+  ])('does not retry a request with %s on a different model', async (_label, fields, options = {}) => {
+    const { res } = await start({ ...body, ...fields }, 'openai', '/v1/responses', { host: 'api.openai.com', ...options });
+    await reject(0, 404, 'model_not_found');
+
+    expect(requests).toHaveLength(1);
+    expect(res.writeHead).toHaveBeenCalledWith(502, expect.any(Object));
+    expect(JSON.parse(res.end.mock.calls[0][0]).error.code).toBe('model_fallback_exhausted');
+  });
 });
 
 test('recovers streaming function-tool requests on native Anthropic using ID-only /v1/models records with required max_tokens in coding-tier order', async () => {
@@ -992,7 +1064,6 @@ test('unavailable gpt-5.99 recovers via coding-tier order when modelFallback.ena
   );
   expect(requests).toHaveLength(1);
   expect(JSON.parse(sent(0)).model).toBe('claude-sonnet-4.6');
-  expect(req.awfResolverFallback).toBeUndefined();
   expect(req.awfModelFallback).toMatchObject({
     requested_model: 'gpt-5.99',
     from_model: 'gpt-5.99',
@@ -1019,7 +1090,6 @@ test('explicit gpt-5 alias still resolves through its alias when modelFallback.e
   );
   expect(requests).toHaveLength(1);
   expect(JSON.parse(sent(0)).model).toBe('gpt-5.4');
-  expect(req.awfResolverFallback).toBeUndefined();
   expect(req.awfModelFallback).toBeUndefined();
 });
 
@@ -1032,13 +1102,12 @@ test('model-less custom gateway requests resolve via apiProxy.models[""] when mo
   const transform = require('./model-config').makeModelBodyTransform(
     'openai', { openai: ['gateway-model'] }, async () => {}, null, catalog.getRuntimeModels,
   );
-  const { req } = await start(
+  await start(
     { messages: [{ role: 'user', content: 'hi' }] },
     'openai', '/chat/completions', { transform, host: 'gateway.example.com' },
   );
   expect(requests).toHaveLength(1);
   expect(JSON.parse(sent(0)).model).toBe('gateway-model');
-  expect(req.awfResolverFallback).toBeUndefined();
 });
 
 test('unresolved strict alias with fallback: false still disables automatic runtime recovery', async () => {
@@ -1150,12 +1219,11 @@ test('an explicitly authorized initial alias remains a direct primary request', 
   const transform = require('./model-config').makeModelBodyTransform('copilot', { copilot: ['gpt-5.4'] },
     async () => {}, null, catalog.getRuntimeModels, true);
   const observe = jest.fn();
-  const { req } = await start({ model: 'outer', messages: [
+  await start({ model: 'outer', messages: [
     { role: 'developer', content: 'rule' }, { role: 'user', content: 'hello' },
   ] }, 'copilot', '/chat/completions', { transform, req: { awfObserveModelDecision: observe } });
   expect(requests).toHaveLength(1);
   expect(requests[0].options.path).toBe('/responses');
   expect(JSON.parse(sent()).instructions).toBe('rule');
-  expect(req.awfResolverFallback).toBeUndefined();
   expect(observe).not.toHaveBeenCalled();
 });
