@@ -1,6 +1,6 @@
 'use strict';
 
-const { checkModelPricing, resolveModelPricing } = require('./guards/ai-credits-guard');
+const { checkModelPricing, isModelPriceable, resolveModelPricing } = require('./guards/ai-credits-guard');
 const { parseAiCreditsConfig } = require('./guards/ai-credits/config');
 const {
   getModelMultiplierCapBlockState,
@@ -163,6 +163,18 @@ function checkModelMultiplierCap(wireModel, provider, ctx) {
   return { code: error.type, message: error.message };
 }
 
+function hasBudgetPricing(wireModel, provider, pricingOptions, allowConfiguredDefault) {
+  if (!allowConfiguredDefault) {
+    return hasVerifiedFallbackPricing(wireModel, provider, pricingOptions);
+  }
+  try {
+    return isModelPriceable(wireModel, provider, { ...pricingOptions, allowMedianEstimate: false });
+  } catch (error) {
+    if (error?.code !== 'pricing_resolution_error') throw error;
+    return false;
+  }
+}
+
 function checkVerifiedPricing(wireModel, provider, ctx) {
   const pricingOptions = ctx.pricingOptions || {};
   if (ctx.mode === ADMISSION_MODES.STATIC) {
@@ -171,7 +183,7 @@ function checkVerifiedPricing(wireModel, provider, ctx) {
       return { code: 'pricing_resolution_error', message: 'AI-credit pricing resolution failed' };
     }
     if (config.exactMax !== null) {
-      return ctx.requireVerifiedPricingUnderBudget && !hasVerifiedFallbackPricing(wireModel, provider, pricingOptions)
+      return ctx.requireVerifiedPricingUnderBudget && !hasBudgetPricing(wireModel, provider, pricingOptions, ctx.allowConfiguredDefaultPricing)
         ? { code: 'pricing_resolution_error', message: 'Fallback model has no verified pricing under an AI-credit budget' }
         : null;
     }
@@ -191,7 +203,7 @@ function checkVerifiedPricing(wireModel, provider, ctx) {
   if (
     ctx.requireVerifiedPricingUnderBudget &&
     hasActiveAiCreditsBudget() &&
-    !hasVerifiedFallbackPricing(wireModel, provider, pricingOptions)
+    !hasBudgetPricing(wireModel, provider, pricingOptions, ctx.allowConfiguredDefaultPricing)
   ) {
     return {
       code: 'pricing_resolution_error',
@@ -250,6 +262,7 @@ function reject(rejection) {
  * @param {object} [options.eligibilityRequest]
  * @param {object} [options.pricingOptions]
  * @param {boolean} [options.requireVerifiedPricingUnderBudget=true]
+ * @param {boolean} [options.allowConfiguredDefaultPricing=false]
  * @param {boolean} [options.deferLiveGuards=false]
  * @param {Function} [options.getGuardChecks]
  * @param {Function} [options.isPermitted]
@@ -262,6 +275,7 @@ function evaluateModelAdmission(wireModel, provider, options = {}) {
     eligibilityRequest = {},
     pricingOptions,
     requireVerifiedPricingUnderBudget = true,
+    allowConfiguredDefaultPricing = false,
     deferLiveGuards = false,
     getGuardChecks,
     isPermitted,
@@ -277,6 +291,7 @@ function evaluateModelAdmission(wireModel, provider, options = {}) {
     eligibilityRequest,
     pricingOptions,
     requireVerifiedPricingUnderBudget,
+    allowConfiguredDefaultPricing,
     getGuardChecks,
     isPermitted,
   };

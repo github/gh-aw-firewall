@@ -270,6 +270,8 @@ function getAutomaticRecoveryCandidates({ model, provider, body, url, req, isPer
       mode: ADMISSION_MODES.LIVE,
       pricingOptions,
       requireVerifiedPricingUnderBudget: true,
+      // Preserve recovery's existing configured_default compatibility under a budget.
+      allowConfiguredDefaultPricing: true,
       deferLiveGuards: true,
       eligibilityRequest: req,
       isPermitted,

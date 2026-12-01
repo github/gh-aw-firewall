@@ -86,7 +86,6 @@ describe('shared per-model admission (model-admission.js)', () => {
       AWF_MODEL_MULTIPLIERS: JSON.stringify({ 'gpt-5.3-codex': 5 }),
       // Tiny exact-decimal budget verifies all three callers use exact budget detection.
       AWF_MAX_AI_CREDITS: '1e-350',
-      AWF_DEFAULT_AI_CREDITS_PRICING: JSON.stringify({ input: 3, output: 15 }),
     });
 
     const { identity: harnessBlockedIdentity } = mods.identity.resolveModelIdentity('gpt-5.4', 'copilot');
@@ -116,7 +115,7 @@ describe('shared per-model admission (model-admission.js)', () => {
       'gpt-5-codex',            // retired
       'claude-opus-4.6',        // disallowed by model policy
       'gpt-5.3-codex',          // exceeds max-model-multiplier cap
-      'unpriced-default-only',  // no verified pricing under AI-credit budget (default pricing only)
+      'unpriced-model',         // no verified pricing under AI-credit budget
       'gpt-5.4',                // harness-incompatible
       'claude-sonnet-4.6',      // admitted
     ];
@@ -185,6 +184,40 @@ describe('shared per-model admission (model-admission.js)', () => {
     expect(selectorAdmitted).toEqual(['claude-sonnet-4.6']);
     expect(routerFallbackAdmitted).toEqual(['claude-sonnet-4.6']);
     expect(recoveryAdmitted).toEqual(['claude-sonnet-4.6']);
+  });
+
+  it('preserves recovery admission for configured_default tariffs under a credit budget while selector and router fallback keep rejecting them', () => {
+    const mods = loadModules({
+      AWF_MAX_AI_CREDITS: '10',
+      AWF_DEFAULT_AI_CREDITS_PRICING: JSON.stringify({ input: 3, output: 15 }),
+    });
+    const runtimeRecords = [makeCopilotRecord('unpriced-default-only')];
+    const runtimeCatalog = { copilot: runtimeRecords };
+    mods.runtimeCatalog.replaceRuntimeModels('copilot', runtimeRecords);
+
+    expect(mods.selector.passesStaticModelPreflight('unpriced-default-only', 'copilot', {
+      pricingCatalogue: null,
+      runtimeCatalog,
+    })).toBe(false);
+
+    const executor = mods.executorMod.createRoutingProviderExecutor({
+      getAdapter: () => ({ isEnabled: () => true }),
+      proxyRequest: jest.fn(),
+      checkRateLimit: () => false,
+    });
+    expect(() => executor.checkBeforePrimary({
+      selection: { provider: 'copilot', wire_model: 'unpriced-default-only', selection_source: 'fallback' },
+      awfCatalogue: null,
+    })).toThrow(/verified pricing/i);
+
+    const recoveryAdmitted = mods.recovery.getAutomaticRecoveryCandidates({
+      model: 'original-unavailable-model',
+      provider: 'copilot',
+      body: Buffer.from(JSON.stringify({ model: 'original-unavailable-model', messages: [] })),
+      url: '/v1/chat/completions',
+      req: { url: '/v1/chat/completions', awfCatalogue: null, awfRuntimePricing: runtimeCatalog },
+    });
+    expect(recoveryAdmitted).toEqual(['unpriced-default-only']);
   });
 
   it('skips live guard callback for unpriced recovery candidates under an AI-credit budget', () => {
