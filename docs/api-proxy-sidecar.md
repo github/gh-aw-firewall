@@ -1266,9 +1266,9 @@ Before an automatic upstream inference attempt, a candidate must have a
 `compatible` assessment for the captured request and concrete endpoint plan.
 Both `incompatible` and `unverified` candidates are skipped, preserving candidate
 order and all existing policy, retirement, harness, recovery opt-out and budget
-checks. This applies to ordered/automatic replacement, synthesized initial
-resolver fallback, alias endpoint recovery and alternate wire-endpoint retry,
-not primary direct-request pass-through or an explicitly matched alias.
+checks. This applies to ordered/automatic replacement, alias endpoint recovery
+and alternate wire-endpoint retry, not primary direct-request pass-through or
+an explicitly matched alias.
 No new opt-in flag or recovery trigger is introduced. Skips dispatch no inference
 and consume no inference usage or extra pricing selection.
 Existing same-provider Gemini/Vertex native model-path rewrites remain
@@ -1301,9 +1301,7 @@ fallbacks retain native passthrough when only the path's model identifier change
 the body, backend, method and query remain unchanged. No directed translation
 contract or native feature-support claim is invented. Candidate policy,
 eligibility and budget checks still apply; unknown methods and cross-provider
-native directions remain unverified or unroutable. Initial synthesized resolver
-fallbacks use the same recognized native inference paths; an unchanged unknown
-endpoint does not establish passthrough compatibility. Primary direct requests
+native directions remain unverified or unroutable. Primary direct requests
 on those endpoints retain their existing behavior.
 Native Gemini/Vertex endpoints remain outside the endpoint-scoped recent
 compatibility diagnostics.
