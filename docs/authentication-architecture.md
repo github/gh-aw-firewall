@@ -755,7 +755,7 @@ The federation beta is a routing switch used only for the JWT-bearer exchange. I
 
 All token providers cache the exchanged credentials and schedule proactive refresh:
 
-- **Refresh timing:** 75% of the token lifetime, with a minimum 1 ms delay (`max(1, floor(lifetime × 0.75 × 1000))`). A 300-second token refreshes after 225 seconds; a one-hour token after 45 minutes. There is no fixed safety margin subtracted from the lifetime.
+- **Refresh timing:** 75% of the token lifetime, with a minimum 1 ms delay (`max(1, floor(lifetime × 0.75 × 1000))`). A 300-second token refreshes after 225 seconds; a one-hour token after 45 minutes. There is no fixed safety margin subtracted from the lifetime. Two providers cap the lifetime before this calculation: OpenAI at 3600 seconds, and Databricks at the earliest of the exchange lifetime, 300 seconds, and the GitHub JWT expiry.
 - **Background refresh:** Non-blocking timer (`setTimeout` with `.unref()`)
 - **Retry on failure:** Startup initialization makes up to three attempts with a linearly increasing delay (`retryDelayMs × attempt`, default 30 s). After startup, a failed refresh retries after the configured delay (default 30 s), no later than halfway through the cached token's remaining lifetime (minimum 1 s) while it is still valid, and keeps retrying at the configured delay once it has expired.
 - **Graceful degradation:** Returns `null` if no valid token; upstream gets 503

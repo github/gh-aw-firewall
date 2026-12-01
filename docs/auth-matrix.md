@@ -97,7 +97,7 @@ Note: When Azure OIDC is active, the header switches from `api-key:` back to `Au
 
 ### OpenAI Native Workload Identity Federation
 
-When `AWF_AUTH_TYPE=github-oidc` and `AWF_AUTH_PROVIDER=openai`, the sidecar requests a GitHub Actions OIDC token and exchanges it for an OpenAI access token. The short-lived token is cached and refreshed before expiry; it is never passed to the agent.
+When `AWF_AUTH_TYPE=github-oidc` and `AWF_AUTH_PROVIDER=openai`, the sidecar requests a GitHub Actions OIDC token and exchanges it for an OpenAI access token. The short-lived token is cached and refreshed before expiry; it is never passed to the agent. The sidecar caps the exchanged token lifetime at 3600 seconds, even when the exchange returns a longer `expires_in`.
 
 | Setting | Value |
 |---------|-------|
