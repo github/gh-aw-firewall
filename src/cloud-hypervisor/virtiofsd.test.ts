@@ -13,6 +13,8 @@ import {
   captureVirtiofsdProcessIdentity,
   findForbiddenVirtiofsdOption,
 } from './virtiofsd-sandbox';
+import { buildVirtiofsdArgs as buildLaunchArgs, launchVirtiofsd } from './virtiofsd-launch';
+import { stageVirtiofsdMount } from './virtiofsd-mount-staging';
 
 const workspace = {
   tag: 'workspace',
@@ -1082,6 +1084,31 @@ describe('VirtiofsdManager', () => {
     expect(unmountAttempts).toBe(2);
   });
 
+  it('retains a running daemon and its mounts until termination succeeds', async () => {
+    const deps = dependencies();
+    const started = manager(deps);
+    await started.start([cache]);
+    const child = (deps.launch as jest.Mock).mock.results[0].value as ExecaChildProcess<string>;
+    (child.kill as jest.Mock).mockImplementationOnce(() => {
+      throw new Error('termination failed');
+    });
+    (deps.runTool as jest.Mock).mockClear();
+    (deps.writeFile as jest.Mock).mockClear();
+
+    await expect(started.stop()).rejects.toThrow('termination failed');
+    expect(child.kill).toHaveBeenCalledWith('SIGTERM', { forceKillAfterTimeout: 2000 });
+    expect(deps.writeFile).not.toHaveBeenCalled();
+    expect(deps.rm).not.toHaveBeenCalled();
+    expect(deps.runTool).not.toHaveBeenCalled();
+    expect(deps.rmdir).not.toHaveBeenCalled();
+
+    await started.stop();
+    expect(child.kill).toHaveBeenCalledTimes(2);
+    expect(deps.rm).toHaveBeenCalledWith('/run/awf/run/virtiofs-0.sock', { force: true });
+    expect(deps.runTool).toHaveBeenCalledWith('/usr/bin/umount', ['/run/awf-shares/run/0-cache']);
+    expect(deps.rmdir).toHaveBeenLastCalledWith('/run/awf-shares/run');
+  });
+
   it('aggregates diagnostic and socket cleanup failures and retries retained state', async () => {
     let failCleanup = true;
     const deps = dependencies({
@@ -1328,5 +1355,79 @@ describe('VirtiofsdManager host mount-tree enforcement', () => {
       }),
     ).rejects.toThrow(/cannot receive writable overlays/);
     expect(deps.launch).not.toHaveBeenCalled();
+  });
+});
+
+describe('virtiofsd mount staging', () => {
+  it.each([
+    { failRemount: false, failRollback: false },
+    { failRemount: false, failRollback: true },
+    { failRemount: true, failRollback: false },
+    { failRemount: true, failRollback: true },
+  ])('preserves the setup error and rolls back a read-only bind ($failRemount, $failRollback)', async ({
+    failRemount, failRollback,
+  }) => {
+    const setupError = new Error('mount setup failed');
+    const rootPath = '/run/awf-shares/run/0-cache';
+    const deps = dependencies({
+      runTool: jest.fn(async (command: string, args: readonly string[]) => {
+        if (command === '/usr/bin/umount') {
+          if (failRollback) throw new Error('unmount failed');
+        } else if (args[0] === (failRemount ? '-o' : '--bind')) {
+          throw setupError;
+        }
+      }),
+      rmdir: failRollback
+        ? jest.fn().mockRejectedValue(new Error('rmdir failed'))
+        : jest.fn().mockResolvedValue(undefined),
+    });
+    const orphanedMountTrees: Parameters<typeof stageVirtiofsdMount>[0]['orphanedMountTrees'] = [];
+
+    await expect(stageVirtiofsdMount({
+      directoryExport: cache,
+      rootPath,
+      tools: { mount: '/usr/bin/mount', umount: '/usr/bin/umount' },
+      dependencies: deps,
+      orphanedMountTrees,
+    })).rejects.toBe(setupError);
+
+    expect(deps.mkdir).toHaveBeenCalledWith(rootPath, { recursive: true, mode: 0o700 });
+    expect(deps.runTool).toHaveBeenCalledTimes(failRemount ? 3 : 1);
+    if (failRemount) {
+      expect(deps.runTool).toHaveBeenLastCalledWith('/usr/bin/umount', [rootPath]);
+    }
+    expect(deps.rmdir).toHaveBeenCalledWith(rootPath);
+    expect(orphanedMountTrees).toEqual([]);
+    expect(deps.launch).not.toHaveBeenCalled();
+  });
+});
+
+describe('virtiofsd launch', () => {
+  it('keeps the facade argv builder as the same public function', () => {
+    expect(buildVirtiofsdArgs).toBe(buildLaunchArgs);
+  });
+
+  it('captures only the newest 256 KiB independently for stdout and stderr', () => {
+    const deps = dependencies();
+    const daemon = launchVirtiofsd('/opt/virtiofsd', [], {
+      export: workspace,
+      socketPath: '/run/awf/run/virtiofs-0.sock',
+      logPath: '/run/awf/run/virtiofs-0.log',
+      evidencePath: '/run/awf/run/virtiofs-0-confinement.json',
+    }, { sharedDirectory: workspace.source }, deps);
+    const limit = 256 * 1024;
+    const stdout = Buffer.alloc(limit + 10, 'a');
+    const stderr = 'b'.repeat(limit + 10);
+    daemon.process.stdout?.emit('data', stdout);
+    daemon.process.stdout?.emit('data', 'stdout tail');
+    daemon.process.stderr?.emit('data', stderr);
+    daemon.process.stderr?.emit('data', Buffer.from('stderr tail'));
+
+    expect(daemon.stdout.contents()).toEqual(
+      Buffer.concat([stdout, Buffer.from('stdout tail')]).subarray(-limit),
+    );
+    expect(daemon.stderr.contents()).toEqual(
+      Buffer.from(`${stderr}stderr tail`).subarray(-limit),
+    );
   });
 });
