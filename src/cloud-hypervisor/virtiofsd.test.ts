@@ -1089,11 +1089,13 @@ describe('VirtiofsdManager', () => {
     const started = manager(deps);
     await started.start([cache]);
     const child = (deps.launch as jest.Mock).mock.results[0].value as ExecaChildProcess<string>;
-    (child.kill as jest.Mock).mockImplementationOnce(() => false);
+    (child.kill as jest.Mock).mockImplementationOnce(() => {
+      throw new Error('termination failed');
+    });
     (deps.runTool as jest.Mock).mockClear();
     (deps.writeFile as jest.Mock).mockClear();
 
-    await started.stop();
+    await expect(started.stop()).rejects.toThrow('termination failed');
     expect(child.kill).toHaveBeenCalledWith('SIGTERM', { forceKillAfterTimeout: 2000 });
     expect(deps.writeFile).not.toHaveBeenCalled();
     expect(deps.rm).not.toHaveBeenCalled();
