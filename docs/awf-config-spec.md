@@ -459,6 +459,24 @@ The following CLI flag has no config-file equivalent by design:
 - `-e, --env <KEY=VALUE>` — inject a single environment variable into
   the agent container *(repeatable; CLI-only)*
 
+### 5.1 Agent egress and HTTP MCP servers
+
+`network.allowDomains` controls the agent's direct domain access, not the
+outbound connections made by a trusted MCP gateway outside the agent firewall.
+Compilers MUST NOT automatically add HTTP MCP server domains to this list when
+the gateway calls those servers. Gateway reachability is configured separately,
+for example through `network.topologyAttach`.
+
+With no other agent domain requirements, the compiler SHOULD emit
+`"network": {"allowDomains": []}`. AWF accepts this empty list and denies
+unlisted agent domain access while preserving separately configured gateway
+reachability. AWF does not inspect HTTP MCP server declarations or remove
+domains already supplied by a compiler.
+
+When the agent must call a remote server directly, users add its domain to
+gh-aw's `network.allowed` (AWF's `network.allowDomains`). The compiler-side
+automatic-domain fix is tracked in [github/gh-aw#82470](https://github.com/github/gh-aw/issues/82470).
+
 ## 6. Standard Input Mode
 
 A conforming implementation MUST accept `--config -` to read configuration
@@ -2791,9 +2809,14 @@ Codex, `["/v1/messages"]` for Claude, `["/responses", "/chat/completions"]` for
 Copilot CLI, or all three for Pi), AWF treats it as an unordered allowlist and
 intersects each model's endpoints that are suitable for an agent with that list
 before offering candidates to the classifier, the router, or the routing
-fallback. For example, native OpenAI `gpt-6.2-sol` supports Chat Completions for
-plain requests, but is only eligible on `/responses` for automatic launches
-because it requires that endpoint for tool calls. A model with no eligible
+fallback. For native OpenAI and Anthropic models without live endpoint
+capabilities, tool-using automatic launches require an exact reviewed
+`features.tool_calls.state === "supported"` fact on the endpoint (projected into
+`modelProtocols` from `native-protocols.json` and `decisions.json`). For
+example, native OpenAI `gpt-6.2-sol`, `gpt-6.2-astra`, and `gpt-6.1-terra`
+support Chat Completions for plain requests, but are only eligible on
+`/responses` for tool-using launches because their reviewed facts record that
+tool calling requires Responses. A model with no eligible
 endpoint in the list is excluded from the pool (failing with
 `no_route` if no choice remains), and each surviving candidate's protocol is
 chosen from the intersection using AWF's deterministic effort-aware preference
