@@ -246,6 +246,15 @@ test.each([[400, 'model_not_supported'], [404, 'model_not_found']])(
   },
 );
 
+test('uses the fallback source selected for the failed attempt instead of rereading the chain', async () => {
+  catalog.replaceRuntimeModels('copilot', [record('primary'), record('automatic-next')]);
+  await start({ model: 'primary', messages: [] });
+  process.env.AWF_FALLBACK_MODELS = 'explicit-next';
+  await reject(0);
+  expect(requests).toHaveLength(2);
+  expect(JSON.parse(sent(1)).model).toBe('automatic-next');
+});
+
 test('treats explicit fallbackModels as exclusive without appending automatic alternatives', async () => {
   process.env.AWF_FALLBACK_MODELS = 'chosen-1,chosen-2';
   catalog.replaceRuntimeModels('copilot', [record('primary'), record('claude-sonnet-4.6')]);

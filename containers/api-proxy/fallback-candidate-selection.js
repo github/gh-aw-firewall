@@ -34,7 +34,7 @@ function buildFallbackCandidates({
   return ['model_not_supported', 'model_endpoint_incompatible'].includes(reason) &&
     (req.awfAutomaticRecoveryCount || (req.awfRecoveryAttempts ? 1 : 0)) < MAX_AUTOMATIC_RECOVERIES
     ? getAutomaticRecoveryCandidates({
-      model: attempted[0].model, provider,
+      model: attempted[0].model, provider, fallbackSource,
       body: origin.sourceBody, url: req.url, req, isPermitted,
     }).map(model => `${provider}/${model}`)
     : [];

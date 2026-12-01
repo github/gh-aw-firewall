@@ -99,7 +99,7 @@ test.each(['model_not_supported', 'model_endpoint_incompatible'])(
     };
     expect(buildFallbackCandidates(params)).toEqual(['copilot/auto-next', 'copilot/auto-last']);
     expect(getAutomaticRecoveryCandidates).toHaveBeenCalledWith({
-      model: 'first', provider: 'copilot', body: params.origin.sourceBody,
+      model: 'first', provider: 'copilot', fallbackSource: 'automatic', body: params.origin.sourceBody,
       url: params.req.url, req: params.req, isPermitted: params.isPermitted,
     });
     expect(params.chain).toEqual([]);
