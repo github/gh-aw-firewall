@@ -5,71 +5,22 @@ import execa from 'execa';
 import type { WrapperConfig } from './types';
 import { AGENT_CONTAINER_NAME } from './constants';
 import { getLocalDockerEnv } from './docker-host';
-import { normalizeDockerHostPathPrefix } from './services/host-path-prefix';
 import {
-  BOOTSTRAP_ENV, BOOTSTRAP_PATH, BOOTSTRAP_TARGETS, CHROOT_GATE_VERSION,
-  COMMAND_GATE, CONTROL_DIR, ENTRYPOINT, ENTRYPOINT_PATH, wrapPrivateHostSocketCommand,
-} from './private-host-socket-gate';
+  contains, coordinate, failure, inspectHostSource, parseSocketMountInfo,
+} from './private-host-socket-mount-info';
 import {
-  assertAgentMountsIsolated, assertDisjoint, assertNestedTargetHasNoSymlink,
-  assertRootOverlayBackingsIsolated, contains, coordinate, dockerStoragePaths,
-  failure, inspectHostSource, overlaps, parseSocketMountInfo, readPrivateDirectories,
-} from './private-host-socket-mounts';
-import type { MountIdentity } from './private-host-socket-mounts';
+  assertAgentMountsIsolated, assertDisjoint, assertDockerSocketDisjoint, assertNestedTargetHasNoSymlink,
+  assertPrivateHostSocketRuntime, assertRootOverlayBackingsIsolated, dockerStoragePaths,
+  privateSocketDockerHost, readPrivateDirectories,
+} from './private-host-socket-runtime-assertions';
+import {
+  BOOTSTRAP_ENV, BOOTSTRAP_PATH, CHROOT_GATE_VERSION, COMMAND_GATE, CONTROL_DIR,
+  ENTRYPOINT, ENTRYPOINT_PATH, wrapPrivateHostSocketCommand,
+} from './private-host-socket-gate-scripts';
 import { assertAgentContainerInspection } from './private-host-socket-inspection';
 
-export { parseSocketMountInfo } from './private-host-socket-mounts';
-
-function assertDockerSocketDisjoint(config: WrapperConfig, hostMounts: MountIdentity[], agentMounts: MountIdentity[]): void {
-  for (const socket of new Set([privateSocketDockerHost(config)!.slice('unix://'.length), '/run/docker.sock', '/var/run/docker.sock'])) {
-    if (!fs.existsSync(socket)) continue;
-    if (fs.statSync(socket).nlink !== 1) throw failure('hard-linked Docker control socket');
-    const identity = coordinate(socket, hostMounts);
-    if (agentMounts.some(mount => mount.device === identity.device && overlaps(mount.root, identity.root))) {
-      throw failure('an agent mount exposes the Docker control socket');
-    }
-  }
-}
-
-export function privateSocketDockerHost(config: WrapperConfig): string | undefined {
-  if (!config.privateHostSocketDirs?.length) return undefined;
-  const dockerEnv = getLocalDockerEnv();
-  const host = config.awfDockerHost ?? dockerEnv.DOCKER_HOST ?? 'unix:///var/run/docker.sock';
-  if (dockerEnv.DOCKER_CONTEXT || !/^unix:\/\/\/[^/\s][^\s]*$/.test(host)) {
-    throw failure('requires an explicit local Linux Docker/runc Unix endpoint without DOCKER_CONTEXT');
-  }
-  // Explicit DOCKER_HOST takes precedence over a persisted currentContext.
-  return host;
-}
-
-export function assertPrivateHostSocketRuntime(config: WrapperConfig): void {
-  if (!config.privateHostSocketDirs?.length) return;
-  privateSocketDockerHost(config);
-  if (
-    process.platform !== 'linux'
-    || process.getuid?.() !== 0
-    || (config.containerRuntime !== undefined && config.containerRuntime !== 'runc')
-    || config.enableDind || config.runnerTopology === 'arc-dind' || config.legacySecurity
-    || config.chrootBinariesSourcePath
-    || (config.dockerHostPathPrefix && normalizeDockerHostPathPrefix(config.dockerHostPathPrefix) !== '/')
-  ) {
-    throw failure('requires privileged host inspection with local Linux Docker/runc without DinD, host-path translation, or legacy security');
-  }
-  if (config.enableHostAccess) throw failure('host access could expose Docker control endpoints');
-  for (const volume of config.volumeMounts ?? []) {
-    const [source, target] = volume.split(':');
-    if (!source || source.split('/').some(component => component === '.' || component === '..')) {
-      throw failure('path traversal components are unsupported');
-    }
-    if (!target || !path.isAbsolute(target) || target.split('/').some(component => component === '.' || component === '..')) {
-      throw failure('unsupported custom mount target');
-    }
-    const guestTarget = target === '/host' ? '/' : target.startsWith('/host/') ? target.slice('/host'.length) : target;
-    if (BOOTSTRAP_TARGETS.some(protectedTarget => overlaps(protectedTarget, guestTarget))) {
-      throw failure('custom mounts may not replace trusted bootstrap paths');
-    }
-  }
-}
+export { parseSocketMountInfo } from './private-host-socket-mount-info';
+export { assertPrivateHostSocketRuntime, privateSocketDockerHost } from './private-host-socket-runtime-assertions';
 
 /**
  * Applied to the final Compose service, after optional mounts and path translation.
