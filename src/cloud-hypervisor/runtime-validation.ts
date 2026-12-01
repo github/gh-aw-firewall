@@ -2,6 +2,7 @@ import { getLocalDockerEnv } from '../docker-host';
 import type { CloudHypervisorOptions, WrapperConfig } from '../types';
 import { CLOUD_HYPERVISOR_MOUNT_POLICIES } from '../types/runtime-options';
 import { assertGithubHostedRunnerEligibility } from './host-eligibility';
+import { assertDevelopmentArtifactBypassAllowed } from './artifact-trust';
 import {
   isCloudHypervisorAgentAcceptanceWorkflow,
   isCloudHypervisorScriptAcceptanceWorkflow,
@@ -107,14 +108,7 @@ export function assertCloudHypervisorRuntimeCompatibility(
     if (!isPrimaryCloudHypervisorRuntime(config)) {
       throw new Error('Cloud Hypervisor enclaves require attested common artifacts');
     }
-    if (
-      process.env.AWF_CLOUD_HYPERVISOR_DEVELOPMENT_ALLOW_UNATTESTED_ARTIFACTS !== '1'
-    ) {
-      throw new Error(
-        'Cloud Hypervisor development artifact bypass requires ' +
-        'AWF_CLOUD_HYPERVISOR_DEVELOPMENT_ALLOW_UNATTESTED_ARTIFACTS=1',
-      );
-    }
+    assertDevelopmentArtifactBypassAllowed();
     const digests = cloudHypervisor.sha256;
     if (
       !digests?.cloudHypervisor ||

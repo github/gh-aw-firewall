@@ -3,6 +3,7 @@ import { createHash } from 'crypto';
 import * as os from 'os';
 import * as path from 'path';
 import {
+  assertDevelopmentArtifactBypassAllowed,
   assertDigest,
   assertTrustedHostTool,
   assertTrustedRegularFile,
@@ -20,6 +21,31 @@ describe('Cloud Hypervisor artifact trust', () => {
   afterEach(() => {
     delete process.env.SUDO_UID;
     jest.restoreAllMocks();
+  });
+
+  it.each([undefined, '', '0', 'true', '01', ' 1', '1 ', '1\n'])(
+    'rejects development artifact bypass with opt-in value %p', (value) => {
+      expect(() => assertDevelopmentArtifactBypassAllowed({
+        AWF_CLOUD_HYPERVISOR_DEVELOPMENT_ALLOW_UNATTESTED_ARTIFACTS: value,
+      })).toThrow(new Error(
+        'Cloud Hypervisor development artifact bypass requires ' +
+        'AWF_CLOUD_HYPERVISOR_DEVELOPMENT_ALLOW_UNATTESTED_ARTIFACTS=1',
+      ));
+    },
+  );
+
+  it('allows development artifact bypass only with the exact opt-in value', () => {
+    expect(() => assertDevelopmentArtifactBypassAllowed({
+      AWF_CLOUD_HYPERVISOR_DEVELOPMENT_ALLOW_UNATTESTED_ARTIFACTS: '1',
+    })).not.toThrow();
+  });
+
+  it('checks the current process environment by default', () => {
+    jest.replaceProperty(process, 'env', { ...process.env });
+    delete process.env.AWF_CLOUD_HYPERVISOR_DEVELOPMENT_ALLOW_UNATTESTED_ARTIFACTS;
+    expect(() => assertDevelopmentArtifactBypassAllowed()).toThrow();
+    process.env.AWF_CLOUD_HYPERVISOR_DEVELOPMENT_ALLOW_UNATTESTED_ARTIFACTS = '1';
+    expect(() => assertDevelopmentArtifactBypassAllowed()).not.toThrow();
   });
 
   it.each([

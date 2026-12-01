@@ -8,7 +8,7 @@ jest.mock('./upstream-protocol-translation', () => ({
 const { createProtocolTranslation } = require('./upstream-protocol-translation');
 const { createModelFallback } = require('./attempt-recovery-fallback');
 
-function setup({ chain = ['anthropic/second', 'next'], automaticRecovery = false } = {}) {
+function setup({ chain = ['anthropic/second', 'next'], fallbackSource = 'explicit' } = {}) {
   const assessment = { compatibility: { status: 'compatible', features: [], reasons: [] } };
   const body = Buffer.from('{"model":"first","messages":[]}');
   const cancellation = {
@@ -23,7 +23,7 @@ function setup({ chain = ['anthropic/second', 'next'], automaticRecovery = false
   };
   const context = {
     req, res, cancellation, body, provider: 'openai', requestId: 'fallback-test', startTime: 123, span: {},
-    targetHost: 'api.openai.com', upstreamPath: req.url, origin, chain, automaticRecovery,
+    targetHost: 'api.openai.com', upstreamPath: req.url, origin, chain, fallbackSource,
     current: { model: 'first', location: 'body' },
     attempted: [{ provider: 'copilot', model: 'original' }, { provider: 'openai', model: 'first' }],
     isPermitted: model => model !== 'blocked',
@@ -145,12 +145,11 @@ test('broker authentication failures do not advance the chain', async () => {
 });
 
 test('automatic model-not-supported exhaustion handles the response instead of abandoning', () => {
-  const { context, dependencies, state, onModelFallback } = setup({
-    chain: ['blocked'], automaticRecovery: true,
+  const { context, dependencies, onModelFallback } = setup({
+    chain: [], fallbackSource: 'automatic',
   });
   const abandon = jest.fn();
   expect(onModelFallback({ reason: 'model_not_supported', abandon })).toBe(true);
-  expect(state.exhausted).toBe(true);
   expect(abandon).not.toHaveBeenCalled();
   expect(context.res.writeHead).toHaveBeenCalledWith(502, expect.any(Object));
   expect(JSON.parse(context.res.end.mock.calls[0][0]).error.code).toBe('model_fallback_exhausted');

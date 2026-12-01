@@ -80,7 +80,7 @@ test.each(['model_not_supported', 'model_endpoint_incompatible'])(
   'treats an explicit chain as exclusive for %s without appending automatic recovery',
   reason => {
     const params = {
-      ...selection(), chain: ['explicit'], automaticRecovery: true, reason,
+      ...selection(), fallbackSource: 'explicit', chain: ['explicit'], reason,
       req: { url: '/v1/responses' },
     };
     expect(buildFallbackCandidates(params)).toEqual(['explicit']);
@@ -94,12 +94,12 @@ test.each(['model_not_supported', 'model_endpoint_incompatible'])(
   'expands automatic recovery for %s when no explicit chain is configured without mutating inputs',
   reason => {
     const params = {
-      ...selection(), chain: [], automaticRecovery: true, reason,
+      ...selection(), fallbackSource: 'automatic', chain: [], reason,
       req: { url: '/v1/responses' },
     };
     expect(buildFallbackCandidates(params)).toEqual(['copilot/auto-next', 'copilot/auto-last']);
     expect(getAutomaticRecoveryCandidates).toHaveBeenCalledWith({
-      model: 'first', provider: 'copilot', body: params.origin.sourceBody,
+      model: 'first', provider: 'copilot', fallbackSource: 'automatic', body: params.origin.sourceBody,
       url: params.req.url, req: params.req, isPermitted: params.isPermitted,
     });
     expect(params.chain).toEqual([]);
@@ -108,23 +108,28 @@ test.each(['model_not_supported', 'model_endpoint_incompatible'])(
 );
 
 test.each([
-  [false, 'model_not_supported', {}],
-  [true, 'upstream_5xx', {}],
-  [true, 'model_not_supported', { awfAutomaticRecoveryCount: MAX_AUTOMATIC_RECOVERIES }],
-  [true, 'model_endpoint_incompatible', { awfAutomaticRecoveryCount: MAX_AUTOMATIC_RECOVERIES + 1 }],
-])('does not expand recovery outside its reason and attempt budget: %s, %s, %j',
-  (automaticRecovery, reason, req) => {
+  ['none', 'model_not_supported', {}],
+  ['automatic', 'upstream_5xx', {}],
+  ['automatic', 'model_not_supported', { awfAutomaticRecoveryCount: MAX_AUTOMATIC_RECOVERIES }],
+  ['automatic', 'model_endpoint_incompatible', { awfAutomaticRecoveryCount: MAX_AUTOMATIC_RECOVERIES + 1 }],
+])('does not expand recovery outside its source, reason or attempt budget: %s, %s, %j',
+  (fallbackSource, reason, req) => {
     expect(buildFallbackCandidates({
-      ...selection(), chain: ['explicit'], automaticRecovery, reason, req,
-    })).toEqual(['explicit']);
+      ...selection(), fallbackSource, chain: [], reason, req,
+    })).toEqual([]);
     expect(getAutomaticRecoveryCandidates).not.toHaveBeenCalled();
   },
 );
 
+test('requires a fallback source rather than inferring it from a configured chain', () => {
+  expect(() => buildFallbackCandidates({ ...selection(), chain: ['explicit'] }))
+    .toThrow('Invalid retry fallback source');
+});
+
 test('recovery attempts without an explicit count still allow expansion below the limit', () => {
   const req = { url: '/v1/responses', awfRecoveryAttempts: [{ provider: 'openai', model: 'first' }] };
   expect(buildFallbackCandidates({
-    ...selection(), chain: [], automaticRecovery: true, reason: 'model_not_supported', req,
+    ...selection(), fallbackSource: 'automatic', chain: [], reason: 'model_not_supported', req,
   })).toEqual(['copilot/auto-next', 'copilot/auto-last']);
 });
 
