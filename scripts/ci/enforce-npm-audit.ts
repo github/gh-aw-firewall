@@ -19,7 +19,7 @@ interface Acceptance {
 
 export function validateAcceptances(value: unknown, now = new Date()): Acceptance[] {
   if (!record(value) || !Array.isArray(value.acceptances) ||
-      value.acceptances.length === 0 || value.acceptances.length > allowed.size) {
+      value.acceptances.length > allowed.size) {
     throw new Error('Invalid npm audit acceptances');
   }
   const seen = new Set<string>();
