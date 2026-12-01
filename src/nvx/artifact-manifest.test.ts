@@ -25,15 +25,19 @@ describe('NVX artifact manifest', () => {
     expect(JSON.stringify(manifest())).toBe(unchanged);
   });
 
-  it.each(['openvmm', 'kernel', 'initramfs'] as const)(
-    'overrides the %s digest without changing other fixture defaults',
-    (name) => {
-      const expected = manifest();
-      const sha256 = 'f'.repeat(64);
-      expected.artifacts[name].sha256 = sha256;
-      expect(manifest({ [name]: sha256 })).toEqual(expected);
-    },
-  );
+  it('overrides artifact digests without changing other fixture defaults', () => {
+    const expected = manifest();
+    const digests = {
+      openvmm: 'f'.repeat(64),
+      kernel: 'e'.repeat(64),
+      initramfs: 'd'.repeat(64),
+    };
+    expected.artifacts.openvmm.sha256 = digests.openvmm;
+    expect(manifest({ openvmm: digests.openvmm })).toEqual(expected);
+    expected.artifacts.kernel.sha256 = digests.kernel;
+    expected.artifacts.initramfs.sha256 = digests.initramfs;
+    expect(manifest(digests)).toEqual(expected);
+  });
 
   it('pins the expected NVX release and source revisions', () => {
     expect({
