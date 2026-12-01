@@ -8,10 +8,10 @@ const approvedSources = require('./maintenance-sources.json');
 
 const file = 'shared/model-information/sources/coding-tiers.json';
 const fields = ['codingTier', 'releaseDate'];
-const agentProtocols = new Set(['responses', 'chat_completions', 'messages']);
+const agentProtocols = new Set(['responses', 'chat_completions', 'messages', 'generate_content']);
 const exactId = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/i;
 const evidenceSources = new Set(['copilot-models', 'copilot-model-comparison', 'copilot-changelog', 'copilot-pricing',
-  'openai-models', 'anthropic-models', 'gemini-models', 'xai-models']);
+  'openai-models', 'anthropic-models', 'gemini-models', 'gemini-thinking', 'xai-models']);
 const tierSources = new Map(approvedSources.filter(source => evidenceSources.has(source.id) || source.kind === 'announcement')
   .map(source => [source.id, source.urls]));
 const entriesById = doc => new Map(doc.entries.map(entry => [entry.lookupId, entry]));
@@ -33,10 +33,14 @@ function coverage(cwd, directory, text) {
       const { lookupId: id, provider } = model.identity;
       const inactive = ['removed', 'retired'].includes(model.lifecycle.status);
       if (inactive) retired.add(`${provider}/${id}`);
-      if (provider === 'openai' || provider === 'anthropic') {
+      if (provider === 'openai' || provider === 'anthropic' || provider === 'gemini') {
         if (inactive) seed.delete(id);
         if (!inactive && exactId.test(id) && model.provenance.authority === 'maintained' &&
-            model.protocols?.some(p => p.support.state === 'supported' && agentProtocols.has(p.protocol))) {
+            model.protocols?.some(p =>
+              p.support.state === 'supported' &&
+              agentProtocols.has(p.protocol) &&
+              p.features?.tool_calls?.state !== 'unsupported',
+            )) {
           ids.add(id);
         }
         continue;

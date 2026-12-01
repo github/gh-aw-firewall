@@ -156,7 +156,7 @@ function lookupModelRoutingMetadata(model, provider) {
   };
 }
 
-const AGENT_MAPPING_ENDPOINTS = new Set(['chat_completions', 'responses', 'messages']);
+const AGENT_MAPPING_ENDPOINTS = new Set(['chat_completions', 'responses', 'messages', 'generate_content']);
 
 function hasExactModelEndpointEvidence(model, provider) {
   const exact = lookupExactModelEndpoints(model, provider);
