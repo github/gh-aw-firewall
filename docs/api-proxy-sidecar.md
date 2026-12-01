@@ -1478,16 +1478,22 @@ The management port (10000) exposes a sandbox-local, read-only `POST /select-mod
 **Supported providers:** `copilot` (GitHub Copilot catalog target), native `openai` (`https://api.openai.com`), native `anthropic` (`https://api.anthropic.com`), and native `gemini` (`https://generativelanguage.googleapis.com` with static `GEMINI_API_KEY` and no custom base path). Custom or unsupported deployments (Vertex, Gemini GCP OIDC, custom Gemini/OpenAI/Anthropic hosts, Foundry, Copilot BYOK) return `unsupported_provider` and never inherit native provider facts. Native Gemini selection is scoped to `POST /select-model` and does not extend `apiProxy.routing` router classification.
 
 An available endpoint is not necessarily suitable for a tool-using agent. Both
-`POST /select-model` and `apiProxy.routing` exclude native OpenAI `gpt-6.2-sol`
-from Chat Completions because its tool calls require `/responses`. When
-`/responses` is allowed, the model remains eligible there. If Chat Completions
-is the only allowed endpoint and no other model qualifies, `POST /select-model`
-returns `no_eligible_candidate`. On native Gemini, `POST /select-model` selects
-only exact model IDs with reviewed `generate_content` protocol support,
-affirmative `tool_calls` support, and reviewed `thinkingLevel` facts; models
-lacking verified tool support or incompatible with the caller's requested
-thinking settings are excluded. Exact model pins and plain Chat Completions
-requests are unchanged.
+`POST /select-model` and `apiProxy.routing` (as well as same-provider automatic
+recovery) read exact reviewed per-endpoint `features.tool_calls` facts projected
+into `modelProtocols` from `shared/model-information/sources/native-protocols.json`
+and `shared/model-information/sources/decisions.json`. Native OpenAI models
+whose Chat Completions endpoint does not unconditionally support tool calls
+(such as `gpt-6.2-sol`, `gpt-6.2-astra`, and `gpt-6.1-terra`, which require
+`/responses` for tool calling) are excluded from Chat Completions for tool-using
+automatic launches and tool-using recovery. When `/responses` is allowed, those
+models remain eligible there. If Chat Completions is the only allowed endpoint
+and no other model qualifies, `POST /select-model` returns
+`no_eligible_candidate`. On native Gemini, `POST /select-model` selects only
+exact model IDs with reviewed `generate_content` protocol support, affirmative
+`tool_calls` support, and reviewed `thinkingLevel` facts; models lacking
+verified tool support or incompatible with the caller's requested thinking
+settings are excluded. Exact model pins and plain Chat Completions requests
+without tools are unchanged.
 
 **Request bounds:** 16 KiB maximum body size (`413`, `Connection: close`), 5-second body read timeout (`408`, `Connection: close`), closed JSON schema rejecting unknown fields (`400`), at most 64 `candidate_models` patterns of up to 128 characters each, and linear-time non-backtracking wildcard matching.
 

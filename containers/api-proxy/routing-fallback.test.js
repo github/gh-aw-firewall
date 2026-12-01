@@ -939,29 +939,54 @@ describe('named fallback fixtures', () => {
     return { result: await controller.run(), offeredToClassify, offeredToRoute };
   }
 
-  it('only offers native GPT-6.2 Sol to the router when Responses is allowed', async () => {
-    const models = [normalizeModel('gpt-6.2-sol', undefined, 'openai')];
-    const config = { provider: 'openai', supportedEfforts: ['medium'] };
-    const chatOnly = await runCapturedConstraintController({
-      models, config: { ...config, endpoints: ['/chat/completions'] }, behavior: 'valid_rank',
-    });
-    expect(chatOnly.result).toMatchObject({ ok: false, failure: { code: 'no_route' } });
-    expect(chatOnly.offeredToClassify).toEqual([]);
-    expect(chatOnly.offeredToRoute).toEqual([]);
+  it.each(['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra'])(
+    'follows the reviewed Chat Completions tool_calls fact for native %s in router ranking and fallback',
+    async (modelId) => {
+      const { lookupExactModelProtocolToolCalls } = require('./model-api-mapping');
+      const models = [normalizeModel(modelId, undefined, 'openai')];
+      const config = { provider: 'openai', supportedEfforts: ['medium'] };
+      const chatSupportsTools = lookupExactModelProtocolToolCalls(modelId, 'openai', 'chat-completions') === 'supported';
+      const chatOnly = await runCapturedConstraintController({
+        models, config: { ...config, endpoints: ['/chat/completions'] }, behavior: 'valid_rank',
+      });
+      if (chatSupportsTools) {
+        expect(chatOnly.result).toMatchObject({
+          ok: true,
+          selection: { wire_model: modelId, endpoint: '/chat/completions', selection_source: 'router' },
+        });
+      } else {
+        expect(chatOnly.result).toMatchObject({ ok: false, failure: { code: 'no_route' } });
+        expect(chatOnly.offeredToClassify).toEqual([]);
+        expect(chatOnly.offeredToRoute).toEqual([]);
+      }
 
-    const responsesAllowed = await runCapturedConstraintController({
-      models, config: { ...config, endpoints: ['/chat/completions', '/responses'] }, behavior: 'valid_rank',
-    });
-    expect(responsesAllowed.result).toMatchObject({
-      ok: true,
-      selection: {
-        wire_model: 'gpt-6.2-sol',
-        endpoint: '/responses',
-        choice: { model: 'openai/gpt-6.2-sol', effort: 'medium' },
-        selection_source: 'router',
-      },
-    });
-  });
+      const responsesAllowed = await runCapturedConstraintController({
+        models, config: { ...config, endpoints: ['/chat/completions', '/responses'] }, behavior: 'valid_rank',
+      });
+      expect(responsesAllowed.result).toMatchObject({
+        ok: true,
+        selection: {
+          wire_model: modelId,
+          endpoint: '/responses',
+          choice: { model: `openai/${modelId}`, effort: 'medium' },
+          selection_source: 'router',
+        },
+      });
+
+      const fallbackResponses = await runCapturedConstraintController({
+        models, config: { ...config, endpoints: ['/chat/completions', '/responses'] }, behavior: 'unhealthy',
+      });
+      expect(fallbackResponses.result).toMatchObject({
+        ok: true,
+        selection: {
+          wire_model: modelId,
+          endpoint: '/responses',
+          choice: { model: `openai/${modelId}`, effort: 'medium' },
+          selection_source: 'fallback',
+        },
+      });
+    },
+  );
 
   it('skips Chat-only models in both router ranking and fallback for a Codex-like Responses-only run', async () => {
     const models = [
