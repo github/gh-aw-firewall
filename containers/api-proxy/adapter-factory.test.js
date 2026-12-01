@@ -2,6 +2,58 @@
 
 const { buildProviderAdapter } = require('./adapter-factory');
 
+describe('adapter factory module boundaries', () => {
+  it.each([
+    './adapter-base',
+    './adapter-standard',
+    './adapter-oidc',
+    './adapter-factory',
+  ])('preserves the public exports when %s is loaded first', (entryPoint) => {
+    jest.isolateModules(() => {
+      require(entryPoint);
+      const factory = require('./adapter-factory');
+      expect(Object.keys(factory)).toEqual([
+        'createBaseAdapterConfig',
+        'createProviderAuthScaffold',
+        'createStandardProviderAdapter',
+        'createOidcAwareProviderAdapter',
+        'createAdapterMethods',
+        'buildProviderAdapter',
+      ]);
+      for (const modulePath of ['./adapter-base', './adapter-standard', './adapter-oidc']) {
+        for (const [name, implementation] of Object.entries(require(modulePath))) {
+          if (name !== 'buildUnconfiguredResponse') {
+            expect(factory[name]).toBe(implementation);
+          }
+        }
+      }
+
+      const bodyTransform = (body) => body;
+      const { createStandardProviderAdapter } = require('./adapter-standard');
+      const adapter = createStandardProviderAdapter({ MY_API_KEY: 'static-key' }, { bodyTransform }, {
+        envVars: {
+          keyEnvVar: 'MY_API_KEY',
+          targetEnvVar: 'MY_API_TARGET',
+          basePathEnvVar: 'MY_API_BASE_PATH',
+        },
+        name: 'test',
+        port: 10099,
+        defaultTarget: 'api.example.com',
+        createHeaderBuilders: ({ apiKey }) => ({
+          buildStaticHeaders: () => ({ 'x-api-key': apiKey }),
+          buildOidcHeaders: (token) => ({ 'x-api-key': token }),
+        }),
+        createAdapterMethodsOptions: { modelsPath: '/v1/models' },
+      });
+
+      expect(adapter.isEnabled()).toBe(true);
+      expect(adapter.getAuthHeaders()).toEqual({ 'x-api-key': 'static-key' });
+      expect(adapter.getBodyTransform()).toBe(bodyTransform);
+      expect(adapter.getModelsFetchConfig().url).toBe('https://api.example.com/v1/models');
+    });
+  });
+});
+
 describe('buildProviderAdapter', () => {
   function makeAdapterMethods(overrides = {}) {
     return {
