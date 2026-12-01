@@ -765,6 +765,216 @@ describe('offline scheduled source maintenance', () => {
     expect(() => buildReport(cwd, evidence)).toThrow('missing OpenAI-scoped reasoning evidence');
   });
 
+  it('validates Gemini-scoped quoted evidence for native Gemini protocols, tool_calls features, and thinking facts', async () => {
+    const nativeProtocols = require('./native-protocol-maintenance.cjs');
+    const nativeReasoning = require('./native-reasoning-maintenance.cjs');
+    const geminiModelsUrl = sources.find((item: { id: string }) => item.id === 'gemini-models').urls[0];
+    const geminiThinkingUrl = sources.find((item: { id: string }) => item.id === 'gemini-thinking').urls[0];
+    const openaiUrl = sources.find((item: { id: string }) => item.id === 'openai-models').urls[0];
+    const modelsQuote = 'Model code gemini-4-krypton supports generateContent and Function calling on the native Gemini API.';
+    const wrongModelQuote = 'Model code gemini-4-other supports generateContent and Function calling on the native Gemini API.';
+    const thinkingQuote = 'gemini-4-krypton supports thinkingLevel low, medium, high (default), and xhigh; minimal is unsupported.';
+    await captureSources(evidence, async (address: string) => {
+      if (address === geminiModelsUrl) return new Response(`<html><body>${modelsQuote} ${wrongModelQuote}</body></html>`);
+      if (address === geminiThinkingUrl) return new Response(`<html><body>${thinkingQuote}</body></html>`);
+      if (address === openaiUrl) return new Response(`<html><body>${modelsQuote} ${thinkingQuote}</body></html>`);
+      return fakeFetch()(address);
+    });
+    const baseProtoDoc = {
+      schemaVersion: 1,
+      provenance: { authority: 'maintained', source: geminiModelsUrl, revision: 'base', at: '2026-11-10T00:00:00Z', confidence: 'verified' },
+      models: [],
+    };
+    const baseMapDoc = {
+      schemaVersion: 1,
+      provenance: { authority: 'maintained', source: geminiThinkingUrl, revision: 'base', at: '2026-11-10T00:00:00Z', confidence: 'verified' },
+      mapping: {
+        lastUpdated: '2026-11-10T00:00:00Z',
+        providers: {
+          openai: { endpoints: { responses: { path: '/v1/responses' } }, models: [] },
+          anthropic: { endpoints: { messages: { path: '/v1/messages' } }, models: [] },
+          gemini: { endpoints: { generate_content: { path: '/v1beta/models/{model}:generateContent' } }, models: [] },
+        },
+      },
+    };
+    write(cwd, nativeProtocols.file, json(baseProtoDoc));
+    write(cwd, nativeReasoning.file, json(baseMapDoc));
+    commitBaseline();
+
+    const captures = loadCaptures(evidence);
+    const modelsCapture = captures.find((item: { id: string }) => item.id === 'gemini-models');
+    const thinkingCapture = captures.find((item: { id: string }) => item.id === 'gemini-thinking');
+    const prov = (url: string, revision: string) => ({
+      authority: 'maintained', source: url, revision, at: '2026-11-30T21:00:00Z', confidence: 'verified',
+    });
+
+    const beforeProto = fs.readFileSync(path.join(cwd, nativeProtocols.file));
+    const afterProtoDoc = {
+      ...baseProtoDoc,
+      models: [{
+        schemaVersion: 1,
+        identity: { key: 'gemini/gemini-4-krypton', provider: 'gemini', rawId: 'gemini-4-krypton', lookupId: 'gemini-4-krypton' },
+        lifecycle: { status: 'active' },
+        modelType: 'completion',
+        provenance: prov(geminiModelsUrl, modelsCapture.sha256),
+        protocols: [{
+          protocol: 'generate_content',
+          support: { state: 'supported', provenance: prov(geminiModelsUrl, modelsCapture.sha256) },
+          features: {
+            tool_calls: { state: 'supported', provenance: prov(geminiModelsUrl, modelsCapture.sha256) },
+          },
+        }],
+      }],
+    };
+    const beforeMap = fs.readFileSync(path.join(cwd, nativeReasoning.file));
+    const validRouting = {
+      reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+      reasoningMode: 'optional',
+      defaultEffort: 'high',
+      contextWindowTokens: 1048576,
+    };
+    const afterMapDoc = structuredClone(baseMapDoc);
+    afterMapDoc.mapping.providers.gemini.models.push({
+      family: 'gemini-4-krypton',
+      patterns: ['gemini-4-krypton'],
+      routingPatterns: ['gemini-4-krypton'],
+      endpoints: ['generate_content'],
+      routing: validRouting,
+      routingEvidence: {
+        at: '2026-11-30T21:00:00Z',
+        scope: { provider: 'gemini', channel: 'native-api' },
+        sources: [geminiThinkingUrl],
+        modelIds: ['gemini-4-krypton'],
+        conditions: 'Native Gemini API generateContent thinkingLevel support.',
+      },
+      notes: 'Exact-ID Gemini test entry.',
+    } as never);
+
+    write(cwd, nativeProtocols.file, json(afterProtoDoc));
+    write(cwd, nativeReasoning.file, json(afterMapDoc));
+
+    // Reject cross-provider OpenAI citation for Gemini reasoning and protocol facts.
+    const validMapChange = {
+      file: nativeReasoning.file,
+      scope: 'Native Gemini thinking',
+      summary: 'Add gemini-4-krypton thinking',
+      beforeSha256: hash(beforeMap),
+      afterSha256: hash(json(afterMapDoc)),
+      evidence: [{
+        source: 'gemini-thinking', url: geminiThinkingUrl, quote: thinkingQuote,
+        model: 'gemini/gemini-4-krypton', field: 'reasoning', after: validRouting,
+      }],
+    };
+    const crossProviderProtoChange = {
+      file: nativeProtocols.file,
+      scope: 'Native Gemini protocol',
+      summary: 'Add gemini-4-krypton generate_content',
+      beforeSha256: hash(beforeProto),
+      afterSha256: hash(json(afterProtoDoc)),
+      evidence: [{
+        source: 'openai-models', url: openaiUrl, quote: modelsQuote,
+        model: 'gemini/gemini-4-krypton', protocol: 'generate_content', after: 'supported',
+      }],
+    };
+    write(evidence, 'proposal.json', json({
+      changes: [
+        crossProviderProtoChange,
+        {
+          ...validMapChange,
+          evidence: [{
+            source: 'openai-models', url: openaiUrl, quote: thinkingQuote,
+            model: 'gemini/gemini-4-krypton', field: 'reasoning', after: validRouting,
+          }],
+        },
+      ],
+    }));
+    expect(() => buildReport(cwd, evidence)).toThrow('not an approved Gemini reasoning evidence source');
+
+    write(evidence, 'proposal.json', json({
+      changes: [crossProviderProtoChange, validMapChange],
+    }));
+    expect(() => buildReport(cwd, evidence)).toThrow('not an approved gemini protocol evidence source');
+
+    // Reject same-provider Gemini protocol evidence that names only another model ID.
+    write(evidence, 'proposal.json', json({
+      changes: [
+        {
+          file: nativeProtocols.file,
+          scope: 'Native Gemini protocol',
+          summary: 'Wrong model citation',
+          beforeSha256: hash(beforeProto),
+          afterSha256: hash(json(afterProtoDoc)),
+          evidence: [{
+            source: 'gemini-models', url: geminiModelsUrl, quote: wrongModelQuote,
+            model: 'gemini/gemini-4-krypton', protocol: 'generate_content', after: 'supported',
+          }],
+        },
+        validMapChange,
+      ],
+    }));
+    expect(() => buildReport(cwd, evidence)).toThrow('captured evidence quote must name gemini-4-krypton');
+
+    // Accept valid Gemini-scoped quoted evidence for both files and verify codingTierGaps discovers it.
+    write(evidence, 'proposal.json', json({
+      changes: [
+        {
+          file: nativeProtocols.file,
+          scope: 'Native Gemini protocol',
+          summary: 'Add gemini-4-krypton generate_content and tool_calls',
+          beforeSha256: hash(beforeProto),
+          afterSha256: hash(json(afterProtoDoc)),
+          evidence: [{
+            source: 'gemini-models', url: geminiModelsUrl, quote: modelsQuote,
+            model: 'gemini/gemini-4-krypton', protocol: 'generate_content', after: 'supported',
+          }],
+        },
+        validMapChange,
+      ],
+    }));
+    const report = buildReport(cwd, evidence);
+    expect(report.pendingNativeProtocolFacts).toEqual([
+      expect.objectContaining({
+        model: 'gemini/gemini-4-krypton',
+        provider: 'gemini',
+        protocol: 'generate_content',
+        after: 'supported',
+      }),
+    ]);
+    expect(report.pendingNativeReasoningFacts).toEqual([
+      expect.objectContaining({
+        model: 'gemini/gemini-4-krypton',
+        provider: 'gemini',
+        after: validRouting,
+      }),
+    ]);
+    expect(report.codingTierGaps).toContainEqual({
+      lookupId: 'gemini-4-krypton',
+      missing: ['codingTier', 'releaseDate'],
+    });
+    expect(thinkingCapture.sha256).toMatch(/^[0-9a-f]{64}$/);
+
+    // Verify pendingChanges also rejects a same-provider Gemini quote naming only another model.
+    expect(() => nativeProtocols.pendingChanges(
+      baseProtoDoc,
+      afterProtoDoc,
+      [],
+      [{
+        model: 'gemini/gemini-4-krypton',
+        provider: 'gemini',
+        rawId: 'gemini-4-krypton',
+        protocol: 'generate_content',
+        before: null,
+        after: 'supported',
+        evidence: [{
+          source: 'gemini-models',
+          url: geminiModelsUrl,
+          quote: wrongModelQuote,
+          sha256: modelsCapture.sha256,
+        }],
+      }],
+    )).toThrow('missing evidence for pending generate_content');
+  });
+
   it('drops retired Copilot gaps, retains native survivors and discovers exact supported protocol records', () => {
     const seeded = JSON.parse(fs.readFileSync(path.join(cwd, tiers.file), 'utf8'));
     seeded.entries.push(undatedKimi, { ...undatedKimi, lookupId: 'native-survivor' });

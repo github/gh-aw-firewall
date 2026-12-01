@@ -295,7 +295,9 @@ function getRequestReasoning(model, provider, runtimeCatalog, req = {}, options 
       selected.scope.deployment === scope.deployment;
     pins.set(key, matches ? selected : resolveModelReasoning(model, provider, {
       scope, records: runtimeCatalog ? runtimeCatalog[provider] || [] : getRuntimeModels(provider) || [],
-      maintained: nativeTarget,
+      // Maintained Gemini thinkingLevel facts apply to native generateContent selection,
+      // not OpenAI-compatible /v1beta/openai/chat/completions direct request validation.
+      maintained: options.maintained ?? (nativeTarget && provider !== 'gemini'),
     }));
   }
   return pins.get(key);

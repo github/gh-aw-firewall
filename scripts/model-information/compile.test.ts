@@ -183,6 +183,16 @@ describe('maintained model compilation', () => {
     expect(mapping.providers.openai.modelProtocols['gpt-4o-transcribe']).toBeUndefined();
     expect(mapping.providers.openai.modelProtocols['gpt-6-luna'].map((item: any) => item.protocol))
       .toEqual(['chat_completions', 'responses', 'decisions']);
+    expect(mapping.providers.gemini.modelProtocols['gemini-4-neon']).toEqual([
+      expect.objectContaining({
+        protocol: 'generate_content',
+        support: expect.objectContaining({ state: 'supported' }),
+        features: expect.objectContaining({
+          tool_calls: expect.objectContaining({ state: 'supported' }),
+        }),
+      }),
+    ]);
+    expect(mapping.providers.gemini.modelProtocols['gemini-3.1-flash-image']).toBeUndefined();
     expect(require('../../containers/api-proxy/model-api-mapping.json')).toEqual(mapping);
   });
 
