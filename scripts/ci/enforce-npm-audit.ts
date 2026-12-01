@@ -3,6 +3,7 @@ import * as fs from 'fs';
 const allowed = new Set([
   'astro:GHSA-mh32-jxcr-mh9f',
   'astro:GHSA-r3h5-4585-7x3w',
+  'cross-spawn:GHSA-ghv9-86vm-4v8m',
   'picomatch:GHSA-fc5q-39xc-vjpf',
 ]);
 
