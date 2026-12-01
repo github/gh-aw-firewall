@@ -213,6 +213,71 @@ describe('reviewed native exact-model reasoning and context', () => {
     expect(assessReasoningEffort(decision, 'medium', { automatic: true }).admitted).toBe(false);
   });
 
+  test.each([
+    ['gemini-4-neon', ['low', 'medium', 'high', 'xhigh'], 'high'],
+    ['gemini-4-carbon', ['low', 'medium', 'high'], 'medium'],
+    ['gemini-4-argon', ['low', 'medium', 'high'], 'medium'],
+    ['gemini-4-hydrogen', ['low', 'medium', 'high', 'xhigh'], 'high'],
+    ['gemini-3.8-flash', ['low', 'medium', 'high'], 'medium'],
+  ])('native Gemini %s uses reviewed exact-ID thinking and generateContent tool facts', (model, efforts, defaultEffort) => {
+    expect(lookupModelRoutingMetadata(model, 'gemini')).toMatchObject({
+      reasoningEfforts: efforts,
+      reasoningMode: 'optional',
+      defaultEffort,
+      contextWindowTokens: 1_048_576,
+    });
+    const normalized = normalizeModel(model, undefined, 'gemini');
+    const decision = getModelReasoning(normalized, 'gemini');
+    expect(decision).toMatchObject({
+      support: 'supported',
+      mode: 'optional',
+      default: defaultEffort,
+      selectableEfforts: efforts,
+    });
+    expect(normalized.protocols).toEqual(['generate-content']);
+    expect(getModelRoutingChoices(normalized, 'gemini', null, { requiresTools: true })).toEqual(
+      efforts.map(effort => ({ effort, protocol: 'generate-content' })),
+    );
+    expect(assessReasoningEffort(decision, 'minimal', { automatic: true }).admitted).toBe(false);
+    expect(assessReasoningEffort(decision, undefined, { automatic: true }).admitted).toBe(true);
+    // OpenAI-compatible Gemini Chat Completions requests (e.g. reasoning_effort: "minimal")
+    // must not be rejected by native generateContent thinkingLevel facts.
+    expect(() => validateReasoningEffort(
+      Buffer.from(JSON.stringify({ model, reasoning_effort: 'minimal', messages: [{ role: 'user', content: 'hi' }] })),
+      'gemini',
+      '/v1beta/openai/chat/completions',
+      {},
+    )).not.toThrow();
+  });
+
+  test.each([
+    'gemini-4-neon-preview', 'gemini-4-carbon-cyber', 'gemini-3.8-flash-tts',
+    'gemini-3.1-flash-image', 'gemini-2.5-pro', 'gemini-4-neon-2099-01-01',
+  ])('unreviewed Gemini model %s does not inherit native Gemini thinking or protocol facts', model => {
+    expect(lookupModelRoutingMetadata(model, 'gemini')).toBeNull();
+    const normalized = normalizeModel(model, undefined, 'gemini');
+    expect(normalized).not.toHaveProperty('protocols');
+    expect(getModelRoutingChoices(normalized, 'gemini', null, { requiresTools: true })).toEqual([]);
+    expect(resolveModelReasoning(model, 'gemini', { records: [] }).support).toBe('absent');
+  });
+
+  test('native Gemini facts do not leak to custom deployments or other providers', () => {
+    for (const scope of [
+      { provider: 'gemini', channel: 'native-api', deployment: 'https://custom.gemini.example' },
+      { provider: 'gemini', channel: 'copilot-api' },
+    ]) {
+      const normalized = normalizeModel('gemini-4-neon', undefined, 'gemini', scope);
+      expect(getModelReasoning(normalized, 'gemini').support).toBe('absent');
+      expect(normalized).not.toHaveProperty('protocols');
+      expect(normalized).not.toHaveProperty('contextWindow');
+    }
+    for (const provider of ['vertex', 'openai', 'copilot']) {
+      const normalized = normalizeModel('gemini-4-neon', undefined, provider);
+      expect(getModelReasoning(normalized, provider).support).toBe('absent');
+      expect(getModelRoutingChoices(normalized, provider, null, { requiresTools: true })).toEqual([]);
+    }
+  });
+
   test('effort-only exact-ID mapping without contextWindowTokens enters tier fallback while classifier still requires context capacity', () => {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-effort-only-mapping-'));
     const previousPath = process.env.AWF_MODEL_API_MAPPING_PATH;
