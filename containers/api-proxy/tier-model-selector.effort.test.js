@@ -148,10 +148,10 @@ describe('shared tier-fallback core and POST /select-model', () => {
       ['picks the newest standard model with unknown omission mode', {}, 'claude-sonnet-5.5', 'standard'],
       ['keeps [] restricted to verified effort omission', { supported_efforts: [] }, 'claude-haiku-4.5', 'lightweight'],
       ['admits a model with forbidden effort', { candidate_models: ['claude-haiku-4.5'] }, 'claude-haiku-4.5', 'lightweight'],
-      ['rejects an incompatible endpoint', { candidate_models: ['gpt-6.2-sol'] }],
-      ['rejects a model without tool calls', { candidate_models: ['claude-opus-5.5'] }],
-      ['rejects allow_no_effort: false', { allow_no_effort: false }],
-      ['rejects any explicit effort override', { effort_override: 'high' }],
+      ['rejects an incompatible endpoint', { candidate_models: ['gpt-6.2-sol'] }, null, null],
+      ['rejects a model without tool calls', { candidate_models: ['claude-opus-5.5'] }, null, null],
+      ['rejects allow_no_effort: false', { allow_no_effort: false }, null, null],
+      ['rejects any explicit effort override', { effort_override: 'high' }, null, null],
     ])('model-only Copilot selection %s', async (_label, fields, wireModel, tier) => {
       const copilotAdapter = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
       const models = [
@@ -286,7 +286,7 @@ describe('shared tier-fallback core and POST /select-model', () => {
         expect(unsupportedOverride.statusCode).toBe(200);
         expect(unsupportedOverride.json).toEqual({ status: 'no_eligible_candidate', provider: 'openai' });
 
-        // Effort-unaware caller with explicit effort_override cannot select a model.
+        // A caller requiring verified omission cannot also override effort.
         const unawareOverride = await sendHttpRequest(srv.port, {
           body: {
             provider: 'openai',

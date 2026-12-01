@@ -76,7 +76,8 @@ function normalizeRoutingEndpoints(value, name = 'routing.endpoints', { allowSel
 }
 
 function normalizeRoutingSupportedEfforts(value, name = 'routing.supportedEfforts', { allowEmpty = false } = {}) {
-  if (allowEmpty && (value === null || (Array.isArray(value) && value.length === 0))) {
+  if (allowEmpty && value === null) return null;
+  if (allowEmpty && Array.isArray(value) && value.length === 0) {
     return Object.freeze([]);
   }
   return normalizeUniqueEnumList(value, name, ROUTING_SUPPORTED_EFFORTS);
@@ -159,6 +160,7 @@ function getModelRoutingChoices(providerModel, provider, allowedProtocols = null
     allowedEfforts = null,
     allowNoEffort = true,
     effortOverride = null,
+    modelOnly = false,
     allowUnknownNoEffort = false,
     requiresTools = false,
   } = constraints;
@@ -178,6 +180,13 @@ function getModelRoutingChoices(providerModel, provider, allowedProtocols = null
   if (candidateProtocols.length === 0) return [];
 
   const decision = getModelReasoning(providerModel, provider);
+
+  if (modelOnly) {
+    // A model-only pick is advisory; it does not certify that upstream accepts omitted effort.
+    if (!allowNoEffort || effortOverride !== null || decision.mode === 'required') return [];
+    const protocol = protocolFor(provider, undefined, candidateProtocols, allowedProtocols || ALL_ROUTING_PROTOCOLS);
+    return protocol ? [{ effort: undefined, protocol }] : [];
+  }
 
   const admitChoice = (effort, protocolFilter = allowedProtocols) => {
     if (!assessReasoningEffort(decision, effort, { automatic: true }).admitted) return null;
@@ -371,6 +380,7 @@ function buildRoutingCandidates({
     allowedEfforts,
     allowNoEffort: normalizedAllowNoEffort,
     effortOverride: normalizedEffortOverride,
+    modelOnly: allowEmptySupportedEfforts && supportedEfforts === null,
     allowUnknownNoEffort,
     requiresTools,
   };
