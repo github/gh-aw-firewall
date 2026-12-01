@@ -518,6 +518,73 @@ else becomes read-only (see [awf-config-spec.md §4.1](./awf-config-spec.md#41-f
    cat /tmp/awf-agent-logs-<timestamp>/*.log
    ```
 
+## pnpm / Corepack Issues
+
+### `pnpm: command not found` after `pnpm/action-setup`
+
+**Cause:** `pnpm/action-setup` installs into `~/setup-pnpm` by default. The
+Docker/gVisor Compose agent uses a selective home-directory mount policy, which
+does not expose that directory. A path added to `$GITHUB_PATH` can be recovered
+in the sandbox's `PATH` without the directory itself being mounted.
+
+**Workaround:** Install pnpm into the runner tool cache before the agent starts.
+In the gh-aw workflow's existing `steps:` entry for `pnpm/action-setup`, keep
+the action pin and other inputs, and add:
+
+```yaml
+with:
+  dest: ${{ runner.tool_cache }}/pnpm
+```
+
+AWF already mounts an existing `RUNNER_TOOL_CACHE` directory **read-only** at
+the same absolute path inside the Compose chroot. The action adds the
+installation's `bin` directory to `$GITHUB_PATH`, so pnpm can resolve without
+mounting the entire home or bootstrapping through corepack. On self-hosted
+runners, ensure `RUNNER_TOOL_CACHE` points to the directory used by the action;
+`container.runnerToolCachePath` in the AWF config can explicitly select it.
+Do not install or update pnpm inside this read-only directory from the agent;
+package installation output and the pnpm store must use writable locations.
+
+Verify **inside the sandboxed agent command**, not only in a setup step:
+
+```bash
+command -v pnpm
+pnpm --version
+```
+
+The resolved path should be beneath the runner tool cache. This workaround is
+for Compose agents; other backends have their own
+[mount/export policies](mount-policy.md).
+
+### Corepack cannot download pnpm (`EAI_AGAIN` on `registry.npmjs.org`)
+
+Preinstalling pnpm as above avoids the corepack bootstrap download, but does
+not grant registry access for subsequent package operations. AWF does not
+automatically allow package-manager bootstrap hosts. If the task requires npm
+registry access, explicitly include `registry.npmjs.org` (or the configured
+registry/mirror and required download hosts) in gh-aw's `network.allowed`, or
+in `--allow-domains` for direct AWF use.
+
+An allowlist entry alone does not fix DNS or a client bypassing the proxy.
+AWF supplies `HTTP_PROXY` and `HTTPS_PROXY`; check the installed corepack
+version's proxy support and whether `NO_PROXY`/`no_proxy` excludes the registry.
+From the sandbox, compare corepack's failure with:
+
+```bash
+curl --head --fail --max-time 20 https://registry.npmjs.org/pnpm
+```
+
+A Squid `TCP_DENIED`/403 indicates a policy denial. `getaddrinfo EAI_AGAIN`
+alone does **not** prove an allowlist problem: inspect the effective resolver,
+Docker DNS reachability, and upstream resolution as described in
+[NET-002](diagnostics/findings/network/NET-002.json).
+If curl succeeds but corepack fails, investigate that corepack version's
+proxy/registry configuration rather than disabling DNS filtering or isolation.
+The [original report](https://github.com/github/gh-aw/issues/80746) describes
+the missing home mount and a successful tool-cache workaround; its
+agent-reported DNS error does not establish a specific resolver or proxy root
+cause.
+
 ## Java / Maven / Gradle Issues
 
 ### How AWF Handles Java Proxy
