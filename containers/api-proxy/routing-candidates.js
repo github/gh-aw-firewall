@@ -7,7 +7,7 @@ const { createRoutingError } = require('./routing-errors');
 const { isModelEligible } = require('./model-eligibility');
 const { getModelReasoning, pinModelReasoning, assessReasoningEffort } = require('./model-reasoning');
 const { isAutomaticModelEligible } = require('./automatic-model-eligibility');
-const { lookupExactModelEndpoints, lookupModelProtocol } = require('./model-api-mapping');
+const { lookupExactModelEndpoints } = require('./model-api-mapping');
 const { hasLiveEndpointMetadata, recognizeAgentEndpointProtocol } = require('./routing-catalogue');
 
 const PROVIDERS = Object.freeze({
@@ -155,18 +155,6 @@ function getModelRoutingChoices(providerModel, provider, allowedProtocols = null
     !isAutomaticModelEligible(providerModel)
   ) return [];
   if (!Array.isArray(providerModel.protocols)) return [];
-  let candidateProtocols = providerModel.protocols;
-  if ((provider === 'openai' || provider === 'anthropic' || provider === 'gemini') && !hasLiveEndpointMetadata(providerModel)) {
-    const exact = lookupExactModelEndpoints(providerModel.id, provider);
-    if (!exact) return [];
-    const exactProtocols = new Set(
-      exact.endpoints
-        .map(recognizeAgentEndpointProtocol)
-        .filter(Boolean),
-    );
-    candidateProtocols = candidateProtocols.filter(protocol => exactProtocols.has(protocol));
-  }
-
   const {
     allowedEfforts = null,
     allowNoEffort = true,
@@ -174,18 +162,18 @@ function getModelRoutingChoices(providerModel, provider, allowedProtocols = null
     allowUnknownNoEffort = false,
     requiresTools = false,
   } = constraints;
-  if (requiresTools) {
-    if (provider === 'gemini') {
-      const generateContent = lookupModelProtocol(providerModel.id, 'gemini', 'generate_content');
-      const toolsVerified = generateContent.support?.state === 'supported' &&
-        generateContent.features?.tool_calls?.state === 'supported';
-      if (!toolsVerified) {
-        candidateProtocols = candidateProtocols.filter(protocol => protocol !== 'generate-content');
-      }
-    } else if (provider === 'openai' && providerModel.id === 'gpt-6.2-sol') {
-      // Native GPT-6.2 Sol supports plain Chat Completions, but tool calls require Responses.
-      candidateProtocols = candidateProtocols.filter(protocol => protocol !== 'chat-completions');
-    }
+  let candidateProtocols = providerModel.protocols;
+  if ((provider === 'openai' || provider === 'anthropic' || provider === 'gemini') && !hasLiveEndpointMetadata(providerModel)) {
+    const exact = lookupExactModelEndpoints(providerModel.id, provider);
+    if (!exact) return [];
+    const exactProtocols = new Set(
+      exact.protocols
+        .filter(item => item?.support?.state === 'supported' &&
+          (!requiresTools || item?.features?.tool_calls?.state === 'supported'))
+        .map(item => recognizeAgentEndpointProtocol(item.protocol))
+        .filter(Boolean),
+    );
+    candidateProtocols = candidateProtocols.filter(protocol => exactProtocols.has(protocol));
   }
   if (candidateProtocols.length === 0) return [];
 

@@ -9,6 +9,7 @@ const {
   hasExactModelEndpointEvidence,
   isFamilyPatternOnlyEndpoint,
   lookupExactModelEndpoints,
+  lookupExactModelProtocolToolCalls,
   lookupModelEndpoints,
   lookupModelProtocol,
   lookupModelRoutingMetadata,
@@ -270,6 +271,25 @@ describe('model-api-mapping', () => {
       expect(hasExactModelEndpointEvidence('gpt-4o-transcribe', 'openai')).toBe(false);
       expect(isFamilyPatternOnlyEndpoint('gpt-4o-transcribe', 'openai')).toBe(true);
       expect(lookupExactModelEndpoints('gpt-5.4')).toBeNull();
+    });
+
+    it('resolves exact per-endpoint features.tool_calls facts without wildcard inheritance', () => {
+      const mapping = require('./model-api-mapping.json');
+      for (const provider of ['openai', 'anthropic']) {
+        for (const [id, protocols] of Object.entries(mapping.providers[provider].modelProtocols || {})) {
+          for (const item of protocols) {
+            const expected = item.support?.state === 'supported'
+              ? (item.features?.tool_calls?.state || 'unknown')
+              : 'unknown';
+            expect(lookupExactModelProtocolToolCalls(id, provider, item.protocol)).toBe(expected);
+            if (item.protocol === 'chat_completions') {
+              expect(lookupExactModelProtocolToolCalls(id, provider, 'chat-completions')).toBe(expected);
+            }
+          }
+        }
+      }
+      expect(lookupExactModelProtocolToolCalls('gpt-4o-transcribe', 'openai', 'chat-completions')).toBe('unknown');
+      expect(lookupExactModelProtocolToolCalls('__proto__', 'openai', 'responses')).toBe('unknown');
     });
 
     it('never leaks wildcard endpoints into exact lookup for mixed exact-plus-wildcard or routingPatterns-only models', () => {
