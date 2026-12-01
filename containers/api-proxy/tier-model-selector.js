@@ -202,7 +202,6 @@ async function selectModelForManagement(request, deps) {
     codingTiers,
     eligibilityStore,
     eligibilityScope: scope,
-    allowEmptySupportedEfforts: true,
     allowSelectorEndpoints: true,
     requiresTools: true,
   });

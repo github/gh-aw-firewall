@@ -43,10 +43,10 @@ const ROUTING_SUPPORTED_EFFORTS = Object.freeze([
   'max',
 ]);
 
-function normalizeUniqueEnumList(value, name, allowedValues) {
+function normalizeUniqueEnumList(value, name, allowedValues, { allowEmpty = false } = {}) {
   if (value === undefined) return null;
-  if (!Array.isArray(value) || value.length === 0) {
-    throw createRoutingError('routing_configuration_error', `${name} must be a non-empty array`);
+  if (!Array.isArray(value) || (!allowEmpty && value.length === 0)) {
+    throw createRoutingError('routing_configuration_error', `${name} must be ${allowEmpty ? 'an array' : 'a non-empty array'}`);
   }
   const allowed = new Set(allowedValues);
   const seen = new Set();
@@ -75,11 +75,8 @@ function normalizeRoutingEndpoints(value, name = 'routing.endpoints', { allowSel
   );
 }
 
-function normalizeRoutingSupportedEfforts(value, name = 'routing.supportedEfforts', { allowEmpty = false } = {}) {
-  if (allowEmpty && (value === null || (Array.isArray(value) && value.length === 0))) {
-    return Object.freeze([]);
-  }
-  return normalizeUniqueEnumList(value, name, ROUTING_SUPPORTED_EFFORTS);
+function normalizeRoutingSupportedEfforts(value, name = 'routing.supportedEfforts') {
+  return normalizeUniqueEnumList(value, name, ROUTING_SUPPORTED_EFFORTS, { allowEmpty: true });
 }
 
 function normalizeRoutingEffortOverride(value, name = 'effort_override') {
@@ -312,7 +309,6 @@ function buildRoutingCandidates({
   supportedEfforts,
   allowNoEffort,
   effortOverride,
-  allowEmptySupportedEfforts = false,
   allowUnknownNoEffort = false,
   allowSelectorEndpoints = false,
   requiresTools = false,
@@ -338,11 +334,7 @@ function buildRoutingCandidates({
   const allowedProtocols = endpointsToProtocols(
     normalizeRoutingEndpoints(endpoints, 'routing.endpoints', { allowSelectorEndpoints }),
   );
-  const normalizedSupportedEfforts = normalizeRoutingSupportedEfforts(
-    supportedEfforts,
-    'routing.supportedEfforts',
-    { allowEmpty: allowEmptySupportedEfforts },
-  );
+  const normalizedSupportedEfforts = normalizeRoutingSupportedEfforts(supportedEfforts);
   const allowedEfforts = normalizedSupportedEfforts ? new Set(normalizedSupportedEfforts) : null;
   const normalizedAllowNoEffort = normalizeRoutingAllowNoEffort(allowNoEffort, 'routing.allowNoEffort');
   const normalizedEffortOverride = normalizeRoutingEffortOverride(effortOverride, 'effort_override');

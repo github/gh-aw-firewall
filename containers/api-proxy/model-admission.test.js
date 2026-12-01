@@ -139,7 +139,6 @@ describe('shared per-model admission (model-admission.js)', () => {
       catalogue: snapshot,
       endpoints: ['/chat/completions'],
       supportedEfforts: ['medium'],
-      allowEmptySupportedEfforts: true,
       codingTiers,
       pricingCatalogue: null,
       runtimeCatalog,

@@ -19,12 +19,12 @@ export interface ModelRoutingConfig {
   endpoints?: ModelRoutingEndpoint[];
   /**
    * Optional unordered list of reasoning effort values the workflow's engine driver supports.
-   * When set, AWF keeps only reasoning choices whose effort is in this list while keeping
-   * naturally effort-free models eligible unless `allowNoEffort` is `false`.
+   * Omit to keep all provider-supported efforts. An empty list excludes all explicit
+   * efforts (including `none`) and admits only choices that can omit effort.
    */
   supportedEfforts?: ModelRoutingEffort[];
   /**
-   * Whether naturally effort-free models remain eligible in the candidate pool.
+   * Whether choices that omit reasoning effort remain eligible in the candidate pool.
    * Defaults to `true`.
    */
   allowNoEffort?: boolean;

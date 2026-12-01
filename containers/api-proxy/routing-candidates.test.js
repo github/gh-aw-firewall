@@ -423,7 +423,7 @@ describe('routing candidates', () => {
 
     it('rejects invalid supportedEfforts and allowNoEffort values directly', () => {
       const snap = catalogue([model('gpt-5.3-codex', { efforts: ['low', 'medium'], protocols: ['responses'] })]);
-      for (const supportedEfforts of [[], ['ultra'], ['low', 'low'], 'medium', null]) {
+      for (const supportedEfforts of [['ultra'], ['low', 'low'], 'medium', null]) {
         expect(() => buildRoutingCandidates({ catalogue: snap, supportedEfforts }))
           .toThrow(expect.objectContaining({ code: 'routing_configuration_error' }));
       }

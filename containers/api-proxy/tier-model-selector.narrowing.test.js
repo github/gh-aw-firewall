@@ -130,7 +130,6 @@ describe('shared tier-fallback core and POST /select-model', () => {
         endpoints: ['/responses', '/chat/completions'],
         supportedEfforts: ['low', 'medium', 'high'],
         allowNoEffort: true,
-        allowEmptySupportedEfforts: true,
         codingTiers,
         pricingCatalogue: null,
         runtimeCatalog: { copilot: [] },
@@ -187,7 +186,6 @@ describe('shared tier-fallback core and POST /select-model', () => {
         catalogue: snapshot,
         endpoints: ['/responses', '/chat/completions'],
         supportedEfforts: ['medium'],
-        allowEmptySupportedEfforts: true,
         codingTiers,
         pricingCatalogue: null,
         runtimeCatalog,
@@ -217,7 +215,6 @@ describe('shared tier-fallback core and POST /select-model', () => {
         catalogue: snapshot,
         endpoints: ['/chat/completions'],
         supportedEfforts: ['medium'],
-        allowEmptySupportedEfforts: true,
         pricingCatalogue: null,
         runtimeCatalog: { copilot: [] },
       })).toEqual([]);
@@ -228,7 +225,6 @@ describe('shared tier-fallback core and POST /select-model', () => {
         catalogue: snapshot,
         endpoints: ['/chat/completions'],
         supportedEfforts: ['medium'],
-        allowEmptySupportedEfforts: true,
         pricingCatalogue: null,
         runtimeCatalog: { copilot: [] },
       }).map(entry => entry.wireModel)).toEqual(['claude-sonnet-4.6']);
@@ -256,7 +252,6 @@ describe('shared tier-fallback core and POST /select-model', () => {
         catalogue: snapshot,
         endpoints: ['/responses', '/chat/completions'],
         supportedEfforts: ['medium'],
-        allowEmptySupportedEfforts: true,
         pricingCatalogue: null,
         runtimeCatalog: {
           copilot: [{ id: 'gpt-6.2-sol', pricingError: true }],

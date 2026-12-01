@@ -397,6 +397,7 @@ describe('validateAwfFileConfig', () => {
       experimental: { modelRouting: true }, apiProxy: { routing: { ...valid, supportedEfforts } },
     });
     for (const supportedEfforts of [
+      [],
       ['low', 'medium', 'high'],
       ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
       ['high'],
@@ -404,7 +405,6 @@ describe('validateAwfFileConfig', () => {
       expect(validateSupportedEfforts(supportedEfforts)).toEqual([]);
     }
     for (const supportedEfforts of [
-      [],
       ['low', 'low'],
       ['ultra'],
       ['LOW'],

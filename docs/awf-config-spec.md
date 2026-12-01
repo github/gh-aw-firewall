@@ -252,8 +252,8 @@ AWF settings MAY be supplied via config files, including stdin (`--config -`).
 - `apiProxy.routing` → *(config-only; requires `experimental.modelRouting: true`; task-level routing objective and task conversation input)*
 - `apiProxy.routing.candidateModels` → *(optional glob patterns that limit router/classifier choices; intersected with the model policy; defaults to `apiProxy.allowedModels`)*
 - `apiProxy.routing.endpoints` → *(optional unordered list of inference endpoints supported by the engine: `/responses`, `/chat/completions`, `/v1/messages`; restricts router and fallback candidates and protocol selection to those endpoints)*
-- `apiProxy.routing.supportedEfforts` → *(optional unordered list of reasoning effort values supported by the engine driver: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; restricts reasoning choices in the router and fallback candidate pool to those efforts)*
-- `apiProxy.routing.allowNoEffort` → *(optional boolean, default `true`; set to `false` to exclude naturally effort-free models from the router and fallback candidate pool)*
+- `apiProxy.routing.supportedEfforts` → *(optional unordered list of supported reasoning efforts; set to `[]` to exclude all explicit efforts from the router and fallback candidate pool)*
+- `apiProxy.routing.allowNoEffort` → *(optional boolean, default `true`; set to `false` to exclude choices that omit reasoning effort from the router and fallback candidate pool)*
 - `apiProxy.routing.topK` → *(optional integer from 1 to 32; request this many distinct primary models in the private result, or fewer if the rank runs out)*
 - `apiProxy.routing.adaptiveSummaryFile` → *(optional host path to gh-aw's evidence summary; enables adaptive selection and the selection receipt, see §13a.2)*
 - `apiProxy.modelRouter.providerType` → *(config-only; maps to `COPILOT_PROVIDER_TYPE`)*
@@ -2716,8 +2716,8 @@ apiProxy:
 | `provider` | `copilot` (default), `openai`, `anthropic` | Restricts routing to one configured native API-proxy provider; AWF does not switch credentials or translate across providers. |
 | `candidateModels` | non-empty array of model glob patterns | Limits router/classifier choices without widening the request policy; defaults to `apiProxy.allowedModels`. |
 | `endpoints` | non-empty array of unique endpoint paths (`/responses`, `/chat/completions`, `/v1/messages`) | Unordered allowlist of inference endpoints the engine speaks. Keeps only choices served on one of those endpoints in the candidate pool and chooses each candidate's protocol from that list. Omit to keep the default provider protocol behavior. |
-| `supportedEfforts` | non-empty array of unique reasoning efforts (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) | Unordered allowlist of reasoning effort values the engine driver accepts. Keeps only reasoning choices whose effort is in this list across both router ranking and fallback, while still admitting naturally effort-free models unless `allowNoEffort` is `false`. Omit to keep all provider-supported efforts. |
-| `allowNoEffort` | boolean (default `true`) | Whether naturally effort-free models remain eligible in the candidate pool. Set to `false` when the engine driver cannot omit reasoning effort. |
+| `supportedEfforts` | array of unique reasoning efforts (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) | Unordered allowlist for router ranking and fallback. Use `[]` to allow only choices that omit effort, or omit the list to keep all provider-supported efforts. |
+| `allowNoEffort` | boolean (default `true`) | Whether choices that omit reasoning effort remain eligible in the candidate pool. Set to `false` when the engine driver cannot omit reasoning effort. |
 | `topK` | integer from 1 to 32 | Reports up to K distinct eligible models in the private result. The pilot requests `3`. Omit for no list. |
 | `adaptiveSummaryFile` | non-empty string | Host path to gh-aw's evidence summary. Enables adaptive selection (§13a.2); must not be in an agent-visible path. |
 | `objective.goal` | `cost` | Optimization goal used by the router; `cost-speed` is unsupported and MUST NOT be aliased to `cost` |
@@ -2832,13 +2832,13 @@ When `apiProxy.routing.supportedEfforts` is provided (for example
 `["low", "medium", "high"]` for Copilot CLI), AWF treats it as an unordered
 allowlist and filters reasoning choices directly inside the single candidate
 pool before offering candidates to the classifier, the router, or the routing
-fallback. Reasoning models whose advertised efforts have no overlap with
-`supportedEfforts` are excluded rather than converted into effortless choices.
-Naturally effort-free models (such as `claude-haiku-4.5`) remain eligible
-whenever `allowNoEffort` is omitted or `true`; setting `allowNoEffort: false`
-excludes them from the candidate pool. Omitting both fields preserves the
-existing candidate pool unchanged, and filtering every remaining choice out of
-the pool fails with `no_route`.
+fallback. Use `supportedEfforts: []` when an engine cannot send a reasoning
+effort field. This excludes every explicit value, including `none`. A model
+that requires `medium` is excluded, while a model that can run with no effort
+field remains eligible. Omitting the list keeps all provider-supported efforts.
+Setting `allowNoEffort: false` excludes choices that omit effort; combined
+with `supportedEfforts: []`, it leaves no eligible choices and fails with
+`no_route`.
 
 Request guards and alias resolution use the provider-aware
 `allowedModels` / `disallowedModels` policy. Candidate filtering additionally

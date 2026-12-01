@@ -5,6 +5,8 @@ const os = require('os');
 const path = require('path');
 
 const { createRoutingCatalogue, normalizeModel } = require('./routing-catalogue');
+const { parseRoutingConfig } = require('./routing-config');
+const { getModelReasoning, pinModelReasoning } = require('./model-reasoning');
 const { createRoutingController } = require('./routing-controller');
 const { createRoutingError } = require('./routing-errors');
 const {
@@ -907,12 +909,12 @@ describe('named fallback fixtures', () => {
     const offeredToRoute = [];
     const basePlanner = makePlanner(behavior);
     const controller = createRoutingController({
-      config: {
+      config: parseRoutingConfig(JSON.stringify({
         provider,
         ...config,
         objective: { goal: 'cost', mode: 'balanced' },
         task: { conversationFile: '/tmp/conversation.json' },
-      },
+      })),
       planner: {
         ...basePlanner,
         classify: async request => {
@@ -1170,6 +1172,57 @@ describe('named fallback fixtures', () => {
       choice: { model: 'github-copilot/xhigh-only-newest', effort: 'xhigh' },
       selection_source: 'fallback',
     });
+  });
+
+  it('only offers omitted-effort choices to the router and fallback with an empty effort list', async () => {
+    const models = [
+      { id: 'claude-haiku-4.5', efforts: [], protocols: ['chat-completions'] },
+      ...[
+        ['optional-effort', 'optional', ['none', 'medium']],
+        ['required-effort', 'required', ['medium']],
+      ].map(([id, mode, efforts]) => {
+        const model = { id, efforts, protocols: ['chat-completions'] };
+        return pinModelReasoning(model, { ...getModelReasoning(model, 'copilot'), mode });
+      }),
+    ];
+    const tiers = {
+      'claude-haiku-4-5': { tier: 'standard', releaseDate: '2025-10-15' },
+      'optional-effort': { tier: 'lightweight', releaseDate: '2026-11-10' },
+      'required-effort': { tier: 'standard', releaseDate: '2026-11-20' },
+    };
+    const eligible = [
+      ['github-copilot/claude-haiku-4.5', undefined],
+      ['github-copilot/optional-effort', undefined],
+    ];
+
+    for (const [behavior, source, model] of [
+      ['valid_rank', 'router', 'optional-effort'],
+      ['no_route', 'fallback', 'claude-haiku-4.5'],
+    ]) {
+      const { result, offeredToClassify, offeredToRoute } = await runCapturedConstraintController({
+        models, tiers, config: { supportedEfforts: [] }, behavior,
+      });
+      expect(offeredToClassify.map(c => [c.model, c.effort])).toEqual(eligible);
+      expect(offeredToRoute.map(c => [c.model, c.effort])).toEqual(eligible);
+      expect(result).toMatchObject({ ok: true, selection: { selection_source: source, wire_model: model } });
+      expect(result.selection.choice).not.toHaveProperty('effort');
+    }
+
+    const unconstrained = await runCapturedConstraintController({
+      models, tiers, config: {}, behavior: 'no_route',
+    });
+    expect(unconstrained.offeredToRoute).toEqual(expect.arrayContaining([
+      expect.objectContaining({ model: 'github-copilot/optional-effort', effort: 'none' }),
+    ]));
+    expect(unconstrained.result).toMatchObject({
+      ok: true,
+      selection: { selection_source: 'fallback', wire_model: 'required-effort', choice: { effort: 'medium' } },
+    });
+
+    const disallowed = await runCapturedConstraintController({
+      models, tiers, config: { supportedEfforts: [], allowNoEffort: false }, behavior: 'valid_rank',
+    });
+    expect(disallowed.result).toMatchObject({ ok: false, failure: { code: 'no_route' } });
   });
 });
 

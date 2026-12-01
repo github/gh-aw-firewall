@@ -161,6 +161,7 @@ describe('routing configuration', () => {
     expect(parse({})).not.toHaveProperty('allowNoEffort');
 
     for (const supportedEfforts of [
+      [],
       ['low', 'medium', 'high'],
       ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
       ['medium'],
@@ -173,8 +174,8 @@ describe('routing configuration', () => {
     expect(parse({ allowNoEffort: true }).allowNoEffort).toBe(true);
     expect(parse({ allowNoEffort: false }).allowNoEffort).toBe(false);
 
-    for (const supportedEfforts of [[], null, 'medium', {}]) {
-      expect(() => parse({ supportedEfforts })).toThrow('routing.supportedEfforts must be a non-empty array');
+    for (const supportedEfforts of [null, 'medium', {}]) {
+      expect(() => parse({ supportedEfforts })).toThrow('routing.supportedEfforts must be an array');
     }
     for (const supportedEfforts of [
       ['ultra'],

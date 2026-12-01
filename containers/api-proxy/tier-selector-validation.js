@@ -84,7 +84,7 @@ function validateSelectModelRequest(raw) {
     throw new SelectModelValidationError('supported_efforts is required');
   }
   const supportedEfforts = runRoutingValidator(() =>
-    normalizeRoutingSupportedEfforts(raw.supported_efforts, 'supported_efforts', { allowEmpty: true }),
+    normalizeRoutingSupportedEfforts(raw.supported_efforts ?? [], 'supported_efforts'),
   );
 
   // Default omitted or null endpoints to all supported protocols so omitting an

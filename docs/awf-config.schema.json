@@ -655,7 +655,6 @@
             },
             "supportedEfforts": {
               "type": "array",
-              "minItems": 1,
               "uniqueItems": true,
               "items": {
                 "type": "string",
@@ -669,12 +668,12 @@
                   "max"
                 ]
               },
-              "description": "Optional unordered list of reasoning effort values the workflow's engine driver supports. When set, AWF keeps only reasoning choices whose effort is in this list while still permitting naturally effort-free models unless allowNoEffort is false. Omit to keep all provider-supported efforts."
+              "description": "Optional unordered list of reasoning effort values the workflow's engine driver supports. Omit to keep all provider-supported efforts. An empty list excludes all explicit efforts, including none, and admits only choices that can omit effort."
             },
             "allowNoEffort": {
               "type": "boolean",
               "default": true,
-              "description": "Whether naturally effort-free models remain eligible in the routing candidate pool. Defaults to true; set to false when the engine driver cannot omit reasoning effort."
+              "description": "Whether choices that omit reasoning effort remain eligible in the routing candidate pool. Defaults to true; set to false when the engine driver cannot omit reasoning effort."
             },
             "topK": {
               "type": "integer",

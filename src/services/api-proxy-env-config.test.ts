@@ -805,7 +805,7 @@ it('buildModelPolicyEnv no longer sets AWF_ROUTING_CONFIG when modelRouting is c
         experimentalModelRouting: true,
         modelRouting: {
           endpoints: ['/responses', '/chat/completions'],
-          supportedEfforts: ['low', 'medium', 'high'],
+          supportedEfforts: [],
           allowNoEffort: false,
           objective: { goal: 'cost', mode: 'balanced' },
           task: { conversationFile: '/host/conversation.json' },
@@ -821,7 +821,7 @@ it('buildModelPolicyEnv no longer sets AWF_ROUTING_CONFIG when modelRouting is c
       });
       expect(JSON.parse(withConstraints.AWF_ROUTING_CONFIG)).toEqual({
         endpoints: ['/responses', '/chat/completions'],
-        supportedEfforts: ['low', 'medium', 'high'],
+        supportedEfforts: [],
         allowNoEffort: false,
         objective: { goal: 'cost', mode: 'balanced' },
         task: { conversationFile: '/run/awf-routing/input/conversation.json' },
