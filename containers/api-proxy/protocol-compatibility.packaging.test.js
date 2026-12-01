@@ -47,6 +47,8 @@ test('contracts and declarations load with translators from the actual Docker CO
       'upstream-attempt-recovery', 'upstream-protocol-translation',
       'fallback-origin', 'fallback-candidate-selection',
       'upstream-response-buffering', 'upstream-response-transforms',
+      'tier-model-selector', 'tier-selector-validation',
+      'tier-selector-ranking', 'tier-selector-proxy-auto',
     ]) {
       expect(fs.existsSync(path.join(root, `${name}.js`))).toBe(true);
     }
@@ -94,6 +96,9 @@ test('contracts and declarations load with translators from the actual Docker CO
       const {transformProtocolResponseBody} = require('./cross-provider-fallback');
       const {createModelDecisionObservation} = require('./model-decision-observation');
       const {createManagementHandlers} = require('./management');
+      const {validateSelectModelRequest, selectModelForManagement} = require('./tier-model-selector');
+      assert.equal(typeof selectModelForManagement, 'function');
+      assert.equal(validateSelectModelRequest({provider:'openai',supported_efforts:['medium']}).provider, 'openai');
       const {createProxyEligibilityStore} = require('./model-eligibility');
       const models = {copilot:['origin'],anthropic:['candidate'],
         openai:['native','gpt-5.4-mini','gpt-5.4-mini-preview']};

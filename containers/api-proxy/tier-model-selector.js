@@ -1,171 +1,43 @@
 'use strict';
 
-const { getCatalogueLoader } = require('./catalogue-loader');
 const {
-  ADMISSION_MODES,
-  evaluateModelAdmission,
   hasActiveAiCreditsBudget,
   hasVerifiedFallbackPricing,
 } = require('./model-admission');
-const { pinRequestEligibility, proxyEligibilityStore } = require('./model-eligibility');
+const { proxyEligibilityStore } = require('./model-eligibility');
 const { NATIVE_PROVIDER_HOSTS, getReasoningScope } = require('./model-reasoning');
 const {
-  SELECTOR_ENDPOINT_PROTOCOLS,
-  ROUTING_SUPPORTED_EFFORTS,
-  buildRoutingCandidates,
-  normalizeRoutingAllowNoEffort,
-  normalizeRoutingEffortOverride,
-  normalizeRoutingEndpoints,
-  normalizeRoutingSupportedEfforts,
-} = require('./routing-candidates');
-const {
-  appendModelParameters,
-  extractQueryEffort,
-  extractBodyEffort,
-  applyBodyEffort,
-} = require('./model-parameters');
-const {
-  PROTOCOL_TO_CANONICAL_ENDPOINT,
   buildNormalizedCatalogueSnapshot,
   isNativeAdapter,
 } = require('./routing-catalogue');
-const { RoutingError } = require('./routing-errors');
-const { DEFAULT_CODING_TIERS, orderFallbackChoices } = require('./routing-fallback-order');
+const { DEFAULT_CODING_TIERS } = require('./routing-fallback-order');
+const {
+  MAX_CANDIDATE_MODEL_PATTERNS,
+  MAX_CANDIDATE_MODEL_PATTERN_LENGTH,
+  MAX_SELECT_MODEL_BODY_BYTES,
+  SELECTOR_OBJECTIVES,
+  SELECT_MODEL_BODY_READ_TIMEOUT_MS,
+  SelectModelValidationError,
+  validateSelectModelRequest,
+} = require('./tier-selector-validation');
+const {
+  passesStaticModelPreflight,
+  rankTierFallbackPool,
+  resolveEffectiveFallbackObjective,
+  selectTierFallbackCandidates,
+} = require('./tier-selector-ranking');
+const {
+  rewriteProxyAutoBody,
+  selectProxyAutoCandidates,
+} = require('./tier-selector-proxy-auto');
 
 const SUPPORTED_SELECTOR_PROVIDERS = Object.freeze(['copilot', 'openai', 'anthropic', 'gemini']);
 const SELECTOR_NATIVE_PROVIDER_HOSTS = Object.freeze({
   ...NATIVE_PROVIDER_HOSTS,
   gemini: 'generativelanguage.googleapis.com',
 });
-const SELECTOR_OBJECTIVES = Object.freeze(['default', 'balanced', 'economy', 'robust', 'auto']);
-const VALID_ENDPOINTS = Object.freeze(Object.keys(SELECTOR_ENDPOINT_PROTOCOLS));
-const VALID_OBJECTIVE_SET = new Set(SELECTOR_OBJECTIVES);
-const SELECT_MODEL_ALLOWED_KEYS = new Set([
-  'provider',
-  'endpoints',
-  'candidate_models',
-  'supported_efforts',
-  'allow_no_effort',
-  'effort_override',
-  'objective',
-]);
-
-const MAX_PROVIDER_LENGTH = 64;
-const MAX_CANDIDATE_MODEL_PATTERNS = 64;
-const MAX_CANDIDATE_MODEL_PATTERN_LENGTH = 128;
-const MAX_SELECT_MODEL_BODY_BYTES = 16 * 1024;
-const SELECT_MODEL_BODY_READ_TIMEOUT_MS = 5_000;
 const SELECT_MODEL_DISCOVERY_WAIT_MS = 5_000;
-const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
-const EMPTY_CANDIDATES = Object.freeze([]);
 const snapshotCache = new WeakMap();
-
-class SelectModelValidationError extends Error {
-  constructor(message) {
-    super(message);
-    this.name = 'SelectModelValidationError';
-    this.statusCode = 400;
-    this.type = 'invalid_request_error';
-  }
-}
-
-/**
- * Evaluate read-only per-model static admission and preflight predicates.
- * Honors an existing latched pricing failure without setting or clearing it,
- * never invokes live dispatch guards, and never debits credits.
- *
- * @param {string} wireModel
- * @param {string} provider
- * @param {object} [options]
- * @returns {boolean}
- */
-function passesStaticModelPreflight(wireModel, provider, options = {}) {
-  const {
-    policy = null,
-    eligibilityRequest = {},
-    pricingCatalogue,
-    runtimeCatalog,
-  } = options;
-
-  const pricingOptions = {
-    ...(pricingCatalogue !== undefined ? { catalogue: pricingCatalogue } : {}),
-    ...(runtimeCatalog !== undefined ? { runtimeCatalog } : {}),
-  };
-
-  return evaluateModelAdmission(wireModel, provider, {
-    mode: ADMISSION_MODES.STATIC,
-    policy,
-    eligibilityRequest,
-    pricingOptions,
-    requireVerifiedPricingUnderBudget: true,
-  }).admitted;
-}
-
-function resolveEffectiveFallbackObjective(objective, classification) {
-  if (typeof objective === 'string') return objective;
-  if (!objective || typeof objective !== 'object') return 'default';
-  const effectiveMode = objective.mode === 'auto' &&
-    classification?.mode && classification.mode !== 'unknown'
-    ? classification.mode
-    : objective.mode;
-  return { ...objective, mode: effectiveMode };
-}
-
-/**
- * Rank a candidate pool in deterministic coding-tier fallback order and
- * optionally filter every entry through the read-only static preflight checks.
- * Returns the full guarded ranked list so proxy callers can walk retries
- * within the same eligible pool.
- *
- * @param {{ choices: Array<object>, byId: Record<string, object> }} pool
- * @param {object} [options]
- * @returns {ReadonlyArray<object>}
- */
-function rankTierFallbackPool(pool, options = {}) {
-  const {
-    objective = 'default',
-    classification = null,
-    codingTiers = DEFAULT_CODING_TIERS,
-    policy = null,
-    eligibilityRequest = {},
-    runtimeCatalog,
-    applyPreflight = true,
-  } = options;
-
-  const effectiveObjective = resolveEffectiveFallbackObjective(objective, classification);
-  const ordered = orderFallbackChoices(pool, { objective: effectiveObjective, codingTiers });
-  const pricingCatalogue = applyPreflight
-    ? (Object.hasOwn(options, 'pricingCatalogue') ? options.pricingCatalogue : getCatalogueLoader().capture())
-    : undefined;
-
-  const ranked = [];
-  for (const entry of ordered) {
-    const mapping = pool.byId?.[entry.choice.id] || null;
-    const provider = mapping?.provider || null;
-    if (applyPreflight && !passesStaticModelPreflight(entry.wireModel, provider, {
-      policy,
-      eligibilityRequest,
-      pricingCatalogue,
-      runtimeCatalog,
-    })) {
-      continue;
-    }
-    const endpoint = mapping?.protocol && Object.hasOwn(PROTOCOL_TO_CANONICAL_ENDPOINT, mapping.protocol)
-      ? PROTOCOL_TO_CANONICAL_ENDPOINT[mapping.protocol]
-      : null;
-    ranked.push(Object.freeze({
-      choice: entry.choice,
-      mapping,
-      provider,
-      wireModel: entry.wireModel,
-      endpoint,
-      effort: Object.hasOwn(entry.choice, 'effort') ? entry.choice.effort : null,
-      tier: entry.tier,
-      releaseDate: entry.releaseDate,
-    }));
-  }
-  return Object.freeze(ranked);
-}
 
 function getCachedNormalizedSnapshot({ provider, discoveredModels, runtimeModels, scope }) {
   const scopeKey = JSON.stringify(scope || null);
@@ -186,197 +58,6 @@ function getCachedNormalizedSnapshot({ provider, discoveredModels, runtimeModels
   });
   snapshotCache.set(discoveredModels, { provider, runtimeModels, scopeKey, snapshot });
   return snapshot;
-}
-
-/**
- * Run the shared read-only admission, effort/protocol, preflight, and
- * coding-tier fallback selection core over a normalized catalogue snapshot.
- *
- * Returns the full guarded ranked array (`[]` when no candidate passes) so
- * both single-pick endpoints and proxy retry loops share the exact same pool
- * and ordering.
- *
- * @param {object} options
- * @returns {ReadonlyArray<object>}
- */
-function selectTierFallbackCandidates(options) {
-  const {
-    catalogue,
-    policy = {},
-    candidateModels = null,
-    endpoints,
-    supportedEfforts,
-    allowNoEffort = true,
-    effortOverride = null,
-    objective = 'default',
-    classification = null,
-    codingTiers = DEFAULT_CODING_TIERS,
-    eligibilityStore = proxyEligibilityStore,
-    eligibilityScope,
-    eligibilityRequest: suppliedEligibilityRequest,
-    runtimeCatalog,
-    allowEmptySupportedEfforts = false,
-    allowUnknownNoEffort = false,
-    allowSelectorEndpoints = false,
-    requiresTools = false,
-  } = options;
-
-  if (catalogue?.discovery === 'complete' && Array.isArray(catalogue.models) && catalogue.models.length === 0) {
-    return EMPTY_CANDIDATES;
-  }
-
-  const eligibilityRequest = suppliedEligibilityRequest || {
-    awfEligibility: eligibilityStore.pin(),
-    awfEligibilityScope: eligibilityScope,
-  };
-  pinRequestEligibility(eligibilityRequest);
-
-  let pool;
-  try {
-    pool = buildRoutingCandidates({
-      catalogue,
-      policy,
-      candidateModels,
-      endpoints,
-      supportedEfforts,
-      allowNoEffort,
-      effortOverride,
-      allowEmptySupportedEfforts,
-      allowUnknownNoEffort,
-      allowSelectorEndpoints,
-      requiresTools,
-      eligibilityRequest,
-    });
-  } catch (error) {
-    if (error instanceof RoutingError &&
-        (error.code === 'model_policy_violation' || error.code === 'no_route')) {
-      return EMPTY_CANDIDATES;
-    }
-    throw error;
-  }
-
-  return rankTierFallbackPool(pool, {
-    objective,
-    classification,
-    codingTiers,
-    policy,
-    eligibilityRequest,
-    ...(Object.hasOwn(options, 'pricingCatalogue') ? { pricingCatalogue: options.pricingCatalogue } : {}),
-    runtimeCatalog,
-    applyPreflight: true,
-  });
-}
-
-function runRoutingValidator(fn) {
-  try {
-    return fn();
-  } catch (error) {
-    if (error instanceof RoutingError) {
-      throw new SelectModelValidationError(error.message);
-    }
-    throw error;
-  }
-}
-
-/**
- * Strictly validate a closed-schema POST /select-model request body.
- *
- * @param {unknown} raw
- * @returns {object} Normalized frozen request parameters
- */
-function validateSelectModelRequest(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new SelectModelValidationError('Request body must be a JSON object');
-  }
-
-  for (const key of Object.keys(raw)) {
-    if (!SELECT_MODEL_ALLOWED_KEYS.has(key)) {
-      throw new SelectModelValidationError(`Unknown field: ${key}`);
-    }
-  }
-
-  if (!Object.hasOwn(raw, 'provider')) {
-    throw new SelectModelValidationError('provider is required');
-  }
-  const provider = raw.provider;
-  if (
-    typeof provider !== 'string' ||
-    provider.length === 0 ||
-    provider.length > MAX_PROVIDER_LENGTH ||
-    provider.trim() !== provider ||
-    CONTROL_CHAR_RE.test(provider)
-  ) {
-    throw new SelectModelValidationError('provider must be a non-empty string without leading/trailing whitespace');
-  }
-
-  if (!Object.hasOwn(raw, 'supported_efforts')) {
-    throw new SelectModelValidationError('supported_efforts is required');
-  }
-  const supportedEfforts = runRoutingValidator(() =>
-    normalizeRoutingSupportedEfforts(raw.supported_efforts, 'supported_efforts', { allowEmpty: true }),
-  );
-
-  // Default omitted or null endpoints to all supported protocols so omitting an
-  // optional filter never drops valid omitted-effort choices on Responses-only models.
-  const endpoints = raw.endpoints === undefined || raw.endpoints === null
-    ? VALID_ENDPOINTS
-    : runRoutingValidator(() => normalizeRoutingEndpoints(raw.endpoints, 'endpoints', {
-      allowSelectorEndpoints: true,
-    }));
-
-  let candidateModels = null;
-  if (raw.candidate_models !== undefined && raw.candidate_models !== null) {
-    if (!Array.isArray(raw.candidate_models) || raw.candidate_models.length === 0) {
-      throw new SelectModelValidationError('candidate_models must be a non-empty array or null');
-    }
-    if (raw.candidate_models.length > MAX_CANDIDATE_MODEL_PATTERNS) {
-      throw new SelectModelValidationError(
-        `candidate_models must contain at most ${MAX_CANDIDATE_MODEL_PATTERNS} patterns`,
-      );
-    }
-    candidateModels = Object.freeze(raw.candidate_models.map((pattern, index) => {
-      if (typeof pattern !== 'string' || !pattern.trim()) {
-        throw new SelectModelValidationError(`candidate_models[${index}] must be a nonblank string`);
-      }
-      const trimmed = pattern.trim();
-      if (trimmed.length > MAX_CANDIDATE_MODEL_PATTERN_LENGTH) {
-        throw new SelectModelValidationError(
-          `candidate_models[${index}] must be at most ${MAX_CANDIDATE_MODEL_PATTERN_LENGTH} characters`,
-        );
-      }
-      if (trimmed.includes('${{') || CONTROL_CHAR_RE.test(trimmed)) {
-        throw new SelectModelValidationError(`candidate_models[${index}] must be a literal model pattern`);
-      }
-      return trimmed;
-    }));
-  }
-
-  const allowNoEffort = runRoutingValidator(() =>
-    normalizeRoutingAllowNoEffort(raw.allow_no_effort, 'allow_no_effort'),
-  );
-  const effortOverride = runRoutingValidator(() =>
-    normalizeRoutingEffortOverride(raw.effort_override, 'effort_override'),
-  );
-
-  let objective = 'default';
-  if (raw.objective !== undefined && raw.objective !== null) {
-    if (typeof raw.objective !== 'string' || !VALID_OBJECTIVE_SET.has(raw.objective)) {
-      throw new SelectModelValidationError(
-        `objective must be one of: ${SELECTOR_OBJECTIVES.join(', ')}`,
-      );
-    }
-    objective = raw.objective;
-  }
-
-  return Object.freeze({
-    provider,
-    endpoints,
-    candidateModels,
-    supportedEfforts,
-    allowNoEffort,
-    effortOverride,
-    objective,
-  });
 }
 
 function isSupportedSelectorAdapter(adapter, provider) {
@@ -543,154 +224,6 @@ async function selectModelForManagement(request, deps) {
     tier: selected.tier,
     selection_source: 'tier_fallback',
   });
-}
-
-function requestRequiresTools(parsed) {
-  if (!parsed || typeof parsed !== 'object') return false;
-  if ((Array.isArray(parsed.tools) && parsed.tools.length > 0) ||
-      (Array.isArray(parsed.functions) && parsed.functions.length > 0)) return true;
-  if ((parsed.tool_choice && parsed.tool_choice !== 'none') ||
-      (parsed.function_call && parsed.function_call !== 'none')) return true;
-  if (Array.isArray(parsed.messages) && parsed.messages.some(msg =>
-    msg && (
-      msg.role === 'tool' ||
-      msg.role === 'function' ||
-      msg.tool_call_id != null ||
-      msg.function_call != null ||
-      (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0)
-    ),
-  )) return true;
-  if (Array.isArray(parsed.input) && parsed.input.some(item =>
-    item && ['function_call', 'function_call_output', 'custom_tool_call', 'custom_tool_call_output'].includes(item.type),
-  )) return true;
-  return false;
-}
-
-/**
- * Shared proxy-auto ranking helper used by both scoped-auto and Copilot
- * Responses auto (and `/reflect` scoped-auto candidate projection).
- *
- * @param {object} params
- * @returns {ReadonlyArray<object>}
- */
-function selectProxyAutoCandidates({
-  provider,
-  canonicalEndpoint,
-  models,
-  records,
-  policy = null,
-  effortOverride = null,
-  requiresTools = false,
-  options = {},
-}) {
-  if (effortOverride !== null && !ROUTING_SUPPORTED_EFFORTS.includes(effortOverride)) {
-    return EMPTY_CANDIDATES;
-  }
-  const discoveredModels = [...new Set(
-    (models || []).filter(model => typeof model === 'string' && model.length > 0),
-  )];
-  if (discoveredModels.length === 0) return EMPTY_CANDIDATES;
-
-  const catalogue = buildNormalizedCatalogueSnapshot({
-    provider,
-    discoveredModels,
-    runtimeModels: Array.isArray(records) ? records : [],
-    scope: options.scope,
-  });
-
-  return selectTierFallbackCandidates({
-    catalogue,
-    policy: policy || {},
-    endpoints: [canonicalEndpoint],
-    allowNoEffort: true,
-    allowUnknownNoEffort: true,
-    effortOverride,
-    requiresTools,
-    objective: 'default',
-    eligibilityRequest: options.eligibilityRequest,
-    eligibilityScope: options.scope,
-    runtimeCatalog: options.runtimeCatalog,
-    ...(options.codingTiers !== undefined ? { codingTiers: options.codingTiers } : {}),
-  });
-}
-
-/**
- * Shared proxy-auto rewrite helper: reconciles query/body effort, ranks
- * candidates via `selectProxyAutoCandidates`, builds `(model, effort)` retry
- * tuples, and writes the selected model (and effort when no query/body effort
- * was provided) into a shallow-cloned request body.
- *
- * @param {object} params
- * @returns {{ body: Buffer, originalModel: string, resolvedModel: string, candidates: string[], candidateEntries: ReadonlyArray<object>, log: string[] } | null}
- */
-function rewriteProxyAutoBody({
-  parsed,
-  originalModel,
-  parameterSuffix,
-  provider,
-  endpoint,
-  canonicalEndpoint,
-  models,
-  records,
-  policy,
-  options = {},
-  logPrefix,
-  stripFields = [],
-}) {
-  const queryEffort = extractQueryEffort(parameterSuffix);
-  const bodyEffort = extractBodyEffort(parsed, endpoint);
-  if (queryEffort !== null && bodyEffort !== null && queryEffort !== bodyEffort) {
-    const error = new Error(
-      `Conflicting reasoning effort values between model parameter ("${queryEffort}") and request body ("${bodyEffort}")`,
-    );
-    error.statusCode = 400;
-    error.code = 'invalid_reasoning_effort';
-    error.type = 'invalid_request_error';
-    throw error;
-  }
-  const effortOverride = queryEffort !== null ? queryEffort : bodyEffort;
-  if (effortOverride !== null && !ROUTING_SUPPORTED_EFFORTS.includes(effortOverride)) {
-    const error = new Error(
-      `Unsupported reasoning effort "${effortOverride}"; expected one of: ${ROUTING_SUPPORTED_EFFORTS.join(', ')}`,
-    );
-    error.statusCode = 400;
-    error.code = 'invalid_reasoning_effort';
-    error.type = 'invalid_request_error';
-    throw error;
-  }
-
-  const ranked = selectProxyAutoCandidates({
-    provider,
-    canonicalEndpoint,
-    models,
-    records,
-    policy,
-    effortOverride,
-    requiresTools: requestRequiresTools(parsed),
-    options,
-  });
-  if (ranked.length === 0) return null;
-
-  const candidates = ranked.map(entry => appendModelParameters(entry.wireModel, parameterSuffix));
-  const candidateEntries = Object.freeze(ranked.map((entry, index) => Object.freeze({
-    model: candidates[index],
-    wireModel: entry.wireModel,
-    effort: entry.effort,
-  })));
-  const resolvedModel = candidates[0];
-  const nextBody = { ...parsed, model: resolvedModel };
-  for (const field of stripFields) delete nextBody[field];
-  if (queryEffort === null && bodyEffort === null && ranked[0].effort !== null) {
-    applyBodyEffort(nextBody, endpoint, ranked[0].effort);
-  }
-  return {
-    body: Buffer.from(JSON.stringify(nextBody), 'utf8'),
-    originalModel,
-    resolvedModel,
-    candidates,
-    candidateEntries,
-    log: [`${logPrefix}: "${originalModel}" → "${resolvedModel}"`],
-  };
 }
 
 module.exports = {
