@@ -124,6 +124,18 @@ function lookupExactModelEndpoints(model, provider) {
   };
 }
 
+function lookupExactModelProtocolToolCalls(model, provider, protocol) {
+  const exact = lookupExactModelEndpoints(model, provider);
+  if (!exact || !protocol) return 'unknown';
+  const mappingProtocol = protocol === 'chat-completions'
+    ? 'chat_completions'
+    : (protocol === 'generate-content' ? 'generate_content' : protocol);
+  const fact = exact.protocols.find(
+    item => item?.protocol === mappingProtocol && item?.support?.state === 'supported',
+  );
+  return fact?.features?.tool_calls?.state || 'unknown';
+}
+
 function lookupModelProtocol(model, provider, protocol) {
   const records = _mapping?.providers?.[provider]?.modelProtocols;
   const fact = records && Object.hasOwn(records, model)
@@ -210,6 +222,7 @@ module.exports = {
   hasExactModelEndpointEvidence,
   isFamilyPatternOnlyEndpoint,
   lookupExactModelEndpoints,
+  lookupExactModelProtocolToolCalls,
   lookupModelEndpoints,
   lookupModelProtocol,
   lookupModelRoutingMetadata,
