@@ -459,6 +459,24 @@ The following CLI flag has no config-file equivalent by design:
 - `-e, --env <KEY=VALUE>` — inject a single environment variable into
   the agent container *(repeatable; CLI-only)*
 
+### 5.1 Agent egress and HTTP MCP servers
+
+`network.allowDomains` controls the agent's direct domain access, not the
+outbound connections made by a trusted MCP gateway outside the agent firewall.
+Compilers MUST NOT automatically add HTTP MCP server domains to this list when
+the gateway calls those servers. Gateway reachability is configured separately,
+for example through `network.topologyAttach`.
+
+With no other agent domain requirements, the compiler SHOULD emit
+`"network": {"allowDomains": []}`. AWF accepts this empty list and denies
+unlisted agent domain access while preserving separately configured gateway
+reachability. AWF does not inspect HTTP MCP server declarations or remove
+domains already supplied by a compiler.
+
+When the agent must call a remote server directly, users add its domain to
+gh-aw's `network.allowed` (AWF's `network.allowDomains`). The compiler-side
+automatic-domain fix is tracked in [github/gh-aw#82470](https://github.com/github/gh-aw/issues/82470).
+
 ## 6. Standard Input Mode
 
 A conforming implementation MUST accept `--config -` to read configuration

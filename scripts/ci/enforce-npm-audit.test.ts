@@ -51,7 +51,29 @@ function report() {
 }
 
 describe('npm audit acceptance', () => {
-  it.each([rootConfig, docsConfig])('enforces reports without risk acceptances', (config) => {
+  it('scopes the root cross-spawn acceptance to its Windows-only advisory', () => {
+    const currentTime = new Date('2026-12-01T00:00:00Z');
+    const crossSpawnReport = {
+      auditReportVersion: 2,
+      vulnerabilities: {
+        'cross-spawn': {
+          severity: 'critical',
+          via: [{ ...advisory('cross-spawn', 'GHSA-ghv9-86vm-4v8m'), severity: 'critical' }],
+        },
+        execa: { severity: 'critical', via: ['cross-spawn'] },
+      },
+      metadata: { vulnerabilities: { high: 0, critical: 2 } },
+    };
+    expect(validateAcceptances(rootConfig, currentTime).map((entry) => entry.package))
+      .toEqual(['cross-spawn']);
+    expect(() => enforceNpmAudit(crossSpawnReport, rootConfig, currentTime)).not.toThrow();
+    expect(() => enforceNpmAudit(report(), rootConfig, currentTime)).toThrow('Unaccepted');
+    expect(() => enforceNpmAudit(
+      crossSpawnReport, rootConfig, new Date('2026-12-15T00:00:00Z'),
+    )).toThrow('expired');
+  });
+
+  it.each([docsConfig])('enforces reports without risk acceptances', (config) => {
     const currentTime = new Date('2026-12-01T00:00:00Z');
     expect(validateAcceptances(config, currentTime)).toEqual([]);
     expect(() => enforceNpmAudit({
