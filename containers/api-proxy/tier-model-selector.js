@@ -9,7 +9,7 @@ const { getRetiredModelBlockState } = require('./guards/retired-model-guard');
 const { evaluateModelEligibility, pinRequestEligibility, proxyEligibilityStore } = require('./model-eligibility');
 const { NATIVE_PROVIDER_HOSTS, getReasoningScope } = require('./model-reasoning');
 const {
-  ROUTING_ENDPOINT_PROTOCOLS,
+  SELECTOR_ENDPOINT_PROTOCOLS,
   ROUTING_SUPPORTED_EFFORTS,
   buildRoutingCandidates,
   normalizeRoutingAllowNoEffort,
@@ -31,9 +31,13 @@ const {
 const { RoutingError } = require('./routing-errors');
 const { DEFAULT_CODING_TIERS, orderFallbackChoices } = require('./routing-fallback-order');
 
-const SUPPORTED_SELECTOR_PROVIDERS = Object.freeze(['copilot', 'openai', 'anthropic']);
+const SUPPORTED_SELECTOR_PROVIDERS = Object.freeze(['copilot', 'openai', 'anthropic', 'gemini']);
+const SELECTOR_NATIVE_PROVIDER_HOSTS = Object.freeze({
+  ...NATIVE_PROVIDER_HOSTS,
+  gemini: 'generativelanguage.googleapis.com',
+});
 const SELECTOR_OBJECTIVES = Object.freeze(['default', 'balanced', 'economy', 'robust', 'auto']);
-const VALID_ENDPOINTS = Object.freeze(Object.keys(ROUTING_ENDPOINT_PROTOCOLS));
+const VALID_ENDPOINTS = Object.freeze(Object.keys(SELECTOR_ENDPOINT_PROTOCOLS));
 const VALID_OBJECTIVE_SET = new Set(SELECTOR_OBJECTIVES);
 const SELECT_MODEL_ALLOWED_KEYS = new Set([
   'provider',
@@ -334,6 +338,7 @@ function selectTierFallbackCandidates(options) {
     runtimeCatalog,
     allowEmptySupportedEfforts = false,
     allowUnknownNoEffort = false,
+    allowSelectorEndpoints = false,
     requiresTools = false,
   } = options;
 
@@ -359,6 +364,7 @@ function selectTierFallbackCandidates(options) {
       effortOverride,
       allowEmptySupportedEfforts,
       allowUnknownNoEffort,
+      allowSelectorEndpoints,
       requiresTools,
       eligibilityRequest,
     });
@@ -435,7 +441,9 @@ function validateSelectModelRequest(raw) {
   // optional filter never drops valid omitted-effort choices on Responses-only models.
   const endpoints = raw.endpoints === undefined || raw.endpoints === null
     ? VALID_ENDPOINTS
-    : runRoutingValidator(() => normalizeRoutingEndpoints(raw.endpoints, 'endpoints'));
+    : runRoutingValidator(() => normalizeRoutingEndpoints(raw.endpoints, 'endpoints', {
+      allowSelectorEndpoints: true,
+    }));
 
   let candidateModels = null;
   if (raw.candidate_models !== undefined && raw.candidate_models !== null) {
@@ -501,16 +509,30 @@ function isSupportedSelectorAdapter(adapter, provider) {
     return adapter.getRoutingProviderIdentity?.() === 'github-copilot' &&
       adapter.getReflectionInfo?.()?.configured === true;
   }
-  // Native OpenAI/Anthropic OIDC adapters are configured before their first token
-  // resolves (isEnabled() is temporarily false until OIDC initialization completes).
-  const isConfigured = typeof adapter.isEnabled === 'function' &&
-    (adapter.isEnabled() === true || Boolean(adapter.getOidcProvider?.()));
-  if (!isConfigured || typeof adapter.getTargetHost !== 'function') return false;
+  if (!Object.hasOwn(SELECTOR_NATIVE_PROVIDER_HOSTS, provider)) return false;
+  if (typeof adapter.getTargetHost !== 'function') return false;
   const targetHost = adapter.getTargetHost();
   const targetScheme = adapter.getTargetScheme?.();
-  return typeof targetHost === 'string' &&
-    targetHost.toLowerCase() === NATIVE_PROVIDER_HOSTS[provider] &&
-    (targetScheme === undefined || targetScheme === 'https');
+  if (
+    typeof targetHost !== 'string' ||
+    targetHost.toLowerCase() !== SELECTOR_NATIVE_PROVIDER_HOSTS[provider] ||
+    (targetScheme !== undefined && targetScheme !== 'https')
+  ) {
+    return false;
+  }
+  if (provider === 'gemini') {
+    // Native Gemini selection covers the verified static API-key path on
+    // generativelanguage.googleapis.com without a custom base path or GCP OIDC/Vertex.
+    const basePath = typeof adapter.getBasePath === 'function' ? adapter.getBasePath() : '';
+    return typeof adapter.isEnabled === 'function' &&
+      adapter.isEnabled() === true &&
+      !adapter.getOidcProvider?.() &&
+      (!basePath || basePath === '/');
+  }
+  // Native OpenAI/Anthropic OIDC adapters are configured before their first token
+  // resolves (isEnabled() is temporarily false until OIDC initialization completes).
+  return typeof adapter.isEnabled === 'function' &&
+    (adapter.isEnabled() === true || Boolean(adapter.getOidcProvider?.()));
 }
 
 /**
@@ -621,6 +643,7 @@ async function selectModelForManagement(request, deps) {
     eligibilityStore,
     eligibilityScope: scope,
     allowEmptySupportedEfforts: true,
+    allowSelectorEndpoints: true,
     requiresTools: true,
   });
 

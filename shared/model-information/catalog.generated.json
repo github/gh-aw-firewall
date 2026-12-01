@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "catalogRevision": "7f150784946793f2f5e50b6475a58dab69e5f19204558805ffaefda79289e927",
-  "generatedAt": "2026-11-30T20:37:41.000Z",
+  "catalogRevision": "8daddf4b88a45f293db7a3378bf61c20eecf3ebab11ba6ecf7337dd4c0295eb0",
+  "generatedAt": "2026-11-30T21:00:00.000Z",
   "models": [
     {
       "schemaVersion": 1,
@@ -11154,6 +11154,241 @@
         "confidence": "imported",
         "freshness": "unknown"
       }
+    },
+    {
+      "schemaVersion": 1,
+      "identity": {
+        "key": "gemini/gemini-3.8-flash",
+        "provider": "gemini",
+        "rawId": "gemini-3.8-flash",
+        "lookupId": "gemini-3-8-flash"
+      },
+      "lifecycle": {
+        "status": "active"
+      },
+      "modelType": "completion",
+      "provenance": {
+        "authority": "maintained",
+        "source": "https://aistudio.google.com/docs/models/gemini-3.8-flash",
+        "revision": "gemini-model-page-2026-11-30",
+        "at": "2026-11-30T21:00:00Z",
+        "confidence": "verified"
+      },
+      "protocols": [
+        {
+          "protocol": "generate_content",
+          "support": {
+            "state": "supported",
+            "provenance": {
+              "authority": "maintained",
+              "source": "https://aistudio.google.com/docs/models/gemini-3.8-flash",
+              "revision": "gemini-model-page-2026-11-30",
+              "at": "2026-11-30T21:00:00Z",
+              "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://aistudio.google.com/docs/models/gemini-3.8-flash",
+                "revision": "gemini-model-page-2026-11-30",
+                "at": "2026-11-30T21:00:00Z",
+                "confidence": "verified"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schemaVersion": 1,
+      "identity": {
+        "key": "gemini/gemini-4-argon",
+        "provider": "gemini",
+        "rawId": "gemini-4-argon",
+        "lookupId": "gemini-4-argon"
+      },
+      "lifecycle": {
+        "status": "active"
+      },
+      "modelType": "completion",
+      "provenance": {
+        "authority": "maintained",
+        "source": "https://aistudio.google.com/docs/models/gemini-4-argon",
+        "revision": "gemini-model-page-2026-11-30",
+        "at": "2026-11-30T21:00:00Z",
+        "confidence": "verified"
+      },
+      "protocols": [
+        {
+          "protocol": "generate_content",
+          "support": {
+            "state": "supported",
+            "provenance": {
+              "authority": "maintained",
+              "source": "https://aistudio.google.com/docs/models/gemini-4-argon",
+              "revision": "gemini-model-page-2026-11-30",
+              "at": "2026-11-30T21:00:00Z",
+              "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://aistudio.google.com/docs/models/gemini-4-argon",
+                "revision": "gemini-model-page-2026-11-30",
+                "at": "2026-11-30T21:00:00Z",
+                "confidence": "verified"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schemaVersion": 1,
+      "identity": {
+        "key": "gemini/gemini-4-carbon",
+        "provider": "gemini",
+        "rawId": "gemini-4-carbon",
+        "lookupId": "gemini-4-carbon"
+      },
+      "lifecycle": {
+        "status": "active"
+      },
+      "modelType": "completion",
+      "provenance": {
+        "authority": "maintained",
+        "source": "https://aistudio.google.com/docs/models/gemini-4-carbon",
+        "revision": "gemini-model-page-2026-11-30",
+        "at": "2026-11-30T21:00:00Z",
+        "confidence": "verified"
+      },
+      "protocols": [
+        {
+          "protocol": "generate_content",
+          "support": {
+            "state": "supported",
+            "provenance": {
+              "authority": "maintained",
+              "source": "https://aistudio.google.com/docs/models/gemini-4-carbon",
+              "revision": "gemini-model-page-2026-11-30",
+              "at": "2026-11-30T21:00:00Z",
+              "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://aistudio.google.com/docs/models/gemini-4-carbon",
+                "revision": "gemini-model-page-2026-11-30",
+                "at": "2026-11-30T21:00:00Z",
+                "confidence": "verified"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schemaVersion": 1,
+      "identity": {
+        "key": "gemini/gemini-4-hydrogen",
+        "provider": "gemini",
+        "rawId": "gemini-4-hydrogen",
+        "lookupId": "gemini-4-hydrogen"
+      },
+      "lifecycle": {
+        "status": "active"
+      },
+      "modelType": "completion",
+      "provenance": {
+        "authority": "maintained",
+        "source": "https://aistudio.google.com/docs/models/gemini-4-hydrogen",
+        "revision": "gemini-model-page-2026-11-30",
+        "at": "2026-11-30T21:00:00Z",
+        "confidence": "verified"
+      },
+      "protocols": [
+        {
+          "protocol": "generate_content",
+          "support": {
+            "state": "supported",
+            "provenance": {
+              "authority": "maintained",
+              "source": "https://aistudio.google.com/docs/models/gemini-4-hydrogen",
+              "revision": "gemini-model-page-2026-11-30",
+              "at": "2026-11-30T21:00:00Z",
+              "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://aistudio.google.com/docs/models/gemini-4-hydrogen",
+                "revision": "gemini-model-page-2026-11-30",
+                "at": "2026-11-30T21:00:00Z",
+                "confidence": "verified"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "schemaVersion": 1,
+      "identity": {
+        "key": "gemini/gemini-4-neon",
+        "provider": "gemini",
+        "rawId": "gemini-4-neon",
+        "lookupId": "gemini-4-neon"
+      },
+      "lifecycle": {
+        "status": "active"
+      },
+      "modelType": "completion",
+      "provenance": {
+        "authority": "maintained",
+        "source": "https://aistudio.google.com/docs/models/gemini-4-neon",
+        "revision": "gemini-model-page-2026-11-30",
+        "at": "2026-11-30T21:00:00Z",
+        "confidence": "verified"
+      },
+      "protocols": [
+        {
+          "protocol": "generate_content",
+          "support": {
+            "state": "supported",
+            "provenance": {
+              "authority": "maintained",
+              "source": "https://aistudio.google.com/docs/models/gemini-4-neon",
+              "revision": "gemini-model-page-2026-11-30",
+              "at": "2026-11-30T21:00:00Z",
+              "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://aistudio.google.com/docs/models/gemini-4-neon",
+                "revision": "gemini-model-page-2026-11-30",
+                "at": "2026-11-30T21:00:00Z",
+                "confidence": "verified"
+              }
+            }
+          }
+        }
+      ]
     },
     {
       "schemaVersion": 1,
