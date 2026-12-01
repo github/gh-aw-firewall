@@ -474,6 +474,67 @@ else
   fail "run_chroot_command() does not export LD_LIBRARY_PATH from BROWSER_LD_LIBRARY_PATH"
 fi
 
+run_configure_jvm_proxy_gradle_fixture() {
+  local mode="$1" chroot_enabled="$2" tmp_dir result=0
+  tmp_dir="$(mktemp -d)"
+  local home="${tmp_dir}/agent home" host_root="${tmp_dir}/host-root"
+  if [ "${chroot_enabled}" = "true" ]; then
+    home="/home/agent home"
+  fi
+  local fake_home="${home}"
+  if [ "${chroot_enabled}" = "true" ]; then
+    fake_home="${host_root}${home}"
+  fi
+  mkdir -p "${fake_home}"
+  if [ "${mode}" != "fresh" ]; then
+    mkdir "${fake_home}/.gradle"
+    chmod 750 "${fake_home}/.gradle"
+  fi
+  if [ "${mode}" = "existing-config" ]; then
+    printf 'org.gradle.jvmargs=-Xmx2g\n' > "${fake_home}/.gradle/gradle.properties"
+    chmod 640 "${fake_home}/.gradle/gradle.properties"
+  fi
+  write_entrypoint_fixture "${tmp_dir}/entrypoint.sh"
+  : > "${tmp_dir}/chown-calls"
+  HOME="${home}" AWF_CHROOT_ENABLED="${chroot_enabled}" \
+    AWF_TEST_HOST_ROOT="${host_root}" AWF_TEST_CHOWN_CALLS="${tmp_dir}/chown-calls" \
+    HTTP_PROXY="http://172.30.0.10:3128" SQUID_PROXY_HOST="172.30.0.10" SQUID_PROXY_PORT="3128" \
+    bash -ec '
+      . "$1"
+      chown() { printf "%s\n" "$*" >> "${AWF_TEST_CHOWN_CALLS}"; }
+      configure_jvm_proxy > /dev/null
+      gradle_dir="$2/.gradle"
+      if [ "$3" = "fresh" ]; then
+        grep -Fxq "awfuser:awfuser ${gradle_dir}" "${AWF_TEST_CHOWN_CALLS}"
+      else
+        ! grep -Fxq "awfuser:awfuser ${gradle_dir}" "${AWF_TEST_CHOWN_CALLS}" || exit 1
+        [ "$(LC_ALL=C ls -ld "${gradle_dir}" | cut -c1-10)" = "drwxr-x---" ]
+      fi
+      if [ "$3" = "existing-config" ]; then
+        [ "$(cat "${gradle_dir}/gradle.properties")" = "org.gradle.jvmargs=-Xmx2g" ]
+        [ "$(LC_ALL=C ls -l "${gradle_dir}/gradle.properties" | cut -c1-10)" = "-rw-r-----" ]
+        ! grep -Fq "${gradle_dir}/gradle.properties" "${AWF_TEST_CHOWN_CALLS}" || exit 1
+      else
+        grep -Fxq "awfuser:awfuser ${gradle_dir}/gradle.properties" "${AWF_TEST_CHOWN_CALLS}"
+        [ "$(wc -l < "${gradle_dir}/gradle.properties")" -eq 4 ]
+        grep -Fxq "systemProp.http.proxyHost=172.30.0.10" "${gradle_dir}/gradle.properties"
+        grep -Fxq "systemProp.https.proxyPort=3128" "${gradle_dir}/gradle.properties"
+      fi
+    ' _ "${tmp_dir}/entrypoint.sh" "${fake_home}" "${mode}" || result=$?
+  rm -rf "${tmp_dir}"
+  return "${result}"
+}
+
+for chroot_enabled in false true; do
+  for gradle_mode in fresh existing-dir existing-config; do
+    if run_configure_jvm_proxy_gradle_fixture "${gradle_mode}" "${chroot_enabled}"; then
+      pass "configure_jvm_proxy() owns only new Gradle paths (${gradle_mode}, chroot=${chroot_enabled})"
+    else
+      fail "configure_jvm_proxy() changes the wrong Gradle paths (${gradle_mode}, chroot=${chroot_enabled})"
+    fi
+  done
+done
+
 # configure_jvm_proxy must not abort the entrypoint (set -e) when $HOME is
 # read-only, including when .m2/.gradle already exist but cannot be written.
 run_configure_jvm_proxy_readonly_home_fixture() {

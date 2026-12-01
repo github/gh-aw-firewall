@@ -17,6 +17,7 @@ const compilerInstallStep =
 describe('copilot token optimizer inputs', () => {
   const source = fs.readFileSync(path.join(workflowsDir, 'copilot-token-optimizer.md'), 'utf-8');
   const frontmatter = yaml.load(source.split('---')[1]) as {
+    'timeout-minutes': number;
     tools: { github: { toolsets: string[]; 'min-integrity': string; 'trusted-users': string[] } };
     steps: Array<{ name: string; run: string }>;
   };
@@ -57,6 +58,43 @@ describe('copilot token optimizer inputs', () => {
       timeout: 5000,
     });
   }
+
+  it('propagates the 25-minute budget to agent execution and timeout reporting', () => {
+    const compiled = yaml.load(fs.readFileSync(
+      path.join(workflowsDir, 'copilot-token-optimizer.lock.yml'), 'utf-8',
+    )) as {
+      jobs: Record<string, {
+        'timeout-minutes'?: number;
+        steps: Array<{ id?: string; run?: string; env?: Record<string, unknown>; 'timeout-minutes'?: number }>;
+      }>;
+    };
+    const execution = compiled.jobs.agent.steps.find(step => step.id === 'agentic_execution')!;
+    const environments = Object.values(compiled.jobs).flatMap(job => job.steps)
+      .map(step => step.env).filter(env => env !== undefined);
+    const timeoutValues = (key: string) => environments
+      .filter(env => key in env).map(env => Number(env[key]));
+
+    expect(frontmatter['timeout-minutes']).toBe(25);
+    expect(compiled.jobs.agent['timeout-minutes']).toBeGreaterThan(frontmatter['timeout-minutes']);
+    expect(execution['timeout-minutes']).toBe(frontmatter['timeout-minutes']);
+    expect(execution.run).toContain(String.raw`\"agentTimeout\":25`);
+    expect(timeoutValues('GH_AW_TIMEOUT_MINUTES')).toEqual([25, 25]);
+    expect(timeoutValues('GH_AW_ENGINE_STEP_TIMEOUT_MINUTES')).toEqual([25]);
+  });
+
+  it('reserves time for a terminal safe output instead of repeated metric reconciliation', () => {
+    const budget = source.split('## Execution Budget and Completion')[1]
+      .split('## Step 1: Find the Latest Token Usage Report')[0];
+
+    expect(budget).toContain('Spend at most 15 minutes on discovery and analysis');
+    expect(budget).toContain('reserve the remaining 10 minutes');
+    expect(budget).toContain('one pass per usable successful target-workflow transcript');
+    expect(budget).toContain('leave unresolved values unknown');
+    expect(budget).toContain('proceed to Step 6');
+    expect(budget).toContain('stop optional investigation');
+    expect(budget).toContain('Create the issue using only supported findings');
+    expect(budget).toContain('call `report_incomplete` with the blocker and stop');
+  });
 
   it('trusts the report bot without lowering integrity for other issue authors', () => {
     expect(frontmatter.tools.github).toEqual({

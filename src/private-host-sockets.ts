@@ -17,6 +17,7 @@ import {
   BOOTSTRAP_ENV, BOOTSTRAP_PATH, CHROOT_GATE_VERSION, COMMAND_GATE, CONTROL_DIR,
   ENTRYPOINT, ENTRYPOINT_PATH, wrapPrivateHostSocketCommand,
 } from './private-host-socket-gate-scripts';
+import { assertAgentContainerInspection } from './private-host-socket-inspection';
 
 export { parseSocketMountInfo } from './private-host-socket-mount-info';
 export { assertPrivateHostSocketRuntime, privateSocketDockerHost } from './private-host-socket-runtime-assertions';
@@ -107,29 +108,9 @@ export function preparePrivateHostSocketIsolation(config: WrapperConfig): (() =>
       timeout: 10_000, maxBuffer: 1024 * 1024,
     };
     const result = await execa('docker', ['inspect', AGENT_CONTAINER_NAME], dockerOptions);
-    const inspected = JSON.parse(result.stdout);
-    if (!Array.isArray(inspected) || inspected.length !== 1) throw failure('invalid container inspection');
+    const inspected: unknown = JSON.parse(result.stdout);
+    assertAgentContainerInspection(inspected);
     const container = inspected[0];
-    const hostConfig = container.HostConfig;
-    if (
-      !/^[a-f0-9]{64}$/.test(container.Id) || !container.State?.Running
-      || !Number.isSafeInteger(container.State.Pid) || container.State.Pid <= 0
-      || hostConfig?.Runtime !== 'runc' || hostConfig.Privileged
-      || hostConfig.PidMode || (hostConfig.IpcMode && hostConfig.IpcMode !== 'private')
-      || hostConfig.NetworkMode === 'host' || hostConfig.NetworkMode?.startsWith('container:')
-      || hostConfig.VolumesFrom?.length
-      || JSON.stringify(container.Config?.Entrypoint) !== JSON.stringify(ENTRYPOINT)
-      || !Array.isArray(container.Config?.Cmd) || container.Config.Cmd.length <= COMMAND_GATE.length
-      || !COMMAND_GATE.every((argument, index) => container.Config.Cmd[index] === argument)
-      || !Array.isArray(container.Config?.Env)
-      || BOOTSTRAP_ENV.some(key => container.Config.Env.some((entry: string) =>
-        entry.startsWith(`${key}=`) && entry !== `${key}=`))
-      || !container.Config.Env.includes(`PATH=${BOOTSTRAP_PATH}`)
-      || !Array.isArray(container.Mounts)
-      || container.Mounts.some((mount: { Type: string; Driver?: string }) =>
-        !['bind', 'volume', 'tmpfs'].includes(mount.Type)
-        || (mount.Type === 'volume' && mount.Driver !== 'local'))
-    ) throw failure('unsupported actual container topology');
 
     const hostMounts = parseSocketMountInfo(fs.readFileSync('/proc/self/mountinfo', 'utf8'));
     for (const mount of container.Mounts as Array<{ Type: string; Source?: string }>) {

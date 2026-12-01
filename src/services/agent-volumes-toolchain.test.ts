@@ -91,6 +91,46 @@ describe('agent service', () => {
     }
   });
 
+  it.each([undefined, '/runner-root'])(
+    'should expose pnpm installed in the tool cache without exposing ~/setup-pnpm (host prefix: %s)',
+    (dockerHostPathPrefix) => {
+      const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-pnpm-home-'));
+      const toolCacheDir = path.join(homeDir, 'work', '_tool');
+      const pnpmBinDir = path.join(toolCacheDir, 'pnpm', 'bin');
+      const defaultPnpmDir = path.join(homeDir, 'setup-pnpm');
+      const githubPathFile = path.join(getConfig().workDir, 'github_path');
+      fs.mkdirSync(pnpmBinDir, { recursive: true });
+      fs.mkdirSync(path.join(defaultPnpmDir, 'bin'), { recursive: true });
+      fs.writeFileSync(githubPathFile, `${pnpmBinDir}\n`);
+
+      try {
+        withEnv({
+          RUNNER_TOOL_CACHE: toolCacheDir,
+          GITHUB_PATH: githubPathFile,
+          PATH: '/usr/bin:/bin',
+        }, () => {
+          const result = generateDockerCompose({
+            ...getConfig(),
+            homeDir,
+            dockerHostPathPrefix,
+          }, mockNetworkConfig);
+          const agent = result.services.agent;
+          const volumes = agent.volumes as string[];
+          const sourcePrefix = dockerHostPathPrefix || '';
+
+          expect(volumes).toContain(`${sourcePrefix}${toolCacheDir}:/host${toolCacheDir}:ro`);
+          expect(agent.environment?.AWF_HOST_PATH?.split(':')[0]).toBe(pnpmBinDir);
+          const sources = volumes.map(volume => volume.split(':')[0]);
+          expect(sources).not.toContain(`${sourcePrefix}${homeDir}`);
+          expect(sources).not.toContain(`${sourcePrefix}${defaultPnpmDir}`);
+          expect(sources).not.toContain(`${sourcePrefix}${defaultPnpmDir}/bin`);
+        });
+      } finally {
+        fs.rmSync(homeDir, { recursive: true, force: true });
+      }
+    },
+  );
+
   it('should prefer container.runnerToolCachePath over RUNNER_TOOL_CACHE', () => {
     const configuredDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-configured-toolcache-'));
     const runnerToolCacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-runner-toolcache-'));

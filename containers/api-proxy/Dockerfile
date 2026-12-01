@@ -66,7 +66,7 @@ COPY server.js logging.js metrics.js rate-limiter.js rate-limiter-window.js \
      token-tracker-http-state.js token-usage-extraction.js token-tracker-http-finalize.js \
      model-alias-config.js model-policy.js model-parameters.js model-provider-filter.js \
      model-alias-pattern-expansion.js model-candidate-selection.js \
-     model-resolver.js model-identity.js model-fallback-chain.js model-utils.js model-body-rewriter.js proxy-utils.js oidc-adapter-utils.js adapter-factory.js anthropic-transforms.js claude-hosted-web.js codex-hosted-web.js hosted-web-policy.js \
+     model-resolver.js model-identity.js model-fallback-chain.js model-utils.js model-body-rewriter.js proxy-utils.js oidc-adapter-utils.js adapter-factory.js adapter-base.js adapter-standard.js adapter-oidc.js anthropic-transforms.js claude-hosted-web.js codex-hosted-web.js hosted-web-policy.js \
      model-config.js model-recovery.js model-selector.js model-eligibility.js automatic-model-eligibility.js model-reasoning.js harness-observation.js scoped-auto-model.js key-validation.js server-factory.js startup.js \
      model-config.js model-recovery.js model-selector.js model-eligibility.js automatic-model-eligibility.js automatic-selection.js model-reasoning.js harness-observation.js scoped-auto-model.js key-validation.js server-factory.js startup.js \
      proxy-request.js request-headers.js trusted-service.js upstream-http.js upstream-dispatch.js upstream-dispatch-guards.js upstream-dispatch-transport.js upstream-attempt-recovery.js upstream-protocol-translation.js upstream-auth.js upstream-fallback.js upstream-request-utils.js proxy-guards.js proxy-error-handler.js http-client.js body-handler.js reasoning-effort-validation.js model-discovery.js management.js model-decision-diagnostics.js model-decision-diagnostics.schema.json model-decision-observation.js oidc-token-provider.js \
@@ -94,7 +94,8 @@ COPY server.js logging.js metrics.js rate-limiter.js rate-limiter-window.js \
      routing-stages.js routing-classify.js routing-observation-records.js \
      routing-classifier-attempts.js routing-fallback-policy.js routing-selection-receipts.js \
      routing-planner.js routing-provider-executor.js routing-router-client.js routing-runtime.js routing-persistence.js \
-     model-admission.js tier-model-selector.js ./
+     model-admission.js tier-model-selector.js \
+     tier-selector-validation.js tier-selector-ranking.js tier-selector-proxy-auto.js ./
 COPY management/ ./management/
 COPY guards/ ./guards/
 COPY providers/ ./providers/

@@ -1,0 +1,275 @@
+'use strict';
+
+const { createCopilotAdapter } = require('./providers/copilot');
+const { createOpenAIAdapter } = require('./providers/openai');
+const {
+  createTestServer,
+  sendHttpRequest,
+  makeManagementHandlers,
+  runRoutingControllerFallback,
+  setupTierModelSelectorTests,
+} = require('./tier-model-selector.test-helpers');
+
+describe('shared tier-fallback core and POST /select-model', () => {
+  setupTierModelSelectorTests();
+
+  describe('supported_efforts, allow_no_effort, and mode: "optional" handling', () => {
+    it.each([null, [], ['max']])(
+      'produces omitted-effort choice for mode: "optional" gpt-5.4-mini when supported_efforts is %j and allow_no_effort is true',
+      async (supportedEfforts) => {
+        const { lookupExactModelProtocolToolCalls } = require('./model-api-mapping');
+        const expectedEndpoint = lookupExactModelProtocolToolCalls('gpt-5.4-mini', 'openai', 'chat-completions') === 'supported'
+          ? '/chat/completions'
+          : '/responses';
+        const openaiAdapter = createOpenAIAdapter({ OPENAI_API_KEY: 'sk-test' });
+        const handlers = makeManagementHandlers({
+          adapters: [openaiAdapter],
+          cachedModels: { openai: ['gpt-5.4-mini'] },
+          routingModelMetadata: { openai: [{ id: 'gpt-5.4-mini' }] },
+        });
+        const srv = await createTestServer(handlers);
+        try {
+          const resp = await sendHttpRequest(srv.port, {
+            body: {
+              provider: 'openai',
+              endpoints: ['/responses', '/chat/completions'],
+              candidate_models: null,
+              supported_efforts: supportedEfforts,
+              allow_no_effort: true,
+              effort_override: null,
+              objective: 'default',
+            },
+          });
+          expect(resp.statusCode).toBe(200);
+          expect(resp.json).toEqual({
+            status: 'selected',
+            provider: 'openai',
+            wire_model: 'gpt-5.4-mini',
+            endpoint: expectedEndpoint,
+            effort: null,
+            tier: 'lightweight',
+            selection_source: 'tier_fallback',
+          });
+        } finally {
+          await srv.close();
+        }
+      },
+    );
+
+    it('uses /responses for mode: "optional" omitted-effort when caller only speaks /responses or omits endpoints (matching routing fallback)', async () => {
+      const openaiAdapter = createOpenAIAdapter({ OPENAI_API_KEY: 'sk-test' });
+      const runtimeModels = [{ id: 'gpt-5.4-mini', supportedEndpoints: ['/responses'] }];
+      const routed = await runRoutingControllerFallback({
+        provider: 'openai',
+        adapter: openaiAdapter,
+        discoveredModels: ['gpt-5.4-mini'],
+        runtimeModels,
+        supportedEfforts: ['max'],
+      });
+      expect(routed.ok).toBe(true);
+      expect(routed.selection).toMatchObject({
+        provider: 'openai',
+        wire_model: 'gpt-5.4-mini',
+        endpoint: '/responses',
+      });
+      expect(routed.selection.choice.effort).toBeUndefined();
+
+      const handlers = makeManagementHandlers({
+        adapters: [openaiAdapter],
+        cachedModels: { openai: ['gpt-5.4-mini'] },
+        routingModelMetadata: { openai: runtimeModels },
+      });
+      const srv = await createTestServer(handlers);
+      try {
+        for (const endpoints of [['/responses'], null, undefined]) {
+          const body = {
+            provider: 'openai',
+            supported_efforts: [],
+            allow_no_effort: true,
+            ...(endpoints !== undefined ? { endpoints } : {}),
+          };
+          const resp = await sendHttpRequest(srv.port, { body });
+          expect(resp.statusCode).toBe(200);
+          expect(resp.json).toMatchObject({
+            status: 'selected',
+            wire_model: 'gpt-5.4-mini',
+            endpoint: '/responses',
+            effort: null,
+          });
+        }
+      } finally {
+        await srv.close();
+      }
+    });
+
+    it('excludes omitted-effort choices and effort-forbidden models when allow_no_effort is false', async () => {
+      const openaiAdapter = createOpenAIAdapter({ OPENAI_API_KEY: 'sk-test' });
+      const copilotAdapter = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
+      const handlers = makeManagementHandlers({
+        adapters: [openaiAdapter, copilotAdapter],
+        cachedModels: {
+          openai: ['gpt-5.4-mini'],
+          copilot: ['claude-haiku-4.5'],
+        },
+        routingModelMetadata: {
+          openai: [{ id: 'gpt-5.4-mini' }],
+          copilot: [{ id: 'claude-haiku-4.5', supportedEndpoints: ['/chat/completions'], supportedReasoningEfforts: [] }],
+        },
+      });
+      const srv = await createTestServer(handlers);
+      try {
+        const openaiResp = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'openai',
+            endpoints: ['/responses', '/chat/completions'],
+            supported_efforts: [],
+            allow_no_effort: false,
+          },
+        });
+        expect(openaiResp.statusCode).toBe(200);
+        expect(openaiResp.json).toEqual({ status: 'no_eligible_candidate', provider: 'openai' });
+
+        const copilotResp = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'copilot',
+            endpoints: ['/chat/completions'],
+            supported_efforts: ['low', 'medium', 'high'],
+            allow_no_effort: false,
+          },
+        });
+        expect(copilotResp.statusCode).toBe(200);
+        expect(copilotResp.json).toEqual({ status: 'no_eligible_candidate', provider: 'copilot' });
+      } finally {
+        await srv.close();
+      }
+    });
+
+    it('does not generate omitted-effort fallback for Copilot effort-advertising models (mode: "unknown")', async () => {
+      const copilotAdapter = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
+      const handlers = makeManagementHandlers({
+        adapters: [copilotAdapter],
+        cachedModels: { copilot: ['gpt-6.2-sol'] },
+        routingModelMetadata: {
+          copilot: [{
+            id: 'gpt-6.2-sol',
+            supportedEndpoints: ['/responses', '/chat/completions'],
+            supportedReasoningEfforts: ['low', 'medium', 'high'],
+          }],
+        },
+      });
+      const srv = await createTestServer(handlers);
+      try {
+        const resp = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'copilot',
+            endpoints: ['/responses', '/chat/completions'],
+            supported_efforts: null,
+            allow_no_effort: true,
+          },
+        });
+        expect(resp.statusCode).toBe(200);
+        expect(resp.json).toEqual({ status: 'no_eligible_candidate', provider: 'copilot' });
+      } finally {
+        await srv.close();
+      }
+    });
+  });
+
+  describe('scalar effort_override', () => {
+    it('validates effort_override before protocol selection and excludes incompatible models', async () => {
+      const openaiAdapter = createOpenAIAdapter({ OPENAI_API_KEY: 'sk-test' });
+      const copilotAdapter = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
+      const handlers = makeManagementHandlers({
+        adapters: [openaiAdapter, copilotAdapter],
+        cachedModels: {
+          openai: ['gpt-5.4-mini'],
+          copilot: ['claude-haiku-4.5', 'gpt-6.2-sol'],
+        },
+        routingModelMetadata: {
+          openai: [{ id: 'gpt-5.4-mini' }],
+          copilot: [
+            { id: 'claude-haiku-4.5', supportedEndpoints: ['/chat/completions'], supportedReasoningEfforts: [] },
+            { id: 'gpt-6.2-sol', supportedEndpoints: ['/responses'], supportedReasoningEfforts: ['low', 'medium', 'high'] },
+          ],
+        },
+      });
+      const srv = await createTestServer(handlers);
+      try {
+        // With effort_override: 'high', gpt-5.4-mini prefers /responses over /chat/completions.
+        const highResp = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'openai',
+            endpoints: ['/responses', '/chat/completions'],
+            supported_efforts: ['low', 'medium', 'high'],
+            allow_no_effort: true,
+            effort_override: 'high',
+          },
+        });
+        expect(highResp.statusCode).toBe(200);
+        expect(highResp.json).toEqual({
+          status: 'selected',
+          provider: 'openai',
+          wire_model: 'gpt-5.4-mini',
+          endpoint: '/responses',
+          effort: 'high',
+          tier: 'lightweight',
+          selection_source: 'tier_fallback',
+        });
+
+        // Override outside supported_efforts returns no_eligible_candidate (no omitted-effort fallback).
+        const unsupportedOverride = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'openai',
+            endpoints: ['/responses', '/chat/completions'],
+            supported_efforts: ['low', 'medium'],
+            allow_no_effort: true,
+            effort_override: 'high',
+          },
+        });
+        expect(unsupportedOverride.statusCode).toBe(200);
+        expect(unsupportedOverride.json).toEqual({ status: 'no_eligible_candidate', provider: 'openai' });
+
+        // Effort-unaware caller with explicit effort_override cannot select a model.
+        const unawareOverride = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'openai',
+            endpoints: ['/responses', '/chat/completions'],
+            supported_efforts: [],
+            allow_no_effort: true,
+            effort_override: 'high',
+          },
+        });
+        expect(unawareOverride.statusCode).toBe(200);
+        expect(unawareOverride.json).toEqual({ status: 'no_eligible_candidate', provider: 'openai' });
+
+        // Override unsupported by model does not fall back to omitted effort even for mode: "optional".
+        const modelUnsupported = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'openai',
+            endpoints: ['/responses', '/chat/completions'],
+            supported_efforts: ['max'],
+            allow_no_effort: true,
+            effort_override: 'max',
+          },
+        });
+        expect(modelUnsupported.statusCode).toBe(200);
+        expect(modelUnsupported.json).toEqual({ status: 'no_eligible_candidate', provider: 'openai' });
+
+        // Effort-forbidden model is excluded when effort_override is requested.
+        const forbiddenExcluded = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'copilot',
+            endpoints: ['/chat/completions'],
+            supported_efforts: ['low', 'medium', 'high'],
+            allow_no_effort: true,
+            effort_override: 'high',
+          },
+        });
+        expect(forbiddenExcluded.statusCode).toBe(200);
+        expect(forbiddenExcluded.json).toEqual({ status: 'no_eligible_candidate', provider: 'copilot' });
+      } finally {
+        await srv.close();
+      }
+    });
+  });
+});

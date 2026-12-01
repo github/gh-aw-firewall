@@ -270,7 +270,9 @@ describe('scheduled canonical model source maintenance', () => {
     const check = frontmatter.jobs.validate_model_proposal.steps.at(-1).run;
     for (const test of ['model-api-mapping.test.js', 'runtime-model-catalog.test.js',
       'routing-catalogue.test.js', 'routing-candidates.test.js', 'routing-fallback.test.js',
-      'tier-model-selector.test.js', 'server.model-recovery.test.js',
+      'tier-model-selector.parity.test.js', 'tier-model-selector.effort.test.js',
+      'tier-model-selector.narrowing.test.js', 'tier-model-selector.http-contract.test.js',
+      'tier-model-selector.gemini.test.js', 'server.model-recovery.test.js',
       'wire-api-compat.test.js', 'server.decisions.test.js']) {
       expect(check).toContain(test);
       expect(lock.jobs.validate_model_proposal.steps.at(-1).run).toContain(test);
