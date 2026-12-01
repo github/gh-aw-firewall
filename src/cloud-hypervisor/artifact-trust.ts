@@ -18,6 +18,15 @@ export interface CloudHypervisorArtifactTrustDependencies {
   sha256(filePath: string): Promise<string>;
 }
 
+export function assertDevelopmentArtifactBypassAllowed(env: NodeJS.ProcessEnv = process.env): void {
+  if (env.AWF_CLOUD_HYPERVISOR_DEVELOPMENT_ALLOW_UNATTESTED_ARTIFACTS !== '1') {
+    throw new Error(
+      'Cloud Hypervisor development artifact bypass requires ' +
+      'AWF_CLOUD_HYPERVISOR_DEVELOPMENT_ALLOW_UNATTESTED_ARTIFACTS=1',
+    );
+  }
+}
+
 export async function assertTrustedHostTool(label: string, filePath: string): Promise<void> {
   if (!path.isAbsolute(filePath)) {
     throw markHostPreflightError(new Error(`host tool "${label}" path must be absolute: ${filePath}`), 'path-not-absolute');

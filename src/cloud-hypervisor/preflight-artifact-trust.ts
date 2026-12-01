@@ -12,7 +12,12 @@ import {
 import type {
   CloudHypervisorArtifactSnapshot, CloudHypervisorCommonArtifactSnapshot,
 } from './artifact-snapshot';
-import { assertDigest, assertTrustedRegularFile, hasCompleteArtifactDigests } from './artifact-trust';
+import {
+  assertDevelopmentArtifactBypassAllowed,
+  assertDigest,
+  assertTrustedRegularFile,
+  hasCompleteArtifactDigests,
+} from './artifact-trust';
 import { HostPreflightReporter, markHostPreflightError } from './host-preflight-progress';
 import type { CloudHypervisorHostToolPaths, CloudHypervisorPreflightDependencies } from './preflight';
 
@@ -70,14 +75,8 @@ export async function checkArtifactBinaryTrust(
         'Cloud Hypervisor requires guest kernel, rootfs, and supervisor artifact paths',
       );
     }
-    if (
-      developmentBypass &&
-      process.env.AWF_CLOUD_HYPERVISOR_DEVELOPMENT_ALLOW_UNATTESTED_ARTIFACTS !== '1'
-    ) {
-      throw new Error(
-        'Cloud Hypervisor development artifact bypass requires ' +
-        'AWF_CLOUD_HYPERVISOR_DEVELOPMENT_ALLOW_UNATTESTED_ARTIFACTS=1',
-      );
+    if (developmentBypass) {
+      assertDevelopmentArtifactBypassAllowed();
     }
     if (
       !developmentBypass &&
