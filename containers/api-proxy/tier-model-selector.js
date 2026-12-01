@@ -545,6 +545,27 @@ async function selectModelForManagement(request, deps) {
   });
 }
 
+function requestRequiresTools(parsed) {
+  if (!parsed || typeof parsed !== 'object') return false;
+  if ((Array.isArray(parsed.tools) && parsed.tools.length > 0) ||
+      (Array.isArray(parsed.functions) && parsed.functions.length > 0)) return true;
+  if ((parsed.tool_choice && parsed.tool_choice !== 'none') ||
+      (parsed.function_call && parsed.function_call !== 'none')) return true;
+  if (Array.isArray(parsed.messages) && parsed.messages.some(msg =>
+    msg && (
+      msg.role === 'tool' ||
+      msg.role === 'function' ||
+      msg.tool_call_id != null ||
+      msg.function_call != null ||
+      (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0)
+    ),
+  )) return true;
+  if (Array.isArray(parsed.input) && parsed.input.some(item =>
+    item && ['function_call', 'function_call_output', 'custom_tool_call', 'custom_tool_call_output'].includes(item.type),
+  )) return true;
+  return false;
+}
+
 /**
  * Shared proxy-auto ranking helper used by both scoped-auto and Copilot
  * Responses auto (and `/reflect` scoped-auto candidate projection).
@@ -559,6 +580,7 @@ function selectProxyAutoCandidates({
   records,
   policy = null,
   effortOverride = null,
+  requiresTools = false,
   options = {},
 }) {
   if (effortOverride !== null && !ROUTING_SUPPORTED_EFFORTS.includes(effortOverride)) {
@@ -583,6 +605,7 @@ function selectProxyAutoCandidates({
     allowNoEffort: true,
     allowUnknownNoEffort: true,
     effortOverride,
+    requiresTools,
     objective: 'default',
     eligibilityRequest: options.eligibilityRequest,
     eligibilityScope: options.scope,
@@ -643,6 +666,7 @@ function rewriteProxyAutoBody({
     records,
     policy,
     effortOverride,
+    requiresTools: requestRequiresTools(parsed),
     options,
   });
   if (ranked.length === 0) return null;

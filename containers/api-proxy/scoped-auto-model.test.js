@@ -82,19 +82,47 @@ describe('provider-scoped automatic selection', () => {
     }).resolvedModel).toBe(expected);
   });
 
-  it('keeps native GPT-6.2 Sol eligible for plain Chat Completions requests', () => {
-    const result = resolve({
-      model: 'auto',
-      model_provider: 'openai',
-      messages: [{ role: 'user', content: 'Hello' }],
-    }, {
-      provider: 'openai',
-      req: { method: 'POST', url: '/v1/chat/completions' },
-      models: ['gpt-6.2-sol'],
-      records: [],
-    });
-    expect(JSON.parse(result.body)).toMatchObject({ model: 'gpt-6.2-sol', reasoning_effort: 'medium' });
-  });
+  it.each(['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra'])(
+    'keeps native %s eligible for plain Chat Completions requests and gates tool requests on the reviewed fact',
+    (modelId) => {
+      const { lookupExactModelProtocolToolCalls } = require('./model-api-mapping');
+      const chatSupportsTools = lookupExactModelProtocolToolCalls(modelId, 'openai', 'chat-completions') === 'supported';
+      const plain = resolve({
+        model: 'auto',
+        model_provider: 'openai',
+        messages: [{ role: 'user', content: 'Hello' }],
+      }, {
+        provider: 'openai',
+        req: { method: 'POST', url: '/v1/chat/completions' },
+        models: [modelId],
+        records: [],
+      });
+      expect(JSON.parse(plain.body)).toMatchObject({ model: modelId, reasoning_effort: 'medium' });
+
+      for (const toolFields of [
+        { tools: [{ type: 'function', function: { name: 'read_file' } }] },
+        { functions: [{ name: 'read_file', parameters: { type: 'object' } }] },
+        { messages: [{ role: 'assistant', function_call: { name: 'read_file', arguments: '{}' } }, { role: 'function', name: 'read_file', content: 'ok' }] },
+      ]) {
+        const withTools = resolve({
+          model: 'auto',
+          model_provider: 'openai',
+          messages: [{ role: 'user', content: 'Read file' }],
+          ...toolFields,
+        }, {
+          provider: 'openai',
+          req: { method: 'POST', url: '/v1/chat/completions' },
+          models: [modelId],
+          records: [],
+        });
+        if (chatSupportsTools) {
+          expect(JSON.parse(withTools.body)).toMatchObject({ model: modelId, reasoning_effort: 'medium' });
+        } else {
+          expect(withTools).toBeNull();
+        }
+      }
+    },
+  );
 
   it('allows non-Codex-named Responses models such as gpt-6.2-sol even with custom tools', () => {
     const result = resolve({

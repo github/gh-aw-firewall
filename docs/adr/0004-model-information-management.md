@@ -434,15 +434,25 @@ and `shared/model-information/sources/decisions.json`). Neither family wildcard
 patterns nor `routingPatterns` reasoning/context entries may grant endpoint
 eligibility during automatic selection, and a model with an exact record for one
 endpoint does not inherit additional endpoints from a matching family wildcard.
+Each supported native agent protocol record (`chat_completions`, `responses`,
+`messages`) also records per-endpoint `features.tool_calls` (`supported`,
+`unsupported`, `conditional` with a required condition string, or `unknown`)
+with reviewed provider provenance. Tool-using automatic launches (`POST
+/select-model`, `apiProxy.routing`, and router fallback) and same-provider
+automatic recovery admit tool calling on a native endpoint only when its exact
+reviewed `features.tool_calls.state` is `supported` (failing closed for
+`unsupported`, `conditional`, `unknown`, or absent facts), while plain requests
+without tools and exact model pins continue to use protocol-level support.
 Copilot's live `/models` endpoints never vouch for OpenAI or Anthropic native
-APIs; each native provider's protocol facts come solely from that provider's own
-official model documentation and are kept current by the Model source
-maintenance workflow with provider-scoped quoted-evidence checks. Family
-patterns in `mapping.json` continue to resolve models that a workflow names
-explicitly (`model: openai/...` or `model: anthropic/...`). Because these
-records use the existing canonical `protocols` field, `schema.v1.json` and
-published v1 and v2 catalogue snapshots remain compatible with released AWF
-readers.
+APIs; each native provider's protocol and `features.tool_calls` facts come
+solely from that provider's own official model documentation (`openai-models`,
+`openai-responses`, `openai-reasoning` for OpenAI; `anthropic-models` for
+Anthropic) and are kept current by the Model source maintenance workflow with
+provider-scoped, exact-ID quoted-evidence checks. Family patterns in
+`mapping.json` continue to resolve models that a workflow names explicitly
+(`model: openai/...` or `model: anthropic/...`). Because these records use the
+existing canonical `protocols[].features` field, `schema.v1.json` and published
+v1 and v2 catalogue snapshots remain compatible with released AWF readers.
 
 ### Pricing
 

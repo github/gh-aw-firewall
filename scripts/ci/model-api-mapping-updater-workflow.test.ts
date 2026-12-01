@@ -262,12 +262,15 @@ describe('scheduled canonical model source maintenance', () => {
     });
     expect(source).toContain('shared/model-information/sources/native-protocols.json');
     expect(source).toContain('shared/model-information/sources/mapping.json');
+    expect(source).toContain('features.tool_calls');
+    expect(source).toContain('feature: "tool_calls"');
     expect(source).toContain('Copilot captures and OpenRouter listings never vouch for native');
     expect(source).toContain('openai-reasoning');
     expect(source).toContain('omit\n`routing.contextWindowTokens` instead of inventing a capacity');
     const check = frontmatter.jobs.validate_model_proposal.steps.at(-1).run;
     for (const test of ['model-api-mapping.test.js', 'runtime-model-catalog.test.js',
       'routing-catalogue.test.js', 'routing-candidates.test.js', 'routing-fallback.test.js',
+      'tier-model-selector.test.js', 'server.model-recovery.test.js',
       'wire-api-compat.test.js', 'server.decisions.test.js']) {
       expect(check).toContain(test);
       expect(lock.jobs.validate_model_proposal.steps.at(-1).run).toContain(test);
