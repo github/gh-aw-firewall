@@ -1142,7 +1142,9 @@ apiProxy:
 
 AWF resolves one permitted fallback source per request and applies it
 consistently at both pre-dispatch local unavailability checks and upstream
-failure retries:
+failure retries. For an upstream failure, the chosen source determines both
+the retry candidates and whether a replacement counts toward the automatic
+recovery limit:
 
 - **Explicit `apiProxy.fallbackModels` configured:** The configured chain is the
   **only** replacement source for both local retirement/unavailability checks

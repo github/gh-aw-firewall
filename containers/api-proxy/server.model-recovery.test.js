@@ -232,19 +232,23 @@ test.each([
 
 test.each([[400, 'model_not_supported'], [404, 'model_not_found']])(
   'recovers from upstream %s %s without an explicit chain', async (status, code) => {
-    catalog.replaceRuntimeModels('copilot', [record('primary'), record('next')]);
+    catalog.replaceRuntimeModels('copilot', [
+      record('primary'), record('claude-haiku-4.5'), record('claude-sonnet-4.6'),
+    ]);
     const { req } = await start({ model: 'primary', messages: [] });
     await reject(0, status, code);
     expect(requests).toHaveLength(2);
-    expect(JSON.parse(sent(1)).model).toBe('next');
-    expect(req.awfModelFallback).toMatchObject({ requested_model: 'primary', model: 'next', reason: 'model_not_supported' });
+    expect(JSON.parse(sent(1)).model).toBe('claude-sonnet-4.6');
+    expect(req.awfModelFallback).toMatchObject({
+      requested_model: 'primary', model: 'claude-sonnet-4.6', provider: 'copilot', reason: 'model_not_supported',
+    });
     expect(getStructuredLogs(logs, 'model_fallback')).toHaveLength(1);
   },
 );
 
 test('treats explicit fallbackModels as exclusive without appending automatic alternatives', async () => {
   process.env.AWF_FALLBACK_MODELS = 'chosen-1,chosen-2';
-  catalog.replaceRuntimeModels('copilot', [record('primary'), record('next')]);
+  catalog.replaceRuntimeModels('copilot', [record('primary'), record('claude-sonnet-4.6')]);
   const { res } = await start({ model: 'primary', messages: [] });
   await reject(0);
   expect(JSON.parse(sent(1)).model).toBe('chosen-1');
@@ -252,6 +256,16 @@ test('treats explicit fallbackModels as exclusive without appending automatic al
   expect(JSON.parse(sent(2)).model).toBe('chosen-2');
   await reject(2);
   expect(requests).toHaveLength(3);
+  expect(res.writeHead).toHaveBeenCalledWith(400, expect.any(Object));
+});
+
+test('returns the upstream model rejection without substitution when no fallback source is enabled', async () => {
+  load({ AWF_MODEL_FALLBACK: '{"enabled":false}' });
+  catalog.replaceRuntimeModels('copilot', [record('primary'), record('claude-sonnet-4.6')]);
+  const { req, res } = await start({ model: 'primary', messages: [] });
+  await reject(0);
+  expect(requests).toHaveLength(1);
+  expect(req.awfModelFallback).toBeUndefined();
   expect(res.writeHead).toHaveBeenCalledWith(400, expect.any(Object));
 });
 

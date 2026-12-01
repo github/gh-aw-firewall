@@ -26,11 +26,11 @@ function selectFallbackCandidate(candidates, {
 }
 
 function buildFallbackCandidates({
-  fallbackSource, chain, automaticRecovery, reason, req, attempted, provider, origin, isPermitted,
+  fallbackSource, chain, reason, req, attempted, provider, origin, isPermitted,
 }) {
-  const source = fallbackSource || (Array.isArray(chain) && chain.length > 0 ? 'explicit' : (automaticRecovery ? 'automatic' : 'none'));
-  if (source === 'explicit') return [...chain];
-  if (source !== 'automatic') return [];
+  if (fallbackSource === 'explicit') return [...chain];
+  if (fallbackSource === 'none') return [];
+  if (fallbackSource !== 'automatic') throw new TypeError('Invalid retry fallback source');
   return ['model_not_supported', 'model_endpoint_incompatible'].includes(reason) &&
     (req.awfAutomaticRecoveryCount || (req.awfRecoveryAttempts ? 1 : 0)) < MAX_AUTOMATIC_RECOVERIES
     ? getAutomaticRecoveryCandidates({
