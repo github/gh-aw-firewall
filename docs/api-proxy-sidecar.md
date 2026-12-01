@@ -1473,7 +1473,7 @@ Fields:
 
 ### Model selection endpoint (`POST /select-model`)
 
-The management port (10000) exposes a sandbox-local, read-only `POST /select-model` endpoint backed by the same static-admission, preflight, and deterministic coding-tier fallback core used by `apiProxy.routing` fallback. Non-routed callers can query it at startup to obtain one concrete validated `(wire_model, endpoint, effort)` tuple without starting the router container.
+The management port (10000) exposes a sandbox-local, read-only `POST /select-model` endpoint backed by the same static-admission, preflight, and deterministic coding-tier fallback core used by `apiProxy.routing` fallback. Non-routed callers can query it at startup to choose a model and endpoint, with or without negotiating a reasoning effort, without starting the router container.
 
 `POST /select-model` is strictly read-only over the pinned discovery catalogue and server-derived policy: it never triggers upstream catalogue refreshes, inference calls, routing state commits, or credit debits, and never invokes live per-invocation dispatch counters. If discovery for a supported provider is still `pending`, the endpoint awaits the bounded discovery readiness window before returning `catalog_unavailable`.
 
@@ -1491,10 +1491,10 @@ automatic launches and tool-using recovery. When `/responses` is allowed, those
 models remain eligible there. If Chat Completions is the only allowed endpoint
 and no other model qualifies, `POST /select-model` returns
 `no_eligible_candidate`. On native Gemini, `POST /select-model` selects only
-exact model IDs with reviewed `generate_content` protocol support, affirmative
-`tool_calls` support, and reviewed `thinkingLevel` facts; models lacking
-verified tool support or incompatible with the caller's requested thinking
-settings are excluded. Exact model pins and plain Chat Completions requests
+exact model IDs with reviewed `generate_content` protocol support and
+affirmative `tool_calls` support. When the caller supplies an effort list,
+the model also needs reviewed `thinkingLevel` facts compatible with the
+requested settings. Exact model pins and plain Chat Completions requests
 without tools are unchanged.
 
 **Request bounds:** 16 KiB maximum body size (`413`, `Connection: close`), 5-second body read timeout (`408`, `Connection: close`), closed JSON schema rejecting unknown fields (`400`), at most 64 `candidate_models` patterns of up to 128 characters each, and linear-time non-backtracking wildcard matching.
@@ -1515,7 +1515,10 @@ curl -sS -X POST http://172.30.0.30:10000/select-model \
 
 **Request fields:**
 - `provider` *(required)*: target provider name (`"copilot"`, `"openai"`, `"anthropic"`, `"gemini"`, or another provider name which yields `unsupported_provider`)
-- `supported_efforts` *(required)*: non-empty array of unique reasoning efforts supported by the caller (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), or `null` / `[]` for effort-unaware callers
+- `supported_efforts` *(required)*:
+  - A non-empty array lists unique efforts the caller can send (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`).
+  - `[]` requires verified omission: only models that forbid effort or are verified to allow omitting it are eligible.
+  - `null` selects a model and endpoint without negotiating effort. Models known to require effort are excluded, but unknown omission support does not disqualify a model. Compatible models are ranked by coding tier and release date and the selector returns `effort: null`. This is not a guarantee that the provider accepts omitted effort.
 - `endpoints` *(optional)*: `null` (defaults to all supported agent endpoints) or a non-empty array of unique agent endpoints (`"/responses"`, `"/chat/completions"`, `"/v1/messages"`, `"/v1beta/models/:generateContent"`)
 - `candidate_models` *(optional)*: `null` or non-empty array of literal wildcard narrowing patterns (intersected with server `allowedModels` / `disallowedModels`; never widens server policy)
 - `allow_no_effort` *(optional, default `true`)*: when `false`, excludes omitted-effort choices and models that forbid reasoning effort; when `true` and `effort_override` is `null`, effort-optional models (`mode: "optional"`) with no overlap with `supported_efforts` yield a valid omitted-effort (`effort: null`) choice
@@ -1539,7 +1542,12 @@ curl -sS -X POST http://172.30.0.30:10000/select-model \
 - `catalog_unavailable`: `{ "status": "catalog_unavailable", "provider": "...", "discovery_state": "failed" | "pending" }` when provider discovery failed or remained `pending` after the bounded readiness wait
 - `no_eligible_candidate`: `{ "status": "no_eligible_candidate", "provider": "..." }` when the provider is supported and `ready` (including ready-but-empty `[]`), but no candidate passes policy, `candidate_models`, endpoints, effort, or static preflight guards (`max-model-multiplier`, verified pricing under `AWF_MAX_AI_CREDITS`, retired-model, latched pricing-failure, and harness eligibility checks)
 
-For example, the native Anthropic `claude-haiku-4-5-20251001` and its `claude-haiku-4-5` alias can be selected on `/v1/messages` with `effort: null`. Both `/select-model` and router fallback omit effort for these IDs. An explicit effort override or `allow_no_effort: false` excludes them from `/select-model`; unknown effort support is not treated as verified support for omission.
+For example, if the Copilot catalogue advertises `claude-sonnet-5.5` on
+`/chat/completions` with supported efforts but no omission rule, `null` can
+select it with `effort: null`, while `[]` skips it. With `supported_efforts: null`,
+`allow_no_effort: false` or a valid non-null `effort_override` yields
+`no_eligible_candidate`. This model-only mode is specific to `/select-model`;
+it does not change `apiProxy.routing` or inject effort into inference requests.
 
 #### Model decision diagnostics: agent workflow
 
