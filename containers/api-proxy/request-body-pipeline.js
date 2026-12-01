@@ -14,12 +14,7 @@ const { translateCodexCustomToolsForCopilot } = require('./codex-compat');
 const { endpointForPath, translateCopilotWireApi } = require('./wire-api-compat');
 const { stripRedundantModelPrefixInBody } = require('./model-body-rewriter');
 const { parseBodyAsObject } = require('./body-utils');
-const { recoverRequestModel, protocolForUrl } = require('./model-recovery');
-const { getFallbackUpstreamEndpoint, getRequiredResponseFeatures } = require('./cross-provider-fallback');
-const { assessRequestCompatibility } = require('./protocol-compatibility/assessment');
-const { getRequestReasoning } = require('./model-reasoning');
-const { evaluateModelEligibility } = require('./model-eligibility');
-const { getCurrentGuardChecks } = require('./proxy-guards');
+const { recoverRequestModel } = require('./model-recovery');
 
 /**
  * True when the request targets an OpenAI Chat Completions route
@@ -129,92 +124,8 @@ function preserveFallbackSource(context) {
   if (context.isWritableMethod) context.req.awfFallbackSourceBody = Buffer.from(context.body);
 }
 
-function selectResolverFallback(context) {
-  const { provider, req, isWritableMethod } = context;
-  if (!isWritableMethod || req.awfResolverFallback?.provider !== provider || req.awfRecoveryAttempts) return null;
-  if (getCurrentGuardChecks(null, provider).some(guard => guard.isBlocked(guard.block))) return null;
-  const parsed = parseBodyAsObject(req.awfFallbackSourceBody);
-  const protocol = value => {
-    const name = protocolForUrl(value);
-    return name === 'chat-completions' ? 'chat_completions'
-      : name === 'messages' ? 'anthropic_messages' : name;
-  };
-  const source = protocol(req.url);
-  const pins = { eligibilityRevision: req.awfEligibility?.revision, catalogueRevision: req.awfCatalogue?.revision };
-  const requiredResponseFeatures = getRequiredResponseFeatures(req.awfFallbackSourceBody, protocolForUrl(req.url));
-  const publish = (model, outcome, compatibility, reasoning) => {
-    try {
-      req.awfObserveModelDecision?.({
-        provider, model: outcome === 'exhausted' ? null : model,
-        endpoint: source === 'anthropic_messages' ? '/v1/messages' : endpointForPath(req.url),
-        originProvider: provider, originModel: req.awfResolverFallback.fromModel,
-        outcome, compatibility, reasoning, ...pins,
-        reason: outcome === 'exhausted' ? 'fallback_exhausted' : `fallback_${compatibility.status}`,
-      });
-    } catch {
-      // Optional observation must not change request admission.
-    }
-  };
-  const ranked = req.awfModelRecoveryDisabled || req.awfScopedAuto ||
-      req.awfRequestContext?.purpose === 'routing_classification' ? []
-    : Array.isArray(req.awfModelCandidates) ? req.awfModelCandidates
-      : req.awfResolverFallback.candidates || [];
-  const candidates = [...new Set([parsed?.model, ...ranked])]
-    .filter(model => typeof model === 'string' && model.length > 0);
-  let lastCompatibility = null;
-  let lastReasoning = null;
-  for (const model of candidates) {
-    let eligibility = null;
-    try {
-      eligibility = evaluateModelEligibility(model, provider, req, { inputMode: 'native' });
-    } catch { /* fail closed */ }
-    if (eligibility?.admitted !== true) {
-      lastCompatibility = assessRequestCompatibility({
-        body: req.awfFallbackSourceBody, source, target: null, candidate: { provider, model: null }, pins,
-      });
-      lastReasoning = null;
-      publish(null, 'skipped', lastCompatibility, null);
-      continue;
-    }
-    const targetUrl = provider === 'copilot' && req.method === 'POST' && endpointForPath(req.url)
-      ? getFallbackUpstreamEndpoint(provider, model, req.url, false, req.awfRuntimePricing) : req.url;
-    const target = protocol(targetUrl);
-    const reasoning = getRequestReasoning(model, provider, req.awfRuntimePricing, req, req.awfFallbackTarget || {});
-    const compatibility = assessRequestCompatibility({
-      body: req.awfFallbackSourceBody, source, target, candidate: { provider, model }, pins, reasoning,
-      requiredResponseFeatures, nativePassthrough: ['gemini', 'vertex'].includes(provider) &&
-        source === null && target === null && targetUrl === req.url &&
-        /\/models\/[^/:?]+:(?:generateContent|streamGenerateContent)(?:\?|$)/.test(req.url),
-    });
-    lastCompatibility = compatibility;
-    lastReasoning = reasoning;
-    if (compatibility.status !== 'compatible') {
-      publish(model, 'skipped', compatibility, reasoning);
-      continue;
-    }
-    if (model !== parsed.model) {
-      parsed.model = model;
-      context.body = Buffer.from(JSON.stringify(parsed), 'utf8');
-      req.awfFallbackSourceBody = Buffer.from(context.body);
-      req.awfSelectedModelEligibility = Object.freeze({ model, provider, decision: eligibility });
-      if (eligibility.identity) req.awfModelIdentity = eligibility.identity;
-    }
-    publish(model, 'accepted', compatibility, reasoning);
-    context.resolverEndpoint = targetUrl;
-    return;
-  }
-  publish(null, 'exhausted', lastCompatibility || assessRequestCompatibility({
-    body: req.awfFallbackSourceBody, source, target: source, candidate: { provider, model: null }, pins,
-  }), lastReasoning);
-  const error = new Error('The selected automatic fallback cannot preserve the assessed request requirements');
-  error.statusCode = 400;
-  error.type = 'invalid_request_error';
-  error.code = 'model_recovery_exhausted';
-  throw error;
-}
-
 function translateWireApi(context) {
-  const { body, provider, req, resolverEndpoint } = context;
+  const { body, provider, req } = context;
   if (provider === 'copilot' && req.method === 'POST' && endpointForPath(req.url) &&
       !req.awfRecoveryAttempts) {
     context.wireApiSourceBody = Buffer.from(body);
@@ -222,8 +133,7 @@ function translateWireApi(context) {
     // chain, skip primary-specific wire translation and let fallback translate
     // for the chosen candidate.
     if (req.awfLocalFallbackState) return;
-    const translated = resolverEndpoint && endpointForPath(resolverEndpoint) === endpointForPath(req.url)
-      ? null : translateCopilotWireApi(body, req.url, resolverEndpoint ? { upstreamEndpoint: endpointForPath(resolverEndpoint) } : {});
+    const translated = translateCopilotWireApi(body, req.url);
     if (translated) {
       context.body = translated.body;
       context.wireApiCompatibility = translated.compatibility;
@@ -232,7 +142,7 @@ function translateWireApi(context) {
   }
 }
 
-// Order is behavior: snapshots and compatibility checks must precede wire
+// Order is behavior: model recovery and pre-wire snapshots must precede wire
 // translation, and every transform must see the preceding transform's bytes.
 const REQUEST_BODY_TRANSFORMS = Object.freeze([
   normalizeModelPrefix,
@@ -243,7 +153,6 @@ const REQUEST_BODY_TRANSFORMS = Object.freeze([
   injectSteering,
   addStreamOptions,
   preserveFallbackSource,
-  selectResolverFallback,
   translateWireApi,
 ]);
 
@@ -265,7 +174,6 @@ async function transformRequestBody(body, provider, req, requestId, bodyTransfor
     wireApiCompatibility: null,
     wireApiSourceBody: null,
     steering: null,
-    resolverEndpoint: null,
   };
   for (const transform of REQUEST_BODY_TRANSFORMS) {
     const pending = transform(context);

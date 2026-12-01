@@ -15,14 +15,23 @@ const PROVIDERS = Object.freeze({
   openai: Object.freeze({ canonical: 'openai', alias: 'openai' }),
   anthropic: Object.freeze({ canonical: 'anthropic', alias: 'anthropic' }),
 });
+const SELECTOR_PROVIDERS = Object.freeze({
+  ...PROVIDERS,
+  gemini: Object.freeze({ canonical: 'gemini', alias: 'gemini' }),
+});
 
 const ROUTING_ENDPOINT_PROTOCOLS = Object.freeze({
   '/responses': 'responses',
   '/chat/completions': 'chat-completions',
   '/v1/messages': 'messages',
 });
+const SELECTOR_ENDPOINT_PROTOCOLS = Object.freeze({
+  ...ROUTING_ENDPOINT_PROTOCOLS,
+  '/v1beta/models/:generateContent': 'generate-content',
+});
 const ROUTING_ENDPOINT_VALUES = Object.freeze(Object.keys(ROUTING_ENDPOINT_PROTOCOLS));
-const ALL_ROUTING_PROTOCOLS = new Set(Object.values(ROUTING_ENDPOINT_PROTOCOLS));
+const SELECTOR_ENDPOINT_VALUES = Object.freeze(Object.keys(SELECTOR_ENDPOINT_PROTOCOLS));
+const ALL_ROUTING_PROTOCOLS = new Set(Object.values(SELECTOR_ENDPOINT_PROTOCOLS));
 
 const ROUTING_SUPPORTED_EFFORTS = Object.freeze([
   'none',
@@ -58,8 +67,12 @@ function normalizeUniqueEnumList(value, name, allowedValues) {
   return Object.freeze(normalized);
 }
 
-function normalizeRoutingEndpoints(value, name = 'routing.endpoints') {
-  return normalizeUniqueEnumList(value, name, ROUTING_ENDPOINT_VALUES);
+function normalizeRoutingEndpoints(value, name = 'routing.endpoints', { allowSelectorEndpoints = false } = {}) {
+  return normalizeUniqueEnumList(
+    value,
+    name,
+    allowSelectorEndpoints ? SELECTOR_ENDPOINT_VALUES : ROUTING_ENDPOINT_VALUES,
+  );
 }
 
 function normalizeRoutingSupportedEfforts(value, name = 'routing.supportedEfforts', { allowEmpty = false } = {}) {
@@ -90,7 +103,7 @@ function normalizeRoutingAllowNoEffort(value, name = 'routing.allowNoEffort') {
 
 function endpointsToProtocols(endpoints) {
   if (!endpoints) return null;
-  return new Set(endpoints.map(endpoint => ROUTING_ENDPOINT_PROTOCOLS[endpoint]));
+  return new Set(endpoints.map(endpoint => SELECTOR_ENDPOINT_PROTOCOLS[endpoint]));
 }
 
 function normalizePolicyList(value, name) {
@@ -117,6 +130,9 @@ function protocolFor(provider, effort, protocols, allowedProtocols = null) {
   if (provider === 'anthropic' && (!allowedProtocols || allowedProtocols.has('messages'))) {
     return available.includes('messages') ? 'messages' : null;
   }
+  if (provider === 'gemini' && (!allowedProtocols || allowedProtocols.has('generate-content'))) {
+    return available.includes('generate-content') ? 'generate-content' : null;
+  }
   if (effort === undefined) {
     if (!allowedProtocols) {
       return available.includes('chat-completions') ? 'chat-completions' : null;
@@ -139,18 +155,6 @@ function getModelRoutingChoices(providerModel, provider, allowedProtocols = null
     !isAutomaticModelEligible(providerModel)
   ) return [];
   if (!Array.isArray(providerModel.protocols)) return [];
-  let candidateProtocols = providerModel.protocols;
-  if ((provider === 'openai' || provider === 'anthropic') && !hasLiveEndpointMetadata(providerModel)) {
-    const exact = lookupExactModelEndpoints(providerModel.id, provider);
-    if (!exact) return [];
-    const exactProtocols = new Set(
-      exact.endpoints
-        .map(recognizeAgentEndpointProtocol)
-        .filter(Boolean),
-    );
-    candidateProtocols = candidateProtocols.filter(protocol => exactProtocols.has(protocol));
-  }
-
   const {
     allowedEfforts = null,
     allowNoEffort = true,
@@ -158,9 +162,18 @@ function getModelRoutingChoices(providerModel, provider, allowedProtocols = null
     allowUnknownNoEffort = false,
     requiresTools = false,
   } = constraints;
-  if (requiresTools && provider === 'openai' && providerModel.id === 'gpt-6.2-sol') {
-    // Native GPT-6.2 Sol supports plain Chat Completions, but tool calls require Responses.
-    candidateProtocols = candidateProtocols.filter(protocol => protocol !== 'chat-completions');
+  let candidateProtocols = providerModel.protocols;
+  if ((provider === 'openai' || provider === 'anthropic' || provider === 'gemini') && !hasLiveEndpointMetadata(providerModel)) {
+    const exact = lookupExactModelEndpoints(providerModel.id, provider);
+    if (!exact) return [];
+    const exactProtocols = new Set(
+      exact.protocols
+        .filter(item => item?.support?.state === 'supported' &&
+          (!requiresTools || item?.features?.tool_calls?.state === 'supported'))
+        .map(item => recognizeAgentEndpointProtocol(item.protocol))
+        .filter(Boolean),
+    );
+    candidateProtocols = candidateProtocols.filter(protocol => exactProtocols.has(protocol));
   }
   if (candidateProtocols.length === 0) return [];
 
@@ -301,12 +314,14 @@ function buildRoutingCandidates({
   effortOverride,
   allowEmptySupportedEfforts = false,
   allowUnknownNoEffort = false,
+  allowSelectorEndpoints = false,
   requiresTools = false,
   eligibilityRequest = {},
 }) {
   const provider = catalogue?.provider;
-  const providerInfo = Object.hasOwn(PROVIDERS, provider)
-    ? PROVIDERS[provider]
+  const allowedProviders = allowSelectorEndpoints ? SELECTOR_PROVIDERS : PROVIDERS;
+  const providerInfo = Object.hasOwn(allowedProviders, provider)
+    ? allowedProviders[provider]
     : (allowUnknownNoEffort && typeof provider === 'string' && provider
       ? { canonical: provider, alias: provider }
       : null);
@@ -320,7 +335,9 @@ function buildRoutingCandidates({
   const allowedModels = normalizePolicyList(policy.allowedModels, 'allowedModels');
   const disallowedModels = normalizePolicyList(policy.disallowedModels, 'disallowedModels');
   const routingCandidates = normalizePolicyList(candidateModels, 'routing.candidateModels');
-  const allowedProtocols = endpointsToProtocols(normalizeRoutingEndpoints(endpoints, 'routing.endpoints'));
+  const allowedProtocols = endpointsToProtocols(
+    normalizeRoutingEndpoints(endpoints, 'routing.endpoints', { allowSelectorEndpoints }),
+  );
   const normalizedSupportedEfforts = normalizeRoutingSupportedEfforts(
     supportedEfforts,
     'routing.supportedEfforts',
@@ -412,6 +429,7 @@ function buildRoutingCandidates({
 module.exports = {
   PILOT_TOP_K,
   ROUTING_ENDPOINT_PROTOCOLS,
+  SELECTOR_ENDPOINT_PROTOCOLS,
   ROUTING_SUPPORTED_EFFORTS,
   assertValidTopK,
   endpointsToProtocols,

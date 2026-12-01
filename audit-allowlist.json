@@ -1,10 +1,10 @@
 {
   "acceptances": [
     {
-      "advisory": "GHSA-fc5q-39xc-vjpf",
-      "package": "picomatch",
-      "expires": "2026-12-01",
-      "reason": "picomatch is present only through build, packaging, and test dependencies and is not shipped as CLI runtime code. Upstream has no patched release as of 2026-11-17."
+      "advisory": "GHSA-ghv9-86vm-4v8m",
+      "package": "cross-spawn",
+      "expires": "2026-12-15",
+      "reason": "The advisory affects only Windows batch-file spawning; AWF runs only on Linux hosts (Docker, iptables, chroot). The first patched release, 7.1.0, is not yet published on npm as of 2026-12-01 (latest is 7.0.6)."
     }
   ]
 }

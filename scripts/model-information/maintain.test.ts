@@ -147,11 +147,17 @@ describe('offline scheduled source maintenance', () => {
     const nativeProtocols = require('./native-protocol-maintenance.cjs');
     const openaiUrl = sources.find((item: { id: string }) => item.id === 'openai-models').urls[0];
     const anthropicUrl = sources.find((item: { id: string }) => item.id === 'anthropic-models').urls[0];
+    const openaiReasoningUrl = sources.find((item: { id: string }) => item.id === 'openai-reasoning').urls[0];
     const openaiQuote = 'Model ID gpt-6.2-sol supports the OpenAI Responses API and Chat Completions API endpoints.';
+    const openaiToolQuote = 'Model ID gpt-6.2-sol supports tool calling on the OpenAI Responses API.';
+    const openaiChatUnsupportedQuote = 'Model ID gpt-6.2-sol does not support tool calling on Chat Completions; use Responses.';
+    const siblingToolQuote = 'Model ID gpt-6.2-astra supports tool calling on the OpenAI Responses API.';
+    const openaiLunaQuote = 'Model ID gpt-6-luna supports Responses and function calling on the OpenAI API.';
     const anthropicQuote = 'Claude API ID claude-sonnet-5-5 is served on the Anthropic Messages API with tool use support.';
     const copilotQuote = 'GitHub Copilot lists gpt-6.2-sol on its supported models reference page for Copilot clients.';
     await captureSources(evidence, async (address: string) => {
-      if (address === openaiUrl) return new Response(`<html><body>${openaiQuote}</body></html>`);
+      if (address === openaiUrl) return new Response(`<html><body>${openaiQuote} ${openaiToolQuote} ${siblingToolQuote} ${openaiLunaQuote}</body></html>`);
+      if (address === openaiReasoningUrl) return new Response(`<html><body>${openaiChatUnsupportedQuote}</body></html>`);
       if (address === anthropicUrl) return new Response(`<html><body>${anthropicQuote}</body></html>`);
       if (address.includes('/supported-models')) return new Response(`${realModels.toString('utf8')}\n<p>${copilotQuote}</p>`);
       return fakeFetch()(address);
@@ -167,6 +173,7 @@ describe('offline scheduled source maintenance', () => {
     const before = fs.readFileSync(path.join(cwd, nativeProtocols.file));
     const captures = loadCaptures(evidence);
     const openaiCapture = captures.find((item: { id: string }) => item.id === 'openai-models');
+    const openaiReasoningCapture = captures.find((item: { id: string }) => item.id === 'openai-reasoning');
     const anthropicCapture = captures.find((item: { id: string }) => item.id === 'anthropic-models');
     const prov = (sourceUrl: string, revision: string) => ({
       authority: 'maintained', source: sourceUrl, revision, at: '2026-11-27T00:00:00Z', confidence: 'verified',
@@ -180,7 +187,11 @@ describe('offline scheduled source maintenance', () => {
           lifecycle: { status: 'active' },
           modelType: 'completion',
           provenance: prov(openaiUrl, openaiCapture.sha256),
-          protocols: [{ protocol: 'responses', support: { state: 'supported', provenance: prov(openaiUrl, openaiCapture.sha256) } }],
+          protocols: [{
+            protocol: 'responses',
+            support: { state: 'supported', provenance: prov(openaiUrl, openaiCapture.sha256) },
+            features: { tool_calls: { state: 'supported', provenance: prov(openaiUrl, openaiCapture.sha256) } },
+          }],
         },
         {
           schemaVersion: 1,
@@ -188,29 +199,69 @@ describe('offline scheduled source maintenance', () => {
           lifecycle: { status: 'active' },
           modelType: 'completion',
           provenance: prov(anthropicUrl, anthropicCapture.sha256),
-          protocols: [{ protocol: 'messages', support: { state: 'supported', provenance: prov(anthropicUrl, anthropicCapture.sha256) } }],
+          protocols: [{
+            protocol: 'messages',
+            support: { state: 'supported', provenance: prov(anthropicUrl, anthropicCapture.sha256) },
+            features: { tool_calls: { state: 'supported', provenance: prov(anthropicUrl, anthropicCapture.sha256) } },
+          }],
         },
       ],
     };
-    const install = (doc: unknown, receiptEvidence: unknown[]) => {
+    const validEvidence = [
+      { source: 'openai-models', url: openaiUrl, model: 'openai/gpt-6.2-sol', protocol: 'responses', after: 'supported', quote: openaiQuote },
+      { source: 'openai-models', url: openaiUrl, model: 'openai/gpt-6.2-sol', protocol: 'responses', feature: 'tool_calls', after: 'supported', quote: openaiToolQuote },
+      { source: 'anthropic-models', url: anthropicUrl, model: 'anthropic/claude-sonnet-5-5', protocol: 'messages', after: 'supported', quote: anthropicQuote },
+      { source: 'anthropic-models', url: anthropicUrl, model: 'anthropic/claude-sonnet-5-5', protocol: 'messages', feature: 'tool_calls', after: 'supported', quote: anthropicQuote },
+    ];
+    const install = (doc: unknown, receiptEvidence: unknown[], baseBytes = before) => {
       const nextBytes = json(doc);
       write(cwd, nativeProtocols.file, nextBytes);
       write(evidence, 'proposal.json', json({
         changes: [{
           file: nativeProtocols.file,
           scope: 'OpenAI and Anthropic native exact protocol facts',
-          summary: 'Add verified native protocol support',
-          beforeSha256: hash(before),
+          summary: 'Update verified native protocol facts',
+          beforeSha256: hash(baseBytes),
           afterSha256: hash(nextBytes),
           evidence: receiptEvidence,
         }],
       }));
     };
 
+    // Reject a new supported agent protocol missing features.tool_calls.
+    const missingToolCallsDoc: any = structuredClone(afterDoc);
+    delete missingToolCallsDoc.models[0].protocols[0].features;
+    install(missingToolCallsDoc, [validEvidence[0], validEvidence[2], validEvidence[3]]);
+    expect(() => buildReport(cwd, evidence)).toThrow('requires a features.tool_calls fact');
+
+    // Reject a missing feature: 'tool_calls' receipt even when protocol support is cited.
+    install(afterDoc, [validEvidence[0], validEvidence[2], validEvidence[3]]);
+    expect(() => buildReport(cwd, evidence)).toThrow('missing provider-qualified tool_calls evidence for responses');
+
+    // Reject a tool_calls quote that names a sibling model instead of the exact model ID.
+    install(afterDoc, [
+      validEvidence[0],
+      { ...validEvidence[1], quote: siblingToolQuote },
+      validEvidence[2],
+      validEvidence[3],
+    ]);
+    expect(() => buildReport(cwd, evidence)).toThrow('captured tool_calls evidence quote must name gpt-6.2-sol');
+
+    // Reject a protocol-only quote that does not mention tool or function calling support.
+    install(afterDoc, [
+      validEvidence[0],
+      { ...validEvidence[1], quote: openaiQuote },
+      validEvidence[2],
+      validEvidence[3],
+    ]);
+    expect(() => buildReport(cwd, evidence)).toThrow('captured tool_calls evidence quote must state tool or function calling support');
+
     // Reject Copilot citation for an OpenAI native protocol fact.
     install(afterDoc, [
       { source: 'copilot-models', url: sources.find((item: { id: string }) => item.id === 'copilot-models').urls[0], model: 'openai/gpt-6.2-sol', protocol: 'responses', after: 'supported', quote: copilotQuote },
-      { source: 'anthropic-models', url: anthropicUrl, model: 'anthropic/claude-sonnet-5-5', protocol: 'messages', after: 'supported', quote: anthropicQuote },
+      validEvidence[1],
+      validEvidence[2],
+      validEvidence[3],
     ]);
     expect(() => buildReport(cwd, evidence)).toThrow('not an approved openai protocol evidence source');
 
@@ -218,30 +269,33 @@ describe('offline scheduled source maintenance', () => {
     const decisionsSdkUrl = sources.find((item: { id: string }) => item.id === 'openai-decisions-sdk').urls[0];
     install(afterDoc, [
       { source: 'openai-decisions-sdk', url: decisionsSdkUrl, model: 'openai/gpt-6.2-sol', protocol: 'responses', after: 'supported', quote },
-      { source: 'anthropic-models', url: anthropicUrl, model: 'anthropic/claude-sonnet-5-5', protocol: 'messages', after: 'supported', quote: anthropicQuote },
+      validEvidence[1],
+      validEvidence[2],
+      validEvidence[3],
     ]);
     expect(() => buildReport(cwd, evidence)).toThrow('not an approved openai protocol evidence source');
 
     // Reject cross-provider Anthropic citation for an OpenAI model.
     install(afterDoc, [
       { source: 'anthropic-models', url: anthropicUrl, model: 'openai/gpt-6.2-sol', protocol: 'responses', after: 'supported', quote: anthropicQuote },
-      { source: 'anthropic-models', url: anthropicUrl, model: 'anthropic/claude-sonnet-5-5', protocol: 'messages', after: 'supported', quote: anthropicQuote },
+      validEvidence[1],
+      validEvidence[2],
+      validEvidence[3],
     ]);
     expect(() => buildReport(cwd, evidence)).toThrow('not an approved openai protocol evidence source');
 
     // Reject receipt missing required captured URL or stored provenance mismatch.
     install(afterDoc, [
       { source: 'openai-models', model: 'openai/gpt-6.2-sol', protocol: 'responses', after: 'supported', quote: openaiQuote },
-      { source: 'anthropic-models', url: anthropicUrl, model: 'anthropic/claude-sonnet-5-5', protocol: 'messages', after: 'supported', quote: anthropicQuote },
+      validEvidence[1],
+      validEvidence[2],
+      validEvidence[3],
     ]);
     expect(() => buildReport(cwd, evidence)).toThrow('native protocol receipt URL must match captured');
 
     const staleProvDoc = structuredClone(afterDoc);
     staleProvDoc.models[0].protocols[0].support.provenance.revision = 'stale-revision';
-    install(staleProvDoc, [
-      { source: 'openai-models', url: openaiUrl, model: 'openai/gpt-6.2-sol', protocol: 'responses', after: 'supported', quote: openaiQuote },
-      { source: 'anthropic-models', url: anthropicUrl, model: 'anthropic/claude-sonnet-5-5', protocol: 'messages', after: 'supported', quote: anthropicQuote },
-    ]);
+    install(staleProvDoc, validEvidence);
     expect(() => buildReport(cwd, evidence)).toThrow('stored provenance for responses must match captured source URL and revision');
 
     // Reject wildcard model ID in native-protocols.json.
@@ -253,7 +307,11 @@ describe('offline scheduled source maintenance', () => {
         lifecycle: { status: 'active' },
         modelType: 'completion',
         provenance: prov(openaiUrl, openaiCapture.sha256),
-        protocols: [{ protocol: 'responses', support: { state: 'supported', provenance: prov(openaiUrl, openaiCapture.sha256) } }],
+        protocols: [{
+          protocol: 'responses',
+          support: { state: 'supported', provenance: prov(openaiUrl, openaiCapture.sha256) },
+          features: { tool_calls: { state: 'supported', provenance: prov(openaiUrl, openaiCapture.sha256) } },
+        }],
       }],
     };
     install(wildcardDoc, [
@@ -261,14 +319,28 @@ describe('offline scheduled source maintenance', () => {
     ]);
     expect(() => buildReport(cwd, evidence)).toThrow('expected exact provider-qualified model ID');
 
-    // Accept provider-approved quoted evidence for both OpenAI and Anthropic.
-    install(afterDoc, [
-      { source: 'openai-models', url: openaiUrl, model: 'openai/gpt-6.2-sol', protocol: 'responses', after: 'supported', quote: openaiQuote },
-      { source: 'anthropic-models', url: anthropicUrl, model: 'anthropic/claude-sonnet-5-5', protocol: 'messages', after: 'supported', quote: anthropicQuote },
+    // Accept provider-approved quoted evidence for both OpenAI and Anthropic (including openai-reasoning for tool_calls).
+    const withChatUnsupported: any = structuredClone(afterDoc);
+    withChatUnsupported.models[0].protocols.push({
+      protocol: 'chat_completions',
+      support: { state: 'supported', provenance: prov(openaiUrl, openaiCapture.sha256) },
+      features: { tool_calls: { state: 'unsupported', provenance: prov(openaiReasoningUrl, openaiReasoningCapture.sha256) } },
+    });
+    install(withChatUnsupported, [
+      ...validEvidence,
+      { source: 'openai-models', url: openaiUrl, model: 'openai/gpt-6.2-sol', protocol: 'chat_completions', after: 'supported', quote: openaiQuote },
+      { source: 'openai-reasoning', url: openaiReasoningUrl, model: 'openai/gpt-6.2-sol', protocol: 'chat_completions', feature: 'tool_calls', after: 'unsupported', quote: openaiChatUnsupportedQuote },
     ]);
     const report = buildReport(cwd, evidence);
     expect(report.changes).toHaveLength(1);
     expect(report.changes[0].file).toBe(nativeProtocols.file);
+    expect(report.pendingNativeProtocolFacts.find((item: any) => item.protocol === 'chat_completions')).toMatchObject({
+      model: 'openai/gpt-6.2-sol',
+      protocol: 'chat_completions',
+      after: 'supported',
+      toolCallsAfter: 'unsupported',
+      toolCallsEvidence: [{ source: 'openai-reasoning', url: openaiReasoningUrl, quote: openaiChatUnsupportedQuote, sha256: openaiReasoningCapture.sha256 }],
+    });
 
     // Reject same-state provenance tampering bundled alongside another valid protocol edit.
     write(cwd, nativeProtocols.file, json(afterDoc));
@@ -282,69 +354,38 @@ describe('offline scheduled source maintenance', () => {
     tamperedAfter.models[0].protocols.push({
       protocol: 'chat_completions',
       support: { state: 'supported', provenance: prov(openaiUrl, openaiCapture.sha256) },
+      features: { tool_calls: { state: 'unsupported', provenance: prov(openaiReasoningUrl, openaiReasoningCapture.sha256) } },
     });
-    const tamperedNextBytes = json(tamperedAfter);
-    write(cwd, nativeProtocols.file, tamperedNextBytes);
-    write(evidence, 'proposal.json', json({
-      changes: [{
-        file: nativeProtocols.file,
-        scope: 'OpenAI chat_completions addition',
-        summary: 'Add chat_completions while tampering with Anthropic provenance',
-        beforeSha256: hash(tamperedBefore),
-        afterSha256: hash(tamperedNextBytes),
-        evidence: [{
-          source: 'openai-models', url: openaiUrl, model: 'openai/gpt-6.2-sol',
-          protocol: 'chat_completions', after: 'supported', quote: openaiQuote,
-        }],
-      }],
-    }));
+    install(tamperedAfter, [
+      { source: 'openai-models', url: openaiUrl, model: 'openai/gpt-6.2-sol', protocol: 'chat_completions', after: 'supported', quote: openaiQuote },
+      { source: 'openai-reasoning', url: openaiReasoningUrl, model: 'openai/gpt-6.2-sol', protocol: 'chat_completions', feature: 'tool_calls', after: 'unsupported', quote: openaiChatUnsupportedQuote },
+    ], tamperedBefore);
     expect(() => buildReport(cwd, evidence)).toThrow('missing provider-qualified evidence for messages');
 
     // Reject same-state protocol feature edits citing another provider or carrying foreign feature provenance.
     const featureAfter: any = structuredClone(afterDoc);
     featureAfter.models[1].protocols[0].features = {
-      tool_calls: { state: 'supported', provenance: prov(anthropicUrl, anthropicCapture.sha256) },
+      tool_calls: { state: 'conditional', condition: 'beta header required', provenance: prov(anthropicUrl, anthropicCapture.sha256) },
     };
-    const featureNextBytes = json(featureAfter);
-    write(cwd, nativeProtocols.file, featureNextBytes);
-    write(evidence, 'proposal.json', json({
-      changes: [{
-        file: nativeProtocols.file,
-        scope: 'Anthropic feature update',
-        summary: 'Add tool_calls feature on claude-sonnet-5-5',
-        beforeSha256: hash(tamperedBefore),
-        afterSha256: hash(featureNextBytes),
-        evidence: [{
-          source: 'openai-models', url: openaiUrl, model: 'anthropic/claude-sonnet-5-5',
-          protocol: 'messages', after: 'supported', quote: openaiQuote,
-        }],
-      }],
-    }));
+    install(featureAfter, [{
+      source: 'openai-models', url: openaiUrl, model: 'anthropic/claude-sonnet-5-5',
+      protocol: 'messages', feature: 'tool_calls', after: 'conditional', quote: openaiQuote,
+    }], tamperedBefore);
     expect(() => buildReport(cwd, evidence)).toThrow('not an approved anthropic protocol evidence source');
 
     // Reject feature carrying Copilot provenance even when parent support.provenance matches Anthropic capture.
     const foreignFeature: any = structuredClone(afterDoc);
     foreignFeature.models[1].protocols[0].features = {
       tool_calls: {
-        state: 'supported',
+        state: 'conditional',
+        condition: 'beta header required',
         provenance: prov(sources.find((item: { id: string }) => item.id === 'copilot-models').urls[0], 'foreign-rev'),
       },
     };
-    const foreignFeatureBytes = json(foreignFeature);
-    write(cwd, nativeProtocols.file, foreignFeatureBytes);
-    write(evidence, 'proposal.json', json({
-      changes: [{
-        file: nativeProtocols.file,
-        scope: 'Anthropic feature update',
-        summary: 'Add tool_calls feature with foreign provenance',
-        beforeSha256: hash(tamperedBefore),
-        afterSha256: hash(foreignFeatureBytes),
-        evidence: [{
-          source: 'anthropic-models', url: anthropicUrl, model: 'anthropic/claude-sonnet-5-5',
-          protocol: 'messages', after: 'supported', quote: anthropicQuote,
-        }],
-      }],
-    }));
+    install(foreignFeature, [{
+      source: 'anthropic-models', url: anthropicUrl, model: 'anthropic/claude-sonnet-5-5',
+      protocol: 'messages', feature: 'tool_calls', after: 'conditional', quote: anthropicQuote,
+    }], tamperedBefore);
     expect(() => buildReport(cwd, evidence)).toThrow('stored provenance for messages feature tool_calls must match captured source URL and revision');
 
     // Accept a feature-only edit with matching Anthropic feature provenance even when unchanged support keeps an older revision.
@@ -355,23 +396,12 @@ describe('offline scheduled source maintenance', () => {
     const olderBefore = fs.readFileSync(path.join(cwd, nativeProtocols.file));
     const validFeatureOnly: any = structuredClone(olderSupportDoc);
     validFeatureOnly.models[1].protocols[0].features = {
-      tool_calls: { state: 'supported', provenance: prov(anthropicUrl, anthropicCapture.sha256) },
+      tool_calls: { state: 'conditional', condition: 'strict tool schema mode', provenance: prov(anthropicUrl, anthropicCapture.sha256) },
     };
-    const validFeatureOnlyBytes = json(validFeatureOnly);
-    write(cwd, nativeProtocols.file, validFeatureOnlyBytes);
-    write(evidence, 'proposal.json', json({
-      changes: [{
-        file: nativeProtocols.file,
-        scope: 'Anthropic feature update',
-        summary: 'Add verified tool_calls feature on claude-sonnet-5-5',
-        beforeSha256: hash(olderBefore),
-        afterSha256: hash(validFeatureOnlyBytes),
-        evidence: [{
-          source: 'anthropic-models', url: anthropicUrl, model: 'anthropic/claude-sonnet-5-5',
-          protocol: 'messages', after: 'supported', quote: anthropicQuote,
-        }],
-      }],
-    }));
+    install(validFeatureOnly, [{
+      source: 'anthropic-models', url: anthropicUrl, model: 'anthropic/claude-sonnet-5-5',
+      protocol: 'messages', feature: 'tool_calls', after: 'conditional', quote: anthropicQuote,
+    }], olderBefore);
     expect(buildReport(cwd, evidence).changes[0].file).toBe(nativeProtocols.file);
 
     // Carry verified pending native protocol receipts forward across a subsequent unrelated refresh on the same PR.
@@ -379,21 +409,7 @@ describe('offline scheduled source maintenance', () => {
     commitBaseline();
     const pendingReviewBase = git(cwd, 'rev-parse', 'HEAD').trim();
     const pendingBefore = fs.readFileSync(path.join(cwd, nativeProtocols.file));
-    const pendingBytes = json(afterDoc);
-    write(cwd, nativeProtocols.file, pendingBytes);
-    write(evidence, 'proposal.json', json({
-      changes: [{
-        file: nativeProtocols.file,
-        scope: 'OpenAI and Anthropic native exact protocol facts',
-        summary: 'Add verified native protocol support',
-        beforeSha256: hash(pendingBefore),
-        afterSha256: hash(pendingBytes),
-        evidence: [
-          { source: 'openai-models', url: openaiUrl, model: 'openai/gpt-6.2-sol', protocol: 'responses', after: 'supported', quote: openaiQuote },
-          { source: 'anthropic-models', url: anthropicUrl, model: 'anthropic/claude-sonnet-5-5', protocol: 'messages', after: 'supported', quote: anthropicQuote },
-        ],
-      }],
-    }));
+    install(afterDoc, validEvidence, pendingBefore);
     const firstPendingReport = buildReport(cwd, evidence);
     expect(firstPendingReport.pendingNativeProtocolFacts).toHaveLength(2);
     write(cwd, 'shared/model-information/maintenance-report.json', json(firstPendingReport));
@@ -414,10 +430,11 @@ describe('offline scheduled source maintenance', () => {
     expect(secondPendingReport.pendingNativeProtocolFacts).toEqual(firstPendingReport.pendingNativeProtocolFacts);
     expect(() => checkPendingTierFacts(cwd, 'HEAD', pendingReviewBase)).not.toThrow();
 
-    // Combine verified receipts across successive edits to the same protocol with distinct captures.
-    const anthropicFeatureQuote = 'Claude API ID claude-sonnet-5-5 supports tool_calls on the Anthropic Messages API with strict schemas.';
+    // Update tool_calls on the same pending protocol with a distinct capture and verify receipts stay separated and enforced.
+    const anthropicFeatureQuote = 'Claude API ID claude-sonnet-5-5 supports conditional tool_calls on the Anthropic Messages API.';
     await captureSources(evidence, async (address: string) => {
-      if (address === openaiUrl) return new Response(`<html><body>${openaiQuote}</body></html>`);
+      if (address === openaiUrl) return new Response(`<html><body>${openaiQuote} ${openaiToolQuote} ${openaiLunaQuote}</body></html>`);
+      if (address === openaiReasoningUrl) return new Response(`<html><body>${openaiChatUnsupportedQuote}</body></html>`);
       if (address === anthropicUrl) return new Response(`<html><body>${anthropicFeatureQuote}</body></html>`);
       if (address.includes('/supported-models')) return new Response(`${realModels.toString('utf8')}\n<p>${copilotQuote}</p>`);
       return fakeFetch()(address);
@@ -427,37 +444,32 @@ describe('offline scheduled source maintenance', () => {
     const sameProtoBefore = fs.readFileSync(path.join(cwd, nativeProtocols.file));
     const sameProtoAfter: any = structuredClone(afterDoc);
     sameProtoAfter.models[1].protocols[0].features = {
-      tool_calls: { state: 'supported', provenance: prov(anthropicUrl, refreshedAnthropicCapture.sha256) },
+      tool_calls: { state: 'conditional', condition: 'strict tool schema mode', provenance: prov(anthropicUrl, refreshedAnthropicCapture.sha256) },
     };
-    const sameProtoBytes = json(sameProtoAfter);
-    write(cwd, nativeProtocols.file, sameProtoBytes);
-    write(evidence, 'proposal.json', json({
-      changes: [{
-        file: nativeProtocols.file,
-        scope: 'Anthropic claude-sonnet-5-5 feature update',
-        summary: 'Add verified tool_calls feature on claude-sonnet-5-5',
-        beforeSha256: hash(sameProtoBefore),
-        afterSha256: hash(sameProtoBytes),
-        evidence: [{
-          source: 'anthropic-models', url: anthropicUrl, model: 'anthropic/claude-sonnet-5-5',
-          protocol: 'messages', after: 'supported', quote: anthropicFeatureQuote,
-        }],
-      }],
-    }));
+    install(sameProtoAfter, [{
+      source: 'anthropic-models', url: anthropicUrl, model: 'anthropic/claude-sonnet-5-5',
+      protocol: 'messages', feature: 'tool_calls', after: 'conditional', quote: anthropicFeatureQuote,
+    }], sameProtoBefore);
     const combinedReport = buildReport(cwd, evidence);
     const sonnetPending = combinedReport.pendingNativeProtocolFacts.find(
       (item: { model: string }) => item.model === 'anthropic/claude-sonnet-5-5',
     );
-    expect(sonnetPending.evidence).toHaveLength(2);
+    expect(sonnetPending.evidence).toHaveLength(1);
+    expect(sonnetPending.toolCallsAfter).toBe('conditional');
+    expect(sonnetPending.toolCallsCondition).toBe('strict tool schema mode');
+    expect(sonnetPending.toolCallsEvidence).toEqual([
+      { source: 'anthropic-models', url: anthropicUrl, quote: anthropicFeatureQuote, sha256: refreshedAnthropicCapture.sha256 },
+    ]);
 
     // Preserve carried feature receipts when a later refresh changes the protocol's support state.
     write(cwd, 'shared/model-information/maintenance-report.json', json(combinedReport));
     git(cwd, 'add', '.');
-    git(cwd, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'add sonnet feature');
+    git(cwd, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'update sonnet feature');
     write(evidence, 'base-revision', git(cwd, 'rev-parse', 'HEAD'));
     const anthropicConditionalQuote = 'Claude API ID claude-sonnet-5-5 requires an account entitlement for conditional Messages access.';
     await captureSources(evidence, async (address: string) => {
-      if (address === openaiUrl) return new Response(`<html><body>${openaiQuote}</body></html>`);
+      if (address === openaiUrl) return new Response(`<html><body>${openaiQuote} ${openaiToolQuote} ${openaiLunaQuote}</body></html>`);
+      if (address === openaiReasoningUrl) return new Response(`<html><body>${openaiChatUnsupportedQuote}</body></html>`);
       if (address === anthropicUrl) return new Response(`<html><body>${anthropicConditionalQuote}</body></html>`);
       if (address.includes('/supported-models')) return new Response(`${realModels.toString('utf8')}\n<p>${copilotQuote}</p>`);
       return fakeFetch()(address);
@@ -470,28 +482,26 @@ describe('offline scheduled source maintenance', () => {
       condition: 'requires account entitlement',
       provenance: prov(anthropicUrl, conditionalCapture.sha256),
     };
-    const stateAfterBytes = json(stateAfter);
-    write(cwd, nativeProtocols.file, stateAfterBytes);
-    write(evidence, 'proposal.json', json({
-      changes: [{
-        file: nativeProtocols.file,
-        scope: 'Anthropic claude-sonnet-5-5 conditional support',
-        summary: 'Update claude-sonnet-5-5 support to conditional while retaining feature',
-        beforeSha256: hash(stateBefore),
-        afterSha256: hash(stateAfterBytes),
-        evidence: [{
-          source: 'anthropic-models', url: anthropicUrl, model: 'anthropic/claude-sonnet-5-5',
-          protocol: 'messages', after: 'conditional', quote: anthropicConditionalQuote,
-        }],
-      }],
-    }));
+    install(stateAfter, [{
+      source: 'anthropic-models', url: anthropicUrl, model: 'anthropic/claude-sonnet-5-5',
+      protocol: 'messages', after: 'conditional', quote: anthropicConditionalQuote,
+    }], stateBefore);
     const stateChangeReport = buildReport(cwd, evidence);
     const conditionalPending = stateChangeReport.pendingNativeProtocolFacts.find(
       (item: { model: string }) => item.model === 'anthropic/claude-sonnet-5-5',
     );
     expect(conditionalPending.after).toBe('conditional');
-    expect(conditionalPending.evidence.some((item: { sha256: string }) => item.sha256 === refreshedAnthropicCapture.sha256)).toBe(true);
     expect(conditionalPending.evidence.some((item: { sha256: string }) => item.sha256 === conditionalCapture.sha256)).toBe(true);
+    expect(conditionalPending.toolCallsEvidence.some((item: { sha256: string }) => item.sha256 === refreshedAnthropicCapture.sha256)).toBe(true);
+
+    // Reject tampering with tool_calls condition without a matching receipt.
+    write(cwd, 'shared/model-information/maintenance-report.json', json(stateChangeReport));
+    const tamperedCondDoc: any = structuredClone(stateAfter);
+    tamperedCondDoc.models[1].protocols[0].features.tool_calls.condition = 'unreviewed condition edit';
+    write(cwd, nativeProtocols.file, json(tamperedCondDoc));
+    git(cwd, 'add', '.');
+    git(cwd, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'tamper tool_calls condition');
+    expect(() => checkPendingTierFacts(cwd, 'HEAD', pendingReviewBase)).toThrow('missing evidence for pending messages tool_calls');
 
     write(cwd, 'shared/model-information/maintenance-report.json', json({ changes: [] }));
     git(cwd, 'add', 'shared/model-information/maintenance-report.json');
@@ -499,27 +509,29 @@ describe('offline scheduled source maintenance', () => {
     expect(() => checkPendingTierFacts(cwd, 'HEAD', pendingReviewBase)).toThrow('missing evidence for pending');
 
     // Also enforce provider-scoped verification on native agent protocol edits in decisions.json.
+    const latestOpenaiCapture = loadCaptures(evidence).find((item: { id: string }) => item.id === 'openai-models');
     const decisionsFile = 'shared/model-information/sources/decisions.json';
     const decisionsBase = {
       schemaVersion: 1,
-      provenance: prov(openaiUrl, openaiCapture.sha256),
+      provenance: prov(openaiUrl, latestOpenaiCapture.sha256),
       models: [{
         schemaVersion: 1,
         identity: { key: 'openai/gpt-6-luna', provider: 'openai', rawId: 'gpt-6-luna', lookupId: 'gpt-6-luna' },
         lifecycle: { status: 'active' },
         modelType: 'other',
-        provenance: prov(openaiUrl, openaiCapture.sha256),
-        protocols: [{ protocol: 'decisions', support: { state: 'supported', provenance: prov(openaiUrl, openaiCapture.sha256) } }],
+        provenance: prov(openaiUrl, latestOpenaiCapture.sha256),
+        protocols: [{ protocol: 'decisions', support: { state: 'supported', provenance: prov(openaiUrl, latestOpenaiCapture.sha256) } }],
       }],
     };
     write(cwd, nativeProtocols.file, json(baseDoc));
     write(cwd, decisionsFile, json(decisionsBase));
     commitBaseline();
     const decisionsBefore = fs.readFileSync(path.join(cwd, decisionsFile));
-    const decisionsAfter = structuredClone(decisionsBase);
+    const decisionsAfter: any = structuredClone(decisionsBase);
     decisionsAfter.models[0].protocols.unshift({
       protocol: 'responses',
-      support: { state: 'supported', provenance: prov(openaiUrl, openaiCapture.sha256) },
+      support: { state: 'supported', provenance: prov(openaiUrl, latestOpenaiCapture.sha256) },
+      features: { tool_calls: { state: 'supported', provenance: prov(openaiUrl, latestOpenaiCapture.sha256) } },
     });
     const decisionsNextBytes = json(decisionsAfter);
     write(cwd, decisionsFile, decisionsNextBytes);
@@ -544,7 +556,11 @@ describe('offline scheduled source maintenance', () => {
         evidence: [
           {
             source: 'openai-models', url: openaiUrl, model: 'openai/gpt-6-luna',
-            protocol: 'responses', after: 'supported', quote: openaiQuote,
+            protocol: 'responses', after: 'supported', quote: openaiLunaQuote,
+          },
+          {
+            source: 'openai-models', url: openaiUrl, model: 'openai/gpt-6-luna',
+            protocol: 'responses', feature: 'tool_calls', after: 'supported', quote: openaiLunaQuote,
           },
           {
             source: 'openai-decisions-sdk', model: 'openai/gpt-6-luna',
@@ -763,6 +779,222 @@ describe('offline scheduled source maintenance', () => {
       }],
     }));
     expect(() => buildReport(cwd, evidence)).toThrow('missing OpenAI-scoped reasoning evidence');
+  });
+
+  it('validates Gemini-scoped quoted evidence for native Gemini protocols, tool_calls features, and thinking facts', async () => {
+    const nativeProtocols = require('./native-protocol-maintenance.cjs');
+    const nativeReasoning = require('./native-reasoning-maintenance.cjs');
+    const geminiModelsUrl = sources.find((item: { id: string }) => item.id === 'gemini-models').urls[0];
+    const geminiThinkingUrl = sources.find((item: { id: string }) => item.id === 'gemini-thinking').urls[0];
+    const openaiUrl = sources.find((item: { id: string }) => item.id === 'openai-models').urls[0];
+    const modelsQuote = 'Model code gemini-4-krypton supports generateContent and Function calling on the native Gemini API.';
+    const wrongModelQuote = 'Model code gemini-4-other supports generateContent and Function calling on the native Gemini API.';
+    const thinkingQuote = 'gemini-4-krypton supports thinkingLevel low, medium, high (default), and xhigh; minimal is unsupported.';
+    await captureSources(evidence, async (address: string) => {
+      if (address === geminiModelsUrl) return new Response(`<html><body>${modelsQuote} ${wrongModelQuote}</body></html>`);
+      if (address === geminiThinkingUrl) return new Response(`<html><body>${thinkingQuote}</body></html>`);
+      if (address === openaiUrl) return new Response(`<html><body>${modelsQuote} ${thinkingQuote}</body></html>`);
+      return fakeFetch()(address);
+    });
+    const baseProtoDoc = {
+      schemaVersion: 1,
+      provenance: { authority: 'maintained', source: geminiModelsUrl, revision: 'base', at: '2026-11-10T00:00:00Z', confidence: 'verified' },
+      models: [],
+    };
+    const baseMapDoc = {
+      schemaVersion: 1,
+      provenance: { authority: 'maintained', source: geminiThinkingUrl, revision: 'base', at: '2026-11-10T00:00:00Z', confidence: 'verified' },
+      mapping: {
+        lastUpdated: '2026-11-10T00:00:00Z',
+        providers: {
+          openai: { endpoints: { responses: { path: '/v1/responses' } }, models: [] },
+          anthropic: { endpoints: { messages: { path: '/v1/messages' } }, models: [] },
+          gemini: { endpoints: { generate_content: { path: '/v1beta/models/{model}:generateContent' } }, models: [] },
+        },
+      },
+    };
+    write(cwd, nativeProtocols.file, json(baseProtoDoc));
+    write(cwd, nativeReasoning.file, json(baseMapDoc));
+    commitBaseline();
+
+    const captures = loadCaptures(evidence);
+    const modelsCapture = captures.find((item: { id: string }) => item.id === 'gemini-models');
+    const thinkingCapture = captures.find((item: { id: string }) => item.id === 'gemini-thinking');
+    const prov = (url: string, revision: string) => ({
+      authority: 'maintained', source: url, revision, at: '2026-11-30T21:00:00Z', confidence: 'verified',
+    });
+
+    const beforeProto = fs.readFileSync(path.join(cwd, nativeProtocols.file));
+    const afterProtoDoc = {
+      ...baseProtoDoc,
+      models: [{
+        schemaVersion: 1,
+        identity: { key: 'gemini/gemini-4-krypton', provider: 'gemini', rawId: 'gemini-4-krypton', lookupId: 'gemini-4-krypton' },
+        lifecycle: { status: 'active' },
+        modelType: 'completion',
+        provenance: prov(geminiModelsUrl, modelsCapture.sha256),
+        protocols: [{
+          protocol: 'generate_content',
+          support: { state: 'supported', provenance: prov(geminiModelsUrl, modelsCapture.sha256) },
+          features: {
+            tool_calls: { state: 'supported', provenance: prov(geminiModelsUrl, modelsCapture.sha256) },
+          },
+        }],
+      }],
+    };
+    const beforeMap = fs.readFileSync(path.join(cwd, nativeReasoning.file));
+    const validRouting = {
+      reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+      reasoningMode: 'optional',
+      defaultEffort: 'high',
+      contextWindowTokens: 1048576,
+    };
+    const afterMapDoc = structuredClone(baseMapDoc);
+    afterMapDoc.mapping.providers.gemini.models.push({
+      family: 'gemini-4-krypton',
+      patterns: ['gemini-4-krypton'],
+      routingPatterns: ['gemini-4-krypton'],
+      endpoints: ['generate_content'],
+      routing: validRouting,
+      routingEvidence: {
+        at: '2026-11-30T21:00:00Z',
+        scope: { provider: 'gemini', channel: 'native-api' },
+        sources: [geminiThinkingUrl],
+        modelIds: ['gemini-4-krypton'],
+        conditions: 'Native Gemini API generateContent thinkingLevel support.',
+      },
+      notes: 'Exact-ID Gemini test entry.',
+    } as never);
+
+    write(cwd, nativeProtocols.file, json(afterProtoDoc));
+    write(cwd, nativeReasoning.file, json(afterMapDoc));
+
+    // Reject cross-provider OpenAI citation for Gemini reasoning and protocol facts.
+    const validMapChange = {
+      file: nativeReasoning.file,
+      scope: 'Native Gemini thinking',
+      summary: 'Add gemini-4-krypton thinking',
+      beforeSha256: hash(beforeMap),
+      afterSha256: hash(json(afterMapDoc)),
+      evidence: [{
+        source: 'gemini-thinking', url: geminiThinkingUrl, quote: thinkingQuote,
+        model: 'gemini/gemini-4-krypton', field: 'reasoning', after: validRouting,
+      }],
+    };
+    const crossProviderProtoChange = {
+      file: nativeProtocols.file,
+      scope: 'Native Gemini protocol',
+      summary: 'Add gemini-4-krypton generate_content',
+      beforeSha256: hash(beforeProto),
+      afterSha256: hash(json(afterProtoDoc)),
+      evidence: [{
+        source: 'openai-models', url: openaiUrl, quote: modelsQuote,
+        model: 'gemini/gemini-4-krypton', protocol: 'generate_content', after: 'supported',
+      }],
+    };
+    write(evidence, 'proposal.json', json({
+      changes: [
+        crossProviderProtoChange,
+        {
+          ...validMapChange,
+          evidence: [{
+            source: 'openai-models', url: openaiUrl, quote: thinkingQuote,
+            model: 'gemini/gemini-4-krypton', field: 'reasoning', after: validRouting,
+          }],
+        },
+      ],
+    }));
+    expect(() => buildReport(cwd, evidence)).toThrow('not an approved Gemini reasoning evidence source');
+
+    write(evidence, 'proposal.json', json({
+      changes: [crossProviderProtoChange, validMapChange],
+    }));
+    expect(() => buildReport(cwd, evidence)).toThrow('not an approved gemini protocol evidence source');
+
+    // Reject same-provider Gemini protocol evidence that names only another model ID.
+    write(evidence, 'proposal.json', json({
+      changes: [
+        {
+          file: nativeProtocols.file,
+          scope: 'Native Gemini protocol',
+          summary: 'Wrong model citation',
+          beforeSha256: hash(beforeProto),
+          afterSha256: hash(json(afterProtoDoc)),
+          evidence: [{
+            source: 'gemini-models', url: geminiModelsUrl, quote: wrongModelQuote,
+            model: 'gemini/gemini-4-krypton', protocol: 'generate_content', after: 'supported',
+          }],
+        },
+        validMapChange,
+      ],
+    }));
+    expect(() => buildReport(cwd, evidence)).toThrow('captured evidence quote must name gemini-4-krypton');
+
+    // Accept valid Gemini-scoped quoted evidence for both files and verify codingTierGaps discovers it.
+    write(evidence, 'proposal.json', json({
+      changes: [
+        {
+          file: nativeProtocols.file,
+          scope: 'Native Gemini protocol',
+          summary: 'Add gemini-4-krypton generate_content and tool_calls',
+          beforeSha256: hash(beforeProto),
+          afterSha256: hash(json(afterProtoDoc)),
+          evidence: [
+            {
+              source: 'gemini-models', url: geminiModelsUrl, quote: modelsQuote,
+              model: 'gemini/gemini-4-krypton', protocol: 'generate_content', after: 'supported',
+            },
+            {
+              source: 'gemini-models', url: geminiModelsUrl, quote: modelsQuote,
+              model: 'gemini/gemini-4-krypton', protocol: 'generate_content', feature: 'tool_calls', after: 'supported',
+            },
+          ],
+        },
+        validMapChange,
+      ],
+    }));
+    const report = buildReport(cwd, evidence);
+    expect(report.pendingNativeProtocolFacts).toEqual([
+      expect.objectContaining({
+        model: 'gemini/gemini-4-krypton',
+        provider: 'gemini',
+        protocol: 'generate_content',
+        after: 'supported',
+      }),
+    ]);
+    expect(report.pendingNativeReasoningFacts).toEqual([
+      expect.objectContaining({
+        model: 'gemini/gemini-4-krypton',
+        provider: 'gemini',
+        after: validRouting,
+      }),
+    ]);
+    expect(report.codingTierGaps).toContainEqual({
+      lookupId: 'gemini-4-krypton',
+      missing: ['codingTier', 'releaseDate'],
+    });
+    expect(thinkingCapture.sha256).toMatch(/^[0-9a-f]{64}$/);
+
+    // Verify pendingChanges also rejects a same-provider Gemini quote naming only another model.
+    expect(() => nativeProtocols.pendingChanges(
+      baseProtoDoc,
+      afterProtoDoc,
+      [],
+      [{
+        model: 'gemini/gemini-4-krypton',
+        provider: 'gemini',
+        rawId: 'gemini-4-krypton',
+        protocol: 'generate_content',
+        before: null,
+        after: 'supported',
+        evidence: [{
+          source: 'gemini-models',
+          url: geminiModelsUrl,
+          quote: wrongModelQuote,
+          sha256: modelsCapture.sha256,
+        }],
+      }],
+    )).toThrow('missing evidence for pending generate_content');
   });
 
   it('drops retired Copilot gaps, retains native survivors and discovers exact supported protocol records', () => {

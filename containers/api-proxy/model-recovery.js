@@ -5,19 +5,19 @@ const { getRuntimeModels } = require('./runtime-model-catalog');
 const { normalizeModel } = require('./routing-catalogue');
 const { getRetiredModelBlockState } = require('./guards/retired-model-guard');
 const { getCurrentGuardChecks } = require('./proxy-guards');
-const { parsePositiveNumber } = require('./guards/guard-utils');
 const { resolveModelIdentity } = require('./model-identity');
 const { getFallbackModels } = require('./model-fallback-chain');
 const { sanitizeForLog } = require('./logging');
 const { MODEL_FALLBACK } = require('./model-config');
-const { isModelPriceable } = require('./guards/ai-credits-guard');
+const { ADMISSION_MODES, evaluateModelAdmission } = require('./model-admission');
 const {
-  evaluateModelEligibility, isModelEligible, isModelHarnessEligible, getAliasEligibilityRejection,
+  evaluateModelEligibility, isModelHarnessEligible, getAliasEligibilityRejection,
   getModelEligibilityScope,
 } = require('./model-eligibility');
 const { assessRequestCompatibility } = require('./protocol-compatibility/assessment');
 const { getRequestReasoning, getReasoningScope } = require('./model-reasoning');
 const { getAutomaticSelectionBlock } = require('./automatic-selection');
+const { lookupExactModelProtocolToolCalls } = require('./model-api-mapping');
 const {
   DEFAULT_CODING_TIERS,
   lookupTierInfo,
@@ -31,7 +31,7 @@ const NATIVE_CODING_ENDPOINT_SUPPORTS = Object.freeze({
   tool_calls: true,
   parallel_tool_calls: true,
 });
-const NATIVE_OPENAI_CHAT_SUPPORTS = Object.freeze({
+const NATIVE_STREAMING_ONLY_SUPPORTS = Object.freeze({
   streaming: true,
 });
 // Exact API IDs with both controls in the pinned Codex catalogue:
@@ -139,17 +139,16 @@ function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req
   // Native OpenAI and Anthropic /v1/models return ID-only records without
   // Copilot's capabilities.supports object. When a candidate has exact-ID
   // native protocol evidence (verified above) and a verified coding tier,
-  // admit standard streaming/function-tool requests on Anthropic /v1/messages
-  // and OpenAI /v1/responses, and streaming-only on OpenAI /v1/chat/completions
-  // (where models like gpt-6.2-sol require /responses for tool calling).
+  // admit tool calling only when the exact reviewed protocol fact states
+  // features.tool_calls.state === 'supported'; otherwise admit streaming-only.
   const isVerifiedNativeCodingModel = !record.capabilities?.supports &&
     (provider === 'openai' || provider === 'anthropic') &&
     scope.deployment === undefined &&
     VERIFIED_NATIVE_CODING_TIERS.has(lookupTierInfo(record.id, provider, DEFAULT_CODING_TIERS).tier);
   const nativeDefaultSupports = isVerifiedNativeCodingModel
-    ? (provider === 'openai' && protocol === 'chat-completions'
-      ? NATIVE_OPENAI_CHAT_SUPPORTS
-      : NATIVE_CODING_ENDPOINT_SUPPORTS)
+    ? (lookupExactModelProtocolToolCalls(record.id, provider, protocol) === 'supported'
+      ? NATIVE_CODING_ENDPOINT_SUPPORTS
+      : NATIVE_STREAMING_ONLY_SUPPORTS)
     : {};
   const supports = record.capabilities?.supports || nativeDefaultSupports;
   const verifiedNativeOutputControls = nativeOpenAIResponses && isVerifiedNativeCodingModel &&
@@ -264,27 +263,19 @@ function getAutomaticRecoveryCandidates({ model, provider, body, url, req, isPer
     // Accounting estimates must not change automatic execution-model selection.
     allowMedianEstimate: false,
   };
-  const enforceCreditPricing = parsePositiveNumber(process.env.AWF_MAX_AI_CREDITS) !== null;
-  const isRecoveryCandidatePriceable = (candidate, route) => {
-    try {
-      return isModelPriceable(candidate, route, pricingOptions);
-    } catch (error) {
-      if (error.code === 'pricing_resolution_error') return false;
-      throw error;
-    }
-  };
-  const permitted = (candidate, route) =>
-    isModelEligible(candidate, route, req, { inputMode: 'native' }) &&
-    (!enforceCreditPricing || isRecoveryCandidatePriceable(candidate, route)) &&
-    (isPermitted
-      ? isPermitted(candidate, route)
-      : getCurrentGuardChecks(candidate, provider, pricingOptions)
-        .every(guard => !guard.isBlocked(guard.block)));
   const compatible = records.filter(record =>
     record.id.toLowerCase() !== nativeModel(model, provider).toLowerCase() &&
-    !getRetiredModelBlockState(record.id, provider, { inputMode: 'native' }) &&
     isRecoveryCompatible(record, provider, parsed, url, originalRecord, req) &&
-    permitted(record.id, provider))
+    evaluateModelAdmission(record.id, provider, {
+      mode: ADMISSION_MODES.LIVE,
+      pricingOptions,
+      requireVerifiedPricingUnderBudget: true,
+      // Preserve recovery's existing configured_default compatibility under a budget.
+      allowConfiguredDefaultPricing: true,
+      deferLiveGuards: true,
+      eligibilityRequest: req,
+      isPermitted,
+    }).admitted)
     .map(record => record.id);
   return orderTierModels(compatible, { provider });
 }

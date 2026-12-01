@@ -30,10 +30,20 @@ const PROTOCOL_TO_CANONICAL_ENDPOINT = Object.freeze({
   responses: '/responses',
   'chat-completions': '/chat/completions',
   messages: '/v1/messages',
+  'generate-content': '/v1beta/models/:generateContent',
 });
 
 function recognizeAgentEndpointProtocol(endpoint) {
-  if (typeof endpoint !== 'string' || endpoint.includes(':')) return null;
+  if (typeof endpoint !== 'string' || /^[a-z][a-z0-9+.-]*:/i.test(endpoint)) return null;
+  if (
+    endpoint === 'generate_content' ||
+    endpoint === 'generate-content' ||
+    endpoint === '/v1beta/models/:generateContent' ||
+    /\/models\/[^/:?]+:(?:generateContent|streamGenerateContent)$/.test(endpoint)
+  ) {
+    return 'generate-content';
+  }
+  if (endpoint.includes(':')) return null;
   if (endpoint === 'responses' || /\/responses$/.test(endpoint)) return 'responses';
   if (endpoint === 'chat_completions' || /\/chat\/completions$/.test(endpoint)) return 'chat-completions';
   if (endpoint === 'messages' || /\/messages$/.test(endpoint)) return 'messages';
@@ -101,15 +111,27 @@ function normalizeModel(id, metadata, provider, scope, records, reasoningOptions
     ? new Set(['responses', 'chat-completions', 'messages', 'decisions'])
     : provider === 'anthropic'
       ? new Set(['messages'])
-      : provider === 'copilot'
-        ? new Set(['responses', 'chat-completions', 'messages', 'decisions'])
-        : new Set(['responses', 'chat-completions', 'decisions']);
+      : provider === 'gemini'
+        ? new Set(['generate-content'])
+        : provider === 'copilot'
+          ? new Set(['responses', 'chat-completions', 'messages', 'decisions'])
+          : new Set(['responses', 'chat-completions', 'decisions']);
+
+  const geminiLacksGenerateContent = provider === 'gemini' &&
+    Array.isArray(metadata?.supportedGenerationMethods) &&
+    !metadata.supportedGenerationMethods.includes('generateContent');
+  const filteredProtocols = Array.isArray(protocols)
+    ? [...new Set(protocols.filter(protocol =>
+      providerProtocols.has(protocol) &&
+      !(geminiLacksGenerateContent && protocol === 'generate-content'),
+    ))]
+    : undefined;
 
   const normalized = pinModelReasoning(freezeModel({
     id,
     ...(efforts === undefined ? {} : { efforts }),
     ...(Number.isInteger(contextWindow) && contextWindow > 0 ? { contextWindow } : {}),
-    ...(Array.isArray(protocols) ? { protocols: [...new Set(protocols.filter(protocol => providerProtocols.has(protocol)))] } : {}),
+    ...(Array.isArray(filteredProtocols) ? { protocols: filteredProtocols } : {}),
     ...(!isAutomaticModelEligible(metadata) ? { automaticSelectionEligible: false } : {}),
     ...(typeof metadata?.modelPickerEnabled === 'boolean'
       ? { modelPickerEnabled: metadata.modelPickerEnabled }

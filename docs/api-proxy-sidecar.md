@@ -1266,9 +1266,9 @@ Before an automatic upstream inference attempt, a candidate must have a
 `compatible` assessment for the captured request and concrete endpoint plan.
 Both `incompatible` and `unverified` candidates are skipped, preserving candidate
 order and all existing policy, retirement, harness, recovery opt-out and budget
-checks. This applies to ordered/automatic replacement, synthesized initial
-resolver fallback, alias endpoint recovery and alternate wire-endpoint retry,
-not primary direct-request pass-through or an explicitly matched alias.
+checks. This applies to ordered/automatic replacement, alias endpoint recovery
+and alternate wire-endpoint retry, not primary direct-request pass-through or
+an explicitly matched alias.
 No new opt-in flag or recovery trigger is introduced. Skips dispatch no inference
 and consume no inference usage or extra pricing selection.
 Existing same-provider Gemini/Vertex native model-path rewrites remain
@@ -1301,9 +1301,7 @@ fallbacks retain native passthrough when only the path's model identifier change
 the body, backend, method and query remain unchanged. No directed translation
 contract or native feature-support claim is invented. Candidate policy,
 eligibility and budget checks still apply; unknown methods and cross-provider
-native directions remain unverified or unroutable. Initial synthesized resolver
-fallbacks use the same recognized native inference paths; an unchanged unknown
-endpoint does not establish passthrough compatibility. Primary direct requests
+native directions remain unverified or unroutable. Primary direct requests
 on those endpoints retain their existing behavior.
 Native Gemini/Vertex endpoints remain outside the endpoint-scoped recent
 compatibility diagnostics.
@@ -1468,7 +1466,7 @@ Fields:
 - `copilot_native_auto` — Copilot-only CLI launch compatibility diagnostic, separate from API-level `automatic_model_selection`; currently `supported: false`. See [native Auto limitations](#copilot-cli-native-auto-routing-not-supported)
 - `model_api_mapping` — maintained endpoint and routing metadata, with source references, for model families where provider `/models` APIs do not publish those limits
 - `models_fetch_complete` — `true` once the startup model-fetch pass has finished
-- `model_selector` — advertises the management-port tier-fallback selection endpoint (`{ endpoint: "/select-model", method: "POST", supported_providers: [...] }`), listing the native/Copilot providers supported on this proxy instance (`copilot`, native `openai` on `api.openai.com`, and native `anthropic` on `api.anthropic.com`)
+- `model_selector` — advertises the management-port tier-fallback selection endpoint (`{ endpoint: "/select-model", method: "POST", supported_providers: [...] }`), listing the native/Copilot providers supported on this proxy instance (`copilot`, native `openai` on `api.openai.com`, native `anthropic` on `api.anthropic.com`, and native `gemini` on `generativelanguage.googleapis.com` using a static API key)
 - `models_url` — URL to query for the live model list
 
 ### Model selection endpoint (`POST /select-model`)
@@ -1477,15 +1475,25 @@ The management port (10000) exposes a sandbox-local, read-only `POST /select-mod
 
 `POST /select-model` is strictly read-only over the pinned discovery catalogue and server-derived policy: it never triggers upstream catalogue refreshes, inference calls, routing state commits, or credit debits, and never invokes live per-invocation dispatch counters. If discovery for a supported provider is still `pending`, the endpoint awaits the bounded discovery readiness window before returning `catalog_unavailable`.
 
-**Supported providers:** `copilot` (GitHub Copilot catalog target), native `openai` (`https://api.openai.com`), and native `anthropic` (`https://api.anthropic.com`). Custom or unsupported deployments (Gemini, Vertex, Foundry, Copilot BYOK, custom OpenAI/Anthropic hosts) return `unsupported_provider` and never inherit native OpenAI or Anthropic facts.
+**Supported providers:** `copilot` (GitHub Copilot catalog target), native `openai` (`https://api.openai.com`), native `anthropic` (`https://api.anthropic.com`), and native `gemini` (`https://generativelanguage.googleapis.com` with static `GEMINI_API_KEY` and no custom base path). Custom or unsupported deployments (Vertex, Gemini GCP OIDC, custom Gemini/OpenAI/Anthropic hosts, Foundry, Copilot BYOK) return `unsupported_provider` and never inherit native provider facts. Native Gemini selection is scoped to `POST /select-model` and does not extend `apiProxy.routing` router classification.
 
 An available endpoint is not necessarily suitable for a tool-using agent. Both
-`POST /select-model` and `apiProxy.routing` exclude native OpenAI `gpt-6.2-sol`
-from Chat Completions because its tool calls require `/responses`. When
-`/responses` is allowed, the model remains eligible there. If Chat Completions
-is the only allowed endpoint and no other model qualifies, `POST /select-model`
-returns `no_eligible_candidate`. Exact model pins and plain Chat Completions
-requests are unchanged.
+`POST /select-model` and `apiProxy.routing` (as well as same-provider automatic
+recovery) read exact reviewed per-endpoint `features.tool_calls` facts projected
+into `modelProtocols` from `shared/model-information/sources/native-protocols.json`
+and `shared/model-information/sources/decisions.json`. Native OpenAI models
+whose Chat Completions endpoint does not unconditionally support tool calls
+(such as `gpt-6.2-sol`, `gpt-6.2-astra`, and `gpt-6.1-terra`, which require
+`/responses` for tool calling) are excluded from Chat Completions for tool-using
+automatic launches and tool-using recovery. When `/responses` is allowed, those
+models remain eligible there. If Chat Completions is the only allowed endpoint
+and no other model qualifies, `POST /select-model` returns
+`no_eligible_candidate`. On native Gemini, `POST /select-model` selects only
+exact model IDs with reviewed `generate_content` protocol support, affirmative
+`tool_calls` support, and reviewed `thinkingLevel` facts; models lacking
+verified tool support or incompatible with the caller's requested thinking
+settings are excluded. Exact model pins and plain Chat Completions requests
+without tools are unchanged.
 
 **Request bounds:** 16 KiB maximum body size (`413`, `Connection: close`), 5-second body read timeout (`408`, `Connection: close`), closed JSON schema rejecting unknown fields (`400`), at most 64 `candidate_models` patterns of up to 128 characters each, and linear-time non-backtracking wildcard matching.
 
@@ -1504,9 +1512,9 @@ curl -sS -X POST http://172.30.0.30:10000/select-model \
 ```
 
 **Request fields:**
-- `provider` *(required)*: target provider name (`"copilot"`, `"openai"`, `"anthropic"`, or another provider name which yields `unsupported_provider`)
+- `provider` *(required)*: target provider name (`"copilot"`, `"openai"`, `"anthropic"`, `"gemini"`, or another provider name which yields `unsupported_provider`)
 - `supported_efforts` *(required)*: non-empty array of unique reasoning efforts supported by the caller (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), or `null` / `[]` for effort-unaware callers
-- `endpoints` *(optional)*: `null` (defaults to all supported agent endpoints) or a non-empty array of unique agent endpoints (`"/responses"`, `"/chat/completions"`, `"/v1/messages"`)
+- `endpoints` *(optional)*: `null` (defaults to all supported agent endpoints) or a non-empty array of unique agent endpoints (`"/responses"`, `"/chat/completions"`, `"/v1/messages"`, `"/v1beta/models/:generateContent"`)
 - `candidate_models` *(optional)*: `null` or non-empty array of literal wildcard narrowing patterns (intersected with server `allowedModels` / `disallowedModels`; never widens server policy)
 - `allow_no_effort` *(optional, default `true`)*: when `false`, excludes omitted-effort choices and models that forbid reasoning effort; when `true` and `effort_override` is `null`, effort-optional models (`mode: "optional"`) with no overlap with `supported_efforts` yield a valid omitted-effort (`effort: null`) choice
 - `effort_override` *(optional)*: `null` or a single effort level validated against `supported_efforts` and the model's reasoning capabilities before protocol selection

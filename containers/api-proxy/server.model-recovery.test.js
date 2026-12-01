@@ -432,15 +432,28 @@ test('fails closed on native OpenAI/Anthropic ID-only records for unverified mod
     undefined,
     nativeOpenAiReq,
   )).toBe(false);
-  // OpenAI models like gpt-6.2-sol require /responses for tool calling, not /chat/completions.
-  expect(isRecoveryCompatible(
-    { id: 'gpt-6.2-sol' },
-    'openai',
-    { model: 'gpt-5.99', messages: [], stream: true, tools: [{ type: 'function', function: { name: 'read_file' } }] },
-    '/v1/chat/completions',
-    undefined,
-    nativeOpenAiReq,
-  )).toBe(false);
+  // Native OpenAI Chat Completions tool recovery follows the exact reviewed features.tool_calls fact
+  // while always permitting plain streaming Chat recovery on supported models.
+  const { lookupExactModelProtocolToolCalls } = require('./model-api-mapping');
+  for (const id of ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra']) {
+    const expectedTools = lookupExactModelProtocolToolCalls(id, 'openai', 'chat-completions') === 'supported';
+    expect(isRecoveryCompatible(
+      { id },
+      'openai',
+      { model: 'gpt-5.99', messages: [], stream: true, tools: [{ type: 'function', function: { name: 'read_file' } }] },
+      '/v1/chat/completions',
+      undefined,
+      nativeOpenAiReq,
+    )).toBe(expectedTools);
+    expect(isRecoveryCompatible(
+      { id },
+      'openai',
+      { model: 'gpt-5.99', messages: [{ role: 'user', content: 'hi' }], stream: true },
+      '/v1/chat/completions',
+      undefined,
+      nativeOpenAiReq,
+    )).toBe(true);
+  }
   // Missing capacity metadata fails closed when a max_tokens limit is requested.
   expect(isRecoveryCompatible(
     { id: 'claude-haiku-4-5-20251001' },
@@ -450,6 +463,32 @@ test('fails closed on native OpenAI/Anthropic ID-only records for unverified mod
     undefined,
     { awfFallbackTarget: { targetHost: 'api.anthropic.com', targetScheme: 'https' } },
   )).toBe(false);
+});
+
+test('toggles native OpenAI Chat Completions tool recovery directly from exact reviewed features.tool_calls state', () => {
+  const nativeOpenAiReq = { awfFallbackTarget: { targetHost: 'api.openai.com', targetScheme: 'https' } };
+  const toolBody = { model: 'gpt-5.99', messages: [], stream: true, tools: [{ type: 'function', function: { name: 'read_file' } }] };
+  for (const [state, expected] of [['unsupported', false], ['conditional', false], ['supported', true]]) {
+    jest.isolateModules(() => {
+      const { getModelApiMapping } = require('./model-api-mapping');
+      const chatProto = getModelApiMapping().providers.openai.modelProtocols['gpt-6.2-sol']
+        .find(item => item.protocol === 'chat_completions');
+      chatProto.features = {
+        tool_calls: state === 'conditional'
+          ? { state, condition: 'reasoning_effort=none' }
+          : { state },
+      };
+      const { isRecoveryCompatible } = require('./model-recovery');
+      expect(isRecoveryCompatible(
+        { id: 'gpt-6.2-sol' },
+        'openai',
+        toolBody,
+        '/v1/chat/completions',
+        undefined,
+        nativeOpenAiReq,
+      )).toBe(expected);
+    });
+  }
 });
 
 test('forces accept-encoding: identity when deferred explicit fallback translates Copilot Chat to Responses', async () => {
@@ -1064,7 +1103,6 @@ test('unavailable gpt-5.99 recovers via coding-tier order when modelFallback.ena
   );
   expect(requests).toHaveLength(1);
   expect(JSON.parse(sent(0)).model).toBe('claude-sonnet-4.6');
-  expect(req.awfResolverFallback).toBeUndefined();
   expect(req.awfModelFallback).toMatchObject({
     requested_model: 'gpt-5.99',
     from_model: 'gpt-5.99',
@@ -1091,7 +1129,6 @@ test('explicit gpt-5 alias still resolves through its alias when modelFallback.e
   );
   expect(requests).toHaveLength(1);
   expect(JSON.parse(sent(0)).model).toBe('gpt-5.4');
-  expect(req.awfResolverFallback).toBeUndefined();
   expect(req.awfModelFallback).toBeUndefined();
 });
 
@@ -1104,13 +1141,12 @@ test('model-less custom gateway requests resolve via apiProxy.models[""] when mo
   const transform = require('./model-config').makeModelBodyTransform(
     'openai', { openai: ['gateway-model'] }, async () => {}, null, catalog.getRuntimeModels,
   );
-  const { req } = await start(
+  await start(
     { messages: [{ role: 'user', content: 'hi' }] },
     'openai', '/chat/completions', { transform, host: 'gateway.example.com' },
   );
   expect(requests).toHaveLength(1);
   expect(JSON.parse(sent(0)).model).toBe('gateway-model');
-  expect(req.awfResolverFallback).toBeUndefined();
 });
 
 test('unresolved strict alias with fallback: false still disables automatic runtime recovery', async () => {
@@ -1222,12 +1258,11 @@ test('an explicitly authorized initial alias remains a direct primary request', 
   const transform = require('./model-config').makeModelBodyTransform('copilot', { copilot: ['gpt-5.4'] },
     async () => {}, null, catalog.getRuntimeModels, true);
   const observe = jest.fn();
-  const { req } = await start({ model: 'outer', messages: [
+  await start({ model: 'outer', messages: [
     { role: 'developer', content: 'rule' }, { role: 'user', content: 'hello' },
   ] }, 'copilot', '/chat/completions', { transform, req: { awfObserveModelDecision: observe } });
   expect(requests).toHaveLength(1);
   expect(requests[0].options.path).toBe('/responses');
   expect(JSON.parse(sent()).instructions).toBe('rule');
-  expect(req.awfResolverFallback).toBeUndefined();
   expect(observe).not.toHaveBeenCalled();
 });
