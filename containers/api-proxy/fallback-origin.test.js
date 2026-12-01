@@ -61,14 +61,12 @@ test.each([
 });
 
 test.each([
-  [{ provider: 'openai', fromModel: 'resolved' }, [{ model: 'recovered' }], 'resolved'],
-  [{ provider: 'anthropic', fromModel: 'resolved' }, [{ model: 'recovered' }], 'recovered'],
-  [null, [{ model: 'recovered' }], 'recovered'],
-  [null, null, 'current'],
-])('model precedence preserves the first requested model: %j, %j', (resolver, attempts, expected) => {
+  [[{ model: 'recovered' }], 'recovered'],
+  [null, 'current'],
+])('model precedence preserves the first requested model: %j', (attempts, expected) => {
   const failures = [{ provider: 'openai', model: 'failed', reason: 'upstream_5xx' }];
   const origin = buildFallbackOrigin(input({
-    req: { awfResolverFallback: resolver, awfRecoveryAttempts: attempts, awfModelFallback: { failures } },
+    req: { awfRecoveryAttempts: attempts, awfModelFallback: { failures } },
   }));
   expect(origin.model).toBe(expected);
   expect(origin.failures).toBe(failures);

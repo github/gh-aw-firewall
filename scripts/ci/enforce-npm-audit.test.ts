@@ -1,8 +1,27 @@
-import rootAcceptances from '../../audit-allowlist.json';
-import docsAcceptances from '../../docs-site/audit-allowlist.json';
+import rootConfig from '../../audit-allowlist.json';
+import docsConfig from '../../docs-site/audit-allowlist.json';
 import { enforceNpmAudit, validateAcceptances } from './enforce-npm-audit';
 
 const now = new Date('2026-11-17T20:00:00Z');
+const rootAcceptances = {
+  acceptances: [{
+    advisory: 'GHSA-fc5q-39xc-vjpf',
+    package: 'picomatch',
+    expires: '2026-12-01',
+    reason: 'Historical test fixture for a scoped acceptance.',
+  }],
+};
+const docsAcceptances = {
+  acceptances: [
+    ...rootAcceptances.acceptances,
+    ...['GHSA-mh32-jxcr-mh9f', 'GHSA-r3h5-4585-7x3w'].map((id) => ({
+      advisory: id,
+      package: 'astro',
+      expires: '2026-12-01',
+      reason: 'Historical test fixture for a scoped acceptance.',
+    })),
+  ],
+};
 const advisory = (name: string, id: string) => ({
   name,
   dependency: name,
@@ -32,6 +51,30 @@ function report() {
 }
 
 describe('npm audit acceptance', () => {
+  it.each([rootConfig, docsConfig])('enforces reports without risk acceptances', (config) => {
+    const currentTime = new Date('2026-12-01T00:00:00Z');
+    expect(validateAcceptances(config, currentTime)).toEqual([]);
+    expect(() => enforceNpmAudit({
+      auditReportVersion: 2,
+      vulnerabilities: {
+        dependency: { severity: 'moderate', via: [] },
+      },
+      metadata: { vulnerabilities: { high: 0, critical: 0 } },
+    }, config, currentTime)).not.toThrow();
+    expect(() => enforceNpmAudit(report(), config, currentTime)).toThrow('Unaccepted');
+    expect(() => enforceNpmAudit({
+      auditReportVersion: 2,
+      vulnerabilities: {
+        dependency: {
+          severity: 'critical',
+          via: [{ ...advisory('dependency', 'GHSA-other'), severity: 'critical' }],
+        },
+      },
+      metadata: { vulnerabilities: { high: 0, critical: 1 } },
+    }, config, currentTime)).toThrow('dependency (critical)');
+    expect(() => enforceNpmAudit({}, config, currentTime)).toThrow('Invalid npm audit report');
+  });
+
   it('accepts only the configured advisories and their transitive findings', () => {
     expect(() => enforceNpmAudit(report(), docsAcceptances, now)).not.toThrow();
     expect(() => validateAcceptances({

@@ -180,6 +180,9 @@ function parseProviderModelMetadata(provider, json, options = {}) {
       ...(Array.isArray(entry.supported_endpoints)
         ? { supportedEndpoints: [...entry.supported_endpoints] }
         : {}),
+      ...(Array.isArray(entry.supportedGenerationMethods)
+        ? { supportedGenerationMethods: entry.supportedGenerationMethods.filter(method => typeof method === 'string') }
+        : {}),
       ...(typeof entry.model_picker_enabled === 'boolean'
         ? { modelPickerEnabled: entry.model_picker_enabled }
         : {}),

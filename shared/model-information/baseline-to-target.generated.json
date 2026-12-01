@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogRevision": "446669c27e68a6e43200ae092f710008dc2df3d1b469c9cc1c740d0700d8be73",
+  "catalogRevision": "8daddf4b88a45f293db7a3378bf61c20eecf3ebab11ba6ecf7337dd4c0295eb0",
   "activation": "staged: phases 4, 5 and 6",
   "differences": [
     {
@@ -4605,7 +4605,7 @@
     "baseline": {
       "title": "Model-to-API Endpoint Mapping",
       "description": "Maps AI model families to supported API endpoints and includes maintained task-routing effort/context metadata for selected model IDs.",
-      "lastUpdated": "2026-11-28T18:00:00Z",
+      "lastUpdated": "2026-11-30T21:00:00Z",
       "sources": {
         "openai": "https://developers.openai.com/api/docs/models",
         "openai_routing": "https://developers.openai.com/api/docs/models/gpt-5.4",
@@ -4615,7 +4615,9 @@
         "decisions_authentication": "https://github.com/github/gh-aw-firewall/blob/main/docs/auth-matrix.md",
         "anthropic": "https://platform.claude.com/docs/en/models/overview",
         "anthropic_effort": "https://platform.claude.com/docs/en/build-with-claude/effort",
-        "anthropic_context": "https://platform.claude.com/docs/en/build-with-claude/context-windows"
+        "anthropic_context": "https://platform.claude.com/docs/en/build-with-claude/context-windows",
+        "gemini": "https://ai.google.dev/gemini-api/docs/models?hl=en",
+        "gemini_thinking": "https://ai.google.dev/gemini-api/docs/thinking?generate-content=true"
       },
       "providers": {
         "openai": {
@@ -6379,10 +6381,34 @@
               "patterns": [
                 "claude-haiku-4*"
               ],
+              "routingPatterns": [
+                "claude-haiku-4-5",
+                "claude-haiku-4-5-20251001"
+              ],
               "endpoints": [
                 "messages"
               ],
-              "notes": "Includes claude-haiku-4-5. Fast/cheap. 200K token context."
+              "routing": {
+                "reasoningEfforts": [],
+                "contextWindowTokens": 200000,
+                "reasoningMode": "forbidden"
+              },
+              "routingEvidence": {
+                "at": "2026-11-30T20:37:41Z",
+                "scope": {
+                  "provider": "anthropic",
+                  "channel": "native-api"
+                },
+                "sources": [
+                  "https://platform.claude.com/docs/en/models/haiku-4-5/overview"
+                ],
+                "modelIds": [
+                  "claude-haiku-4-5",
+                  "claude-haiku-4-5-20251001"
+                ],
+                "conditions": "Native Haiku 4.5 has a 200,000-token context window and does not support output_config.effort on the Messages API. Manual extended thinking uses a separate token budget."
+              },
+              "notes": "Only the reviewed Haiku 4.5 alias and snapshot inherit these routing facts."
             },
             {
               "family": "claude-3.5-sonnet",
@@ -6685,13 +6711,352 @@
               }
             ]
           }
+        },
+        "gemini": {
+          "endpoints": {
+            "generate_content": {
+              "path": "/v1beta/models/{model}:generateContent",
+              "description": "Native Gemini API content generation endpoint (also served via :streamGenerateContent for streaming)."
+            }
+          },
+          "models": [
+            {
+              "family": "gemini-4-neon",
+              "patterns": [
+                "gemini-4-neon"
+              ],
+              "routingPatterns": [
+                "gemini-4-neon"
+              ],
+              "endpoints": [
+                "generate_content"
+              ],
+              "routing": {
+                "reasoningEfforts": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh"
+                ],
+                "reasoningMode": "optional",
+                "defaultEffort": "high",
+                "contextWindowTokens": 1048576
+              },
+              "routingEvidence": {
+                "at": "2026-11-30T21:00:00Z",
+                "scope": {
+                  "provider": "gemini",
+                  "channel": "native-api"
+                },
+                "sources": [
+                  "https://aistudio.google.com/docs/models/gemini-4-neon",
+                  "https://ai.google.dev/gemini-api/docs/thinking?generate-content=true"
+                ],
+                "modelIds": [
+                  "gemini-4-neon"
+                ],
+                "conditions": "Native Gemini API generateContent unified 1,048,576-token context window, not a Vertex or custom-host limit. Supports thinkingLevel low, medium, high (default when omitted), and xhigh; minimal and disabling thinking are unsupported. Function calling is supported on generateContent."
+              },
+              "notes": "Gemini 4 Neon. Exact-ID native Gemini generateContent thinking and tool-calling facts only."
+            },
+            {
+              "family": "gemini-4-carbon",
+              "patterns": [
+                "gemini-4-carbon"
+              ],
+              "routingPatterns": [
+                "gemini-4-carbon"
+              ],
+              "endpoints": [
+                "generate_content"
+              ],
+              "routing": {
+                "reasoningEfforts": [
+                  "low",
+                  "medium",
+                  "high"
+                ],
+                "reasoningMode": "optional",
+                "defaultEffort": "medium",
+                "contextWindowTokens": 1048576
+              },
+              "routingEvidence": {
+                "at": "2026-11-30T21:00:00Z",
+                "scope": {
+                  "provider": "gemini",
+                  "channel": "native-api"
+                },
+                "sources": [
+                  "https://aistudio.google.com/docs/models/gemini-4-carbon",
+                  "https://ai.google.dev/gemini-api/docs/thinking?generate-content=true"
+                ],
+                "modelIds": [
+                  "gemini-4-carbon"
+                ],
+                "conditions": "Native Gemini API generateContent unified 1,048,576-token context window, not a Vertex or custom-host limit. Supports thinkingLevel low, medium (default when omitted), and high; minimal, xhigh, and disabling thinking are unsupported. Function calling is supported on generateContent."
+              },
+              "notes": "Gemini 4 Carbon. Exact-ID native Gemini generateContent thinking and tool-calling facts only."
+            },
+            {
+              "family": "gemini-4-argon",
+              "patterns": [
+                "gemini-4-argon"
+              ],
+              "routingPatterns": [
+                "gemini-4-argon"
+              ],
+              "endpoints": [
+                "generate_content"
+              ],
+              "routing": {
+                "reasoningEfforts": [
+                  "low",
+                  "medium",
+                  "high"
+                ],
+                "reasoningMode": "optional",
+                "defaultEffort": "medium",
+                "contextWindowTokens": 1048576
+              },
+              "routingEvidence": {
+                "at": "2026-11-30T21:00:00Z",
+                "scope": {
+                  "provider": "gemini",
+                  "channel": "native-api"
+                },
+                "sources": [
+                  "https://aistudio.google.com/docs/models/gemini-4-argon",
+                  "https://ai.google.dev/gemini-api/docs/thinking?generate-content=true"
+                ],
+                "modelIds": [
+                  "gemini-4-argon"
+                ],
+                "conditions": "Native Gemini API generateContent unified 1,048,576-token context window, not a Vertex or custom-host limit. Supports thinkingLevel low, medium (default when omitted), and high; minimal, xhigh, and disabling thinking are unsupported. Function calling is supported on generateContent."
+              },
+              "notes": "Gemini 4 Argon. Exact-ID native Gemini generateContent thinking and tool-calling facts only."
+            },
+            {
+              "family": "gemini-4-hydrogen",
+              "patterns": [
+                "gemini-4-hydrogen"
+              ],
+              "routingPatterns": [
+                "gemini-4-hydrogen"
+              ],
+              "endpoints": [
+                "generate_content"
+              ],
+              "routing": {
+                "reasoningEfforts": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh"
+                ],
+                "reasoningMode": "optional",
+                "defaultEffort": "high",
+                "contextWindowTokens": 1048576
+              },
+              "routingEvidence": {
+                "at": "2026-11-30T21:00:00Z",
+                "scope": {
+                  "provider": "gemini",
+                  "channel": "native-api"
+                },
+                "sources": [
+                  "https://aistudio.google.com/docs/models/gemini-4-hydrogen",
+                  "https://ai.google.dev/gemini-api/docs/thinking?generate-content=true"
+                ],
+                "modelIds": [
+                  "gemini-4-hydrogen"
+                ],
+                "conditions": "Native Gemini API generateContent unified 1,048,576-token context window, not a Vertex or custom-host limit. Supports thinkingLevel low, medium, high (default when omitted), and xhigh; minimal and disabling thinking are unsupported. Function calling is supported on generateContent."
+              },
+              "notes": "Gemini 4 Hydrogen. Exact-ID native Gemini generateContent thinking and tool-calling facts only."
+            },
+            {
+              "family": "gemini-3.8-flash",
+              "patterns": [
+                "gemini-3.8-flash"
+              ],
+              "routingPatterns": [
+                "gemini-3.8-flash"
+              ],
+              "endpoints": [
+                "generate_content"
+              ],
+              "routing": {
+                "reasoningEfforts": [
+                  "low",
+                  "medium",
+                  "high"
+                ],
+                "reasoningMode": "optional",
+                "defaultEffort": "medium",
+                "contextWindowTokens": 1048576
+              },
+              "routingEvidence": {
+                "at": "2026-11-30T21:00:00Z",
+                "scope": {
+                  "provider": "gemini",
+                  "channel": "native-api"
+                },
+                "sources": [
+                  "https://aistudio.google.com/docs/models/gemini-3.8-flash",
+                  "https://ai.google.dev/gemini-api/docs/thinking?generate-content=true"
+                ],
+                "modelIds": [
+                  "gemini-3.8-flash"
+                ],
+                "conditions": "Native Gemini API generateContent 1,048,576-token input limit, not a Vertex or custom-host limit. Supports thinkingLevel low, medium (default when omitted), and high; minimal returns an error. Function calling is supported on generateContent."
+              },
+              "notes": "Gemini 3.8 Flash. Exact-ID native Gemini generateContent thinking and tool-calling facts only."
+            }
+          ],
+          "modelProtocols": {
+            "gemini-3.8-flash": [
+              {
+                "protocol": "generate_content",
+                "support": {
+                  "state": "supported",
+                  "provenance": {
+                    "authority": "maintained",
+                    "source": "https://aistudio.google.com/docs/models/gemini-3.8-flash",
+                    "revision": "gemini-model-page-2026-11-30",
+                    "at": "2026-11-30T21:00:00Z",
+                    "confidence": "verified"
+                  }
+                },
+                "features": {
+                  "tool_calls": {
+                    "state": "supported",
+                    "provenance": {
+                      "authority": "maintained",
+                      "source": "https://aistudio.google.com/docs/models/gemini-3.8-flash",
+                      "revision": "gemini-model-page-2026-11-30",
+                      "at": "2026-11-30T21:00:00Z",
+                      "confidence": "verified"
+                    }
+                  }
+                }
+              }
+            ],
+            "gemini-4-argon": [
+              {
+                "protocol": "generate_content",
+                "support": {
+                  "state": "supported",
+                  "provenance": {
+                    "authority": "maintained",
+                    "source": "https://aistudio.google.com/docs/models/gemini-4-argon",
+                    "revision": "gemini-model-page-2026-11-30",
+                    "at": "2026-11-30T21:00:00Z",
+                    "confidence": "verified"
+                  }
+                },
+                "features": {
+                  "tool_calls": {
+                    "state": "supported",
+                    "provenance": {
+                      "authority": "maintained",
+                      "source": "https://aistudio.google.com/docs/models/gemini-4-argon",
+                      "revision": "gemini-model-page-2026-11-30",
+                      "at": "2026-11-30T21:00:00Z",
+                      "confidence": "verified"
+                    }
+                  }
+                }
+              }
+            ],
+            "gemini-4-carbon": [
+              {
+                "protocol": "generate_content",
+                "support": {
+                  "state": "supported",
+                  "provenance": {
+                    "authority": "maintained",
+                    "source": "https://aistudio.google.com/docs/models/gemini-4-carbon",
+                    "revision": "gemini-model-page-2026-11-30",
+                    "at": "2026-11-30T21:00:00Z",
+                    "confidence": "verified"
+                  }
+                },
+                "features": {
+                  "tool_calls": {
+                    "state": "supported",
+                    "provenance": {
+                      "authority": "maintained",
+                      "source": "https://aistudio.google.com/docs/models/gemini-4-carbon",
+                      "revision": "gemini-model-page-2026-11-30",
+                      "at": "2026-11-30T21:00:00Z",
+                      "confidence": "verified"
+                    }
+                  }
+                }
+              }
+            ],
+            "gemini-4-hydrogen": [
+              {
+                "protocol": "generate_content",
+                "support": {
+                  "state": "supported",
+                  "provenance": {
+                    "authority": "maintained",
+                    "source": "https://aistudio.google.com/docs/models/gemini-4-hydrogen",
+                    "revision": "gemini-model-page-2026-11-30",
+                    "at": "2026-11-30T21:00:00Z",
+                    "confidence": "verified"
+                  }
+                },
+                "features": {
+                  "tool_calls": {
+                    "state": "supported",
+                    "provenance": {
+                      "authority": "maintained",
+                      "source": "https://aistudio.google.com/docs/models/gemini-4-hydrogen",
+                      "revision": "gemini-model-page-2026-11-30",
+                      "at": "2026-11-30T21:00:00Z",
+                      "confidence": "verified"
+                    }
+                  }
+                }
+              }
+            ],
+            "gemini-4-neon": [
+              {
+                "protocol": "generate_content",
+                "support": {
+                  "state": "supported",
+                  "provenance": {
+                    "authority": "maintained",
+                    "source": "https://aistudio.google.com/docs/models/gemini-4-neon",
+                    "revision": "gemini-model-page-2026-11-30",
+                    "at": "2026-11-30T21:00:00Z",
+                    "confidence": "verified"
+                  }
+                },
+                "features": {
+                  "tool_calls": {
+                    "state": "supported",
+                    "provenance": {
+                      "authority": "maintained",
+                      "source": "https://aistudio.google.com/docs/models/gemini-4-neon",
+                      "revision": "gemini-model-page-2026-11-30",
+                      "at": "2026-11-30T21:00:00Z",
+                      "confidence": "verified"
+                    }
+                  }
+                }
+              }
+            ]
+          }
         }
       }
     },
     "target": {
       "title": "Model-to-API Endpoint Mapping",
       "description": "Maps AI model families to supported API endpoints and includes maintained task-routing effort/context metadata for selected model IDs.",
-      "lastUpdated": "2026-11-28T18:00:00Z",
+      "lastUpdated": "2026-11-30T21:00:00Z",
       "sources": {
         "openai": "https://developers.openai.com/api/docs/models",
         "openai_routing": "https://developers.openai.com/api/docs/models/gpt-5.4",
@@ -6701,7 +7066,9 @@
         "decisions_authentication": "https://github.com/github/gh-aw-firewall/blob/main/docs/auth-matrix.md",
         "anthropic": "https://platform.claude.com/docs/en/models/overview",
         "anthropic_effort": "https://platform.claude.com/docs/en/build-with-claude/effort",
-        "anthropic_context": "https://platform.claude.com/docs/en/build-with-claude/context-windows"
+        "anthropic_context": "https://platform.claude.com/docs/en/build-with-claude/context-windows",
+        "gemini": "https://ai.google.dev/gemini-api/docs/models?hl=en",
+        "gemini_thinking": "https://ai.google.dev/gemini-api/docs/thinking?generate-content=true"
       },
       "providers": {
         "openai": {
@@ -8495,10 +8862,34 @@
               "patterns": [
                 "claude-haiku-4*"
               ],
+              "routingPatterns": [
+                "claude-haiku-4-5",
+                "claude-haiku-4-5-20251001"
+              ],
               "endpoints": [
                 "messages"
               ],
-              "notes": "Includes claude-haiku-4-5. Fast/cheap. 200K token context."
+              "routing": {
+                "reasoningEfforts": [],
+                "contextWindowTokens": 200000,
+                "reasoningMode": "forbidden"
+              },
+              "routingEvidence": {
+                "at": "2026-11-30T20:37:41Z",
+                "scope": {
+                  "provider": "anthropic",
+                  "channel": "native-api"
+                },
+                "sources": [
+                  "https://platform.claude.com/docs/en/models/haiku-4-5/overview"
+                ],
+                "modelIds": [
+                  "claude-haiku-4-5",
+                  "claude-haiku-4-5-20251001"
+                ],
+                "conditions": "Native Haiku 4.5 has a 200,000-token context window and does not support output_config.effort on the Messages API. Manual extended thinking uses a separate token budget."
+              },
+              "notes": "Only the reviewed Haiku 4.5 alias and snapshot inherit these routing facts."
             },
             {
               "family": "claude-3.5-sonnet",
@@ -8796,6 +9187,345 @@
                     "revision": "anthropic-models-overview-2026-11-27",
                     "at": "2026-11-27T18:45:00Z",
                     "confidence": "verified"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "gemini": {
+          "endpoints": {
+            "generate_content": {
+              "path": "/v1beta/models/{model}:generateContent",
+              "description": "Native Gemini API content generation endpoint (also served via :streamGenerateContent for streaming)."
+            }
+          },
+          "models": [
+            {
+              "family": "gemini-4-neon",
+              "patterns": [
+                "gemini-4-neon"
+              ],
+              "routingPatterns": [
+                "gemini-4-neon"
+              ],
+              "endpoints": [
+                "generate_content"
+              ],
+              "routing": {
+                "reasoningEfforts": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh"
+                ],
+                "reasoningMode": "optional",
+                "defaultEffort": "high",
+                "contextWindowTokens": 1048576
+              },
+              "routingEvidence": {
+                "at": "2026-11-30T21:00:00Z",
+                "scope": {
+                  "provider": "gemini",
+                  "channel": "native-api"
+                },
+                "sources": [
+                  "https://aistudio.google.com/docs/models/gemini-4-neon",
+                  "https://ai.google.dev/gemini-api/docs/thinking?generate-content=true"
+                ],
+                "modelIds": [
+                  "gemini-4-neon"
+                ],
+                "conditions": "Native Gemini API generateContent unified 1,048,576-token context window, not a Vertex or custom-host limit. Supports thinkingLevel low, medium, high (default when omitted), and xhigh; minimal and disabling thinking are unsupported. Function calling is supported on generateContent."
+              },
+              "notes": "Gemini 4 Neon. Exact-ID native Gemini generateContent thinking and tool-calling facts only."
+            },
+            {
+              "family": "gemini-4-carbon",
+              "patterns": [
+                "gemini-4-carbon"
+              ],
+              "routingPatterns": [
+                "gemini-4-carbon"
+              ],
+              "endpoints": [
+                "generate_content"
+              ],
+              "routing": {
+                "reasoningEfforts": [
+                  "low",
+                  "medium",
+                  "high"
+                ],
+                "reasoningMode": "optional",
+                "defaultEffort": "medium",
+                "contextWindowTokens": 1048576
+              },
+              "routingEvidence": {
+                "at": "2026-11-30T21:00:00Z",
+                "scope": {
+                  "provider": "gemini",
+                  "channel": "native-api"
+                },
+                "sources": [
+                  "https://aistudio.google.com/docs/models/gemini-4-carbon",
+                  "https://ai.google.dev/gemini-api/docs/thinking?generate-content=true"
+                ],
+                "modelIds": [
+                  "gemini-4-carbon"
+                ],
+                "conditions": "Native Gemini API generateContent unified 1,048,576-token context window, not a Vertex or custom-host limit. Supports thinkingLevel low, medium (default when omitted), and high; minimal, xhigh, and disabling thinking are unsupported. Function calling is supported on generateContent."
+              },
+              "notes": "Gemini 4 Carbon. Exact-ID native Gemini generateContent thinking and tool-calling facts only."
+            },
+            {
+              "family": "gemini-4-argon",
+              "patterns": [
+                "gemini-4-argon"
+              ],
+              "routingPatterns": [
+                "gemini-4-argon"
+              ],
+              "endpoints": [
+                "generate_content"
+              ],
+              "routing": {
+                "reasoningEfforts": [
+                  "low",
+                  "medium",
+                  "high"
+                ],
+                "reasoningMode": "optional",
+                "defaultEffort": "medium",
+                "contextWindowTokens": 1048576
+              },
+              "routingEvidence": {
+                "at": "2026-11-30T21:00:00Z",
+                "scope": {
+                  "provider": "gemini",
+                  "channel": "native-api"
+                },
+                "sources": [
+                  "https://aistudio.google.com/docs/models/gemini-4-argon",
+                  "https://ai.google.dev/gemini-api/docs/thinking?generate-content=true"
+                ],
+                "modelIds": [
+                  "gemini-4-argon"
+                ],
+                "conditions": "Native Gemini API generateContent unified 1,048,576-token context window, not a Vertex or custom-host limit. Supports thinkingLevel low, medium (default when omitted), and high; minimal, xhigh, and disabling thinking are unsupported. Function calling is supported on generateContent."
+              },
+              "notes": "Gemini 4 Argon. Exact-ID native Gemini generateContent thinking and tool-calling facts only."
+            },
+            {
+              "family": "gemini-4-hydrogen",
+              "patterns": [
+                "gemini-4-hydrogen"
+              ],
+              "routingPatterns": [
+                "gemini-4-hydrogen"
+              ],
+              "endpoints": [
+                "generate_content"
+              ],
+              "routing": {
+                "reasoningEfforts": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh"
+                ],
+                "reasoningMode": "optional",
+                "defaultEffort": "high",
+                "contextWindowTokens": 1048576
+              },
+              "routingEvidence": {
+                "at": "2026-11-30T21:00:00Z",
+                "scope": {
+                  "provider": "gemini",
+                  "channel": "native-api"
+                },
+                "sources": [
+                  "https://aistudio.google.com/docs/models/gemini-4-hydrogen",
+                  "https://ai.google.dev/gemini-api/docs/thinking?generate-content=true"
+                ],
+                "modelIds": [
+                  "gemini-4-hydrogen"
+                ],
+                "conditions": "Native Gemini API generateContent unified 1,048,576-token context window, not a Vertex or custom-host limit. Supports thinkingLevel low, medium, high (default when omitted), and xhigh; minimal and disabling thinking are unsupported. Function calling is supported on generateContent."
+              },
+              "notes": "Gemini 4 Hydrogen. Exact-ID native Gemini generateContent thinking and tool-calling facts only."
+            },
+            {
+              "family": "gemini-3.8-flash",
+              "patterns": [
+                "gemini-3.8-flash"
+              ],
+              "routingPatterns": [
+                "gemini-3.8-flash"
+              ],
+              "endpoints": [
+                "generate_content"
+              ],
+              "routing": {
+                "reasoningEfforts": [
+                  "low",
+                  "medium",
+                  "high"
+                ],
+                "reasoningMode": "optional",
+                "defaultEffort": "medium",
+                "contextWindowTokens": 1048576
+              },
+              "routingEvidence": {
+                "at": "2026-11-30T21:00:00Z",
+                "scope": {
+                  "provider": "gemini",
+                  "channel": "native-api"
+                },
+                "sources": [
+                  "https://aistudio.google.com/docs/models/gemini-3.8-flash",
+                  "https://ai.google.dev/gemini-api/docs/thinking?generate-content=true"
+                ],
+                "modelIds": [
+                  "gemini-3.8-flash"
+                ],
+                "conditions": "Native Gemini API generateContent 1,048,576-token input limit, not a Vertex or custom-host limit. Supports thinkingLevel low, medium (default when omitted), and high; minimal returns an error. Function calling is supported on generateContent."
+              },
+              "notes": "Gemini 3.8 Flash. Exact-ID native Gemini generateContent thinking and tool-calling facts only."
+            }
+          ],
+          "modelProtocols": {
+            "gemini-3.8-flash": [
+              {
+                "protocol": "generate_content",
+                "support": {
+                  "state": "supported",
+                  "provenance": {
+                    "authority": "maintained",
+                    "source": "https://aistudio.google.com/docs/models/gemini-3.8-flash",
+                    "revision": "gemini-model-page-2026-11-30",
+                    "at": "2026-11-30T21:00:00Z",
+                    "confidence": "verified"
+                  }
+                },
+                "features": {
+                  "tool_calls": {
+                    "state": "supported",
+                    "provenance": {
+                      "authority": "maintained",
+                      "source": "https://aistudio.google.com/docs/models/gemini-3.8-flash",
+                      "revision": "gemini-model-page-2026-11-30",
+                      "at": "2026-11-30T21:00:00Z",
+                      "confidence": "verified"
+                    }
+                  }
+                }
+              }
+            ],
+            "gemini-4-argon": [
+              {
+                "protocol": "generate_content",
+                "support": {
+                  "state": "supported",
+                  "provenance": {
+                    "authority": "maintained",
+                    "source": "https://aistudio.google.com/docs/models/gemini-4-argon",
+                    "revision": "gemini-model-page-2026-11-30",
+                    "at": "2026-11-30T21:00:00Z",
+                    "confidence": "verified"
+                  }
+                },
+                "features": {
+                  "tool_calls": {
+                    "state": "supported",
+                    "provenance": {
+                      "authority": "maintained",
+                      "source": "https://aistudio.google.com/docs/models/gemini-4-argon",
+                      "revision": "gemini-model-page-2026-11-30",
+                      "at": "2026-11-30T21:00:00Z",
+                      "confidence": "verified"
+                    }
+                  }
+                }
+              }
+            ],
+            "gemini-4-carbon": [
+              {
+                "protocol": "generate_content",
+                "support": {
+                  "state": "supported",
+                  "provenance": {
+                    "authority": "maintained",
+                    "source": "https://aistudio.google.com/docs/models/gemini-4-carbon",
+                    "revision": "gemini-model-page-2026-11-30",
+                    "at": "2026-11-30T21:00:00Z",
+                    "confidence": "verified"
+                  }
+                },
+                "features": {
+                  "tool_calls": {
+                    "state": "supported",
+                    "provenance": {
+                      "authority": "maintained",
+                      "source": "https://aistudio.google.com/docs/models/gemini-4-carbon",
+                      "revision": "gemini-model-page-2026-11-30",
+                      "at": "2026-11-30T21:00:00Z",
+                      "confidence": "verified"
+                    }
+                  }
+                }
+              }
+            ],
+            "gemini-4-hydrogen": [
+              {
+                "protocol": "generate_content",
+                "support": {
+                  "state": "supported",
+                  "provenance": {
+                    "authority": "maintained",
+                    "source": "https://aistudio.google.com/docs/models/gemini-4-hydrogen",
+                    "revision": "gemini-model-page-2026-11-30",
+                    "at": "2026-11-30T21:00:00Z",
+                    "confidence": "verified"
+                  }
+                },
+                "features": {
+                  "tool_calls": {
+                    "state": "supported",
+                    "provenance": {
+                      "authority": "maintained",
+                      "source": "https://aistudio.google.com/docs/models/gemini-4-hydrogen",
+                      "revision": "gemini-model-page-2026-11-30",
+                      "at": "2026-11-30T21:00:00Z",
+                      "confidence": "verified"
+                    }
+                  }
+                }
+              }
+            ],
+            "gemini-4-neon": [
+              {
+                "protocol": "generate_content",
+                "support": {
+                  "state": "supported",
+                  "provenance": {
+                    "authority": "maintained",
+                    "source": "https://aistudio.google.com/docs/models/gemini-4-neon",
+                    "revision": "gemini-model-page-2026-11-30",
+                    "at": "2026-11-30T21:00:00Z",
+                    "confidence": "verified"
+                  }
+                },
+                "features": {
+                  "tool_calls": {
+                    "state": "supported",
+                    "provenance": {
+                      "authority": "maintained",
+                      "source": "https://aistudio.google.com/docs/models/gemini-4-neon",
+                      "revision": "gemini-model-page-2026-11-30",
+                      "at": "2026-11-30T21:00:00Z",
+                      "confidence": "verified"
+                    }
                   }
                 }
               }

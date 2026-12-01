@@ -5,8 +5,7 @@ const { getCurrentGuardChecks } = require('./proxy-guards');
 const { parseModelEndpointBlockedFromBody, parseModelNotSupportedFromBody } = require('./upstream-response');
 const { createRoutingError } = require('./routing-errors');
 const { isNativeAdapter } = require('./routing-catalogue');
-const { evaluateModelEligibility, buildEligibilityError } = require('./model-eligibility');
-const { hasActiveAiCreditsBudget, hasVerifiedFallbackPricing } = require('./tier-model-selector');
+const { ADMISSION_MODES, evaluateModelAdmission } = require('./model-admission');
 
 const MAX_CLASSIFIER_RESPONSE_BYTES = 1_048_576;
 
@@ -95,22 +94,15 @@ function createRoutingProviderExecutor({
           ...(hasPricingCache ? { pricingCache: request.awfPricingCache } : {}),
         }
         : undefined;
-      for (const guard of getGuardChecks(selection.wire_model, provider, pricingOptions)) {
-        if (!guard.isBlocked(guard.block)) continue;
-        const envelope = guard.buildError(guard.block);
-        const error = envelope?.error || envelope;
-        const code = error?.type || error?.code || guard.eventName;
-        throw createRoutingError(code, error?.message || `Model routing is blocked by ${code}`);
-      }
-      if (selection.selection_source === 'fallback' &&
-          hasActiveAiCreditsBudget() &&
-          !hasVerifiedFallbackPricing(selection.wire_model, provider, pricingOptions)) {
-        throw createRoutingError('pricing_resolution_error', 'Fallback model has no verified pricing under an AI-credit budget');
-      }
-      const decision = evaluateModelEligibility(selection.wire_model, provider, { awfEligibility, awfEligibilityScope },
-        { inputMode: 'native' });
+      const decision = evaluateModelAdmission(selection.wire_model, provider, {
+        mode: ADMISSION_MODES.LIVE,
+        getGuardChecks,
+        pricingOptions,
+        requireVerifiedPricingUnderBudget: selection.selection_source === 'fallback',
+        eligibilityRequest: { awfEligibility, awfEligibilityScope },
+      });
       if (!decision.admitted) {
-        throw createRoutingError('no_route', buildEligibilityError(decision).error.message);
+        throw createRoutingError(decision.code, decision.message);
       }
     },
 

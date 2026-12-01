@@ -656,6 +656,46 @@
     },
     {
       "identity": {
+        "key": "gemini/gemini-3.8-flash",
+        "provider": "gemini",
+        "rawId": "gemini-3.8-flash",
+        "lookupId": "gemini-3-8-flash"
+      }
+    },
+    {
+      "identity": {
+        "key": "gemini/gemini-4-argon",
+        "provider": "gemini",
+        "rawId": "gemini-4-argon",
+        "lookupId": "gemini-4-argon"
+      }
+    },
+    {
+      "identity": {
+        "key": "gemini/gemini-4-carbon",
+        "provider": "gemini",
+        "rawId": "gemini-4-carbon",
+        "lookupId": "gemini-4-carbon"
+      }
+    },
+    {
+      "identity": {
+        "key": "gemini/gemini-4-hydrogen",
+        "provider": "gemini",
+        "rawId": "gemini-4-hydrogen",
+        "lookupId": "gemini-4-hydrogen"
+      }
+    },
+    {
+      "identity": {
+        "key": "gemini/gemini-4-neon",
+        "provider": "gemini",
+        "rawId": "gemini-4-neon",
+        "lookupId": "gemini-4-neon"
+      }
+    },
+    {
+      "identity": {
         "key": "openai/gpt-5.3-codex",
         "provider": "openai",
         "rawId": "gpt-5.3-codex",
