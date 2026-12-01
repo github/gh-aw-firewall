@@ -2791,9 +2791,14 @@ Codex, `["/v1/messages"]` for Claude, `["/responses", "/chat/completions"]` for
 Copilot CLI, or all three for Pi), AWF treats it as an unordered allowlist and
 intersects each model's endpoints that are suitable for an agent with that list
 before offering candidates to the classifier, the router, or the routing
-fallback. For example, native OpenAI `gpt-6.2-sol` supports Chat Completions for
-plain requests, but is only eligible on `/responses` for automatic launches
-because it requires that endpoint for tool calls. A model with no eligible
+fallback. For native OpenAI and Anthropic models without live endpoint
+capabilities, tool-using automatic launches require an exact reviewed
+`features.tool_calls.state === "supported"` fact on the endpoint (projected into
+`modelProtocols` from `native-protocols.json` and `decisions.json`). For
+example, native OpenAI `gpt-6.2-sol`, `gpt-6.2-astra`, and `gpt-6.1-terra`
+support Chat Completions for plain requests, but are only eligible on
+`/responses` for tool-using launches because their reviewed facts record that
+tool calling requires Responses. A model with no eligible
 endpoint in the list is excluded from the pool (failing with
 `no_route` if no choice remains), and each surviving candidate's protocol is
 chosen from the intersection using AWF's deterministic effort-aware preference

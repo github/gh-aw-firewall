@@ -549,19 +549,28 @@ describe('shared tier-fallback core and POST /select-model', () => {
     });
   });
 
-  it('selects native GPT-6.2 Sol only through Responses on POST /select-model', async () => {
+  it('gates native OpenAI Chat Completions selection on the reviewed features.tool_calls fact', async () => {
+    const { lookupExactModelProtocolToolCalls } = require('./model-api-mapping');
+    const models = ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra'];
     const handlers = makeManagementHandlers({
       adapters: [createOpenAIAdapter({ OPENAI_API_KEY: 'sk-test' })],
-      cachedModels: { openai: ['gpt-6.2-sol'] },
+      cachedModels: { openai: models },
     });
     const srv = await createTestServer(handlers);
     try {
       const body = { provider: 'openai', supported_efforts: ['medium'] };
+      const anyChatSupported = models.some(
+        id => lookupExactModelProtocolToolCalls(id, 'openai', 'chat-completions') === 'supported',
+      );
       const chatOnly = await sendHttpRequest(srv.port, {
         body: { ...body, endpoints: ['/chat/completions'] },
       });
       expect(chatOnly.statusCode).toBe(200);
-      expect(chatOnly.json).toEqual({ status: 'no_eligible_candidate', provider: 'openai' });
+      if (anyChatSupported) {
+        expect(chatOnly.json).toMatchObject({ status: 'selected', provider: 'openai', endpoint: '/chat/completions' });
+      } else {
+        expect(chatOnly.json).toEqual({ status: 'no_eligible_candidate', provider: 'openai' });
+      }
 
       const responsesAllowed = await sendHttpRequest(srv.port, {
         body: { ...body, endpoints: ['/chat/completions', '/responses'] },
@@ -577,12 +586,51 @@ describe('shared tier-fallback core and POST /select-model', () => {
     } finally {
       await srv.close();
     }
+
+    // Deterministically verify unsupported/conditional exclusion and supported admission independent of live catalogue values.
+    for (const [state, expectedCount] of [['unsupported', 0], ['conditional', 0], ['supported', 1]]) {
+      jest.isolateModules(() => {
+        const { getModelApiMapping } = require('./model-api-mapping');
+        const chatProto = getModelApiMapping().providers.openai.modelProtocols['gpt-6.2-sol']
+          .find(item => item.protocol === 'chat_completions');
+        chatProto.features = {
+          tool_calls: state === 'conditional'
+            ? { state, condition: 'reasoning_effort=none' }
+            : { state },
+        };
+        const { buildNormalizedCatalogueSnapshot: isoSnapshot } = require('./routing-catalogue');
+        const { selectTierFallbackCandidates: isoSelect } = require('./tier-model-selector');
+        const catalogue = isoSnapshot({
+          provider: 'openai',
+          discoveredModels: ['gpt-6.2-sol'],
+          runtimeModels: [],
+        });
+        const ranked = isoSelect({
+          catalogue,
+          endpoints: ['/chat/completions'],
+          supportedEfforts: ['medium'],
+          requiresTools: true,
+        });
+        expect(ranked).toHaveLength(expectedCount);
+        if (expectedCount === 1) {
+          expect(ranked[0]).toMatchObject({
+            wireModel: 'gpt-6.2-sol',
+            endpoint: '/chat/completions',
+            effort: 'medium',
+          });
+        }
+      });
+    }
   });
 
   describe('supported_efforts, allow_no_effort, and mode: "optional" handling', () => {
     it.each([null, [], ['max']])(
       'produces omitted-effort choice for mode: "optional" gpt-5.4-mini when supported_efforts is %j and allow_no_effort is true',
       async (supportedEfforts) => {
+        const { lookupExactModelProtocolToolCalls } = require('./model-api-mapping');
+        const expectedEndpoint = lookupExactModelProtocolToolCalls('gpt-5.4-mini', 'openai', 'chat-completions') === 'supported'
+          ? '/chat/completions'
+          : '/responses';
         const openaiAdapter = createOpenAIAdapter({ OPENAI_API_KEY: 'sk-test' });
         const handlers = makeManagementHandlers({
           adapters: [openaiAdapter],
@@ -607,7 +655,7 @@ describe('shared tier-fallback core and POST /select-model', () => {
             status: 'selected',
             provider: 'openai',
             wire_model: 'gpt-5.4-mini',
-            endpoint: '/chat/completions',
+            endpoint: expectedEndpoint,
             effort: null,
             tier: 'lightweight',
             selection_source: 'tier_fallback',

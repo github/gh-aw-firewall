@@ -18,6 +18,7 @@ const {
 const { assessRequestCompatibility } = require('./protocol-compatibility/assessment');
 const { getRequestReasoning, getReasoningScope } = require('./model-reasoning');
 const { getAutomaticSelectionBlock } = require('./automatic-selection');
+const { lookupExactModelProtocolToolCalls } = require('./model-api-mapping');
 const {
   DEFAULT_CODING_TIERS,
   lookupTierInfo,
@@ -31,7 +32,7 @@ const NATIVE_CODING_ENDPOINT_SUPPORTS = Object.freeze({
   tool_calls: true,
   parallel_tool_calls: true,
 });
-const NATIVE_OPENAI_CHAT_SUPPORTS = Object.freeze({
+const NATIVE_STREAMING_ONLY_SUPPORTS = Object.freeze({
   streaming: true,
 });
 // Exact API IDs with both controls in the pinned Codex catalogue:
@@ -139,17 +140,16 @@ function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req
   // Native OpenAI and Anthropic /v1/models return ID-only records without
   // Copilot's capabilities.supports object. When a candidate has exact-ID
   // native protocol evidence (verified above) and a verified coding tier,
-  // admit standard streaming/function-tool requests on Anthropic /v1/messages
-  // and OpenAI /v1/responses, and streaming-only on OpenAI /v1/chat/completions
-  // (where models like gpt-6.2-sol require /responses for tool calling).
+  // admit tool calling only when the exact reviewed protocol fact states
+  // features.tool_calls.state === 'supported'; otherwise admit streaming-only.
   const isVerifiedNativeCodingModel = !record.capabilities?.supports &&
     (provider === 'openai' || provider === 'anthropic') &&
     scope.deployment === undefined &&
     VERIFIED_NATIVE_CODING_TIERS.has(lookupTierInfo(record.id, provider, DEFAULT_CODING_TIERS).tier);
   const nativeDefaultSupports = isVerifiedNativeCodingModel
-    ? (provider === 'openai' && protocol === 'chat-completions'
-      ? NATIVE_OPENAI_CHAT_SUPPORTS
-      : NATIVE_CODING_ENDPOINT_SUPPORTS)
+    ? (lookupExactModelProtocolToolCalls(record.id, provider, protocol) === 'supported'
+      ? NATIVE_CODING_ENDPOINT_SUPPORTS
+      : NATIVE_STREAMING_ONLY_SUPPORTS)
     : {};
   const supports = record.capabilities?.supports || nativeDefaultSupports;
   const verifiedNativeOutputControls = nativeOpenAIResponses && isVerifiedNativeCodingModel &&

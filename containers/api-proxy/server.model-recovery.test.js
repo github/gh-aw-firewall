@@ -432,15 +432,28 @@ test('fails closed on native OpenAI/Anthropic ID-only records for unverified mod
     undefined,
     nativeOpenAiReq,
   )).toBe(false);
-  // OpenAI models like gpt-6.2-sol require /responses for tool calling, not /chat/completions.
-  expect(isRecoveryCompatible(
-    { id: 'gpt-6.2-sol' },
-    'openai',
-    { model: 'gpt-5.99', messages: [], stream: true, tools: [{ type: 'function', function: { name: 'read_file' } }] },
-    '/v1/chat/completions',
-    undefined,
-    nativeOpenAiReq,
-  )).toBe(false);
+  // Native OpenAI Chat Completions tool recovery follows the exact reviewed features.tool_calls fact
+  // while always permitting plain streaming Chat recovery on supported models.
+  const { lookupExactModelProtocolToolCalls } = require('./model-api-mapping');
+  for (const id of ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra']) {
+    const expectedTools = lookupExactModelProtocolToolCalls(id, 'openai', 'chat-completions') === 'supported';
+    expect(isRecoveryCompatible(
+      { id },
+      'openai',
+      { model: 'gpt-5.99', messages: [], stream: true, tools: [{ type: 'function', function: { name: 'read_file' } }] },
+      '/v1/chat/completions',
+      undefined,
+      nativeOpenAiReq,
+    )).toBe(expectedTools);
+    expect(isRecoveryCompatible(
+      { id },
+      'openai',
+      { model: 'gpt-5.99', messages: [{ role: 'user', content: 'hi' }], stream: true },
+      '/v1/chat/completions',
+      undefined,
+      nativeOpenAiReq,
+    )).toBe(true);
+  }
   // Missing capacity metadata fails closed when a max_tokens limit is requested.
   expect(isRecoveryCompatible(
     { id: 'claude-haiku-4-5-20251001' },
@@ -450,6 +463,32 @@ test('fails closed on native OpenAI/Anthropic ID-only records for unverified mod
     undefined,
     { awfFallbackTarget: { targetHost: 'api.anthropic.com', targetScheme: 'https' } },
   )).toBe(false);
+});
+
+test('toggles native OpenAI Chat Completions tool recovery directly from exact reviewed features.tool_calls state', () => {
+  const nativeOpenAiReq = { awfFallbackTarget: { targetHost: 'api.openai.com', targetScheme: 'https' } };
+  const toolBody = { model: 'gpt-5.99', messages: [], stream: true, tools: [{ type: 'function', function: { name: 'read_file' } }] };
+  for (const [state, expected] of [['unsupported', false], ['conditional', false], ['supported', true]]) {
+    jest.isolateModules(() => {
+      const { getModelApiMapping } = require('./model-api-mapping');
+      const chatProto = getModelApiMapping().providers.openai.modelProtocols['gpt-6.2-sol']
+        .find(item => item.protocol === 'chat_completions');
+      chatProto.features = {
+        tool_calls: state === 'conditional'
+          ? { state, condition: 'reasoning_effort=none' }
+          : { state },
+      };
+      const { isRecoveryCompatible } = require('./model-recovery');
+      expect(isRecoveryCompatible(
+        { id: 'gpt-6.2-sol' },
+        'openai',
+        toolBody,
+        '/v1/chat/completions',
+        undefined,
+        nativeOpenAiReq,
+      )).toBe(expected);
+    });
+  }
 });
 
 test('forces accept-encoding: identity when deferred explicit fallback translates Copilot Chat to Responses', async () => {

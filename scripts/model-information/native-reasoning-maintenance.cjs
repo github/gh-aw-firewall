@@ -224,6 +224,6 @@ function pendingChanges(before, after, current, previous) {
 }
 
 module.exports = {
-  file, openaiSources, hasExactRoutingPatterns, isValidRoutingMetadata,
+  file, openaiSources, hasExactRoutingPatterns, isValidRoutingMetadata, quoteMentionsModel,
   changes, verifyChanges, pendingChanges,
 };

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogRevision": "7f150784946793f2f5e50b6475a58dab69e5f19204558805ffaefda79289e927",
+  "catalogRevision": "dac0ff8b19f42acea63f059ae9a8e339203680d25ba71924f4a1ac7646b7ce71",
   "generatedAt": "2026-11-30T20:37:41.000Z",
   "models": [
     {
@@ -808,6 +808,18 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://platform.claude.com/docs/en/about-claude/models/overview",
+                "revision": "anthropic-models-overview-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         }
       ],
@@ -928,6 +940,18 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://platform.claude.com/docs/en/about-claude/models/overview",
+                "revision": "anthropic-models-overview-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         }
       ],
@@ -1046,6 +1070,18 @@
               "revision": "anthropic-models-overview-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://platform.claude.com/docs/en/about-claude/models/overview",
+                "revision": "anthropic-models-overview-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -1381,6 +1417,18 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://platform.claude.com/docs/en/about-claude/models/overview",
+                "revision": "anthropic-models-overview-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         }
       ],
@@ -1474,6 +1522,18 @@
               "revision": "anthropic-model-page-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://platform.claude.com/docs/en/about-claude/models/overview",
+                "revision": "anthropic-models-overview-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -1591,6 +1651,18 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://platform.claude.com/docs/en/about-claude/models/overview",
+                "revision": "anthropic-models-overview-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         }
       ],
@@ -1683,6 +1755,18 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://platform.claude.com/docs/en/about-claude/models/overview",
+                "revision": "anthropic-models-overview-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         }
       ],
@@ -1743,6 +1827,18 @@
               "revision": "anthropic-models-overview-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://platform.claude.com/docs/en/about-claude/models/overview",
+                "revision": "anthropic-models-overview-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -1805,6 +1901,18 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "unknown",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+                "revision": "anthropic-model-deprecations-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         }
       ],
@@ -1862,6 +1970,18 @@
               "revision": "anthropic-models-overview-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://platform.claude.com/docs/en/about-claude/models/overview",
+                "revision": "anthropic-models-overview-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -1957,6 +2077,18 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://platform.claude.com/docs/en/about-claude/models/overview",
+                "revision": "anthropic-models-overview-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         }
       ],
@@ -2050,6 +2182,18 @@
               "revision": "anthropic-models-overview-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://platform.claude.com/docs/en/about-claude/models/overview",
+                "revision": "anthropic-models-overview-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -2706,6 +2850,18 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://platform.claude.com/docs/en/about-claude/models/overview",
+                "revision": "anthropic-models-overview-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         }
       ],
@@ -2825,6 +2981,18 @@
               "revision": "anthropic-models-overview-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://platform.claude.com/docs/en/about-claude/models/overview",
+                "revision": "anthropic-models-overview-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -3106,6 +3274,18 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://platform.claude.com/docs/en/about-claude/models/overview",
+                "revision": "anthropic-models-overview-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         }
       ],
@@ -3346,6 +3526,18 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://platform.claude.com/docs/en/about-claude/models/overview",
+                "revision": "anthropic-models-overview-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         }
       ],
@@ -3465,6 +3657,18 @@
               "revision": "anthropic-models-overview-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://platform.claude.com/docs/en/about-claude/models/overview",
+                "revision": "anthropic-models-overview-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -23723,6 +23927,18 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-5.3-codex.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         }
       ],
@@ -23806,6 +24022,19 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "conditional",
+              "condition": "Starting with GPT-5.4, Chat Completions does not support tool calling with reasoning_effort values other than none.",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/guides/migrate-to-responses.md",
+                "revision": "openai-migrate-to-responses-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         },
         {
@@ -23818,6 +24047,18 @@
               "revision": "openai-model-page-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-5.4.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -23854,6 +24095,19 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "conditional",
+              "condition": "Starting with GPT-5.4, Chat Completions does not support tool calling with reasoning_effort values other than none.",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/guides/migrate-to-responses.md",
+                "revision": "openai-migrate-to-responses-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         },
         {
@@ -23866,6 +24120,18 @@
               "revision": "openai-model-page-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-5.4.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -23971,6 +24237,19 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "conditional",
+              "condition": "Starting with GPT-5.4, Chat Completions does not support tool calling with reasoning_effort values other than none.",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/guides/migrate-to-responses.md",
+                "revision": "openai-migrate-to-responses-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         },
         {
@@ -23983,6 +24262,18 @@
               "revision": "openai-model-page-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-5.4-mini.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -24067,6 +24358,19 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "conditional",
+              "condition": "Starting with GPT-5.4, Chat Completions does not support tool calling with reasoning_effort values other than none.",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/guides/migrate-to-responses.md",
+                "revision": "openai-migrate-to-responses-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         },
         {
@@ -24079,6 +24383,18 @@
               "revision": "openai-model-page-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-5.4-mini.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -24184,6 +24500,19 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "conditional",
+              "condition": "Starting with GPT-5.4, Chat Completions does not support tool calling with reasoning_effort values other than none.",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/guides/migrate-to-responses.md",
+                "revision": "openai-migrate-to-responses-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         },
         {
@@ -24196,6 +24525,18 @@
               "revision": "openai-model-page-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-5.4-nano.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -24413,6 +24754,19 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "conditional",
+              "condition": "Starting with GPT-5.4, Chat Completions does not support tool calling with reasoning_effort values other than none.",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/guides/migrate-to-responses.md",
+                "revision": "openai-migrate-to-responses-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         },
         {
@@ -24425,6 +24779,18 @@
               "revision": "openai-model-page-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-5.5.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -24574,6 +24940,19 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "conditional",
+              "condition": "Starting with GPT-5.4, Chat Completions does not support tool calling with reasoning_effort values other than none.",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/guides/migrate-to-responses.md",
+                "revision": "openai-migrate-to-responses-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         },
         {
@@ -24586,6 +24965,18 @@
               "revision": "openai-model-page-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-5.6-sol.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -24694,6 +25085,19 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "conditional",
+              "condition": "Starting with GPT-5.4, Chat Completions does not support tool calling with reasoning_effort values other than none.",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/guides/migrate-to-responses.md",
+                "revision": "openai-migrate-to-responses-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         },
         {
@@ -24706,6 +25110,18 @@
               "revision": "openai-model-page-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-5.6-luna.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -24843,6 +25259,19 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "conditional",
+              "condition": "Starting with GPT-5.4, Chat Completions does not support tool calling with reasoning_effort values other than none.",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/guides/migrate-to-responses.md",
+                "revision": "openai-migrate-to-responses-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         },
         {
@@ -24855,6 +25284,18 @@
               "revision": "openai-model-page-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-5.6-sol.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -24992,6 +25433,19 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "conditional",
+              "condition": "Starting with GPT-5.4, Chat Completions does not support tool calling with reasoning_effort values other than none.",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/guides/migrate-to-responses.md",
+                "revision": "openai-migrate-to-responses-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         },
         {
@@ -25004,6 +25458,18 @@
               "revision": "openai-model-page-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-5.6-terra.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -25210,6 +25676,18 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "unsupported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/guides/reasoning.md",
+                "revision": "openai-reasoning-guide-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         },
         {
@@ -25222,6 +25700,18 @@
               "revision": "openai-model-page-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-6-astra.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -25357,6 +25847,19 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "conditional",
+              "condition": "Chat Completions supports function calling only with reasoning_effort set to none.",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-6-luna.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         },
         {
@@ -25369,6 +25872,18 @@
               "revision": "openai-model-page-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-6-luna.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         },
@@ -25653,6 +26168,19 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "conditional",
+              "condition": "Chat Completions supports function calling only with reasoning_effort set to none.",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-6-sol.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         },
         {
@@ -25665,6 +26193,18 @@
               "revision": "openai-model-page-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-6-sol.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -25802,6 +26342,18 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "unsupported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-6.1-sol.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         },
         {
@@ -25814,6 +26366,18 @@
               "revision": "openai-model-page-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-6.1-sol.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -25948,6 +26512,18 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "unsupported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-6.1-terra.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         },
         {
@@ -25960,6 +26536,18 @@
               "revision": "openai-model-page-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-6.1-terra.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -26059,6 +26647,18 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "unsupported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/guides/latest-model/gpt-6.2-astra.md",
+                "revision": "openai-latest-model-guide-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         },
         {
@@ -26071,6 +26671,18 @@
               "revision": "openai-model-page-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-6.2-astra.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }
@@ -26170,6 +26782,18 @@
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
             }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "unsupported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/guides/latest-model/gpt-6.2-astra.md",
+                "revision": "openai-latest-model-guide-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
+            }
           }
         },
         {
@@ -26182,6 +26806,18 @@
               "revision": "openai-model-page-2026-11-27",
               "at": "2026-11-27T18:45:00Z",
               "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/models/gpt-6.2-sol.md",
+                "revision": "openai-model-page-2026-11-30",
+                "at": "2026-11-30T19:00:00Z",
+                "confidence": "verified"
+              }
             }
           }
         }

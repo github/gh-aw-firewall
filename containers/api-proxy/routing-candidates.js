@@ -139,18 +139,6 @@ function getModelRoutingChoices(providerModel, provider, allowedProtocols = null
     !isAutomaticModelEligible(providerModel)
   ) return [];
   if (!Array.isArray(providerModel.protocols)) return [];
-  let candidateProtocols = providerModel.protocols;
-  if ((provider === 'openai' || provider === 'anthropic') && !hasLiveEndpointMetadata(providerModel)) {
-    const exact = lookupExactModelEndpoints(providerModel.id, provider);
-    if (!exact) return [];
-    const exactProtocols = new Set(
-      exact.endpoints
-        .map(recognizeAgentEndpointProtocol)
-        .filter(Boolean),
-    );
-    candidateProtocols = candidateProtocols.filter(protocol => exactProtocols.has(protocol));
-  }
-
   const {
     allowedEfforts = null,
     allowNoEffort = true,
@@ -158,9 +146,18 @@ function getModelRoutingChoices(providerModel, provider, allowedProtocols = null
     allowUnknownNoEffort = false,
     requiresTools = false,
   } = constraints;
-  if (requiresTools && provider === 'openai' && providerModel.id === 'gpt-6.2-sol') {
-    // Native GPT-6.2 Sol supports plain Chat Completions, but tool calls require Responses.
-    candidateProtocols = candidateProtocols.filter(protocol => protocol !== 'chat-completions');
+  let candidateProtocols = providerModel.protocols;
+  if ((provider === 'openai' || provider === 'anthropic') && !hasLiveEndpointMetadata(providerModel)) {
+    const exact = lookupExactModelEndpoints(providerModel.id, provider);
+    if (!exact) return [];
+    const exactProtocols = new Set(
+      exact.protocols
+        .filter(item => item?.support?.state === 'supported' &&
+          (!requiresTools || item?.features?.tool_calls?.state === 'supported'))
+        .map(item => recognizeAgentEndpointProtocol(item.protocol))
+        .filter(Boolean),
+    );
+    candidateProtocols = candidateProtocols.filter(protocol => exactProtocols.has(protocol));
   }
   if (candidateProtocols.length === 0) return [];
 
