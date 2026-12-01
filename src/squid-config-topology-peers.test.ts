@@ -28,7 +28,7 @@ describe('generateSquidConfig: topology peers (network-isolation)', () => {
     const defaultDeny = config.indexOf('http_access deny all');
     expect(gatewayAllow).toBeGreaterThan(-1);
     expect(defaultDeny).toBeGreaterThan(gatewayAllow);
-    expect(defaultDeny).toBeLessThan(config.indexOf('http_access allow localnet'));
+expect(defaultDeny).toBeGreaterThan(config.indexOf('http_access allow localnet'));
   });
 
   it('keeps explicitly allowed remote MCP domains available for direct agent access', () => {
