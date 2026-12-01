@@ -102,6 +102,15 @@
     "kind": "documentation"
   },
   {
+    "id": "gemini-thinking",
+    "scope": "Google Gemini native API generateContent thinkingLevel support, defaults, and restrictions; no Vertex, Copilot, or custom-deployment inference",
+    "urls": [
+      "https://ai.google.dev/gemini-api/docs/thinking?generate-content=true",
+      "https://ai.google.dev/gemini-api/docs/thinking"
+    ],
+    "kind": "documentation"
+  },
+  {
     "id": "xai-models",
     "scope": "xAI native API model limits and tariffs, not Copilot billing or deployability",
     "urls": ["https://docs.x.ai/developers/models"],
