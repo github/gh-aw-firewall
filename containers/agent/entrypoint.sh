@@ -384,6 +384,9 @@ MAVEN_EOF
   # Gradle proxy config (~/.gradle/gradle.properties)
   # Only create if the file does not already exist, to avoid clobbering user-provided settings
   # (e.g., org.gradle.jvmargs, build cache settings, private repo credentials)
+  if mkdir "${JVM_HOME_PREFIX}/.gradle" 2>/dev/null; then
+    chown awfuser:awfuser "${JVM_HOME_PREFIX}/.gradle" 2>/dev/null || true
+  fi
   if ! mkdir -p "${JVM_HOME_PREFIX}/.gradle" 2>/dev/null || [ ! -w "${JVM_HOME_PREFIX}/.gradle" ]; then
     echo "[entrypoint] ⚠ Cannot write ${JVM_HOME_PREFIX}/.gradle (read-only home); skipping Gradle proxy config"
   elif [ ! -f "${JVM_HOME_PREFIX}/.gradle/gradle.properties" ]; then
