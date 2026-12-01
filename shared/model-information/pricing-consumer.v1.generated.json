@@ -1,5 +1,5 @@
 {
-  "catalogRevision": "dac0ff8b19f42acea63f059ae9a8e339203680d25ba71924f4a1ac7646b7ce71",
+  "catalogRevision": "9bbfe07451287ac69e650110274b3791b9046971a85f01e8491bf2a016b65d0e",
   "compatibility": {
     "authority": "policy",
     "channel": "native-api",
@@ -143,7 +143,7 @@
       "source": "pinned containers/api-proxy/ai-credits-pricing-reference.json test oracle"
     }
   },
-  "generatedAt": "2026-11-30T20:37:41.000Z",
+  "generatedAt": "2026-11-30T21:00:00.000Z",
   "imported": [
     {
       "prices": {
@@ -21812,7 +21812,7 @@
       ]
     }
   ],
-  "revision": "dc47fb8ddbc543854e288a50393a4f86102837b3973e86ea32d2ab613659e9aa",
+  "revision": "07d5b29ae1271ff561bee45c773cb154c9378a072ff93f78fbb75baefe0b7189",
   "schemaHash": "0010f667f601b7b4176a9d1df5cff0cc82a5a3314ea581585a13c7d4dca694f4",
   "schemaVersion": 1
 }

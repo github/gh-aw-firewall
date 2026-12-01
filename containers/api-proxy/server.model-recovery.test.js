@@ -1103,7 +1103,6 @@ test('unavailable gpt-5.99 recovers via coding-tier order when modelFallback.ena
   );
   expect(requests).toHaveLength(1);
   expect(JSON.parse(sent(0)).model).toBe('claude-sonnet-4.6');
-  expect(req.awfResolverFallback).toBeUndefined();
   expect(req.awfModelFallback).toMatchObject({
     requested_model: 'gpt-5.99',
     from_model: 'gpt-5.99',
@@ -1130,7 +1129,6 @@ test('explicit gpt-5 alias still resolves through its alias when modelFallback.e
   );
   expect(requests).toHaveLength(1);
   expect(JSON.parse(sent(0)).model).toBe('gpt-5.4');
-  expect(req.awfResolverFallback).toBeUndefined();
   expect(req.awfModelFallback).toBeUndefined();
 });
 
@@ -1143,13 +1141,12 @@ test('model-less custom gateway requests resolve via apiProxy.models[""] when mo
   const transform = require('./model-config').makeModelBodyTransform(
     'openai', { openai: ['gateway-model'] }, async () => {}, null, catalog.getRuntimeModels,
   );
-  const { req } = await start(
+  await start(
     { messages: [{ role: 'user', content: 'hi' }] },
     'openai', '/chat/completions', { transform, host: 'gateway.example.com' },
   );
   expect(requests).toHaveLength(1);
   expect(JSON.parse(sent(0)).model).toBe('gateway-model');
-  expect(req.awfResolverFallback).toBeUndefined();
 });
 
 test('unresolved strict alias with fallback: false still disables automatic runtime recovery', async () => {
@@ -1261,12 +1258,11 @@ test('an explicitly authorized initial alias remains a direct primary request', 
   const transform = require('./model-config').makeModelBodyTransform('copilot', { copilot: ['gpt-5.4'] },
     async () => {}, null, catalog.getRuntimeModels, true);
   const observe = jest.fn();
-  const { req } = await start({ model: 'outer', messages: [
+  await start({ model: 'outer', messages: [
     { role: 'developer', content: 'rule' }, { role: 'user', content: 'hello' },
   ] }, 'copilot', '/chat/completions', { transform, req: { awfObserveModelDecision: observe } });
   expect(requests).toHaveLength(1);
   expect(requests[0].options.path).toBe('/responses');
   expect(JSON.parse(sent()).instructions).toBe('rule');
-  expect(req.awfResolverFallback).toBeUndefined();
   expect(observe).not.toHaveBeenCalled();
 });

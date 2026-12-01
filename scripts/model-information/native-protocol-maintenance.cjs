@@ -6,14 +6,16 @@ const { quoteMentionsModel } = require('./native-reasoning-maintenance.cjs');
 const file = 'shared/model-information/sources/native-protocols.json';
 const exactId = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/i;
 const validStates = new Set(['supported', 'unsupported', 'unknown', 'conditional']);
-const agentProtocols = new Set(['chat_completions', 'responses', 'messages']);
+const agentProtocols = new Set(['chat_completions', 'responses', 'messages', 'generate_content']);
 const providerProtocols = Object.freeze({
   openai: new Set(['chat_completions', 'responses']),
   anthropic: new Set(['messages']),
+  gemini: new Set(['generate_content']),
 });
 const providerSourceIds = Object.freeze({
   openai: new Set(['openai-models', 'openai-responses', 'openai-reasoning']),
   anthropic: new Set(['anthropic-models']),
+  gemini: new Set(['gemini-models', 'gemini-thinking']),
 });
 const approvedUrlsBySource = new Map(approvedSources.map(source => [source.id, source.urls]));
 
@@ -216,10 +218,9 @@ function verifyChanges(before, after, receipts, captures, sourceFile = file) {
   const delta = changes(before, after, sourceFile);
   if (!delta.length) {
     if (strict) {
-      const allProviderSources = new Set([
-        ...providerSourceIds.openai,
-        ...providerSourceIds.anthropic,
-      ]);
+      const allProviderSources = new Set(
+        Object.values(providerSourceIds).flatMap(set => [...set]),
+      );
       for (const receipt of receipts) {
         if (!allProviderSources.has(receipt.source)) {
           throw new Error(`${sourceFile}: ${receipt.source} is not an approved native provider evidence source`);
@@ -258,6 +259,8 @@ function verifyChanges(before, after, receipts, captures, sourceFile = file) {
       if (!quoteMentionsToolCalling(receipt.quote)) {
         throw new Error(`${change.model}: captured tool_calls evidence quote must state tool or function calling support`);
       }
+    } else if (change.provider === 'gemini' && !quoteMentionsModel(receipt.quote, change.rawId)) {
+      throw new Error(`${change.model}: captured evidence quote must name ${change.rawId}`);
     }
   }
   const toEvidence = matching => matching.map(receipt => {
@@ -333,7 +336,8 @@ function pendingChanges(before, after, current, previous, sourceFile = file) {
       providerSourceIds[change.provider].has(item.source) &&
       Boolean(approvedUrlsBySource.get(item.source)?.includes(item.url)) &&
       typeof item.sha256 === 'string' && /^[0-9a-f]{64}$/.test(item.sha256) &&
-      typeof item.quote === 'string' && item.quote.trim().length >= 20;
+      typeof item.quote === 'string' && item.quote.trim().length >= 20 &&
+      (change.provider !== 'gemini' || quoteMentionsModel(item.quote, change.rawId));
     const activeSupport = change.changedOtherFeatureProvenances.length ? protocolEvidence : supportEvidence;
     if (needsSupportReceipt(change) && (!activeSupport.length || activeSupport.some(item => !isValidReceipt(item)))) {
       throw new Error(`${change.model}: missing evidence for pending ${change.protocol}`);

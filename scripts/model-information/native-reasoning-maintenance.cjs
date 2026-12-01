@@ -5,6 +5,16 @@ const approvedSources = require('./maintenance-sources.json');
 const file = 'shared/model-information/sources/mapping.json';
 const exactModelId = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/i;
 const openaiSources = new Set(['openai-models', 'openai-responses', 'openai-reasoning']);
+const geminiSources = new Set(['gemini-models', 'gemini-thinking']);
+const providerSources = Object.freeze({
+  openai: openaiSources,
+  gemini: geminiSources,
+});
+const providerLabels = Object.freeze({
+  openai: 'OpenAI',
+  gemini: 'Gemini',
+});
+const exactReasoningProviders = Object.freeze(Object.keys(providerSources));
 const approvedUrlsBySource = new Map(approvedSources.map(source => [source.id, source.urls]));
 
 function canonicalJson(value) {
@@ -25,7 +35,7 @@ function isValidRoutingMetadata(entry, provider) {
   const routing = entry?.routing;
   if (!routing || typeof routing !== 'object' || Array.isArray(routing)) return false;
   const exact = hasExactRoutingPatterns(entry);
-  if (provider === 'openai' && !exact) return false;
+  if (Object.hasOwn(providerSources, provider) && !exact) return false;
   if (!Array.isArray(routing.reasoningEfforts) ||
       routing.reasoningEfforts.some(effort => typeof effort !== 'string' || !effort)) {
     return false;
@@ -57,35 +67,37 @@ function quoteMentionsModel(quote, rawId) {
 
 function reasoningEntries(document) {
   const entries = new Map();
-  const models = document?.mapping?.providers?.openai?.models;
-  if (!Array.isArray(models)) return entries;
-  for (const entry of models) {
-    if (!entry?.routing) continue;
-    if (!hasExactRoutingPatterns(entry)) {
-      throw new Error(`${file}: OpenAI routingPatterns must contain exact model IDs for ${entry.family || '<unknown>'}`);
-    }
-    if (!isValidRoutingMetadata(entry, 'openai')) {
-      throw new Error(`${file}: invalid OpenAI routing metadata for ${entry.family || '<unknown>'}`);
-    }
-    const routing = {
-      reasoningEfforts: [...entry.routing.reasoningEfforts],
-      ...(entry.routing.contextWindowTokens === undefined ? {} : { contextWindowTokens: entry.routing.contextWindowTokens }),
-      ...(entry.routing.reasoningMode === undefined ? {} : { reasoningMode: entry.routing.reasoningMode }),
-      ...(entry.routing.defaultEffort === undefined ? {} : { defaultEffort: entry.routing.defaultEffort }),
-    };
-    for (const pattern of entry.routingPatterns) {
-      const key = `openai/${pattern}`;
-      if (entries.has(key)) {
-        throw new Error(`${file}: duplicate OpenAI routing model ID ${key}`);
+  for (const provider of exactReasoningProviders) {
+    const models = document?.mapping?.providers?.[provider]?.models;
+    if (!Array.isArray(models)) continue;
+    for (const entry of models) {
+      if (!entry?.routing) continue;
+      if (!hasExactRoutingPatterns(entry)) {
+        throw new Error(`${file}: ${providerLabels[provider]} routingPatterns must contain exact model IDs for ${entry.family || '<unknown>'}`);
       }
-      entries.set(key, {
-        model: key,
-        provider: 'openai',
-        rawId: pattern,
-        family: entry.family || null,
-        routing,
-        routingEvidence: entry.routingEvidence || null,
-      });
+      if (!isValidRoutingMetadata(entry, provider)) {
+        throw new Error(`${file}: invalid ${providerLabels[provider]} routing metadata for ${entry.family || '<unknown>'}`);
+      }
+      const routing = {
+        reasoningEfforts: [...entry.routing.reasoningEfforts],
+        ...(entry.routing.contextWindowTokens === undefined ? {} : { contextWindowTokens: entry.routing.contextWindowTokens }),
+        ...(entry.routing.reasoningMode === undefined ? {} : { reasoningMode: entry.routing.reasoningMode }),
+        ...(entry.routing.defaultEffort === undefined ? {} : { defaultEffort: entry.routing.defaultEffort }),
+      };
+      for (const pattern of entry.routingPatterns) {
+        const key = `${provider}/${pattern}`;
+        if (entries.has(key)) {
+          throw new Error(`${file}: duplicate ${provider} routing model ID ${key}`);
+        }
+        entries.set(key, {
+          model: key,
+          provider,
+          rawId: pattern,
+          family: entry.family || null,
+          routing,
+          routingEvidence: entry.routingEvidence || null,
+        });
+      }
     }
   }
   return entries;
@@ -127,15 +139,16 @@ function matchesReceipt(change, receipt) {
 }
 
 function validateRoutingEvidence(change, evidence) {
+  const label = providerLabels[change.provider] || change.provider;
   const meta = change.routingEvidence;
   if (!meta || typeof meta !== 'object' ||
-      meta.scope?.provider !== 'openai' || meta.scope?.channel !== 'native-api' ||
+      meta.scope?.provider !== change.provider || meta.scope?.channel !== 'native-api' ||
       !Array.isArray(meta.modelIds) || !meta.modelIds.includes(change.rawId) ||
       !Array.isArray(meta.sources) || !meta.sources.length) {
-    throw new Error(`${change.model}: OpenAI routing entry requires native-api routingEvidence naming ${change.rawId} and its source URL`);
+    throw new Error(`${change.model}: ${label} routing entry requires native-api routingEvidence naming ${change.rawId} and its source URL`);
   }
   if (!evidence.some(item => meta.sources.includes(item.url))) {
-    throw new Error(`${change.model}: stored routingEvidence.sources must include the captured OpenAI evidence URL`);
+    throw new Error(`${change.model}: stored routingEvidence.sources must include the captured ${label} evidence URL`);
   }
 }
 
@@ -144,30 +157,32 @@ function verifyChanges(before, after, receipts, captures) {
   const relevantReceipts = receipts.filter(isReasoningReceipt);
   if (!delta.length) {
     if (relevantReceipts.length) {
-      throw new Error('Native OpenAI reasoning receipt must bind a changed OpenAI model and routing object');
+      throw new Error('Native reasoning receipt must bind a changed model and routing object');
     }
     return [];
   }
   for (const receipt of relevantReceipts) {
     const change = delta.find(item => matchesReceipt(item, receipt));
     if (!change) {
-      throw new Error('Native OpenAI reasoning receipt must bind a changed OpenAI model and routing object to its captured citation');
+      throw new Error('Native reasoning receipt must bind a changed model and routing object to its captured citation');
     }
-    if (!openaiSources.has(receipt.source)) {
-      throw new Error(`${change.model}: ${receipt.source} is not an approved OpenAI reasoning evidence source`);
+    const label = providerLabels[change.provider] || change.provider;
+    if (!providerSources[change.provider].has(receipt.source)) {
+      throw new Error(`${change.model}: ${receipt.source} is not an approved ${label} reasoning evidence source`);
     }
     const capture = captures.find(item => item.id === receipt.source);
     if (!capture || !approvedUrlsBySource.get(receipt.source)?.includes(receipt.url) || receipt.url !== capture.url) {
-      throw new Error(`${change.model}: native OpenAI reasoning receipt URL must match captured ${receipt.source}`);
+      throw new Error(`${change.model}: native ${label} reasoning receipt URL must match captured ${receipt.source}`);
     }
     if (!quoteMentionsModel(receipt.quote, change.rawId)) {
       throw new Error(`${change.model}: captured evidence quote must name ${change.rawId}`);
     }
   }
   return delta.map(change => {
+    const label = providerLabels[change.provider] || change.provider;
     const matching = relevantReceipts.filter(receipt => matchesReceipt(change, receipt));
     if (!matching.length) {
-      throw new Error(`${change.model}: missing OpenAI-scoped reasoning evidence`);
+      throw new Error(`${change.model}: missing ${label}-scoped reasoning evidence`);
     }
     const evidence = matching.map(receipt => {
       const capture = captures.find(item => item.id === receipt.source);
@@ -209,14 +224,16 @@ function pendingChanges(before, after, current, previous) {
   const combined = [...current, ...previous];
   return changes(before, after).map(change => {
     const evidence = collectEvidence(combined.filter(item => samePendingFact(change, item)));
+    const allowedSources = providerSources[change.provider];
     const isValidReceipt = item => Boolean(item) &&
-      openaiSources.has(item.source) &&
+      allowedSources.has(item.source) &&
       Boolean(approvedUrlsBySource.get(item.source)?.includes(item.url)) &&
       typeof item.sha256 === 'string' && /^[0-9a-f]{64}$/.test(item.sha256) &&
       typeof item.quote === 'string' && item.quote.trim().length >= 20 &&
       quoteMentionsModel(item.quote, change.rawId);
     if (!evidence.length || evidence.some(item => !isValidReceipt(item))) {
-      throw new Error(`${change.model}: missing evidence for pending native OpenAI reasoning change`);
+      const label = providerLabels[change.provider] || change.provider;
+      throw new Error(`${change.model}: missing evidence for pending native ${label} reasoning change`);
     }
     if (change.after !== null) validateRoutingEvidence(change, evidence);
     return { ...change, evidence };
@@ -224,6 +241,6 @@ function pendingChanges(before, after, current, previous) {
 }
 
 module.exports = {
-  file, openaiSources, hasExactRoutingPatterns, isValidRoutingMetadata, quoteMentionsModel,
-  changes, verifyChanges, pendingChanges,
+  file, openaiSources, geminiSources, providerSources, hasExactRoutingPatterns, isValidRoutingMetadata,
+  quoteMentionsModel, changes, verifyChanges, pendingChanges,
 };

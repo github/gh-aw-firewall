@@ -15,8 +15,7 @@ function buildFallbackOrigin({
     provider,
     protocol: protocolForPath(req?.url || upstreamPath),
     sourceBody: req.awfFallbackSourceBody || wireApiSourceBody || body,
-    model: (req.awfResolverFallback?.provider === provider ? req.awfResolverFallback.fromModel : null) ||
-      req.awfRecoveryAttempts?.[0]?.model || getRequestModel(body, upstreamPath)?.model || null,
+    model: req.awfRecoveryAttempts?.[0]?.model || getRequestModel(body, upstreamPath)?.model || null,
     endpoint: canonicalEndpoint(req?.url || upstreamPath),
     body,
     upstreamPath,

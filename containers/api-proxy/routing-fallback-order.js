@@ -40,6 +40,7 @@ const PROVIDER_CANONICAL = Object.freeze({
   copilot: 'github-copilot',
   openai: 'openai',
   anthropic: 'anthropic',
+  gemini: 'gemini',
 });
 
 function toLookupId(wireModel, provider) {

@@ -21,7 +21,7 @@ const {
 const { reflectScopedAuto } = require('../scoped-auto-model');
 const { projectModelDecisionDiagnostics } = require('../model-decision-diagnostics');
 const { getAutomaticSelectionBlock } = require('../automatic-selection');
-const { getSupportedSelectorProviders } = require('../tier-model-selector');
+const { getSupportedSelectorProviders, isSupportedSelectorAdapter } = require('../tier-model-selector');
 
 function filterModelCatalogue(entries, provider, modelPolicy, getModel) {
   if (!Array.isArray(entries) || !modelPolicy ||
@@ -62,7 +62,12 @@ function buildRoutingModelMetadata(provider, modelIds, runtimeRecords, scope, ro
     const efforts = Array.isArray(normalized.efforts) ? normalized.efforts : null;
     const rawEndpoints = Array.isArray(runtime?.supportedEndpoints)
       ? runtime.supportedEndpoints
-      : (endpointMapping?.endpoints || []);
+      : (endpointMapping?.endpoints || []).filter(endpoint =>
+        !(provider === 'gemini' &&
+          endpoint === 'generate_content' &&
+          Array.isArray(runtime?.supportedGenerationMethods) &&
+          !runtime.supportedGenerationMethods.includes('generateContent')),
+      );
     const endpoints = allowedProtocols
       ? [...new Set(rawEndpoints.map(canonicalizeAgentEndpoint))]
       : rawEndpoints;
@@ -70,12 +75,14 @@ function buildRoutingModelMetadata(provider, modelIds, runtimeRecords, scope, ro
       Array.isArray(runtime?.capabilities?.supports?.reasoning_effort) ||
       runtime?.capabilities?.supports?.reasoningEffort === false ||
       Array.isArray(runtime?.supportedEndpoints) ||
+      Array.isArray(runtime?.supportedGenerationMethods) ||
       typeof runtime?.modelPickerEnabled === 'boolean' ||
       (Number.isInteger(runtime?.capabilities?.limits?.max_context_window_tokens) &&
         runtime.capabilities.limits.max_context_window_tokens > 0);
     const hasMaintainedMetadata = maintained !== null;
-    const candidateMetadataComplete = getModelRoutingChoices(normalized, provider).length > 0 ||
-      (allowedProtocols !== null && getModelRoutingChoices(normalized, provider, allowedProtocols).length > 0);
+    const choiceConstraints = provider === 'gemini' ? { requiresTools: true } : {};
+    const candidateMetadataComplete = getModelRoutingChoices(normalized, provider, null, choiceConstraints).length > 0 ||
+      (allowedProtocols !== null && getModelRoutingChoices(normalized, provider, allowedProtocols, choiceConstraints).length > 0);
     const automaticSelectionBlock = getAutomaticSelectionBlock(runtime);
     return {
       model_id: id,
@@ -133,11 +140,19 @@ function createReflectEndpoints({
     const reflection = {
       endpoints: adapters.map(adapter => {
         const info = adapter.getReflectionInfo();
-        const scope = getReasoningScope(
+        const rawScope = getReasoningScope(
           adapter.name,
           adapter.getTargetHost?.(),
           adapter.getTargetScheme?.(),
         );
+        const scope = adapter.name === 'gemini' &&
+          rawScope.deployment === undefined &&
+          !isSupportedSelectorAdapter(adapter, 'gemini')
+          ? {
+            ...rawScope,
+            deployment: `${adapter.getTargetScheme?.() || 'https'}://${String(adapter.getTargetHost?.() || '').toLowerCase()}${adapter.getBasePath?.() || ''}${adapter.getOidcProvider?.() ? '#oidc' : ''}`,
+          }
+          : rawScope;
         const providerModels = info.models_cache_key !== null
           ? (cachedModels[info.models_cache_key] || null)
           : null;
