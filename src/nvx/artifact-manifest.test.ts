@@ -2,8 +2,6 @@ import { readFileSync } from 'fs';
 import * as path from 'path';
 import {
   NVX_ARTIFACT_RELEASE_TAG,
-  NVX_ARTIFACT_REPOSITORY,
-  NVX_ARTIFACT_SIGNER_WORKFLOW,
   NVX_AGENT_REGRESSION_SIGNER_WORKFLOW,
   NVX_CANARY_SIGNER_WORKFLOW,
   NVX_CAMPAIGN_SIGNER_WORKFLOW,
@@ -13,31 +11,30 @@ import {
   assertNvxArtifactBasenames,
   parseNvxArtifactManifest,
 } from './artifact-manifest';
-
-function manifest() {
-  return {
-    schemaVersion: 2,
-    release: {
-      repository: NVX_ARTIFACT_REPOSITORY,
-      workflow: NVX_ARTIFACT_SIGNER_WORKFLOW,
-      tag: NVX_ARTIFACT_RELEASE_TAG,
-      sourceCommit: 'a'.repeat(40),
-    },
-    upstream: {
-      releaseTag: NVX_RELEASE_TAG,
-      nvxCommit: NVX_COMMIT,
-      openvmmCommit: NVX_OPENVMM_COMMIT,
-    },
-    architecture: 'x86_64',
-    artifacts: {
-      openvmm: { file: 'openvmm', sizeBytes: 100, sha256: '2'.repeat(64) },
-      kernel: { file: 'vmlinux', sizeBytes: 100, sha256: '3'.repeat(64) },
-      initramfs: { file: 'initramfs.cpio.gz', sizeBytes: 100, sha256: '4'.repeat(64) },
-    },
-  };
-}
+import { buildNvxArtifactManifest as manifest } from './test-fixtures.test-utils';
 
 describe('NVX artifact manifest', () => {
+  it('builds independent manifests for mutation-based tests', () => {
+    const unchanged = JSON.stringify(manifest());
+    const value = manifest();
+    value.release.workflow = 'untrusted';
+    value.upstream.nvxCommit = 'b'.repeat(40);
+    value.artifacts.openvmm.sha256 = 'f'.repeat(64);
+    value.artifacts.kernel.file = 'other';
+    value.artifacts.initramfs.sizeBytes = 0;
+    expect(JSON.stringify(manifest())).toBe(unchanged);
+  });
+
+  it.each(['openvmm', 'kernel', 'initramfs'] as const)(
+    'overrides the %s digest without changing other fixture defaults',
+    (name) => {
+      const expected = manifest();
+      const sha256 = 'f'.repeat(64);
+      expected.artifacts[name].sha256 = sha256;
+      expect(manifest({ [name]: sha256 })).toEqual(expected);
+    },
+  );
+
   it('pins the expected NVX release and source revisions', () => {
     expect({
       releaseTag: NVX_RELEASE_TAG,
