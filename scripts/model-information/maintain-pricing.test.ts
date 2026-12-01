@@ -9,7 +9,6 @@ import {
 const {
   captureSources, loadCaptures, proposeCopilotPricing, buildReport, documentText, hash, json, projections,
 } = require('./maintain.cjs');
-const sources = require('./maintenance-sources.json');
 const { sourceFiles: copilotFiles, extractPricingTables } = require('./copilot-pricing.cjs');
 const negativePricing = JSON.parse(fs.readFileSync(path.join(fixtureDirectory, 'copilot-pricing-negative.v1.json'), 'utf8'));
 
