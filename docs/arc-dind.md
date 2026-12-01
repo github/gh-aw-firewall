@@ -553,6 +553,69 @@ errors separately. Do not mark finding 6 resolved without repeated ARC scans,
 or finding 7 resolved without controlled fallback/threshold and subsequent-scan
 evidence; the two findings can be closed independently.
 
+### Rootless threat detector deleted during staging
+
+On older gh-aw pins using the external `threat-detect` binary, a successful
+`--rootless` install can be followed by `cp: cannot stat .../gh-aw/bin/threat-detect:
+No such file or directory` in `stage_threat_detection_arc_dind.sh stage`.
+The installer and staging destination both use
+`${RUNNER_TEMP}/gh-aw/bin/threat-detect`; the staging helper unlinks that file
+before copying it onto itself. This is a runner-side setup failure, before
+AWF launches detection, not an AWF mount or network failure.
+
+The fix belongs to **github/gh-aw**, which owns
+`actions/setup/sh/stage_threat_detection_arc_dind.sh`, the installer, and the
+detection conclusion policy. See [gh-aw#79301](https://github.com/github/gh-aw/issues/79301)
+([AWF tracking](https://github.com/github/gh-aw-firewall/issues/12442)).
+Reports cover gh-aw v1.2.2 and v1.3.1 with rootless threat-detect v0.5.3;
+the latter used AWF v0.29.14. Changing only AWF cannot repair that setup script.
+
+For a maintained legacy setup action, guard **both** the unlink and copy by
+file identity, retaining the existing verified-source checks and the final
+executable permission:
+
+```bash
+if [ ! "$detector" -ef "${BIN_DIR}/threat-detect" ]; then
+  rm -f "${BIN_DIR}/threat-detect"
+  cp "$detector" "${BIN_DIR}/threat-detect"
+fi
+chmod +x "${BIN_DIR}/threat-detect"
+```
+
+Path-string equality is insufficient: alternate paths and hard links can name
+the same file. For a different source, keep the unlink so a stale destination
+symlink is replaced rather than followed. Upstream regression coverage should
+verify that staging preserves an already-installed rootless binary (including
+on a second invocation), handles hard-link aliases, still copies a separate
+binary, replaces an unrelated destination symlink without modifying its
+target, and still rejects missing, non-executable, or symlink sources.
+
+Upstream [gh-aw#80815](https://github.com/github/gh-aw/pull/80815), commit
+`b4bed512ae3ec45ec0090227d876bc7dc2f0e0cb`, switched compiled detection to
+bundled JavaScript and removed this binary-copy operation. When upgrading,
+use a compatible compiler and setup action containing that change, then
+recompile and deploy the workflow; do not assume an AWF upgrade or an unchanged
+compiled setup pin picks it up. This source change alone is not evidence of
+successful detection on an ARC runner.
+
+To make engine errors fail the detection job and block safe outputs rather
+than leaving a green run with an engine-error banner, opt into gh-aw's existing
+[strict mode](https://github.github.com/gh-aw/reference/threat-detection/#error-handling)
+in workflow frontmatter and recompile:
+
+```yaml
+safe-outputs:
+  threat-detection:
+    enabled: true
+    continue-on-error: false
+```
+
+Strict mode also blocks detected threats; it exposes the staging failure but
+does not fix it. For verification, record the executed compiler/setup pins and
+inspect staging, execution, and the structured detection verdict, not just the
+job color. Treat the independent rootless Copilot copy failure in
+[gh-aw#76973](https://github.com/github/gh-aw/issues/76973) separately.
+
 ### Verify skipped threat detection on ARC/DinD
 
 The conclusion fix is in `gh-aw` [#67810](https://github.com/github/gh-aw/pull/67810),
