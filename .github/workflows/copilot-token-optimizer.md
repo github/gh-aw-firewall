@@ -35,7 +35,7 @@ safe-outputs:
     labels: [copilot-token-optimization]
     close-older-issues: true
 model: router
-timeout-minutes: 15
+timeout-minutes: 25
 sandbox:
   agent:
     id: awf
@@ -96,6 +96,13 @@ steps:
 # Daily Copilot Token Optimization Advisor
 
 You are an AI agent that reads the latest Copilot token usage report and produces **concrete, actionable optimization recommendations** for the most token-intensive workflow.
+
+## Execution Budget and Completion
+
+- Spend at most 15 minutes on discovery and analysis; reserve the remaining 10 minutes for writing and submitting the terminal safe output.
+- Batch metric and tool-call extraction into one pass per usable successful target-workflow transcript. Do not repeatedly rescan transcripts to reconcile the same metrics.
+- If report and trace metrics disagree, label their sources and the discrepancy, leave unresolved values unknown, and continue. Once there is evidence for one to three actionable recommendations, stop investigating and proceed to Step 6.
+- When the analysis budget is reached or a timeout warning arrives, stop optional investigation. Create the issue using only supported findings and explicitly note evidence gaps; if no actionable recommendation is supported, call `report_incomplete` with the blocker and stop. Never finish with only a chat response or continue retrying failed reads.
 
 ## Step 1: Find the Latest Token Usage Report
 
