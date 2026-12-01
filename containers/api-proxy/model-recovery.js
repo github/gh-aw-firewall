@@ -253,8 +253,10 @@ function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req
   return true;
 }
 
-function getAutomaticRecoveryCandidates({ model, provider, body, url, req, isPermitted }) {
-  if (getFallbackSource(provider, req) !== 'automatic') return [];
+function getAutomaticRecoveryCandidates({
+  model, provider, body, url, req, isPermitted, fallbackSource = getFallbackSource(provider, req),
+}) {
+  if (fallbackSource !== 'automatic') return [];
   const parsed = parseBodyAsObject(body);
   const records = recoveryRecords(provider, req);
   const originalRecord = records.find(record => record.id.toLowerCase() === nativeModel(model, provider).toLowerCase());

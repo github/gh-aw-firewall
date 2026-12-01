@@ -34,13 +34,11 @@ function createFallbackDecisionTracking({ origin, requestId, exclude }, {
 }
 
 function recordFallback(candidate, {
-  req, attempted, fallbackSource, chain, current, provider, requestId, reason, statusCode, failures,
+  req, attempted, fallbackSource, current, provider, requestId, reason, statusCode, failures,
 }, { metrics, logRequest }) {
   const requested = attempted[0];
   const attempt = attempted.length;
-  const isAutomaticRecovery = fallbackSource === 'automatic' ||
-    (!fallbackSource && !chain.includes(candidate.entry));
-  if (isAutomaticRecovery) {
+  if (fallbackSource === 'automatic') {
     req.awfAutomaticRecoveryCount = (req.awfAutomaticRecoveryCount ||
       (req.awfRecoveryAttempts ? 1 : 0)) + 1;
   }
@@ -87,9 +85,9 @@ function createModelFallback(context, dependencies, state) {
     targetHost, upstreamPath, req, res, provider, requestId, startTime, span, requestSigner,
     hasRetried, modelNotSupportedRetryCount, targetScheme, codexCompatibility,
     wireApiCompatibility, wireApiSourceBody, wireApiEndpointRetryAttempted,
-    protocolTranslation, cancellation, origin, isPermitted, fallbackSource, chain, automaticRecovery, current, attempted,
+    protocolTranslation, cancellation, origin, isPermitted, fallbackSource, chain, current, attempted,
   } = context;
-  const isAutomaticSource = fallbackSource ? fallbackSource === 'automatic' : automaticRecovery;
+  const isAutomaticSource = fallbackSource === 'automatic';
   const {
     getBody, getRequestHeaders, getProviderAdapter, sendUpstreamRequest, failBrokerAuth,
     metrics, otel, logRequest, assessCandidate, observeDecision,
@@ -106,7 +104,7 @@ function createModelFallback(context, dependencies, state) {
     };
     const failures = [...origin.failures, failure];
     const candidates = buildFallbackCandidates({
-      fallbackSource, chain, automaticRecovery: isAutomaticSource, reason, req, attempted, provider, origin, isPermitted,
+      fallbackSource, chain, reason, req, attempted, provider, origin, isPermitted,
     });
     const exclude = new Set();
     const { recordExhaustion, logSkip } = createFallbackDecisionTracking(

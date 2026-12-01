@@ -4,11 +4,10 @@ jest.mock('./model-eligibility', () => ({ isModelEligible: jest.fn() }));
 jest.mock('./model-recovery', () => ({
   getFallbackSource: jest.fn(),
   recoveryRecords: jest.fn(),
-  protocolForUrl: jest.fn(),
 }));
 
 const { isModelEligible } = require('./model-eligibility');
-const { getFallbackSource, recoveryRecords, protocolForUrl } = require('./model-recovery');
+const { getFallbackSource, recoveryRecords } = require('./model-recovery');
 const { createRecoveryPermission, getAttemptRecoveryEligibility } = require('./attempt-recovery-eligibility');
 
 beforeEach(() => {
@@ -17,7 +16,6 @@ beforeEach(() => {
   getFallbackSource.mockImplementation((_provider, _req, chain) => (
     Array.isArray(chain) && chain.length > 0 ? 'explicit' : 'none'
   ));
-  protocolForUrl.mockReturnValue('chat-completions');
   recoveryRecords.mockReturnValue([{ id: 'next' }]);
 });
 
@@ -68,7 +66,7 @@ test('explicit chains suppress automatic recovery even when automatic recovery i
   const { context, getFallbackModels } = setup();
   expect(getAttemptRecoveryEligibility(context, { getFallbackModels })).toEqual({
     fallbackSource: 'explicit',
-    chain: ['next'], automaticRecovery: false,
+    chain: ['next'],
     current: { model: 'first', location: 'body' },
     attempted: [{ provider: 'openai', model: 'first' }],
   });
@@ -76,22 +74,19 @@ test('explicit chains suppress automatic recovery even when automatic recovery i
 });
 
 test.each([
-  { source: 'none', protocol: 'chat-completions', records: [{ id: 'next' }], eligible: false },
-  { source: 'automatic', protocol: null, records: [{ id: 'next' }], eligible: false },
-  { source: 'automatic', protocol: 'chat-completions', records: [], eligible: false },
-  { source: 'automatic', protocol: 'chat-completions', records: [{ id: 'next' }], eligible: true },
-])('automatic-only eligibility requires automatic source, protocol and records: %j', ({
-  source, protocol, records, eligible,
+  { source: 'none', records: [{ id: 'next' }], eligible: false },
+  { source: 'automatic', records: [], eligible: false },
+  { source: 'automatic', records: [{ id: 'next' }], eligible: true },
+])('automatic-only eligibility requires automatic source and records: %j', ({
+  source, records, eligible,
 }) => {
   getFallbackSource.mockReturnValue(source);
-  protocolForUrl.mockReturnValue(protocol);
   recoveryRecords.mockReturnValue(records);
   const { context, getFallbackModels } = setup({}, []);
   const result = getAttemptRecoveryEligibility(context, { getFallbackModels });
   expect(Boolean(result)).toBe(eligible);
   if (eligible) {
     expect(result.fallbackSource).toBe('automatic');
-    expect(result.automaticRecovery).toBe(true);
     expect(recoveryRecords).toHaveBeenCalledWith('openai', context.req);
   }
 });
