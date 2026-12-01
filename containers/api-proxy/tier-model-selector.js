@@ -1,12 +1,13 @@
 'use strict';
 
 const { getCatalogueLoader } = require('./catalogue-loader');
-const { checkModelPricing, resolveModelPricing } = require('./guards/ai-credits-guard');
-const { parseAiCreditsConfig } = require('./guards/ai-credits/config');
-const { getModelMultiplierCapBlockState } = require('./guards/max-model-multiplier-guard');
-const { getModelPolicyBlockState, isModelPermittedByPolicy } = require('./guards/model-policy-guard');
-const { getRetiredModelBlockState } = require('./guards/retired-model-guard');
-const { evaluateModelEligibility, pinRequestEligibility, proxyEligibilityStore } = require('./model-eligibility');
+const {
+  ADMISSION_MODES,
+  evaluateModelAdmission,
+  hasActiveAiCreditsBudget,
+  hasVerifiedFallbackPricing,
+} = require('./model-admission');
+const { pinRequestEligibility, proxyEligibilityStore } = require('./model-eligibility');
 const { NATIVE_PROVIDER_HOSTS, getReasoningScope } = require('./model-reasoning');
 const {
   ROUTING_ENDPOINT_PROTOCOLS,
@@ -53,12 +54,6 @@ const SELECT_MODEL_BODY_READ_TIMEOUT_MS = 5_000;
 const SELECT_MODEL_DISCOVERY_WAIT_MS = 5_000;
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const EMPTY_CANDIDATES = Object.freeze([]);
-const NON_VERIFIED_PRICING_SOURCES = new Set([
-  'dynamic_selector_fallback',
-  'configured_default',
-  'median_estimate',
-  'builtin_fallback',
-]);
 const snapshotCache = new WeakMap();
 
 class SelectModelValidationError extends Error {
@@ -67,83 +62,6 @@ class SelectModelValidationError extends Error {
     this.name = 'SelectModelValidationError';
     this.statusCode = 400;
     this.type = 'invalid_request_error';
-  }
-}
-
-function readAiCreditsConfigReadOnly() {
-  try {
-    const config = parseAiCreditsConfig({
-      initialized: false,
-      rawMax: undefined,
-      rawDefault: undefined,
-      rawHardCap: undefined,
-      parsed: null,
-    });
-    // Force defaultPricing getter evaluation here so invalid config is detected
-    // without invoking throwAccountingFailure and latching global pricingFailure.
-    void config.defaultPricing;
-    return { valid: true, config };
-  } catch {
-    return { valid: false, config: null };
-  }
-}
-
-/**
- * Side-effect-free check for whether an AI-credit budget is active, using the
- * same exact-decimal parser as accounting so tiny positive limits such as
- * `1e-350` are preserved.
- *
- * @returns {boolean}
- */
-function hasActiveAiCreditsBudget() {
-  const { valid, config } = readAiCreditsConfigReadOnly();
-  return !valid || config.exactMax !== null;
-}
-
-function isVerifiedTariffResolution(resolution) {
-  if (
-    !resolution ||
-    resolution.estimate ||
-    resolution.usedFallbackPricing === true ||
-    NON_VERIFIED_PRICING_SOURCES.has(resolution.source)
-  ) {
-    return false;
-  }
-  if (resolution.componentSources && typeof resolution.componentSources === 'object') {
-    for (const component of Object.values(resolution.componentSources)) {
-      if (
-        component &&
-        (NON_VERIFIED_PRICING_SOURCES.has(component.source) || component.unavailable === true)
-      ) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
-/**
- * Side-effect-free check for verified model-specific fallback pricing when
- * AWF_MAX_AI_CREDITS is active. Both default and highest pricing tiers must
- * resolve from verified model-specific sources (rejecting median estimates,
- * configured defaults, dynamic-selector fallbacks, and built-in fallbacks).
- *
- * @param {string} wireModel
- * @param {string} provider
- * @param {object} [pricingOptions]
- * @returns {boolean}
- */
-function hasVerifiedFallbackPricing(wireModel, provider, pricingOptions = {}) {
-  if (!wireModel) return true;
-  const opts = { ...pricingOptions, quiet: true, allowMedianEstimate: false };
-  try {
-    const defaultTier = resolveModelPricing(wireModel, undefined, provider, 0, opts);
-    if (!isVerifiedTariffResolution(defaultTier)) return false;
-    const highestTier = resolveModelPricing(wireModel, undefined, provider, Number.MAX_SAFE_INTEGER, opts);
-    return isVerifiedTariffResolution(highestTier);
-  } catch (error) {
-    if (error?.code !== 'pricing_resolution_error') throw error;
-    return false;
   }
 }
 
@@ -165,57 +83,18 @@ function passesStaticModelPreflight(wireModel, provider, options = {}) {
     runtimeCatalog,
   } = options;
 
-  if (getRetiredModelBlockState(wireModel, provider, { inputMode: 'native' })) {
-    return false;
-  }
-
-  const hasExplicitPolicy = Boolean(
-    policy && (policy.allowedModels?.length || policy.disallowedModels?.length),
-  );
-  if (hasExplicitPolicy) {
-    if (!isModelPermittedByPolicy(
-      wireModel,
-      policy.allowedModels ?? null,
-      policy.disallowedModels ?? null,
-      provider,
-    )) {
-      return false;
-    }
-  } else if (getModelPolicyBlockState(wireModel, provider)) {
-    return false;
-  }
-
-  if (getModelMultiplierCapBlockState(wireModel, provider)) {
-    return false;
-  }
-
-  const { valid: pricingConfigValid, config: pricingConfig } = readAiCreditsConfigReadOnly();
-  if (!pricingConfigValid || checkModelPricing(null)) {
-    return false;
-  }
-
   const pricingOptions = {
     ...(pricingCatalogue !== undefined ? { catalogue: pricingCatalogue } : {}),
     ...(runtimeCatalog !== undefined ? { runtimeCatalog } : {}),
   };
-  if (pricingConfig.exactMax !== null) {
-    if (!hasVerifiedFallbackPricing(wireModel, provider, pricingOptions)) {
-      return false;
-    }
-  } else {
-    try {
-      resolveModelPricing(wireModel, undefined, provider, 0, {
-        ...pricingOptions,
-        quiet: true,
-        allowMedianEstimate: false,
-      });
-    } catch (error) {
-      if (error?.code !== 'pricing_resolution_error') throw error;
-      return false;
-    }
-  }
 
-  return evaluateModelEligibility(wireModel, provider, eligibilityRequest, { inputMode: 'native' }).admitted;
+  return evaluateModelAdmission(wireModel, provider, {
+    mode: ADMISSION_MODES.STATIC,
+    policy,
+    eligibilityRequest,
+    pricingOptions,
+    requireVerifiedPricingUnderBudget: true,
+  }).admitted;
 }
 
 function resolveEffectiveFallbackObjective(objective, classification) {

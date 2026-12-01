@@ -5,14 +5,13 @@ const { getRuntimeModels } = require('./runtime-model-catalog');
 const { normalizeModel } = require('./routing-catalogue');
 const { getRetiredModelBlockState } = require('./guards/retired-model-guard');
 const { getCurrentGuardChecks } = require('./proxy-guards');
-const { parsePositiveNumber } = require('./guards/guard-utils');
 const { resolveModelIdentity } = require('./model-identity');
 const { getFallbackModels } = require('./model-fallback-chain');
 const { sanitizeForLog } = require('./logging');
 const { MODEL_FALLBACK } = require('./model-config');
-const { isModelPriceable } = require('./guards/ai-credits-guard');
+const { ADMISSION_MODES, evaluateModelAdmission } = require('./model-admission');
 const {
-  evaluateModelEligibility, isModelEligible, isModelHarnessEligible, getAliasEligibilityRejection,
+  evaluateModelEligibility, isModelHarnessEligible, getAliasEligibilityRejection,
   getModelEligibilityScope,
 } = require('./model-eligibility');
 const { assessRequestCompatibility } = require('./protocol-compatibility/assessment');
@@ -264,27 +263,19 @@ function getAutomaticRecoveryCandidates({ model, provider, body, url, req, isPer
     // Accounting estimates must not change automatic execution-model selection.
     allowMedianEstimate: false,
   };
-  const enforceCreditPricing = parsePositiveNumber(process.env.AWF_MAX_AI_CREDITS) !== null;
-  const isRecoveryCandidatePriceable = (candidate, route) => {
-    try {
-      return isModelPriceable(candidate, route, pricingOptions);
-    } catch (error) {
-      if (error.code === 'pricing_resolution_error') return false;
-      throw error;
-    }
-  };
-  const permitted = (candidate, route) =>
-    isModelEligible(candidate, route, req, { inputMode: 'native' }) &&
-    (!enforceCreditPricing || isRecoveryCandidatePriceable(candidate, route)) &&
-    (isPermitted
-      ? isPermitted(candidate, route)
-      : getCurrentGuardChecks(candidate, provider, pricingOptions)
-        .every(guard => !guard.isBlocked(guard.block)));
   const compatible = records.filter(record =>
     record.id.toLowerCase() !== nativeModel(model, provider).toLowerCase() &&
-    !getRetiredModelBlockState(record.id, provider, { inputMode: 'native' }) &&
     isRecoveryCompatible(record, provider, parsed, url, originalRecord, req) &&
-    permitted(record.id, provider))
+    evaluateModelAdmission(record.id, provider, {
+      mode: ADMISSION_MODES.LIVE,
+      pricingOptions,
+      requireVerifiedPricingUnderBudget: true,
+      // Preserve recovery's existing configured_default compatibility under a budget.
+      allowConfiguredDefaultPricing: true,
+      deferLiveGuards: true,
+      eligibilityRequest: req,
+      isPermitted,
+    }).admitted)
     .map(record => record.id);
   return orderTierModels(compatible, { provider });
 }
