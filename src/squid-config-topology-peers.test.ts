@@ -15,6 +15,34 @@ describe('generateSquidConfig: topology peers (network-isolation)', () => {
     expect(config).toContain('http_access allow topology_peer_awmg_cli_proxy');
   });
 
+  it('allows the MCP gateway with an empty agent domain allowlist', () => {
+    const config = generateSquidConfig({
+      domains: [],
+      port,
+      topologyPeers: ['awmg-mcpg'],
+    });
+
+    expect(config).toContain('acl topology_peer_awmg_mcpg dstdomain .awmg-mcpg');
+    expect(config).not.toContain('acl allowed_domains');
+    const gatewayAllow = config.indexOf('http_access allow topology_peer_awmg_mcpg');
+    const defaultDeny = config.indexOf('http_access deny all');
+    expect(gatewayAllow).toBeGreaterThan(-1);
+    expect(defaultDeny).toBeGreaterThan(gatewayAllow);
+    expect(defaultDeny).toBeLessThan(config.indexOf('http_access allow localnet'));
+  });
+
+  it('keeps explicitly allowed remote MCP domains available for direct agent access', () => {
+    const config = generateSquidConfig({
+      domains: ['mcp.example.com'],
+      port,
+      topologyPeers: ['awmg-mcpg'],
+    });
+
+    expect(config).toContain('acl allowed_domains dstdomain .mcp.example.com');
+    expect(config).toContain('http_access deny !allowed_domains');
+    expect(config).toContain('http_access allow topology_peer_awmg_mcpg');
+  });
+
   it('places the peer allow before the Safe_ports deny (so any port is reachable)', () => {
     const config = generateSquidConfig({
       domains: ['github.com'],

@@ -342,7 +342,7 @@ ignore:
       version: "3.5.9-r1"
       type: apk
 
-  # ── OpenSSL 3.5.9-r1 findings awaiting the 3.5.10 release ───────────────────
+  # ── OpenSSL 3.5.9-r1/r2 findings awaiting the 3.5.10 release ────────────────
   #
   # OpenSSL has published fixes for these advisories in 3.5.10, but that release
   # is not available in Alpine 3.24 yet. AWF's container services do not expose
@@ -423,6 +423,81 @@ ignore:
     package:
       name: openssl
       version: "3.5.9-r1"
+      type: apk
+  - vulnerability: CVE-2026-124709
+    package:
+      name: libcrypto3
+      version: "3.5.9-r2"
+      type: apk
+  - vulnerability: CVE-2026-124709
+    package:
+      name: libssl3
+      version: "3.5.9-r2"
+      type: apk
+  - vulnerability: CVE-2026-124709
+    package:
+      name: openssl
+      version: "3.5.9-r2"
+      type: apk
+  - vulnerability: CVE-2026-107494
+    package:
+      name: libcrypto3
+      version: "3.5.9-r2"
+      type: apk
+  - vulnerability: CVE-2026-107494
+    package:
+      name: libssl3
+      version: "3.5.9-r2"
+      type: apk
+  - vulnerability: CVE-2026-107494
+    package:
+      name: openssl
+      version: "3.5.9-r2"
+      type: apk
+  - vulnerability: CVE-2026-121482
+    package:
+      name: libcrypto3
+      version: "3.5.9-r2"
+      type: apk
+  - vulnerability: CVE-2026-121482
+    package:
+      name: libssl3
+      version: "3.5.9-r2"
+      type: apk
+  - vulnerability: CVE-2026-121482
+    package:
+      name: openssl
+      version: "3.5.9-r2"
+      type: apk
+  - vulnerability: CVE-2026-84786
+    package:
+      name: libcrypto3
+      version: "3.5.9-r2"
+      type: apk
+  - vulnerability: CVE-2026-84786
+    package:
+      name: libssl3
+      version: "3.5.9-r2"
+      type: apk
+  - vulnerability: CVE-2026-84786
+    package:
+      name: openssl
+      version: "3.5.9-r2"
+      type: apk
+  - vulnerability: CVE-2026-107493
+    package:
+      name: libcrypto3
+      version: "3.5.9-r2"
+      type: apk
+  - vulnerability: CVE-2026-107493
+    package:
+      name: libssl3
+      version: "3.5.9-r2"
+      type: apk
+  - vulnerability: CVE-2026-107493
+    package:
+      name: openssl
+      version: "3.5.9-r2"
       type: apk
 
   # ── Withdrawn picomatch advisory still present in Grype's database ───────────
