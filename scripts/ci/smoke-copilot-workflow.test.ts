@@ -5,6 +5,7 @@ import * as yaml from 'js-yaml';
 const workflowsDir = path.resolve(__dirname, '../../.github/workflows');
 
 interface WorkflowFrontmatter {
+  'timeout-minutes'?: number;
   engine?: {
     id: string;
     version: string;
@@ -79,6 +80,44 @@ describe('smoke copilot workflow output requirements', () => {
     expect(source).toContain(
       'then call `noop` with that explanation.',
     );
+    expect(source).toContain('Perform this check before Step 1.');
+    expect(source).toContain('If the staged target file is empty, also call `noop` immediately.');
+    expect(source).toContain('Do not query report issues, scan run directories, or try to reconstruct a target when none was staged.');
+  });
+
+  it('claude-token-optimizer reserves completion time and propagates its 25-minute budget', () => {
+    const source = fs.readFileSync(path.join(workflowsDir, 'claude-token-optimizer.md'), 'utf-8');
+    const frontmatter = loadFrontmatter('claude-token-optimizer.md');
+    const compiled = yaml.load(fs.readFileSync(
+      path.join(workflowsDir, 'claude-token-optimizer.lock.yml'), 'utf-8',
+    )) as {
+      jobs: Record<string, {
+        'timeout-minutes'?: number;
+        steps: Array<{ id?: string; run?: string; env?: Record<string, unknown>; 'timeout-minutes'?: number }>;
+      }>;
+    };
+    const execution = compiled.jobs.agent.steps.find(step => step.id === 'agentic_execution')!;
+    const environments = Object.values(compiled.jobs).flatMap(job => job.steps)
+      .map(step => step.env).filter(env => env !== undefined);
+    const timeoutValues = (key: string) => environments
+      .filter(env => key in env).map(env => Number(env[key]));
+    const budget = source.split('## Execution Budget and Completion')[1]
+      .split('## Step 1: Find the Latest Token Usage Report')[0];
+
+    expect(frontmatter['timeout-minutes']).toBe(25);
+    expect(compiled.jobs.agent['timeout-minutes']).toBeGreaterThan(25);
+    expect(execution['timeout-minutes']).toBe(25);
+    expect(execution.run).toContain(String.raw`\"agentTimeout\":25`);
+    expect(timeoutValues('GH_AW_TIMEOUT_MINUTES')).toEqual([25, 25]);
+    expect(timeoutValues('GH_AW_ENGINE_STEP_TIMEOUT_MINUTES')).toEqual([25]);
+    expect(budget).toContain('Spend at most 15 minutes on discovery and analysis');
+    expect(budget).toContain('reserve the remaining 10 minutes');
+    expect(budget).toContain('one pass per usable successful target-workflow transcript');
+    expect(budget).toContain('leave unresolved values unknown');
+    expect(budget).toContain('proceed to Step 6');
+    expect(budget).toContain('stop optional investigation');
+    expect(budget).toContain('call `report_incomplete` with the blocker and stop');
+    expect(budget).toContain('Do not debug or repair unavailable tools or MCP connections.');
   });
 
   it('runs token-usage verification only after the agent succeeds', () => {

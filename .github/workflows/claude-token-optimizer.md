@@ -36,7 +36,7 @@ safe-outputs:
     max: 1
     report-as-issue: false
 model: router
-timeout-minutes: 15
+timeout-minutes: 25
 sandbox:
   agent:
     id: awf
@@ -188,6 +188,15 @@ Every successful run must end with exactly one terminal safe output: create the 
 The pre-agent step already selected the top workflow candidate as `$TOP_WORKFLOW` and resolved its source path as `$WORKFLOW_FILE`. Read `/tmp/gh-aw/token-audit/target-workflow.md` directly. Do **not** search `.github/workflows` for the workflow file again.
 
 If `$TOP_WORKFLOW` is empty or `$TARGET_NOT_FOUND` is `1`, log that no eligible workflow file could be staged, then call `noop` with that explanation instead of creating an issue.
+
+Perform this check before Step 1. If the staged target file is empty, also call `noop` immediately. Do not query report issues, scan run directories, or try to reconstruct a target when none was staged.
+
+## Execution Budget and Completion
+
+- Spend at most 15 minutes on discovery and analysis; reserve the remaining 10 minutes for writing and submitting the terminal safe output.
+- Batch metric and tool-call extraction into one pass per usable successful target-workflow transcript. Do not repeatedly rescan transcripts to reconcile the same metrics.
+- If report and trace metrics disagree, label their sources and the discrepancy, leave unresolved values unknown, and continue. Once there is evidence for one to three actionable recommendations, stop investigating and proceed to Step 6.
+- When the analysis budget is reached or a timeout warning arrives, stop optional investigation. Create the issue using only supported findings and explicitly note evidence gaps; if no actionable recommendation is supported, call `report_incomplete` with the blocker and stop. Do not debug or repair unavailable tools or MCP connections.
 
 ## Step 1: Find the Latest Token Usage Report
 
