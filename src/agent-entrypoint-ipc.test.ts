@@ -82,7 +82,7 @@ describe('agent entrypoint host runtime IPC check', () => {
   });
 
   it('runs the check before both command launch paths', () => {
-    const script = fs.readFileSync(entrypoint, 'utf8');
+    const script = fs.readFileSync(path.join(path.dirname(entrypoint), 'lib/execution.sh'), 'utf8');
     for (const name of ['run_chroot_command', 'run_non_chroot_command']) {
       const body = script.split(`${name}() {`)[1].split('\n}\n')[0];
       expect(body).toContain('check_host_runtime_ipc || exit 1');

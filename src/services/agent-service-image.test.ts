@@ -46,6 +46,22 @@ describe('resolveAgentImageConfig', () => {
     expect(result.image).toBeUndefined();
   });
 
+  it('passes the host UID/GID as exact build args for --build-local', () => {
+    const getuid = jest.spyOn(process, 'getuid').mockReturnValue(1234);
+    const getgid = jest.spyOn(process, 'getgid').mockReturnValue(5678);
+    try {
+      const result = resolveAgentImageConfig(
+        { agentImage: 'default', buildLocal: true } as any,
+        { ...baseImageConfig, useGHCR: false },
+      ) as any;
+      expect(result.build.args.USER_UID).toBe('1234');
+      expect(result.build.args.USER_GID).toBe('5678');
+    } finally {
+      getuid.mockRestore();
+      getgid.mockRestore();
+    }
+  });
+
   it('returns build config for act preset with --build-local', () => {
     const result = resolveAgentImageConfig(
       { agentImage: 'act', buildLocal: true } as any,

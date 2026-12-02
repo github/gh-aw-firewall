@@ -25,14 +25,17 @@ FAIL=0
 pass() { echo "✓ $1"; PASS=$((PASS + 1)); }
 fail() { echo "❌ FAIL: $1"; FAIL=$((FAIL + 1)); }
 
-# Build a sourceable copy of entrypoint.sh where every /host prefix points at a
+# Build sourceable module definitions where every /host prefix points at a
 # writable fixture root (same technique as tests/entrypoint-phase-functions.test.sh).
 TMPDIR_TEST="$(mktemp -d)"
 trap 'rm -rf "${TMPDIR_TEST}"' EXIT
 
 HOST_ROOT="${TMPDIR_TEST}/host-root"
 FIXTURE_ENTRYPOINT="${TMPDIR_TEST}/entrypoint-fixture.sh"
-awk '/^if \[\[ "\$\{BASH_SOURCE\[0\]\}"/ { exit } { print }' "${ENTRYPOINT}" > "${FIXTURE_ENTRYPOINT}"
+{
+  printf 'set -e\n'
+  cat "$(dirname "${ENTRYPOINT}")"/lib/*.sh
+} > "${FIXTURE_ENTRYPOINT}"
 sed -i "s#/host#${HOST_ROOT}#g" "${FIXTURE_ENTRYPOINT}"
 
 # Fixture layout: copilot lives only in a tool-cache directory exported through

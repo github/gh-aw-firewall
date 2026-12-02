@@ -43,7 +43,7 @@ jobs:
         run: npm ci && npm run build
       - name: Build trusted AWF smoke images
         timeout-minutes: 35
-        run: bash scripts/ci/build-smoke-images.sh squid agent
+        run: bash scripts/ci/build-smoke-images.sh squid agent api-proxy
       - name: Locate trusted browser check
         id: browser_check_source
         run: |
