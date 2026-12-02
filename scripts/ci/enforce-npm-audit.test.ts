@@ -64,12 +64,34 @@ describe('npm audit acceptance', () => {
       },
       metadata: { vulnerabilities: { high: 0, critical: 2 } },
     };
-    expect(validateAcceptances(rootConfig, currentTime).map((entry) => entry.package))
-      .toEqual(['cross-spawn']);
+    expect([...new Set(validateAcceptances(rootConfig, currentTime).map((entry) => entry.package))])
+      .toEqual(['cross-spawn', 'tar']);
     expect(() => enforceNpmAudit(crossSpawnReport, rootConfig, currentTime)).not.toThrow();
     expect(() => enforceNpmAudit(report(), rootConfig, currentTime)).toThrow('Unaccepted');
     expect(() => enforceNpmAudit(
       crossSpawnReport, rootConfig, new Date('2026-12-15T00:00:00Z'),
+    )).toThrow('expired');
+  });
+
+  it('accepts only the listed tar advisories reached through @yao-pkg/pkg', () => {
+    const currentTime = new Date('2026-12-02T00:00:00Z');
+    const tarIds = (rootConfig.acceptances as Array<{ package: string; advisory: string }>)
+      .filter((entry) => entry.package === 'tar').map((entry) => entry.advisory);
+    const tarReport = (ids: string[]) => ({
+      auditReportVersion: 2,
+      vulnerabilities: {
+        tar: { severity: 'high', via: ids.map((id) => advisory('tar', id)) },
+        '@yao-pkg/pkg': { severity: 'high', via: ['tar'] },
+      },
+      metadata: { vulnerabilities: { high: 2, critical: 0 } },
+    });
+    expect(tarIds).toHaveLength(15);
+    expect(() => enforceNpmAudit(tarReport(tarIds), rootConfig, currentTime)).not.toThrow();
+    expect(() => enforceNpmAudit(
+      tarReport([...tarIds, 'GHSA-25mm-r35j-6hgm']), rootConfig, currentTime,
+    )).toThrow('Unaccepted high/critical npm vulnerabilities: tar (high), @yao-pkg/pkg (high)');
+    expect(() => enforceNpmAudit(
+      tarReport(tarIds), rootConfig, new Date('2026-12-16T00:00:00Z'),
     )).toThrow('expired');
   });
 
