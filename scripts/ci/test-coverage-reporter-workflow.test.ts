@@ -1,5 +1,8 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
+import * as yaml from 'js-yaml';
+import { execFileSync, spawnSync } from 'child_process';
 
 const workflowsDir = path.resolve(__dirname, '../../.github/workflows');
 const sourcePath = path.join(workflowsDir, 'test-coverage-reporter.md');
@@ -47,12 +50,18 @@ describe('test coverage reporter workflow token optimization config', () => {
     expect(lock).not.toContain('EXPR_STEPS_DISCUSSION_TEMPLATE_OUTPUTS_DISCUSSION_BODY');
   });
 
-  it('does not cancel an active report when a newer push arrives', () => {
+  it('isolates reports by event and revision without cancelling active reports', () => {
     const source = fs.readFileSync(sourcePath, 'utf-8');
     const lock = fs.readFileSync(lockPath, 'utf-8');
 
-    expect(source).toMatch(/concurrency:\n  group: "test-coverage-reporter-\$\{\{ github\.ref \}\}"\n  cancel-in-progress: false/);
-    expect(lock).toMatch(/concurrency:\n  cancel-in-progress: false\n  group: test-coverage-reporter-\$\{\{ github\.ref \}\}/);
+    const group = 'test-coverage-reporter-${{ github.event_name }}-${{ github.event.workflow_run.head_sha || github.sha }}';
+    expect(source).toContain(`group: "${group}"`);
+    expect(lock).toContain(`group: ${group}`);
+    expect(source).toContain(`concurrency: "${group.replace('reporter-', 'reporter-agent-')}"`);
+    expect(lock).toContain(`group: "${group.replace('reporter-', 'reporter-agent-')}"`);
+    expect(lock).not.toContain('group: "gh-aw-copilot-${{ github.workflow }}"');
+    expect(source).toContain('cancel-in-progress: false');
+    expect(lock).toContain('cancel-in-progress: false');
   });
 
   it('removes unused tool injection and trims precomputed coverage context in source workflow', () => {
@@ -94,10 +103,6 @@ describe('test coverage reporter workflow token optimization config', () => {
     expect(source).toContain('git fetch --shallow-since="7 days ago" --no-tags origin HEAD');
     expect(source).not.toContain('git fetch --prune --unshallow --tags');
 
-    // Token optimization: push trigger has paths filter to reduce run frequency
-    expect(source).toContain("paths:");
-    expect(source).toContain("- 'src/**/*.ts'");
-
     // Token optimization: FUNC_AUDIT uses branch counts instead of misleading ternary line listing
     expect(source).toContain('branch count');
     expect(source).toContain('if-branches:');
@@ -136,10 +141,6 @@ describe('test coverage reporter workflow token optimization config', () => {
     expect(lock).toContain('git fetch --shallow-since=\\"7 days ago\\" --no-tags origin HEAD');
     expect(lock).not.toContain('git fetch --prune --unshallow --tags');
 
-    // Token optimization: push trigger paths filter present in compiled workflow
-    expect(lock).toContain('paths:');
-    expect(lock).toContain('src/**/*.ts');
-
     // Token optimization: FUNC_AUDIT uses branch counts (not ternary line listing)
     expect(lock).toContain('branch count');
     expect(lock).toContain('if-branches:');
@@ -147,5 +148,131 @@ describe('test coverage reporter workflow token optimization config', () => {
     // Expression variables are passed via env entries that expand at runtime
     // The compiler uses GH_AW_GITHUB_REPOSITORY for ${{ github.repository }} references
     expect(lock).toContain('GH_AW_GITHUB_REPOSITORY: ${{ github.repository }}');
+  });
+});
+
+describe('test coverage reporter artifact handoff', () => {
+  const source = yaml.load(fs.readFileSync(sourcePath, 'utf8').split(/^---$/m)[1]) as Record<string, any>;
+  const lock = yaml.load(fs.readFileSync(lockPath, 'utf8')) as Record<string, any>;
+  const producer = yaml.load(fs.readFileSync(path.join(workflowsDir, 'test-coverage.yml'), 'utf8')) as Record<string, any>;
+  const validation = source.steps.find((step: any) => step.id === 'coverage-artifact');
+
+  it('accepts only same-repository main pushes and checks out the upstream revision', () => {
+    for (const workflow of [source, lock]) {
+      expect(workflow.on.workflow_run).toEqual({
+        workflows: ['Test Coverage'], types: ['completed'], branches: ['main'],
+      });
+      expect(workflow.on.push).toBeUndefined();
+      expect(workflow.on.schedule).toBeDefined();
+      expect(workflow.on.workflow_dispatch).toBeDefined();
+    }
+    expect(source.if).toContain("github.event.workflow_run.event == 'push'");
+    expect(source.if).toContain("github.event.workflow_run.head_branch == 'main'");
+    expect(source.if).toContain('github.event.workflow_run.head_repository.full_name == github.repository');
+    expect(lock.jobs.activation.if).toContain('github.event.workflow_run.head_repository.full_name == github.repository');
+    expect(source.checkout.ref).toBe('${{ github.event.workflow_run.head_sha || github.sha }}');
+    expect(lock.jobs.agent.steps.find((step: any) => step.uses?.startsWith('actions/checkout@')).with.ref)
+      .toBe(source.checkout.ref);
+  });
+
+  it('binds the summary to both the producer run ID and SHA without changing existing coverage checks', () => {
+    const upload = producer.jobs.coverage.steps.find((step: any) => step.name === 'Upload coverage summary for reporter');
+    const download = source.steps.find((step: any) => step.id === 'download-coverage');
+    expect(upload.if).toBe("github.event_name == 'push'");
+    expect(upload.with).toMatchObject({
+      name: 'coverage-summary-${{ github.sha }}',
+      path: 'coverage/coverage-summary.json',
+      'if-no-files-found': 'error',
+    });
+    expect(download.with).toMatchObject({
+      name: 'coverage-summary-${{ github.event.workflow_run.head_sha }}',
+      'run-id': '${{ github.event.workflow_run.id }}',
+      'github-token': '${{ github.token }}',
+    });
+    expect(download.if).toContain("github.event.workflow_run.conclusion == 'success'");
+    expect(download['continue-on-error']).toBe(true);
+    expect(producer.jobs.coverage.name).toBe('Test Coverage Report');
+    expect(producer.jobs.coverage.steps.filter((step: any) => step.run === 'npm run test:coverage')).toHaveLength(1);
+    expect(producer.jobs.coverage.steps.find((step: any) => step.name === 'Upload coverage reports').with.name)
+      .toBe('coverage-report');
+  });
+
+  it('falls back locally for schedules, failed runs, and unavailable artifacts', () => {
+    expect(validation.if).toBe("steps.download-coverage.outcome == 'success'");
+    const coverage = source.steps.find((step: any) => step.id === 'coverage');
+    expect(coverage.if).toBe("steps.coverage-artifact.outputs.available != 'true'");
+    expect(coverage.run).toContain('npm run test:coverage');
+    expect(source.steps.some((step: any) => step.name === 'Build')).toBe(false);
+    for (const id of ['download-coverage', 'coverage-artifact', 'coverage']) {
+      const authored = source.steps.find((step: any) => step.id === id);
+      const compiled = lock.jobs.agent.steps.find((step: any) => step.id === id);
+      expect(compiled.if).toContain(authored.if);
+      expect(compiled.run).toBe(authored.run);
+      expect(compiled.with).toEqual(authored.with);
+    }
+    expect(source['safe-outputs']['create-discussion']).toEqual({
+      'title-prefix': '[Coverage Report] ', category: 'general',
+    });
+  });
+
+  describe('summary validation', () => {
+    let dir: string;
+    let sha: string;
+    const metrics = Object.fromEntries(['statements', 'branches', 'functions', 'lines'].map(
+      metric => [metric, { total: 10, covered: 8, skipped: 0, pct: 80 }],
+    ));
+
+    beforeEach(() => {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coverage-handoff-'));
+      execFileSync('git', ['init', '--quiet'], { cwd: dir });
+      execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com',
+        '-c', 'core.hooksPath=/dev/null', 'commit', '--quiet', '--allow-empty', '-m', 'fixture'], { cwd: dir });
+      sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+      fs.writeFileSync(path.join(dir, 'output'), '');
+    });
+
+    afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    function validate(content?: string, expectedSha = sha) {
+      const artifact = path.join(dir, 'artifact.json');
+      if (content !== undefined) fs.writeFileSync(artifact, content);
+      return spawnSync('bash', ['-e', '-o', 'pipefail', '-c', validation.run], {
+        cwd: dir, encoding: 'utf8',
+        env: {
+          ...process.env, COVERAGE_SHA: expectedSha, COVERAGE_ARTIFACT: artifact,
+          GITHUB_OUTPUT: path.join(dir, 'output'),
+        },
+      });
+    }
+
+    it('reuses valid coverage and normalizes producer workspace paths', () => {
+      const result = validate(JSON.stringify({
+        total: metrics, '/producer/workspace/src/cli.ts': metrics,
+      }));
+      expect(result.status).toBe(0);
+      expect(fs.readFileSync(path.join(dir, 'output'), 'utf8')).toBe('available=true\n');
+      expect(JSON.parse(fs.readFileSync(path.join(dir, 'coverage/coverage-summary.json'), 'utf8')))
+        .toEqual({ total: metrics, 'src/cli.ts': metrics });
+    });
+
+    it.each([
+      ['missing file', undefined],
+      ['malformed JSON', '{'],
+      ['missing totals', '{}'],
+      ['missing metrics', '{"total":{}}'],
+      ['invalid percentage', JSON.stringify({ total: { ...metrics, lines: { pct: 101 } } })],
+    ])('falls back for %s', (_, content) => {
+      expect(validate(content).status).toBe(0);
+      expect(fs.readFileSync(path.join(dir, 'output'), 'utf8')).toBe('');
+      expect(fs.existsSync(path.join(dir, 'coverage/coverage-summary.json'))).toBe(false);
+    });
+
+    it('never uses coverage from a different revision', () => {
+      const result = validate(JSON.stringify({ total: metrics }), '0'.repeat(40));
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain('Coverage revision does not match checkout');
+      expect(fs.readFileSync(path.join(dir, 'output'), 'utf8')).toBe('');
+      expect(fs.existsSync(path.join(dir, 'coverage/coverage-summary.json'))).toBe(false);
+    });
   });
 });
