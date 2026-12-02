@@ -485,6 +485,68 @@ else
   fail "run_chroot_command() does not export LD_LIBRARY_PATH from BROWSER_LD_LIBRARY_PATH"
 fi
 
+run_claude_config_fixture() {
+  local mode="$1" chroot_enabled="$2" tmp_dir result=0
+  tmp_dir="$(mktemp -d)"
+  local home="${tmp_dir}/agent home" host_root="${tmp_dir}/host-root"
+  if [ "${chroot_enabled}" = "true" ]; then
+    home="/home/agent home"
+  fi
+  local fake_home="${home}"
+  if [ "${chroot_enabled}" = "true" ]; then
+    fake_home="${host_root}${home}"
+  fi
+  mkdir -p "${fake_home}"
+  if [ "${mode}" != "fresh" ]; then
+    mkdir "${fake_home}/.claude"
+    chmod 777 "${fake_home}/.claude"
+    case "${mode}" in
+      match) printf '%s\n' '{"apiKeyHelper":"helper","other":true}' ;;
+      stale|fallback) printf '%s\n' '{"apiKeyHelper":"old","other":true}' ;;
+      missing) printf '%s\n' '{"other":true}' ;;
+    esac > "${fake_home}/.claude.json"
+    cp "${fake_home}/.claude.json" "${fake_home}/.claude/settings.json"
+    chmod 666 "${fake_home}/.claude.json" "${fake_home}/.claude/settings.json"
+  fi
+  write_entrypoint_fixture "${tmp_dir}/entrypoint.sh"
+  : > "${tmp_dir}/chown-calls"
+  HOME="${home}" AWF_CHROOT_ENABLED="${chroot_enabled}" AWF_TEST_HOST_ROOT="${host_root}" \
+    AWF_USER_UID=1111 AWF_USER_GID=2222 AWF_CHROOT_IDENTITY_UID=3333 AWF_CHROOT_IDENTITY_GID=4444 \
+    AWF_TEST_CHOWN_CALLS="${tmp_dir}/chown-calls" CLAUDE_CODE_API_KEY_HELPER=helper \
+    bash -ec '
+      . "$1"
+      id() { case "$1" in -u) echo 5555 ;; -g) echo 6666 ;; esac; }
+      chown() { printf "%s\n" "$*" >> "${AWF_TEST_CHOWN_CALLS}"; }
+      if [ "$3" = fallback ]; then node() { return 1; }; fi
+      umask 000
+      configure_claude_api_key > /dev/null
+      expected_owner=5555:6666
+      [ "$4" != true ] || expected_owner=3333:4444
+      [ "$(stat -c %a "$2/.claude")" = 700 ]
+      grep -Fxq "$expected_owner $2/.claude" "${AWF_TEST_CHOWN_CALLS}"
+      for file in "$2/.claude.json" "$2/.claude/settings.json"; do
+        [ "$(stat -c %a "$file")" = 600 ]
+        grep -Fxq "$expected_owner $file" "${AWF_TEST_CHOWN_CALLS}"
+        grep -q "\"apiKeyHelper\":\"helper\"" "$file"
+        if [ "$3" != fresh ] && [ "$3" != fallback ]; then
+          grep -q "\"other\":true" "$file"
+        fi
+      done
+    ' _ "${tmp_dir}/entrypoint.sh" "${fake_home}" "${mode}" "${chroot_enabled}" || result=$?
+  rm -rf "${tmp_dir}"
+  return "${result}"
+}
+
+for chroot_enabled in false true; do
+  for claude_mode in fresh match stale missing fallback; do
+    if run_claude_config_fixture "${claude_mode}" "${chroot_enabled}"; then
+      pass "configure_claude_api_key() secures ${claude_mode} config (chroot=${chroot_enabled})"
+    else
+      fail "configure_claude_api_key() failed to secure ${claude_mode} config (chroot=${chroot_enabled})"
+    fi
+  done
+done
+
 run_configure_jvm_proxy_gradle_fixture() {
   local mode="$1" chroot_enabled="$2" tmp_dir result=0
   tmp_dir="$(mktemp -d)"

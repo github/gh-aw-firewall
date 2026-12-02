@@ -16,11 +16,21 @@ if [ -n "$CLAUDE_CODE_API_KEY_HELPER" ]; then
   if [ "${AWF_CHROOT_ENABLED}" = "true" ]; then
     LEGACY_CONFIG_FILE="/host$HOME/.claude.json"
     SETTINGS_DIR="/host$HOME/.claude"
+    local config_uid="${AWF_CHROOT_IDENTITY_UID:-${AWF_USER_UID:-1000}}"
+    local config_gid="${AWF_CHROOT_IDENTITY_GID:-${AWF_USER_GID:-${config_uid}}}"
   else
     LEGACY_CONFIG_FILE="$HOME/.claude.json"
     SETTINGS_DIR="$HOME/.claude"
+    local config_uid config_gid
+    config_uid="$(id -u awfuser)"
+    config_gid="$(id -g awfuser)"
   fi
   SETTINGS_FILE="$SETTINGS_DIR/settings.json"
+
+  secure_claude_config_path() {
+    chmod "$2" "$1" || return 1
+    chown "${config_uid}:${config_gid}" "$1" 2>/dev/null || true
+  }
 
   # Helper: write or validate apiKeyHelper in a config file
   write_api_key_helper() {
@@ -28,6 +38,7 @@ if [ -n "$CLAUDE_CODE_API_KEY_HELPER" ]; then
     local label="$2"
 
     if [ -f "$config_file" ]; then
+      secure_claude_config_path "$config_file" 600
       if grep -q '"apiKeyHelper"' "$config_file"; then
         CONFIGURED_HELPER=$(grep -o '"apiKeyHelper":"[^"]*"' "$config_file" | cut -d'"' -f4)
         if [ "$CONFIGURED_HELPER" != "$CLAUDE_CODE_API_KEY_HELPER" ]; then
@@ -41,11 +52,9 @@ if [ -n "$CLAUDE_CODE_API_KEY_HELPER" ]; then
                obj.apiKeyHelper = process.env.AWF_KEY_HELPER;
                fs.writeFileSync(f, JSON.stringify(obj) + '\n');
              " 2>/dev/null; then
-            chmod 666 "$config_file"
             echo "[entrypoint] ✓ Updated apiKeyHelper in $label"
           else
             echo "{\"apiKeyHelper\":\"$CLAUDE_CODE_API_KEY_HELPER\"}" > "$config_file"
-            chmod 666 "$config_file"
             echo "[entrypoint] ✓ Wrote apiKeyHelper to $label (overwrite fallback)"
           fi
         else
@@ -65,19 +74,17 @@ if [ -n "$CLAUDE_CODE_API_KEY_HELPER" ]; then
              obj.apiKeyHelper = helper;
              fs.writeFileSync(file, JSON.stringify(obj) + '\n');
            " 2>/dev/null; then
-          chmod 666 "$config_file"
           echo "[entrypoint] ✓ Merged apiKeyHelper into $label"
         else
           # Fallback if node is unavailable or the file is not valid JSON
           echo "{\"apiKeyHelper\":\"$CLAUDE_CODE_API_KEY_HELPER\"}" > "$config_file"
-          chmod 666 "$config_file"
           echo "[entrypoint] ✓ Wrote apiKeyHelper to $label (overwrite fallback)"
         fi
       fi
     else
       echo "[entrypoint] Creating $label with apiKeyHelper..."
-      echo "{\"apiKeyHelper\":\"$CLAUDE_CODE_API_KEY_HELPER\"}" > "$config_file"
-      chmod 666 "$config_file"
+      (umask 077; echo "{\"apiKeyHelper\":\"$CLAUDE_CODE_API_KEY_HELPER\"}" > "$config_file")
+      secure_claude_config_path "$config_file" 600
       echo "[entrypoint] ✓ Created $label with apiKeyHelper: $CLAUDE_CODE_API_KEY_HELPER"
     fi
   }
@@ -86,8 +93,8 @@ if [ -n "$CLAUDE_CODE_API_KEY_HELPER" ]; then
   write_api_key_helper "$LEGACY_CONFIG_FILE" "$LEGACY_CONFIG_FILE"
 
   # Write to settings path (~/.claude/settings.json) for Claude Code v2.1.81+
-  mkdir -p "$SETTINGS_DIR"
-  chmod 777 "$SETTINGS_DIR" 2>/dev/null || true
+  (umask 077; mkdir -p "$SETTINGS_DIR")
+  secure_claude_config_path "$SETTINGS_DIR" 700
   write_api_key_helper "$SETTINGS_FILE" "$SETTINGS_FILE"
 fi
 }
