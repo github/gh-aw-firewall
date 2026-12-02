@@ -69,8 +69,10 @@ describe('offline scheduled source maintenance: capture', () => {
         expect(file.sha256).toBe(hash(bytes));
         const characters = Array.from(bytes.toString('utf8'));
         for (const locator of file.locators) {
-          expect(characters.slice(locator.offset, locator.offset + Array.from(locator.match).length).join(''))
-            .toBe(locator.match);
+          expect(Object.keys(locator).sort()).toEqual(['kind', 'line', 'offset']);
+          expect(Number.isInteger(locator.offset)).toBe(true);
+          expect(locator.offset).toBeGreaterThanOrEqual(0);
+          expect(locator.offset).toBeLessThan(characters.length);
           expect(characters.slice(0, locator.offset).filter(character => character === '\n').length + 1)
             .toBe(locator.line);
         }
@@ -80,15 +82,20 @@ describe('offline scheduled source maintenance: capture', () => {
     const raw = index.files.find((file: { file: string }) => file.file.endsWith('.raw'));
     expect(new Set(raw.locators.map((locator: { kind: string }) => locator.kind)))
       .toEqual(new Set(['heading', 'model', 'price', 'date']));
-    expect(raw.locators).toEqual(expect.arrayContaining([
-      expect.objectContaining({ kind: 'model', match: 'gpt-6.1-sol', line: 2 }),
-      expect.objectContaining({ kind: 'date', match: '2026-12-02', line: 2 }),
-      expect.objectContaining({ kind: 'model', match: 'gpt-6.1-sol', line: 3 }),
-      expect.objectContaining({ kind: 'model', match: '"id": "vendor/new-model-1"', line: 4 }),
-      expect.objectContaining({ kind: 'price', match: '$1.25', line: 3 }),
-      expect.objectContaining({ kind: 'date', match: 'December 2, 2026', line: 4 }),
-      expect.objectContaining({ kind: 'model', match: 'claude-sonnet-5', line: 5, offset: expect.any(Number) }),
-    ]));
+    for (const { kind, match, line } of [
+      { kind: 'model', match: 'gpt-6.1-sol', line: 2 },
+      { kind: 'date', match: '2026-12-02', line: 2 },
+      { kind: 'model', match: 'gpt-6.1-sol', line: 3 },
+      { kind: 'model', match: '"id": "vendor/new-model-1"', line: 4 },
+      { kind: 'price', match: '$1.25', line: 3 },
+      { kind: 'date', match: 'December 2, 2026', line: 4 },
+      { kind: 'model', match: 'claude-sonnet-5', line: 5 },
+    ]) {
+      const lineOffset = document.split('\n').slice(0, line - 1)
+        .reduce((offset, text) => offset + text.length + 1, 0);
+      const offset = Array.from(document.slice(0, document.indexOf(match, lineOffset))).length;
+      expect(raw.locators).toContainEqual({ kind, line, offset });
+    }
     expect(raw.locators.at(-1).offset).toBeGreaterThan(4000);
     expect(index.files[0].locators.every((locator: { line: number }) => locator.line === 1)).toBe(true);
   });
