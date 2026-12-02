@@ -40,8 +40,7 @@ const INFERENCE_PATHS = [
   '/responses',
   '/v1/decisions',
   '/decisions',
-  '/v1/systemone',
-  '/systemone',
+  '/providers/microsoft/v1/systemone',
   '/v1/messages',
 ];
 

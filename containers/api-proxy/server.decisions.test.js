@@ -15,6 +15,19 @@ jest.mock('./providers/copilot-auth', () => {
   };
 });
 
+jest.mock('./model-reasoning', () => {
+  const actual = jest.requireActual('./model-reasoning');
+  return {
+    ...actual,
+    getReasoningScope(provider, targetHost, targetScheme, req) {
+      if (mockGithubBackend && provider === 'copilot') {
+        return actual.getReasoningScope(provider, 'api.githubcopilot.com', 'https', req);
+      }
+      return actual.getReasoningScope(provider, targetHost, targetScheme, req);
+    },
+  };
+});
+
 jest.mock('./otel', () => ({
   startRequestSpan: () => ({ setAttribute() {}, setAttributes() {}, addEvent() {} }),
   setTokenAttributes() {},
@@ -405,6 +418,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
 
   test.each([
     ['/responses', 'microsoft-decision-1-1'],
+    ['/messages', 'microsoft-decision-1-1'],
     ['/systemone', 'gpt-6-luna-decisions'],
     ['/decisions', 'gpt-6-luna'],
   ])('rejects unsupported GitHub Copilot pair %s / %s before dispatch', async (endpoint, model) => {
@@ -413,6 +427,14 @@ describe('OpenAI Decisions HTTP conformance', () => {
       status: 400, error: { code: 'unsupported_endpoint_for_model' },
     });
     expect(requests).toHaveLength(0);
+  });
+
+  test('keeps the existing invocation limit behavior for custom System One deployments', async () => {
+    process.env.AWF_MAX_RUNS = '1';
+    await startCopilotProxy('gho_' + 'sidecar-placeholder');
+    await post('/systemone', { model: 'private-model' });
+    await post('/systemone', { model: 'private-model' });
+    expect(requests.map(request => request.url)).toEqual(['/v1/systemone', '/v1/systemone']);
   });
 
   test('live Copilot discovery overrides maintained endpoint support but does not authorize agent use', async () => {

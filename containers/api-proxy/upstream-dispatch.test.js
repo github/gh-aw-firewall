@@ -62,6 +62,16 @@ test.each(['/v1/decisions', '/v1/responses'])('keeps native OpenAI Luna dual-use
   expect(h.https.request).toHaveBeenCalledTimes(1);
 });
 
+test('does not apply native Copilot protocol evidence to a cleartext deployment', () => {
+  const h = setup();
+  h.dispatch({}, {
+    ...h.context,
+    provider: 'copilot', targetHost: 'api.githubcopilot.com', targetScheme: 'http',
+    upstreamPath: '/v1/systemone', body: Buffer.from('{"model":"deployment-model"}'),
+  });
+  expect(h.http.request).toHaveBeenCalledTimes(1);
+});
+
 test('rechecks trace propagation for each outbound attempt before signing', () => {
   const saved = process.env.OPENAI_API_TARGET;
   process.env.OPENAI_API_TARGET = 'https://api.example.com';
@@ -165,7 +175,7 @@ test('rejects unsupported reasoning effort before beginning a budget attempt', (
   h.context.req.awfRouting = {};
   h.dispatch({}, h.context);
   expect(validateReasoningEffort).toHaveBeenCalledWith(
-    h.context.body, 'openai', h.context.upstreamPath, undefined, h.context.req,
+    { model: 'fixture', messages: [] }, 'openai', h.context.upstreamPath, undefined, h.context.req,
     { targetHost: h.context.targetHost, targetScheme: 'https' },
   );
   expect(h.modelBudget.beginAttempt).not.toHaveBeenCalled();

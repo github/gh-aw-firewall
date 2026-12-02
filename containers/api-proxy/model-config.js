@@ -23,6 +23,7 @@ const { resolveModelSelector } = require('./model-selector');
 const { captureRuntimePricing } = require('./runtime-model-catalog');
 const { pinRequestEligibility, isModelEligible, isModelHarnessEligible } = require('./model-eligibility');
 const { getReasoningScope } = require('./model-reasoning');
+const { isDecisionOnlyModel } = require('./decision-model-endpoints');
 const { getFallbackModels } = require('./model-fallback-chain');
 const { stripRedundantProviderPrefix } = require('./model-utils');
 const { splitModelParameters } = require('./model-parameters');
@@ -223,8 +224,14 @@ function makeModelBodyTransform(
       req.awfScopedAuto = true;
     }
     const resolveWithAliases = async (aliasOptions = {}) => {
+      const aliasModels = () => {
+        const models = resolvableModels();
+        return aliasOptions.allowCopilotAutoAlias && models.copilot
+          ? { ...models, copilot: models.copilot.filter(id => !isDecisionOnlyModel(id, 'copilot', requestScope)) }
+          : models;
+      };
       let resolved = rewriteModelInBody(
-        body, provider, MODEL_ALIASES.models, resolvableModels(),
+        body, provider, MODEL_ALIASES.models, aliasModels(),
         null, MODEL_POLICY_CONFIG, eligibilityRequest, aliasOptions,
       );
       if (!resolved) {
@@ -233,7 +240,7 @@ function makeModelBodyTransform(
           await refreshModels();
           lastAliasRefreshAt = Date.now();
           resolved = rewriteModelInBody(
-            body, provider, MODEL_ALIASES.models, resolvableModels(),
+            body, provider, MODEL_ALIASES.models, aliasModels(),
             null, MODEL_POLICY_CONFIG, eligibilityRequest, aliasOptions,
           );
         }

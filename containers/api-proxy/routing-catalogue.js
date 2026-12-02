@@ -1,7 +1,7 @@
 'use strict';
 
 const { createRoutingError } = require('./routing-errors');
-const { lookupExactModelEndpoints, lookupModelRoutingMetadata } = require('./model-api-mapping');
+const { isNativeMaintainedEndpointScope, lookupExactModelEndpoints, lookupModelRoutingMetadata } = require('./model-api-mapping');
 const { createModelReasoningIndex, resolveModelReasoning, pinModelReasoning, NATIVE_PROVIDER_HOSTS } = require('./model-reasoning');
 const { getAutomaticModelEligibilityBlock } = require('./automatic-model-eligibility');
 const { getDecisionProtocol } = require('./proxy-utils');
@@ -64,14 +64,6 @@ function freezeModel(model) {
   if (model.efforts) Object.freeze(model.efforts);
   if (model.protocols) Object.freeze(model.protocols);
   return Object.freeze(model);
-}
-
-function isNativeMaintainedEndpointScope(provider, scope) {
-  if (scope?.deployment !== undefined) return false;
-  if (provider === 'copilot') {
-    return scope?.channel === undefined || scope.channel === 'copilot-api';
-  }
-  return scope?.channel === undefined || scope.channel === 'native-api';
 }
 
 function normalizeModel(id, metadata, provider, scope, records, reasoningOptions) {
@@ -210,7 +202,6 @@ module.exports = {
   createRoutingCatalogue,
   hasLiveEndpointMetadata,
   isNativeAdapter,
-  isNativeMaintainedEndpointScope,
   normalizeModel,
   recognizeAgentEndpointProtocol,
 };

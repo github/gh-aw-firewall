@@ -107,6 +107,11 @@ function lookupModelEndpoints(model, provider) {
   return null;
 }
 
+function isNativeMaintainedEndpointScope(provider, scope) {
+  const channel = provider === 'copilot' ? 'copilot-api' : 'native-api';
+  return scope?.deployment === undefined && (scope?.channel === undefined || scope.channel === channel);
+}
+
 function lookupExactModelEndpoints(model, provider) {
   if (!_mapping || !model || !provider) return null;
   const prov = _mapping.providers?.[provider];
@@ -222,6 +227,7 @@ module.exports = {
   getModelApiMapping,
   getModelApiMappingReflect,
   hasExactModelEndpointEvidence,
+  isNativeMaintainedEndpointScope,
   isFamilyPatternOnlyEndpoint,
   lookupExactModelEndpoints,
   lookupExactModelProtocolToolCalls,

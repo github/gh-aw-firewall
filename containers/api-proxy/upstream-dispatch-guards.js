@@ -2,20 +2,24 @@
 
 const { validateReasoningEffort } = require('./reasoning-effort-validation');
 const { sanitizeForLog } = require('./logging');
-const { getRequestModel } = require('./model-fallback-chain');
-const { isInferenceRequest } = require('./upstream-log');
+const { parseBodyAsObject } = require('./body-utils');
+const { getPricingEndpoint } = require('./proxy-utils');
+const { recognizeAgentEndpointProtocol } = require('./routing-catalogue');
 const { buildDecisionEndpointError } = require('./decision-model-endpoints');
 
 function validateAttemptModel({ body, provider, upstreamPath, req, targetHost, targetScheme }) {
-  if ((provider === 'copilot' || provider === 'openai') && isInferenceRequest(req.method, upstreamPath)) {
+  const parsed = parseBodyAsObject(body);
+  const pathname = upstreamPath.split('?', 1)[0].replace(/\/+$/, '');
+  if (req.method === 'POST' && (provider === 'copilot' || provider === 'openai') &&
+      (getPricingEndpoint(upstreamPath) || recognizeAgentEndpointProtocol(pathname))) {
     const error = buildDecisionEndpointError({
-      model: getRequestModel(body, upstreamPath)?.model,
+      model: parsed?.model,
       path: upstreamPath, provider, req, targetHost, targetScheme,
     });
     if (error) return error;
   }
   try {
-    validateReasoningEffort(body, provider, upstreamPath, req.awfRuntimePricing, req, { targetHost, targetScheme });
+    validateReasoningEffort(parsed, provider, upstreamPath, req.awfRuntimePricing, req, { targetHost, targetScheme });
   } catch (error) {
     if (error.code !== 'unsupported_reasoning_effort') throw error;
     return error;

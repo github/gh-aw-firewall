@@ -6,7 +6,7 @@ const { isGithubCopilotCatalogTarget } = require('./providers/copilot-auth');
 const { extractRequestModel } = require('./upstream-error-logging');
 
 function setupTokenTracking(proxyRes, body, {
-  requestId, provider, req, res, targetHost, upstreamPath, startTime, billingInfo,
+  requestId, provider, req, res, targetHost, targetScheme = 'https', upstreamPath, startTime, billingInfo,
   initiatorSent, span, isStreaming,
   trackTokenUsage, sanitizeForLog, metrics, otel, logRequest, wireApiCompatibility,
 }) {
@@ -15,7 +15,7 @@ function setupTokenTracking(proxyRes, body, {
   const requestedEndpoint = wireApiCompatibility?.requestedEndpoint || null;
   const upstreamEndpoint = wireApiCompatibility?.upstreamEndpoint || null;
   const endpoint = getPricingEndpoint(upstreamEndpoint || upstreamPath || requestedEndpoint || req.url);
-  const githubCopilotBackend = targetHost ? isGithubCopilotCatalogTarget(targetHost) : undefined;
+  const githubCopilotBackend = targetHost ? isGithubCopilotCatalogTarget(`${targetScheme}://${targetHost}`) : undefined;
   const preferDispatchedModel = provider === 'copilot' && githubCopilotBackend &&
     purpose === 'routing_classification' && endpoint !== undefined;
   const requestModel = extractRequestModel(body);

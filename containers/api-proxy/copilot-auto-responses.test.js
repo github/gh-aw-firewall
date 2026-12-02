@@ -115,14 +115,14 @@ describe('Copilot Responses auto routing', () => {
 
   it('lets explicit custom apiProxy.models.auto overrides take precedence on Responses even when inventory includes auto, while leaving bare Chat Completions auto untouched', async () => {
     process.env.AWF_MODEL_ALIASES = JSON.stringify({
-      models: { auto: ['copilot/gpt-5.4-codex'] },
+      models: { auto: ['copilot/gpt-6-luna-decisions', 'copilot/gpt-5.4-codex'] },
     });
     jest.isolateModules(() => {
       ({ makeModelBodyTransform } = require('./model-config'));
     });
 
     const transformWithAutoInInventory = createTransform({
-      models: { copilot: ['auto', ...models.copilot] },
+      models: { copilot: ['auto', 'gpt-6-luna-decisions', ...models.copilot] },
     });
     const responsesResult = await transformWithAutoInInventory(
       Buffer.from(JSON.stringify({ model: 'auto', input: 'Hello' })),

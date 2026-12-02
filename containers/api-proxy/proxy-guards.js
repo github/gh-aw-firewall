@@ -173,14 +173,14 @@ function getCurrentGuardChecks(model, provider, pricingOptions) {
   }, model, provider);
 }
 
-function enforceGuards({ body, provider, req, res, requestId, startTime, span, inboundBytes, upstreamPath, targetHost }) {
+function enforceGuards({ body, provider, req, res, requestId, startTime, span, inboundBytes, upstreamPath, targetHost, targetScheme = 'https' }) {
   const checkModelMultiplier = req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH';
   const model = checkModelMultiplier ? extractModelFromBody(body) : null;
 
   const pricingOptions = {
     ...(Object.hasOwn(req, 'awfCatalogue') ? { catalogue: req.awfCatalogue, runtimeCatalog: req.awfRuntimePricing } : {}),
     ...(upstreamPath ? { endpoint: getPricingEndpoint(upstreamPath) } : {}),
-    ...(targetHost ? { githubCopilotBackend: isGithubCopilotCatalogTarget(targetHost) } : {}),
+    ...(targetHost ? { githubCopilotBackend: isGithubCopilotCatalogTarget(`${targetScheme}://${targetHost}`) } : {}),
   };
   const guardChecks = getCurrentGuardChecks(model, provider, pricingOptions);
 
