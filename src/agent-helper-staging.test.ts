@@ -1,10 +1,12 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-const entrypointSource = fs.readFileSync(
-  path.resolve(__dirname, '../containers/agent/entrypoint.sh'),
-  'utf8',
-);
+const agentDirectory = path.resolve(__dirname, '../containers/agent');
+const entrypointSource = [
+  fs.readFileSync(path.join(agentDirectory, 'entrypoint.sh'), 'utf8'),
+  ...fs.readdirSync(path.join(agentDirectory, 'lib')).filter((name) => name.endsWith('.sh'))
+    .map((name) => fs.readFileSync(path.join(agentDirectory, 'lib', name), 'utf8')),
+].join('\n');
 
 /**
  * AWF stages several helpers on the host side of the chroot before the agent
