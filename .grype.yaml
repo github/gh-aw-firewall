@@ -710,6 +710,26 @@ ignore:
       version: "7.5.19"
       type: npm
 
+  # GHSA-25mm-r35j-6hgm (tar >=7.5.22 <8.0.0 -> 8.0.0, HIGH):
+  #   UnpackSync never completes sync-stream extraction after a failing entry.
+  #
+  #   Risk acceptance — NOT REACHABLE through npm's archive extraction:
+  #     npm 12.2.1 (pinned in the Dockerfiles) bundles tar 7.5.22 as a private
+  #     dependency. npm extracts package archives with tar's asynchronous
+  #     Unpack stream, not UnpackSync; the impact is a process-only hang, not
+  #     code execution or path escape.
+  #
+  #   No fix is shippable today: tar 8.0.0 is not published on npm as of
+  #   2026-12-02 (latest 7.5.23), and npm 12.2.3 still depends on ^7.5.22.
+  #   Revisit when npm bundles tar >= 8.0.0, then update the npm pin and
+  #   delete this version-scoped entry.
+  #   Advisory: https://github.com/advisories/GHSA-25mm-r35j-6hgm
+  - vulnerability: GHSA-25mm-r35j-6hgm
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+
   # ── brace-expansion bundled inside the vendored npm CLI ──────────────────────
   #
   # GHSA-mh99-v99m-4gvg (brace-expansion <=5.0.7 -> 5.0.8, HIGH):
