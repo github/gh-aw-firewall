@@ -91,6 +91,10 @@ describe('HTTP inference model policy validation', () => {
     ['openai', '/v1/unused/../responses'],
     ['openai', '/v1/%63hat/completions'],
     ['openai', '/v1/chat%2Fcompletions'],
+    ['openai', '/serving-endpoints/example/invocations'],
+    ['openai', '/v1/images/generations'],
+    ['openai', '/v1/audio/speech'],
+    ['copilot', '/v1/systemone'],
   ])('rejects an unverifiable model for %s %s', async (provider, path) => {
     expectBlocked(await send('{"model":"blocked-model"}X', { provider, path }), 'model_unverifiable');
   });
@@ -171,6 +175,56 @@ describe('HTTP inference model policy validation', () => {
     const { upstream, res } = await send('{"contents":[]}', {
       provider, path: '/v1beta/models/allowed-model:streamGenerateContent?alt=sse',
     });
+    expect(upstream.spy).toHaveBeenCalledTimes(1);
+    expect(res.end).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['openai', '/model/blocked-model/invoke'],
+    ['copilot', '/model/blocked-model/invoke-with-response-stream'],
+    ['openai', '/model/blocked-model/converse'],
+    ['copilot', '/model/blocked-model/converse-stream'],
+    ['anthropic', '/v1/projects/p/locations/us/publishers/anthropic/models/blocked-model:rawPredict'],
+    ['anthropic', '/v1/projects/p/locations/us/publishers/anthropic/models/blocked-model:streamRawPredict'],
+    ['gemini', '/v1beta/%6dodels%2Fblocked-model%3AgenerateContent'],
+    ['gemini', '/v1beta/models/blocked-model:countTokens'],
+    ['openai', '/model%2Fblocked-model%2Finvoke'],
+  ])('checks the authoritative URL model for %s %s', async (provider, path) => {
+    expectBlocked(await send('{"model":"allowed-model"}', { provider, path }), 'disallowed');
+  });
+
+  it.each([
+    ['gemini', '/v1beta/models/:generateContent'],
+    ['openai', '/model/invoke'],
+    ['openai', '/model//converse'],
+  ])('rejects an absent native URL model for %s %s', async (provider, path) => {
+    expectBlocked(await send('{"model":"allowed-model"}', { provider, path }), 'model_unverifiable');
+  });
+
+  it.each(['{}', '{"model":"allowed-model"}'])('rejects an unclassifiable path with body %s', async body => {
+    expectBlocked(await send(body, { path: '/v1/%ZZ/chat/completions' }), 'model_unverifiable');
+  });
+
+  it('uses the body model for the Vertex count-tokens service action', async () => {
+    load({ AWF_ALLOWED_MODELS: '["allowed-model"]' });
+    const { upstream, res } = await send('{"model":"allowed-model"}', {
+      provider: 'anthropic',
+      path: '/v1/projects/p/locations/us/publishers/anthropic/models/count-tokens:rawPredict',
+    });
+    expect(upstream.spy).toHaveBeenCalledTimes(1);
+    expect(res.end).not.toHaveBeenCalled();
+  });
+
+  it('still checks the body model for the Vertex count-tokens service action', async () => {
+    expectBlocked(await send('{"model":"blocked-model"}', {
+      provider: 'anthropic',
+      path: '/v1/projects/p/locations/us/publishers/anthropic/models/count-tokens:rawPredict',
+    }), 'disallowed');
+  });
+
+  it('preserves unclassifiable paths when no model policy is configured', async () => {
+    load({});
+    const { upstream, res } = await send('{}', { path: '/v1/%ZZ/chat/completions' });
     expect(upstream.spy).toHaveBeenCalledTimes(1);
     expect(res.end).not.toHaveBeenCalled();
   });

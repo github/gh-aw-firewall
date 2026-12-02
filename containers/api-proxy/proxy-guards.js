@@ -10,6 +10,7 @@
  */
 
 const metrics = require('./metrics');
+const { posix } = require('path');
 const { logRequest, sanitizeForLog } = require('./logging');
 const { writeBlockedRequestDiag } = require('./blocked-request-diagnostics');
 const { buildCommonGuardChecks } = require('./guards/common-guard-checks');
@@ -82,16 +83,30 @@ try {
  * @param {object} scope
  * @returns {boolean}
  */
-function isModelPolicyInferencePath(path, scope) {
+function isModelPolicyInferencePath(pathname, scope) {
+  return isInferenceRequest('POST', pathname, scope) ||
+    /\/(?:completions|embeddings|systemone)\/*$/.test(pathname) ||
+    /\/(?:images\/generations|audio\/speech)\/*$/.test(pathname) ||
+    /\/serving-endpoints\/[^/]+\/invocations\/*$/.test(pathname) ||
+    /^\/messages\/*$/.test(pathname) ||
+    (scope.provider === 'anthropic' && /\/messages\/*$/.test(pathname));
+}
+
+function getModelPolicyPath(path) {
   try {
     const pathname = decodeURIComponent(new URL(path, 'http://localhost').pathname);
-    return isInferenceRequest('POST', pathname, scope) ||
-      /\/(?:completions|embeddings)\/*$/.test(pathname) ||
-      /^\/messages\/*$/.test(pathname) ||
-      (scope.provider === 'anthropic' && /\/messages\/*$/.test(pathname));
+    return posix.normalize(pathname.replace(/\\/g, '/'));
   } catch {
-    return false;
+    return null;
   }
+}
+
+function getNativeInferenceModel(pathname) {
+  if (!pathname) return null;
+  if (/\/publishers\/anthropic\/models\/count-tokens:(?:rawPredict|streamRawPredict)\/*$/.test(pathname)) return null;
+  const match = pathname.match(/\/models\/(.*?):[^/]+\/*$/) ||
+    pathname.match(/\/model(?:\/(.*?))?\/(?:invoke|invoke-with-response-stream|converse|converse-stream)\/*$/);
+  return match ? { model: match[1] || '', location: 'path' } : null;
 }
 
 /**
@@ -178,11 +193,10 @@ function getCurrentGuardChecks(model, provider, pricingOptions) {
 function enforceGuards({ body, provider, req, res, requestId, startTime, span, inboundBytes, upstreamPath, targetHost, targetScheme = 'https' }) {
   const checkModelMultiplier = req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH';
   const requestPath = upstreamPath || req.url;
-  const pathModel = provider === 'gemini' || provider === 'vertex'
-    ? getRequestModel(null, requestPath)
-    : null;
+  const pathname = getModelPolicyPath(requestPath);
+  const pathModel = getNativeInferenceModel(pathname);
   const model = checkModelMultiplier
-    ? pathModel?.model || getRequestModel(body)?.model || null
+    ? pathModel ? pathModel.model : getRequestModel(body)?.model || null
     : null;
 
   const pricingOptions = {
@@ -193,8 +207,9 @@ function enforceGuards({ body, provider, req, res, requestId, startTime, span, i
     } : {}),
   };
   const guardChecks = getCurrentGuardChecks(model, provider, pricingOptions);
-  if (checkModelMultiplier && !model?.trim() && (ALLOWED_MODELS || DISALLOWED_MODELS) &&
-      isModelPolicyInferencePath(requestPath, { provider, targetHost, targetScheme })) {
+  if (checkModelMultiplier && (ALLOWED_MODELS || DISALLOWED_MODELS) &&
+      (!pathname || (!model?.trim() && (pathModel ||
+        isModelPolicyInferencePath(pathname, { provider, targetHost, targetScheme }))))) {
     guardChecks.push({
       block: { model: null, reason: 'model_unverifiable' },
       isBlocked: () => true,
@@ -242,7 +257,9 @@ function enforceGuards({ body, provider, req, res, requestId, startTime, span, i
   }
 
   const eligibilityModel = checkModelMultiplier
-    ? getRequestModel(null, req.url) || getRequestModel(body, req.url)
+    ? pathModel || (/\/publishers\/anthropic\/models\/count-tokens:(?:rawPredict|streamRawPredict)\/*$/.test(pathname || '')
+      ? getRequestModel(body)
+      : getRequestModel(null, req.url) || getRequestModel(body, req.url))
     : null;
   const aliasRejection = eligibilityModel?.location === 'body'
     ? getAliasEligibilityRejection(eligibilityModel.model, provider, req)
