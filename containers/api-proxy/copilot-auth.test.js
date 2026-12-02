@@ -330,6 +330,14 @@ describe('copilotTargetRequiresGitHubTokenPrefix', () => {
       expect(getGitHubTokenAuthPrefix('github_pat_fine_grained', target)).toBe('Bearer');
     });
 
+    it.each([
+      ['api.business.githubcopilot.com', {}],
+      ['api.enterprise.githubcopilot.com', {}],
+      ['custom-proxy.internal', { GITHUB_SERVER_URL: 'https://ghes.example.com' }],
+    ])('uses the Bearer scheme for installation tokens on %s', (target, env) => {
+      expect(getGitHubTokenAuthPrefix('ghs_test_installation', target, env)).toBe('Bearer');
+    });
+
     it('retains token for a classic PAT on a Business target', () => {
       expect(getGitHubTokenAuthPrefix('ghp_classic', 'api.business.githubcopilot.com')).toBe('token');
     });
