@@ -105,9 +105,9 @@ describe('provider-free live Docker harness workflow contract (deterministic, no
       .toContain('libcap2-bin ca-certificates');
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-live-ca-unit-'));
     try {
-      const source = fs.readFileSync(path.join(root, 'containers/agent/entrypoint.sh'), 'utf8');
+      const source = fs.readFileSync(path.join(root, 'containers/agent/lib/chroot-staging.sh'), 'utf8');
       const start = source.indexOf('copy_system_ca_bundle() {');
-      const end = source.indexOf('\ncheck_chroot_prereqs()', start);
+      const end = source.indexOf('\n}\n', start) + '\n}\n'.length;
       expect(start).toBeGreaterThan(0);
       expect(end).toBeGreaterThan(start);
       // Reproduce the original missing-store refusal without touching /host or

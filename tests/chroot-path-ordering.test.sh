@@ -16,17 +16,17 @@ pass() { echo "✓ $1"; PASS=$((PASS + 1)); }
 fail() { echo "❌ FAIL: $1"; FAIL=$((FAIL + 1)); }
 
 # ---------------------------------------------------------------------------
-# Extract the heredoc PATH-building logic from entrypoint.sh and run it in a
+# Extract the heredoc PATH-building logic from chroot-env.sh and run it in a
 # temporary sub-shell with a synthetic hostedtoolcache and GITHUB_PATH file.
 # ---------------------------------------------------------------------------
 
 # Locate the lines of the heredoc content (between the AWFEOF markers in the
 # else branch).  We pull only the lines between "Constructing default PATH"
 # comment and the closing AWFEOF.
-ENTRYPOINT="$(dirname "$0")/../containers/agent/entrypoint.sh"
+CHROOT_ENV="$(dirname "$0")/../containers/agent/lib/chroot-env.sh"
 
-if [ ! -f "${ENTRYPOINT}" ]; then
-  echo "❌ Cannot find entrypoint.sh at ${ENTRYPOINT}"
+if [ ! -f "${CHROOT_ENV}" ]; then
+  echo "❌ Cannot find chroot-env.sh at ${CHROOT_ENV}"
   exit 1
 fi
 
@@ -59,13 +59,13 @@ run_path_test() {
   local base_path="$2"           # starting PATH value
   local check_expr="$3"          # bash expression to evaluate after PATH is set
 
-  # Build the inline script from the relevant heredoc section of entrypoint.sh.
+  # Build the inline script from the relevant heredoc section of chroot-env.sh.
   # We replace the toolcache roots with fake test fixtures so the test is
   # self-contained and doesn't depend on the host runner layout.
   local script
   script="$(
     sed -n '/^# Prepend entries from \$GITHUB_PATH/,/^AWFEOF$/{ /^AWFEOF$/d; p; }' \
-      "${ENTRYPOINT}" |
+      "${CHROOT_ENV}" |
     sed \
       -e "s|/opt/hostedtoolcache|${TOOLCACHE}|g" \
       -e "s|\${HOME}/work/_tool|${RUNNER_TOOLCACHE}|g"

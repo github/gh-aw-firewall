@@ -1,7 +1,9 @@
 #!/bin/bash
 set -e
 
-ENTRYPOINT="$(dirname "$0")/../containers/agent/entrypoint.sh"
+AGENT_DIR="$(cd -- "$(dirname -- "$0")/../containers/agent" && pwd)"
+ENTRYPOINT="${AGENT_DIR}/entrypoint.sh"
+ENTRYPOINT_SOURCES=("${ENTRYPOINT}" "${AGENT_DIR}"/lib/*.sh)
 
 if [ ! -f "${ENTRYPOINT}" ]; then
   echo "❌ Cannot find entrypoint.sh at ${ENTRYPOINT}"
@@ -16,14 +18,16 @@ fail() { echo "❌ FAIL: $1"; FAIL=$((FAIL + 1)); }
 
 write_entrypoint_fixture() {
   local fixture_entrypoint="$1"
-  awk '
-    $0 == "if [[ \"${BASH_SOURCE[0]}\" == \"$0\" ]]; then" { skip=1; next }
-    skip && $0 == "fi" { skip=0; next }
-    !skip { print }
-  ' "${ENTRYPOINT}" | sed 's#/host#${AWF_TEST_HOST_ROOT}#g; s#/opt/awf/trust#${AWF_TEST_TRUST_POLICY}#g' > "${fixture_entrypoint}"
+  # Concatenate definitions only: translated fixtures need neither imports nor main.
+  {
+    printf 'set -e\n'
+    cat "${AGENT_DIR}"/lib/*.sh
+  } | sed 's#/host#${AWF_TEST_HOST_ROOT}#g; s#/opt/awf/trust#${AWF_TEST_TRUST_POLICY}#g' > "${fixture_entrypoint}"
 }
 
 required_functions=(
+  configure_output_routing
+  run_command_with_stdout
   print_banner
   setup_user_identity
   configure_dns
@@ -35,6 +39,8 @@ required_functions=(
   warn_codex_auto_model
   log_environment_details
   determine_capabilities_to_drop
+  unset_sensitive_tokens
+  run_agent_with_token_protection
   log_execution_context
   mount_host_procfs
   mount_host_cgroupfs
@@ -52,6 +58,8 @@ required_functions=(
   check_chroot_prereqs
   setup_chroot_etc
   build_path_script
+  check_runtime_ipc_paths
+  check_host_runtime_ipc
   run_chroot_command
   run_non_chroot_command
   relax_gh_aw_shared_permissions
@@ -60,18 +68,20 @@ required_functions=(
 )
 
 for fn in "${required_functions[@]}"; do
-  if grep -Eq "^${fn}\(\) \{" "${ENTRYPOINT}"; then
+  if bash -c 'source "$1"; declare -F "$2" >/dev/null' _ "${ENTRYPOINT}" "${fn}"; then
     pass "${fn}() is defined"
   else
     fail "${fn}() is not defined"
   fi
 done
 
-if bash -n "${ENTRYPOINT}"; then
-  pass "entrypoint.sh passes bash syntax check"
-else
-  fail "entrypoint.sh failed bash syntax check"
-fi
+for source_file in "${ENTRYPOINT_SOURCES[@]}"; do
+  if bash -n "${source_file}"; then
+    pass "${source_file##*/} passes bash syntax check"
+  else
+    fail "${source_file##*/} failed bash syntax check"
+  fi
+done
 
 MAIN_BLOCK="$(awk '
   /^main\(\) \{/ { in_main=1; next }
@@ -80,6 +90,7 @@ MAIN_BLOCK="$(awk '
 ' "${ENTRYPOINT}")"
 
 required_calls=(
+  'configure_output_routing'
   'print_banner'
   'setup_user_identity'
   'configure_dns'
@@ -121,13 +132,13 @@ CHROOT_BLOCK="$(awk '
   /^[[:space:]]*run_chroot_command\(\)[[:space:]]*\{[[:space:]]*$/ { in_fn=1; next }
   in_fn && /^[[:space:]]*}[[:space:]]*$/ { in_fn=0; exit }
   in_fn { print }
-' "${ENTRYPOINT}")"
+' "${AGENT_DIR}/lib/execution.sh")"
 
 COPY_SYSTEM_CA_BUNDLE_BLOCK="$(awk '
   /^[[:space:]]*copy_system_ca_bundle\(\)[[:space:]]*\{[[:space:]]*$/ { in_fn=1; next }
   in_fn && /^}[[:space:]]*$/ { in_fn=0; exit }
   in_fn { print }
-' "${ENTRYPOINT}")"
+' "${AGENT_DIR}/lib/chroot-staging.sh")"
 
 chroot_helpers=(
   'mount_host_procfs'
@@ -159,8 +170,8 @@ for helper in "${chroot_helpers[@]}"; do
   pass "run_chroot_command() calls ${helper} in order"
 done
 
-if grep -Fq 'umount /host/sys/fs/cgroup' "${ENTRYPOINT}" && \
-   grep -Fq 'Could not remove writable cgroup mount; refusing to start sandbox command' "${ENTRYPOINT}"; then
+if grep -Fq 'umount /host/sys/fs/cgroup' "${ENTRYPOINT_SOURCES[@]}" && \
+   grep -Fq 'Could not remove writable cgroup mount; refusing to start sandbox command' "${ENTRYPOINT_SOURCES[@]}"; then
   pass "mount_host_cgroupfs() removes a mount that cannot be made read-only"
 else
   fail "mount_host_cgroupfs() may leave a writable cgroup mount behind"
@@ -357,7 +368,7 @@ for mode in missing raw-only visible relative relative-parent relative-fallback 
   fi
 done
 
-if grep -Eq '\[ -n "\$\{SYSTEM_CA_CHROOT\}" \]' "${ENTRYPOINT}"; then
+if grep -Eq '\[ -n "\$\{SYSTEM_CA_CHROOT\}" \]' "${ENTRYPOINT_SOURCES[@]}"; then
   pass "run_chroot_command() cleans up copied system CA bundles"
 else
   fail "run_chroot_command() does not clean up copied system CA bundles"
@@ -461,14 +472,14 @@ else
   fail "copy_browser_libs() does not stage Chromium/Playwright runtime libraries correctly"
 fi
 
-if grep -Eq '\[ -n "\$\{BROWSER_LD_LIBRARY_PATH\}" \]' "${ENTRYPOINT}"; then
+if grep -Eq '\[ -n "\$\{BROWSER_LD_LIBRARY_PATH\}" \]' "${ENTRYPOINT_SOURCES[@]}"; then
   pass "run_chroot_command() cleans up staged browser runtime libraries"
 else
   fail "run_chroot_command() does not clean up staged browser runtime libraries"
 fi
 
-if grep -Fq 'LD_LIBRARY_PATH_CMD' "${ENTRYPOINT}" && \
-   grep -Fq 'export LD_LIBRARY_PATH=${BROWSER_LD_LIBRARY_PATH}' "${ENTRYPOINT}"; then
+if grep -Fq 'LD_LIBRARY_PATH_CMD' "${ENTRYPOINT_SOURCES[@]}" && \
+   grep -Fq 'export LD_LIBRARY_PATH=${BROWSER_LD_LIBRARY_PATH}' "${ENTRYPOINT_SOURCES[@]}"; then
   pass "run_chroot_command() exports LD_LIBRARY_PATH from BROWSER_LD_LIBRARY_PATH before exec"
 else
   fail "run_chroot_command() does not export LD_LIBRARY_PATH from BROWSER_LD_LIBRARY_PATH"

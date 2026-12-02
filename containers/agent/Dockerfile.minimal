@@ -43,6 +43,7 @@ RUN if ! getent group awfuser >/dev/null 2>&1; then \
 # Copy entrypoint scripts
 COPY setup-iptables.sh /usr/local/bin/setup-iptables.sh
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY lib/ /usr/local/bin/lib/
 COPY trust/ /opt/awf/trust/
 RUN sh /opt/awf/trust/install-system-trust.sh
 RUN chmod +x /usr/local/bin/setup-iptables.sh /usr/local/bin/entrypoint.sh

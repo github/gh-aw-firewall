@@ -6,8 +6,8 @@ set -e
 echo "=== User Mode Integration Test ==="
 echo ""
 
-# Check that entrypoint.sh contains gosu
-if ! grep -q "exec gosu awfuser" containers/agent/entrypoint.sh; then
+# Check that the entrypoint execution module contains gosu
+if ! grep -q "exec gosu awfuser" containers/agent/lib/execution.sh; then
   echo "❌ FAIL: entrypoint.sh doesn't use gosu to drop privileges"
   exit 1
 fi
@@ -27,8 +27,8 @@ if ! grep -q "gosu" containers/agent/Dockerfile; then
 fi
 echo "✓ Dockerfile installs gosu"
 
-# Check that entrypoint.sh has runtime UID adjustment
-if ! grep -q "AWF_USER_UID" containers/agent/entrypoint.sh; then
+# Check that the entrypoint identity module has runtime UID adjustment
+if ! grep -q "AWF_USER_UID" containers/agent/lib/identity-dns-ssl.sh; then
   echo "❌ FAIL: entrypoint.sh doesn't have runtime UID adjustment"
   exit 1
 fi
