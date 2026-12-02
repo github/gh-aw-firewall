@@ -13,9 +13,16 @@ function areDecisionOnlyEndpoints(endpoints) {
   return !!endpoints?.length && endpoints.every(getDecisionProtocol);
 }
 
-function isDecisionOnlyModel(id, provider, scope) {
+function getLiveEndpoints(runtimeCatalog, provider, id) {
+  return runtimeCatalog?.[provider]?.find(record => record.id.toLowerCase() === id &&
+    isFirstPartyDecisionScope(provider, record.scope))?.supportedEndpoints;
+}
+
+function isDecisionOnlyModel(id, provider, scope, runtimeCatalog) {
   if (!isFirstPartyDecisionScope(provider, scope)) return false;
-  return areDecisionOnlyEndpoints(lookupExactModelEndpoints(id?.toLowerCase(), provider)?.endpoints);
+  const key = id?.toLowerCase();
+  return areDecisionOnlyEndpoints(lookupExactModelEndpoints(key, provider)?.endpoints) ||
+    areDecisionOnlyEndpoints(getLiveEndpoints(runtimeCatalog, provider, key));
 }
 
 function buildDecisionEndpointError({ model, path, provider, req, targetHost, targetScheme = 'https' }) {
@@ -24,8 +31,7 @@ function buildDecisionEndpointError({ model, path, provider, req, targetHost, ta
   if (!isFirstPartyDecisionScope(provider, scope)) return null;
   const id = model.trim().toLowerCase();
   const protocol = getPricingEndpoint(path);
-  const live = req.awfRuntimePricing?.[provider]?.find(record => record.id.toLowerCase() === id &&
-    isFirstPartyDecisionScope(provider, record.scope))?.supportedEndpoints;
+  const live = getLiveEndpoints(req.awfRuntimePricing, provider, id);
   if (protocol) {
     const endpoints = Array.isArray(live) ? live : lookupExactModelEndpoints(id, provider)?.endpoints;
     if (endpoints?.some(endpoint => getDecisionProtocol(endpoint) === protocol)) return null;

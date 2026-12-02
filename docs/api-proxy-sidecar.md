@@ -309,7 +309,9 @@ On GitHub Copilot, `gpt-6-luna-decisions` uses `/v1/decisions`, and
 agent candidates. AWF checks the final model and endpoint before dispatch,
 including on retry. An incompatible pair returns HTTP 400 with
 `unsupported_endpoint_for_model`. The two request formats are not translated.
-Existing custom backends and Foundry deployments keep their own contracts.
+Successful calls to either native Copilot decision endpoint count toward
+`AWF_MAX_RUNS`. Existing custom backends and Foundry deployments keep their
+own contracts.
 
 ### Restrict BYOK models
 

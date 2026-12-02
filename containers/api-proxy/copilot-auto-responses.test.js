@@ -113,20 +113,27 @@ describe('Copilot Responses auto routing', () => {
     expect(req.awfModelCandidates).toEqual(['gpt-6.1-sol?effort=high']);
   });
 
-  it('lets explicit custom apiProxy.models.auto overrides take precedence on Responses even when inventory includes auto, while leaving bare Chat Completions auto untouched', async () => {
+  it.each([
+    ['gpt-6-luna-decisions', ['/responses']],
+    ['live-decision-model', ['/v1/systemone']],
+  ])('skips decision-only %s in the Responses auto override without changing bare Chat Completions auto', async (decisionModel, supportedEndpoints) => {
     process.env.AWF_MODEL_ALIASES = JSON.stringify({
-      models: { auto: ['copilot/gpt-6-luna-decisions', 'copilot/gpt-5.4-codex'] },
+      models: { auto: [`copilot/${decisionModel}`, 'copilot/gpt-5.4-codex'] },
     });
     jest.isolateModules(() => {
       ({ makeModelBodyTransform } = require('./model-config'));
     });
 
     const transformWithAutoInInventory = createTransform({
-      models: { copilot: ['auto', 'gpt-6-luna-decisions', ...models.copilot] },
+      models: { copilot: ['auto', decisionModel, ...models.copilot] },
     });
     const responsesResult = await transformWithAutoInInventory(
       Buffer.from(JSON.stringify({ model: 'auto', input: 'Hello' })),
-      { method: 'POST', url: '/responses' },
+      {
+        method: 'POST',
+        url: '/responses',
+        awfRuntimePricing: { copilot: [{ id: decisionModel, supportedEndpoints }] },
+      },
     );
     expect(JSON.parse(responsesResult.toString('utf8')).model).toBe('gpt-5.4-codex');
 

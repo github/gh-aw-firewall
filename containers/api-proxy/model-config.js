@@ -226,9 +226,12 @@ function makeModelBodyTransform(
     const resolveWithAliases = async (aliasOptions = {}) => {
       const aliasModels = () => {
         const models = resolvableModels();
-        return aliasOptions.allowCopilotAutoAlias && models.copilot
-          ? { ...models, copilot: models.copilot.filter(id => !isDecisionOnlyModel(id, 'copilot', requestScope)) }
-          : models;
+        if (!aliasOptions.allowCopilotAutoAlias || !models.copilot) return models;
+        return {
+          ...models,
+          copilot: models.copilot.filter(id =>
+            !isDecisionOnlyModel(id, 'copilot', requestScope, eligibilityRequest.awfRuntimePricing)),
+        };
       };
       let resolved = rewriteModelInBody(
         body, provider, MODEL_ALIASES.models, aliasModels(),

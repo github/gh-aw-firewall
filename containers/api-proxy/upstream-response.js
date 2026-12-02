@@ -110,7 +110,7 @@ function createUpstreamResponseHandlers({
         ? buildCopilotWireAuthDiagnostic(req, requestHeaders, targetHost, upstreamPath) : undefined,
     };
     const completionCtx = {
-      startTime, provider, req, upstreamPath, requestBytes, targetHost, requestId, wireApiCompatibility,
+      startTime, provider, req, upstreamPath, requestBytes, targetHost, targetScheme, requestId, wireApiCompatibility,
       copilotAuthDiagnostic: authErrCtx.copilotAuthDiagnostic,
     };
 

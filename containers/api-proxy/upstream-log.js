@@ -2,7 +2,8 @@
 
 const zlib = require('zlib');
 const { COPILOT_PLACEHOLDER_TOKEN } = require('./providers/copilot-byok');
-const { stripBearerPrefix } = require('./providers/copilot-auth');
+const { isGithubCopilotCatalogTarget, stripBearerPrefix } = require('./providers/copilot-auth');
+const { getDecisionProtocol } = require('./proxy-utils');
 const { extractProviderErrorFields } = require('./provider-error-fields');
 const { classifyCopilotAuthError } = require('./copilot-auth-diagnostics');
 
@@ -51,7 +52,7 @@ const INFERENCE_SUFFIXES = [
   ':streamGenerateContent',
 ];
 
-function isInferenceRequest(method, url) {
+function isInferenceRequest(method, url, { provider, targetHost, targetScheme } = {}) {
   if (typeof method !== 'string' || typeof url !== 'string') return false;
   if (method !== 'POST') return false;
   // Normalize as forwarding does, then strip trailing slashes before matching.
@@ -63,7 +64,9 @@ function isInferenceRequest(method, url) {
   }
   if (INFERENCE_PATHS.some((p) => path === p || path.endsWith(p))) return true;
   if (INFERENCE_SUFFIXES.some((s) => path.endsWith(s))) return true;
-  return false;
+  return getDecisionProtocol(path) === 'systemone' && provider === 'copilot' &&
+    targetScheme === 'https' && typeof targetHost === 'string' && targetHost !== '' &&
+    isGithubCopilotCatalogTarget(`${targetScheme}://${targetHost}`);
 }
 
 function buildCopilotAuthErrorMessage(statusCode, env = process.env) {
@@ -91,7 +94,7 @@ function buildCopilotAuthErrorMessage(statusCode, env = process.env) {
 
 function createLogRequestCompletion({ metrics, logRequest, sanitizeForLog, applyMaxRunsInvocation }) {
   return function logRequestCompletion(statusCode, responseBytes, initiatorSent, billingInfo, {
-    startTime, provider, req, upstreamPath, requestBytes, targetHost, requestId, wireApiCompatibility, copilotAuthDiagnostic,
+    startTime, provider, req, upstreamPath, requestBytes, targetHost, targetScheme, requestId, wireApiCompatibility, copilotAuthDiagnostic,
   }) {
     const duration = Date.now() - startTime;
     const sc = metrics.statusClass(statusCode);
@@ -99,7 +102,8 @@ function createLogRequestCompletion({ metrics, logRequest, sanitizeForLog, apply
     metrics.increment('requests_total', { provider, method: req.method, status_class: sc });
     metrics.increment('response_bytes_total', { provider }, responseBytes);
     metrics.observe('request_duration_ms', duration, { provider });
-    if (statusCode >= 200 && statusCode < 300 && isInferenceRequest(req.method, upstreamPath || req.url)) {
+    if (statusCode >= 200 && statusCode < 300 &&
+        isInferenceRequest(req.method, upstreamPath || req.url, { provider, targetHost, targetScheme })) {
       applyMaxRunsInvocation();
     }
     const logFields = {
