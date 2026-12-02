@@ -512,7 +512,7 @@ describe('routing controller fallback guarantee', () => {
       .resolves.toMatchObject({ ok: false, failure: { code: 'routing_timeout' } });
   });
 
-  it('preserves started classifier attempts and degradation reason when classification times out at the router bound', async () => {
+  it('routes without classification and preserves the attempt count when classification times out', async () => {
     const records = [];
     const clock = makeFakeClock(10_000);
     const controller = createRoutingController({
@@ -543,13 +543,12 @@ describe('routing controller fallback guarantee', () => {
       codingTiers: FIXTURE_TIERS,
     });
 
-    const result = await controller.run({ jobDeadlineMs: 10_000 + 2_000 });
+    const result = await controller.run({ jobDeadlineMs: 10_000 + 12_000 });
     expect(result.ok).toBe(true);
     expect(result.selection).toMatchObject({
       wire_model: 'std-dated',
-      selection_source: 'fallback',
-      fallback_reason: 'routing_timeout',
-      fallback_tier: 'standard',
+      selection_source: 'router',
+      fallback_reason: null,
     });
     expect(records.filter(record => record.stage === 'classification')).toHaveLength(1);
     expect(records.find(record => record.stage === 'selection')).toMatchObject({

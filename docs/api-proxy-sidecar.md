@@ -1778,9 +1778,10 @@ context limit, or credit budget. In particular, with an active AI-credit cap it
 skips System One until an endpoint-specific rate is available. Skips do not
 consume attempts. A refusal, unusable answer, or recognized endpoint rejection
 uses one of the two attempts; the remaining attempt goes to the generative list,
-not another decision model. A refusal that reports usage still records it under
-the dispatched model and endpoint. Authentication, quota, budget, policy, and
-cancellation failures do not trigger another classifier call.
+not another decision model. Usage received within the existing accounting
+limits is still recorded under the dispatched model and endpoint before
+fallback. Authentication, quota, budget, policy, and cancellation failures
+do not trigger another classifier call.
 
 Each attempt has at most 30 seconds within the 90-second bootstrap (or shorter
 job deadline). The proxy leaves time for `/route` if classification runs out of

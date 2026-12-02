@@ -459,24 +459,24 @@ describe('OpenAI Decisions HTTP conformance', () => {
   });
 
   routerTest.each([
-    ['v3 System One success', ['github-copilot/microsoft-decision-1-1', 'github-copilot/gpt-6-luna-decisions'], false],
-    ['v3 System One refusal', ['github-copilot/microsoft-decision-1-1', 'github-copilot/gpt-6-luna-decisions'], true],
-    ['v3 empty decision order', [], false],
-    ['v2 tables', null, false],
-  ])('routes offline through the Go router and guarded proxy with %s', async (_name, decisionOrder, refuse) => {
+    'success', 'refusal', 'endpoint rejection', 'oversized response', 'v3 empty decision order', 'v2 tables',
+  ])('routes offline through the Go router and guarded proxy with %s', async outcome => {
     const { createRoutingController } = require('./routing-controller');
     const { createRoutingCatalogue } = require('./routing-catalogue');
     const { createRoutingProviderExecutor } = require('./routing-provider-executor');
     const { createRoutingRouterClient } = require('./routing-router-client');
     const { rankings } = require('../router/routing/cost-balanced.json');
-    const executable = decisionOrder === null
+    const legacy = outcome === 'v2 tables';
+    const eligible = !legacy && outcome !== 'v3 empty decision order';
+    const decisionOrder = eligible ? ['github-copilot/microsoft-decision-1-1', 'github-copilot/gpt-6-luna-decisions'] : [];
+    const executable = legacy
       ? process.env.AWF_TEST_LEGACY_ROUTER || process.env.AWF_TEST_ROUTER
       : process.env.AWF_TEST_ROUTER;
     const models = ['gpt-5.4-mini', 'gpt-5.4'];
     const classifierOrder = models.map(id => `github-copilot/${id}:low`);
     const scope = { provider: 'copilot', channel: 'copilot-api' };
     const microsoft = 'microsoft-decision-1-1';
-    const eligible = decisionOrder?.length > 0;
+    const success = outcome === 'success';
     const adapter = await startCopilotProxy('gho_' + 'offline-placeholder', true);
     const catalogue = createRoutingCatalogue({
       getAdapter: () => adapter,
@@ -491,30 +491,38 @@ describe('OpenAI Decisions HTTP conformance', () => {
     });
     const classification = {
       labels: { task_type: 'fix', scope: 'local', task_complexity: 'easy' },
-      mode: eligible && !refuse ? 'robust' : 'balanced',
+      mode: success ? 'robust' : 'balanced',
     };
     respond = (req, res) => {
-      const body = req.url === '/v1/systemone'
-        ? {
-          model: 'microsoft-decision-1.1',
-          usage: { input_tokens: 100, output_tokens: 4 },
-          answers: refuse ? { refusal: { type: 'refusal' } } : Object.fromEntries(
-            Object.entries({ ...classification.labels, mode: classification.mode })
-              .map(([name, choice]) => [name, { type: 'choice', choice }]),
-          ),
-        }
-        : { model: models[0], output_text: JSON.stringify(classification), usage: { input_tokens: 50, output_tokens: 10 } };
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+      const headers = { 'content-type': 'application/json' };
+      if (req.url !== '/v1/systemone') {
+        res.writeHead(200, headers).end(JSON.stringify({
+          model: models[0], output_text: JSON.stringify(classification), usage: { input_tokens: 50, output_tokens: 10 },
+        }));
+        return;
+      }
+      const body = { model: 'microsoft-decision-1.1', usage: { input_tokens: 100, output_tokens: 4 } };
+      if (outcome === 'endpoint rejection') {
+        res.writeHead(400, headers).end(JSON.stringify({ ...body, error: { code: 'unsupported_api_for_model' } }));
+      } else if (outcome === 'oversized response') {
+        res.writeHead(200, headers);
+        res.write(`{"pad":"${'x'.repeat(1_048_576)}",`);
+        setImmediate(() => res.end(JSON.stringify(body).slice(1)));
+      } else {
+        const answers = success ? Object.fromEntries(Object.entries({ ...classification.labels, mode: classification.mode })
+          .map(([name, choice]) => [name, { type: 'choice', choice }])) : { refusal: { type: 'refusal' } };
+        res.writeHead(200, headers).end(JSON.stringify({ ...body, answers }));
+      }
     };
     const tables = fs.mkdtempSync(path.join(tokenLogDir, 'router-fixture-'));
     for (const goal of ['cost', 'cost-speed']) {
       for (const mode of ['economy', 'balanced', 'robust']) {
         const table = {
-          schema_version: decisionOrder === null ? 2 : 3,
+          schema_version: legacy ? 2 : 3,
           profile: { goal, mode },
           repository: 'global',
           classification_choices: classifierOrder,
-          ...(decisionOrder === null ? {} : { decision_classifier_choices: decisionOrder }),
+          ...(legacy ? {} : { decision_classifier_choices: decisionOrder }),
           rankings: [{
             applies_to: rankings.flatMap(group => group.applies_to),
             choices: mode === 'robust' ? [...classifierOrder].reverse() : classifierOrder,
@@ -547,7 +555,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
       expect(classifyRequest.models.map(({ model }) => model)).toEqual([...models].sort().map(id => `github-copilot/${id}`));
 
       const expectedPaths = eligible ? ['/v1/systemone'] : [];
-      if (!eligible || refuse) expectedPaths.push('/responses');
+      if (!success) expectedPaths.push('/responses');
       expect(requests.map(({ url }) => url.replace(/^\/v1\/responses$/, '/responses'))).toEqual(expectedPaths);
       if (eligible) {
         const originalPlan = await client.classify(classifyRequest, { timeoutMs: 2000, includeDecisionPlan: true });
@@ -572,7 +580,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
         .trim().split('\n').map(line => JSON.parse(line));
       expect(usage.map(({ model }) => model)).toEqual([
         ...(eligible ? [microsoft] : []),
-        ...(!eligible || refuse ? [models[0]] : []),
+        ...(!success ? [models[0]] : []),
       ]);
       if (eligible) expect(usage[0]).toMatchObject({
         model: microsoft, provider: 'copilot', path: '/v1/systemone',
@@ -582,6 +590,16 @@ describe('OpenAI Decisions HTTP conformance', () => {
       await router.stop();
     }
   }, 15_000);
+
+  test('does not track non-2xx usage on direct System One traffic', async () => {
+    await startCopilotProxy('gho_' + 'offline-placeholder', true);
+    const logs = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    respond = (_req, res) => res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({
+      error: { code: 'unsupported_api_for_model' }, usage: { input_tokens: 100, output_tokens: 4 },
+    }));
+    await expect(post('/systemone', { model: 'microsoft-decision-1-1' })).rejects.toMatchObject({ status: 400 });
+    expect(getStructuredLogs(logs, 'token_usage')).toEqual([]);
+  });
 
   test.each([
     ['/responses', 'microsoft-decision-1-1'],

@@ -153,25 +153,34 @@ describe('System One classifier', () => {
     });
   });
 
-  it.each(['planner', 'inference'])('reserves a complete /route attempt after stalled %s', async phase => {
-    jest.useFakeTimers();
-    const stall = () => new Promise(() => {});
-    const { controller, planner, calls, executor } = createHarness({
-      models: [...generativeModels, decisionModel(MICROSOFT)],
-      classifyResponse: req => phase === 'planner' ? stall() : plan(req.models),
-    });
-    if (phase === 'inference') executor.execute.mockImplementation(stall);
-    const pending = controller.run({ jobDeadlineMs: Date.now() + 50_000 });
-    await jest.advanceTimersByTimeAsync(40_000);
-    await expect(pending).resolves.toMatchObject({ ok: true, degradedReason: 'routing_timeout' });
-    expect(planner.route).toHaveBeenCalledTimes(1);
-    expect(planner.route.mock.calls[0][1].timeoutMs).toBe(5_000);
-    expect(calls.route[0]).not.toHaveProperty('classification');
-    if (phase === 'inference') {
-      expect(executor.execute.mock.calls.map(([req, opts]) => [req.body.model, opts.timeoutMs, opts.signal.aborted]))
-        .toEqual([[MICROSOFT, 30_000, true], ['a-test', 10_000, true]]);
-    } else {
-      expect(executor.execute).not.toHaveBeenCalled();
-    }
-  });
+  it.each([['planner', 20_000, 10_000], ['inference', 50_000, 40_000]])(
+    'reserves a complete /route attempt after stalled %s', async (phase, jobMs, classifyMs) => {
+      jest.useFakeTimers();
+      const stall = () => new Promise(() => {});
+      const { controller, planner, calls, executor } = createHarness({
+        models: [...generativeModels, decisionModel(MICROSOFT)],
+        classifyResponse: req => phase === 'planner' ? stall() : plan(req.models),
+      });
+      const route = planner.route.getMockImplementation();
+      planner.route.mockImplementation(async (...args) => {
+        await new Promise(resolve => setTimeout(resolve, 4_200));
+        return route(...args);
+      });
+      if (phase === 'inference') executor.execute.mockImplementation(stall);
+      const pending = controller.run({ jobDeadlineMs: Date.now() + jobMs });
+      await jest.advanceTimersByTimeAsync(classifyMs + 4_200);
+      await expect(pending).resolves.toMatchObject({
+        ok: true, degradedReason: 'routing_timeout', selection: { selection_source: 'router' },
+      });
+      expect(planner.route).toHaveBeenCalledTimes(1);
+      expect(planner.route.mock.calls[0][1].timeoutMs).toBe(5_000);
+      expect(calls.route[0]).not.toHaveProperty('classification');
+      if (phase === 'inference') {
+        expect(executor.execute.mock.calls.map(([req, opts]) => [req.body.model, opts.timeoutMs, opts.signal.aborted]))
+          .toEqual([[MICROSOFT, 30_000, true], ['a-test', 10_000, true]]);
+      } else {
+        expect(executor.execute).not.toHaveBeenCalled();
+      }
+    },
+  );
 });

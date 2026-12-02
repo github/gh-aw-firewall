@@ -14,6 +14,7 @@ const MODEL_NOT_SUPPORTED_PATTERN = /the requested model is not supported/i;
  * Examples: "model \"gpt-5.4-mini\" is not accessible via the /chat/completions endpoint"
  */
 const MODEL_ENDPOINT_BLOCKED_PATTERN = /not accessible via the .+? endpoint/i;
+const DECISION_ENDPOINT_ERRORS = new Set(['unsupported_endpoint_for_model', 'unsupported_api_for_model', 'model_not_supported']);
 
 /**
  * Return true when the response body contains a Copilot "model not supported"
@@ -37,7 +38,30 @@ function parseModelEndpointBlockedFromBody(body) {
   return MODEL_ENDPOINT_BLOCKED_PATTERN.test(body.toString('utf8'));
 }
 
+function parseUpstreamRejection(body) {
+  let envelope;
+  try {
+    envelope = JSON.parse(body.toString('utf8'));
+  } catch {
+    return { code: 'provider_unavailable' };
+  }
+  const { code, type, message } = envelope?.error || {};
+  return {
+    code: typeof code === 'string' ? code : (typeof type === 'string' ? type : 'provider_unavailable'),
+    message: message ?? envelope?.message,
+  };
+}
+
+function isSystemOneEndpointRejection(status, { code, message }) {
+  if (status !== 400 && status !== 404) return false;
+  return DECISION_ENDPOINT_ERRORS.has(code) ||
+    ((code === 'provider_unavailable' || code === 'invalid_request_error') && typeof message === 'string' &&
+      (parseModelNotSupportedFromBody(message) || parseModelEndpointBlockedFromBody(message)));
+}
+
 module.exports = {
+  isSystemOneEndpointRejection,
   parseModelNotSupportedFromBody,
   parseModelEndpointBlockedFromBody,
+  parseUpstreamRejection,
 };

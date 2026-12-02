@@ -15,7 +15,7 @@ const {
 } = require('./routing-fallback-policy');
 const { recordSelection, recordFailure } = require('./routing-observation-records');
 const { writeAdaptiveSelection } = require('./routing-persistence');
-const { createSystemClock } = require('./routing-planner');
+const { PLANNER_ATTEMPT_TIMEOUT_MS, createSystemClock } = require('./routing-planner');
 const { finalizeAdaptiveReceipt, modelEffortPair, resolveAdaptiveLevel } = require('./routing-selection-receipts');
 const {
   countCatalogueOverlap, createRoutingStages, deepFreezeJson, validateRoutingDependencies,
@@ -76,7 +76,8 @@ function createRoutingController(dependencies) {
       try {
         rawCapabilities = await routerStages.getCapabilities(planner, config, routerIdentity);
         catalogueOverlap = countCatalogueOverlap(rawCapabilities, pool.choices);
-        const classificationDeadline = computeRouterDeadline(clock.now(), routerDeadline);
+        // The final selection reserve is already outside routerDeadline.
+        const classificationDeadline = routerDeadline - PLANNER_ATTEMPT_TIMEOUT_MS;
         const classificationStages = createRoutingStages({ signal, deadline: classificationDeadline, clock, random });
         try {
           const classified = await classifyRouting({
