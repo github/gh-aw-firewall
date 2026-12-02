@@ -348,7 +348,7 @@ function indexCaptures(directory) {
           for (const match of line.matchAll(pattern)) {
             column += Array.from(line.slice(previousIndex, match.index)).length;
             previousIndex = match.index;
-            locators.push({ line: lineIndex + 1, offset: offset + column, kind });
+            locators.push({ line: lineIndex + 1, offset: offset + column, kind, match: match[0] });
           }
         }
         offset += Array.from(line).length + 1;
