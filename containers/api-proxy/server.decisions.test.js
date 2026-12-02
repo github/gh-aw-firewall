@@ -126,7 +126,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
     delete process.env.HTTP_PROXY;
     process.env.AWF_ALLOWED_MODELS = JSON.stringify([
       'openai/gpt-6-luna', 'openai/gpt-6-sol', 'copilot/gpt-6-luna', 'copilot/gpt-6-luna-decisions', 'copilot/private-model',
-      'copilot/microsoft-decision-1-1',
+      'copilot/microsoft-decision-1-1', 'copilot/gpt-5.4-mini', 'copilot/gpt-5.4',
     ]);
     process.env.AWF_DISALLOWED_MODELS = JSON.stringify(['openai/gpt-6-sol']);
     tokenLogDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-decisions-'));
@@ -477,13 +477,13 @@ describe('OpenAI Decisions HTTP conformance', () => {
     const scope = { provider: 'copilot', channel: 'copilot-api' };
     const microsoft = 'microsoft-decision-1-1';
     const eligible = decisionOrder?.length > 0;
-    process.env.AWF_ALLOWED_MODELS = JSON.stringify([...models, microsoft, 'gpt-6-luna-decisions']);
     const adapter = await startCopilotProxy('gho_' + 'offline-placeholder', true);
     const catalogue = createRoutingCatalogue({
       getAdapter: () => adapter,
       getDiscoveredModels: () => [...models, microsoft, 'gpt-6-luna-decisions'],
       getRuntimeModels: () => models.map(id => ({
         id, scope, supportedEndpoints: ['/responses'], supportedReasoningEfforts: ['low'],
+        capabilities: { limits: { max_context_window_tokens: 128_000 } },
       })),
     });
     const executor = createRoutingProviderExecutor({
@@ -537,7 +537,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
       });
 
       const selectedModel = classification.mode === 'robust' ? models[1] : models[0];
-      await expect(controller.run()).resolves.toMatchObject({ ok: true, selection: {
+      expect(await controller.run()).toMatchObject({ ok: true, selection: {
         wire_model: selectedModel, selection_source: 'router',
       } });
       expect(planner.route.mock.calls[0][0]).toMatchObject({ classification });

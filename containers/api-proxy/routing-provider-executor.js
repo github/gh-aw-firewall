@@ -69,7 +69,7 @@ function normalizeResult(result, isDecision) {
   const message = providerError?.message ?? parsed?.message;
   const mayFallback = isDecision
     ? [400, 404].includes(result.statusCode) && (DECISION_ENDPOINT_ERRORS.has(code) ||
-      (code === 'provider_unavailable' && typeof message === 'string' &&
+      ((code === 'provider_unavailable' || code === 'invalid_request_error') && typeof message === 'string' &&
         (parseModelNotSupportedFromBody(message) || parseModelEndpointBlockedFromBody(message))))
     : result.statusCode >= 500 || unavailable();
   if (mayFallback) return { ...result, availabilityFailure: true };
