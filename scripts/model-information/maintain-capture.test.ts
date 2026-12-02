@@ -81,26 +81,34 @@ describe('offline scheduled source maintenance: capture', () => {
       }
     }
     const index = JSON.parse(fs.readFileSync(path.join(evidence, 'openai-models.index.json'), 'utf8'));
-    const raw = index.files.find((file: { file: string }) => file.file.endsWith('.raw'));
-    const locators: { kind: string; line: number; offset: number }[] = raw.locators;
-    const characters = Array.from(document);
-    for (const [kind, line, text] of [
-      ['heading', 1, '# Official model prices'],
-      ['model', 2, 'gpt-6.1-sol'],
-      ['date', 2, '2026-12-02'],
-      ['model', 3, 'gpt-6.1-sol'],
-      ['model', 4, '"id": "vendor/new-model-1"'],
-      ['price', 3, '$1.25'],
-      ['date', 4, 'December 2, 2026'],
-      ['model', 5, 'claude-sonnet-5'],
+    const [textIndex, rawIndex] = index.files;
+    for (const [file, expected] of [
+      [textIndex, [
+        ['price', 1, '$1.25'],
+        ['model', 1, 'claude-sonnet-5'],
+      ]],
+      [rawIndex, [
+        ['heading', 1, '# Official model prices'],
+        ['model', 2, 'gpt-6.1-sol'],
+        ['date', 2, '2026-12-02'],
+        ['model', 3, 'gpt-6.1-sol'],
+        ['model', 4, '"id": "vendor/new-model-1"'],
+        ['price', 3, '$1.25'],
+        ['date', 4, 'December 2, 2026'],
+        ['model', 5, 'claude-sonnet-5'],
+      ]],
     ] as const) {
-      const excerpts = locators
-        .filter(locator => locator.kind === kind && locator.line === line)
-        .map(({ offset }) => characters.slice(offset, offset + Array.from(text).length).join(''));
-      expect(excerpts).toContain(text);
+      const characters = Array.from(originals.get(file.file)!.toString('utf8'));
+      const locators: { kind: string; line: number; offset: number }[] = file.locators;
+      for (const [kind, line, text] of expected) {
+        const excerpts = locators
+          .filter(locator => locator.kind === kind && locator.line === line)
+          .map(({ offset }) => characters.slice(offset, offset + Array.from(text).length).join(''));
+        expect(excerpts).toContain(text);
+      }
+      expect(locators.at(-1)?.offset).toBeGreaterThan(4000);
     }
-    expect(raw.locators.at(-1).offset).toBeGreaterThan(4000);
-    expect(index.files[0].locators.every((locator: { line: number }) => locator.line === 1)).toBe(true);
+    expect(textIndex.locators.every((locator: { line: number }) => locator.line === 1)).toBe(true);
   });
 
   it('does not index tampered or incomplete evidence as successful captures', () => {
