@@ -100,6 +100,13 @@ test.each([
 
 test.each([
   ['non-2xx', {}, { statusCode: 503 }, {}, 'skip_status', true],
+  ['System One policy denial with usage', {
+    streaming: false,
+    chunks: [Buffer.from(JSON.stringify({
+      error: { code: 'permission_denied', message: 'Model is not supported' },
+      usage: { input_tokens: 10, output_tokens: 5 },
+    }))],
+  }, { statusCode: 400 }, { trackSystemOneRejection: true }, 'skip_status', true],
   ['missing usage', {}, { statusCode: 200 }, {}, 'no_usage', false],
   ['buffer overflow', { streaming: false, overflow: true }, { statusCode: 200 }, {}, 'no_usage', false],
   ['Cursor native usage', {}, { statusCode: 200 }, { path: '/agent.v1.AgentService/RunSSE?test=1' }, 'unsupported_accounting', true],

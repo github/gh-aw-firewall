@@ -598,6 +598,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
       error: { code: 'unsupported_api_for_model' }, usage: { input_tokens: 100, output_tokens: 4 },
     }));
     await expect(post('/systemone', { model: 'microsoft-decision-1-1' })).rejects.toMatchObject({ status: 400 });
+    expect(requests.map(({ url }) => url)).toEqual(['/v1/systemone']);
     expect(getStructuredLogs(logs, 'token_usage')).toEqual([]);
   });
 
