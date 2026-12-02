@@ -195,7 +195,8 @@ function finalizeHttpTracking(state, proxyRes, opts) {
     const { requestId, provider, startTime } = opts;
     const { streaming, compressed, contentEncoding } = state;
     const duration = Date.now() - startTime;
-    const { usage, model } = extractUsageFromTrackedState(state);
+    const { usage, model: responseModel } = extractUsageFromTrackedState(state);
+    const model = opts.preferDispatchedModel ? opts.requestModel || responseModel : responseModel;
 
     logRequest('debug', 'token_track_end', {
       request_id: requestId,

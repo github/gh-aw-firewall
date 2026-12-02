@@ -3,6 +3,7 @@
 const { computeTokenBudgetUsage } = require('./token-budget-log');
 const { getPricingEndpoint } = require('./proxy-utils');
 const { isGithubCopilotCatalogTarget } = require('./providers/copilot-auth');
+const { extractRequestModel } = require('./upstream-error-logging');
 
 function setupTokenTracking(proxyRes, body, {
   requestId, provider, req, res, targetHost, upstreamPath, startTime, billingInfo,
@@ -14,17 +15,13 @@ function setupTokenTracking(proxyRes, body, {
   const requestedEndpoint = wireApiCompatibility?.requestedEndpoint || null;
   const upstreamEndpoint = wireApiCompatibility?.upstreamEndpoint || null;
   const endpoint = getPricingEndpoint(upstreamEndpoint || upstreamPath || requestedEndpoint || req.url);
-  // Extract model from request body as fallback for token tracking when the
-  // upstream response omits the model field (e.g., Copilot SDK streaming).
-  let requestModel = null;
-  if (body && body.length > 0) {
-    try {
-      const parsed = JSON.parse(body.toString('utf8'));
-      if (parsed && typeof parsed.model === 'string') requestModel = parsed.model;
-    } catch { /* non-JSON body */ }
-  }
+  const githubCopilotBackend = targetHost ? isGithubCopilotCatalogTarget(targetHost) : undefined;
+  const preferDispatchedModel = provider === 'copilot' && githubCopilotBackend &&
+    purpose === 'routing_classification' && endpoint !== undefined;
+  const requestModel = extractRequestModel(body);
   trackTokenUsage(proxyRes, {
-    requestId, provider, path: sanitizeForLog(req.url), res, startTime, metrics, billingInfo, initiatorSent, requestModel, purpose, steering,
+    requestId, provider, path: sanitizeForLog(preferDispatchedModel ? upstreamPath || req.url : req.url),
+    res, startTime, metrics, billingInfo, initiatorSent, requestModel, preferDispatchedModel, purpose, steering,
     caller: req.awfCaller || null,
     ...(requestedEndpoint ? { requestedEndpoint, upstreamEndpoint } : {}),
     ...(req.awfModelFallback ? { modelFallback: req.awfModelFallback } : {}),
@@ -39,7 +36,7 @@ function setupTokenTracking(proxyRes, body, {
       const budgetResult = computeTokenBudgetUsage({
         logRequest, requestId, provider, purpose, catalogue: req.awfCatalogue,
         runtimeCatalog: req.awfRuntimePricing, endpoint,
-        githubCopilotBackend: targetHost ? isGithubCopilotCatalogTarget(targetHost) : undefined,
+        githubCopilotBackend,
       }, normalizedUsage, model);
       otel.setBudgetAttributes(span, budgetResult);
       return budgetResult;

@@ -5,15 +5,12 @@
  *
  * Automatic selection covers every choice the caller did not name explicitly:
  * alias wildcard matches, scoped auto, and automatic recovery. A model is
- * excluded only when the provider's
- * own model list for this run says it cannot serve an agent turn; a model
- * without that evidence stays selectable, so incomplete metadata never empties
- * a catalogue. Explicitly requested models and exact alias entries are not
- * subject to this rule.
+ * excluded when provider metadata or exact decision-only evidence rules out
+ * agent use. Explicitly requested models and exact alias entries are not subject
+ * to this rule.
  */
 
-const { getRuntimeModels } = require('./runtime-model-catalog');
-const { getAutomaticModelEligibilityBlock } = require('./automatic-model-eligibility');
+const { getAutomaticModelEligibilityBlock, isAutomaticModelCandidate } = require('./automatic-model-eligibility');
 
 /**
  * Why a provider model record cannot be selected automatically, or null when
@@ -22,9 +19,7 @@ const { getAutomaticModelEligibilityBlock } = require('./automatic-model-eligibi
  * @param {object|null|undefined} record - Runtime model record from provider discovery
  * @returns {'model_picker_disabled'|'non_chat_model'|'tool_calls_unsupported'|'no_agent_endpoint'|null}
  */
-function getAutomaticSelectionBlock(record) {
-  return getAutomaticModelEligibilityBlock(record);
-}
+const getAutomaticSelectionBlock = getAutomaticModelEligibilityBlock;
 
 /**
  * Whether a discovered model ID may be chosen automatically on a provider.
@@ -35,9 +30,7 @@ function getAutomaticSelectionBlock(record) {
  */
 function isAutomaticallySelectable(model, provider) {
   if (typeof model !== 'string') return true;
-  const id = model.toLowerCase();
-  const record = (getRuntimeModels(provider) || []).find(entry => entry?.id?.toLowerCase() === id);
-  return getAutomaticSelectionBlock(record) === null;
+  return isAutomaticModelCandidate(model, provider);
 }
 
 module.exports = { getAutomaticSelectionBlock, isAutomaticallySelectable };

@@ -853,6 +853,13 @@
       },
       "copilot": {
         "endpoints": {
+          "systemone": {
+            "path": "/v1/systemone",
+            "basePath": "/v1",
+            "resourcePath": "/systemone",
+            "description": "Microsoft System One decision API. Foundry support does not establish Copilot credential eligibility.",
+            "source": "https://github.com/github/gh-aw-firewall/issues/12493"
+          },
           "decisions": {
             "path": "/v1/decisions",
             "basePath": "/v1",

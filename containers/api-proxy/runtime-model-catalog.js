@@ -2,6 +2,7 @@
 
 const { selectPricingFact } = require('./catalogue-contract/pricing-resolution');
 const exact = require('./catalogue-contract/exact-pricing');
+const { getDecisionProtocol } = require('./proxy-utils');
 const NANO_AIU_PER_AIU = 1_000_000_000;
 const GEMINI_MODEL_NAME_PREFIX = 'models/';
 const MISSING_PRICING = Symbol('missing_pricing');
@@ -275,8 +276,7 @@ function getWireApi(record) {
   if (!Array.isArray(record.supportedEndpoints) || record.supportedEndpoints.length !== 1) return undefined;
   if (record.supportedEndpoints[0] === '/responses') return 'responses';
   if (record.supportedEndpoints[0] === '/chat/completions') return 'completions';
-  if (['/decisions', '/v1/decisions', 'decisions'].includes(record.supportedEndpoints[0])) return 'decisions';
-  return undefined;
+  return getDecisionProtocol(record.supportedEndpoints[0]);
 }
 
 function getWireApiReflectFields(record) {

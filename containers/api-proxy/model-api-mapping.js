@@ -116,10 +116,12 @@ function lookupExactModelEndpoints(model, provider) {
   const supported = protocols
     .filter(item => item?.support?.state === 'supported')
     .map(item => item.protocol);
+  const contextWindowTokens = prov.modelContextWindows?.[model];
   return {
     family: model,
     endpoints: supported,
     protocols,
+    ...(Number.isInteger(contextWindowTokens) ? { contextWindowTokens } : {}),
     notes: 'Exact provider-qualified protocol evidence.',
   };
 }

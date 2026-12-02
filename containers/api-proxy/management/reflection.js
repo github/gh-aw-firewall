@@ -79,11 +79,11 @@ function buildRoutingModelMetadata(provider, modelIds, runtimeRecords, scope, ro
       typeof runtime?.modelPickerEnabled === 'boolean' ||
       (Number.isInteger(runtime?.capabilities?.limits?.max_context_window_tokens) &&
         runtime.capabilities.limits.max_context_window_tokens > 0);
-    const hasMaintainedMetadata = maintained !== null;
+    const hasMaintainedMetadata = maintained !== null || endpointMapping?.contextWindowTokens !== undefined;
     const choiceConstraints = provider === 'gemini' ? { requiresTools: true } : {};
     const candidateMetadataComplete = getModelRoutingChoices(normalized, provider, null, choiceConstraints).length > 0 ||
       (allowedProtocols !== null && getModelRoutingChoices(normalized, provider, allowedProtocols, choiceConstraints).length > 0);
-    const automaticSelectionBlock = getAutomaticSelectionBlock(runtime);
+    const automaticSelectionBlock = getAutomaticSelectionBlock(runtime, id, provider, scope);
     return {
       model_id: id,
       source: runtimeHasMetadata && hasMaintainedMetadata

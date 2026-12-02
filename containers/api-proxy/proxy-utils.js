@@ -196,10 +196,16 @@ function buildUpstreamPath(reqUrl, targetHost, basePath) {
   return prefix + pathname + targetUrl.search;
 }
 
+function getDecisionProtocol(endpoint) {
+  return typeof endpoint === 'string'
+    ? /^\/?(?:v1\/)?(decisions|systemone)\/*$/.exec(endpoint)?.[1]
+    : undefined;
+}
+
 function getPricingEndpoint(upstreamPath) {
   const path = upstreamPath.startsWith('/') ? upstreamPath : `/${upstreamPath}`;
   const pathname = new URL(`http://localhost${path}`).pathname.replace(/\/+$/, '');
-  return pathname.endsWith('/decisions') ? 'decisions' : undefined;
+  return getDecisionProtocol(pathname.slice(pathname.lastIndexOf('/') + 1));
 }
 
 /**
@@ -377,6 +383,7 @@ module.exports = {
   parseApiTargetAndBasePath,
   normalizeBasePath,
   buildUpstreamPath,
+  getDecisionProtocol,
   getPricingEndpoint,
   stripGeminiKeyParam,
   shouldStripHeader,

@@ -376,6 +376,10 @@ function compile() {
       }
       provider.modelProtocols ||= Object.create(null);
       provider.modelProtocols[model.identity.rawId] = model.protocols;
+      if (model.limits?.contextTokens !== undefined) {
+        provider.modelContextWindows ||= Object.create(null);
+        provider.modelContextWindows[model.identity.rawId] = model.limits.contextTokens;
+      }
     }
     return projected;
   };

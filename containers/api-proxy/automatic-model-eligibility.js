@@ -1,10 +1,12 @@
 'use strict';
 
 const { getRuntimeModels } = require('./runtime-model-catalog');
+const { isDecisionOnlyModel } = require('./decision-model-endpoints');
 
 const AGENT_ENDPOINTS = new Set(['chat/completions', 'responses', 'messages']);
 
-function getAutomaticModelEligibilityBlock(record) {
+function getAutomaticModelEligibilityBlock(record, id = record?.id, provider = record?.provider, scope = record?.scope) {
+  if (isDecisionOnlyModel(id, provider, scope)) return 'no_agent_endpoint';
   if (!record || typeof record !== 'object') return null;
   if (record.modelPickerEnabled === false) return 'model_picker_disabled';
   const type = record.capabilities?.type;
@@ -28,7 +30,7 @@ function isAutomaticModelEligible(record) {
 function isAutomaticModelCandidate(model, provider, runtimeCatalog) {
   const records = runtimeCatalog ? runtimeCatalog[provider] : getRuntimeModels(provider);
   const record = records?.find(entry => entry.id.toLowerCase() === model.toLowerCase());
-  return isAutomaticModelEligible(record);
+  return getAutomaticModelEligibilityBlock(record, model, provider) === null;
 }
 
 module.exports = {

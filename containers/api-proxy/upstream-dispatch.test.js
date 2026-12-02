@@ -40,6 +40,28 @@ function setup() {
 
 beforeEach(() => validateReasoningEffort.mockReset());
 
+test('validates the final model and path of a retried request', () => {
+  const h = setup();
+  h.dispatch({}, {
+    ...h.context,
+    provider: 'copilot', targetHost: 'api.githubcopilot.com', upstreamPath: '/v1/responses',
+    body: Buffer.from('{"model":"gpt-6-luna-decisions"}'), hasRetried: true,
+  });
+  expect(h.https.request).not.toHaveBeenCalled();
+  expect(JSON.parse(h.context.res.end.mock.calls[0][0])).toMatchObject({
+    error: { code: 'unsupported_endpoint_for_model' },
+  });
+});
+
+test.each(['/v1/decisions', '/v1/responses'])('keeps native OpenAI Luna dual-use on %s', upstreamPath => {
+  const h = setup();
+  h.dispatch({}, {
+    ...h.context, upstreamPath, targetHost: 'api.openai.com',
+    body: Buffer.from('{"model":"gpt-6-luna"}'),
+  });
+  expect(h.https.request).toHaveBeenCalledTimes(1);
+});
+
 test('rechecks trace propagation for each outbound attempt before signing', () => {
   const saved = process.env.OPENAI_API_TARGET;
   process.env.OPENAI_API_TARGET = 'https://api.example.com';

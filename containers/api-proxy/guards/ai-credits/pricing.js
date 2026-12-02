@@ -13,6 +13,7 @@ const { PROVIDER_COPILOT } = require('../../provider-names');
 const { resolvePricing } = require('../../catalogue-contract/pricing-resolution');
 const { resolveModelIdentity } = require('../../model-identity');
 const { lookupExactModelEndpoints } = require('../../model-api-mapping');
+const { getDecisionProtocol } = require('../../proxy-utils');
 const exact = require('../../catalogue-contract/exact-pricing');
 
 const PRICING_REPORT_URL = 'https://github.com/github/gh-aw-firewall/issues/new?template=pricing.yml';
@@ -98,7 +99,7 @@ function getPricingEndpoint(model, provider, options, resolvedIdentity) {
     policy: { providerPrefix: false },
   }).identity?.rawId || model;
   const endpoints = lookupExactModelEndpoints(rawId, provider)?.endpoints;
-  return endpoints?.length === 1 && endpoints[0] === 'decisions' ? 'decisions' : undefined;
+  return endpoints?.length === 1 ? getDecisionProtocol(endpoints[0]) : undefined;
 }
 
 function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
@@ -165,8 +166,8 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
       throw error;
     }
     if (resolution.missingModelPricing && !options.quiet) {
-      if (provider === PROVIDER_COPILOT && capture.endpoint === 'decisions' && capture.githubCopilotBackend) {
-        warnUnsupportedEndpointPricing(state);
+      if (provider === PROVIDER_COPILOT && getDecisionProtocol(capture.endpoint) && capture.githubCopilotBackend) {
+        warnUnsupportedEndpointPricing(capture.endpoint, state);
       } else {
         warnSelectedModelPricing(model, provider, resolution.result, state);
       }
@@ -174,13 +175,13 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
     return resolution.result ? { ...resolution.result, componentSources: resolution.componentSources } : null;
   }
 
-  function warnUnsupportedEndpointPricing(state = getState()) {
-    const key = 'copilot:decisions:unpriced';
+  function warnUnsupportedEndpointPricing(endpoint, state = getState()) {
+    const key = `copilot:${endpoint}:unpriced`;
     if (state.warnedUnknownModels.has(key)) return;
     logRequest('warn', 'unsupported_endpoint_ai_credits_pricing', {
-      provider: PROVIDER_COPILOT, endpoint: 'decisions',
+      provider: PROVIDER_COPILOT, endpoint,
       reason: 'no_supported_scoped_tariff',
-      message: 'Copilot Decisions pricing is unknown; ordinary model tariffs and fallback estimates are not applicable. ' +
+      message: 'Copilot decision pricing is unknown; ordinary model tariffs and fallback estimates are not applicable. ' +
         'Unpriced usage is excluded from AI-credit totals and budget enforcement may undercount spending.',
     });
     state.warnedUnknownModels.add(key);
@@ -251,9 +252,10 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
         const selected = resolveModelPricing(model, getState(), provider, 0, { ...options, quiet: true });
         if (selected?.estimate) warnSelectedModelPricing(model, provider, selected);
         else if (!selected || !isModelPriceable(model, provider, options)) {
-          if (provider === PROVIDER_COPILOT && getPricingEndpoint(model, provider, options) === 'decisions' &&
+          const endpoint = getPricingEndpoint(model, provider, options);
+          if (provider === PROVIDER_COPILOT && getDecisionProtocol(endpoint) &&
               (options.githubCopilotBackend ?? isGithubCopilotCatalogTarget(deriveCopilotApiTarget(process.env)))) {
-            warnUnsupportedEndpointPricing();
+            warnUnsupportedEndpointPricing(endpoint);
           } else {
             warnMissingModelPricing(model);
           }

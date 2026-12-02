@@ -4,6 +4,7 @@ const { createRoutingCatalogue, normalizeModel, recognizeAgentEndpointProtocol }
 const { buildRoutingCandidates, getModelRoutingChoices } = require('./routing-candidates');
 const { buildRoutingModelMetadata } = require('./management');
 const { createCopilotAdapter } = require('./providers/copilot');
+const { parseProviderModelMetadata } = require('./runtime-model-catalog');
 
 describe('Decisions catalogue protocols', () => {
   test.each(['/decisions', '/v1/decisions', 'decisions'])('retains %s without creating translation/routing choices', endpoint => {
@@ -21,6 +22,21 @@ describe('Decisions catalogue protocols', () => {
     expect(normalizeModel('gpt-6-luna', { supportedEndpoints: ['/responses'] }, 'openai').protocols)
       .toEqual(['responses']);
     expect(normalizeModel('gpt-6-luna', { supportedEndpoints: [] }, 'openai').protocols).toEqual([]);
+  });
+
+  test.each([
+    [undefined, ['systemone']],
+    [['/v1/systemone'], ['systemone']],
+    [['/responses'], ['responses']],
+  ])('normalizes Copilot System One with live endpoints %p without offering it as an agent', (supportedEndpoints, protocols) => {
+    const id = 'microsoft-decision-1-1';
+    const scope = { provider: 'copilot', channel: 'copilot-api' };
+    const [record] = parseProviderModelMetadata('copilot', {
+      data: [{ id, supported_endpoints: supportedEndpoints }],
+    }, { scope });
+    const model = normalizeModel(id, record, 'copilot', scope);
+    expect(model).toMatchObject({ protocols, automaticSelectionEligible: false, contextWindow: 32_767 });
+    expect(getModelRoutingChoices(model, 'copilot')).toEqual([]);
   });
 });
 
