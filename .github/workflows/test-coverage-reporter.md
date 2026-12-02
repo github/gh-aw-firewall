@@ -96,9 +96,10 @@ steps:
       const fs = require('fs');
       const summary = JSON.parse(fs.readFileSync(process.env.COVERAGE_ARTIFACT, 'utf8'));
       const metrics = ['statements', 'branches', 'functions', 'lines'];
-      if (!summary.total || !Object.values(summary).every(entry =>
-        metrics.every(metric => Number.isFinite(entry?.[metric]?.pct) &&
-          entry[metric].pct >= 0 && entry[metric].pct <= 100))) {
+      if (!summary.total || !Object.keys(summary).some(file => file !== 'total') ||
+        !Object.values(summary).every(entry =>
+          metrics.every(metric => Number.isFinite(entry?.[metric]?.pct) &&
+            entry[metric].pct >= 0 && entry[metric].pct <= 100))) {
         throw new Error('Invalid coverage summary');
       }
       // Producer and consumer workspaces may have different absolute paths.
