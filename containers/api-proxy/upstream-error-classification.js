@@ -54,7 +54,7 @@ function parseUpstreamRejection(body) {
 
 function isSystemOneEndpointRejection(status, { code, message }) {
   if (status !== 400 && status !== 404) return false;
-  return DECISION_ENDPOINT_ERRORS.has(code) ||
+  return (status === 404 && code === 'model_not_found') || DECISION_ENDPOINT_ERRORS.has(code) ||
     ((code === 'provider_unavailable' || code === 'invalid_request_error') && typeof message === 'string' &&
       (parseModelNotSupportedFromBody(message) || parseModelEndpointBlockedFromBody(message)));
 }

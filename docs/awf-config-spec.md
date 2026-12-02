@@ -2714,7 +2714,7 @@ apiProxy:
 | Field | Allowed values | Description |
 |-------|----------------|-------------|
 | `provider` | `copilot` (default), `openai`, `anthropic` | Restricts routing to one configured native API-proxy provider; AWF does not switch credentials or translate across providers. |
-| `candidateModels` | non-empty array of model glob patterns | Limits router/classifier choices without widening the request policy; defaults to `apiProxy.allowedModels`. |
+| `candidateModels` | non-empty array of model glob patterns | Limits agent and generative classifier choices without widening the request policy; defaults to `apiProxy.allowedModels`. Decision classifiers come from the router's separate decision list and still obey the configured provider and API proxy model policy. |
 | `endpoints` | non-empty array of unique endpoint paths (`/responses`, `/chat/completions`, `/v1/messages`) | Unordered allowlist of inference endpoints the engine speaks. Keeps only choices served on one of those endpoints in the candidate pool and chooses each candidate's protocol from that list. Omit to keep the default provider protocol behavior. |
 | `supportedEfforts` | non-empty array of unique reasoning efforts (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) | Unordered allowlist of reasoning effort values the engine driver accepts. Keeps only reasoning choices whose effort is in this list across both router ranking and fallback, while still admitting naturally effort-free models unless `allowNoEffort` is `false`. Omit to keep all provider-supported efforts. |
 | `allowNoEffort` | boolean (default `true`) | Whether naturally effort-free models remain eligible in the candidate pool. Set to `false` when the engine driver cannot omit reasoning effort. |

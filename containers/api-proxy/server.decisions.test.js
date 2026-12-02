@@ -503,7 +503,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
       }
       const body = { model: 'microsoft-decision-1.1', usage: { input_tokens: 100, output_tokens: 4 } };
       if (outcome === 'endpoint rejection') {
-        res.writeHead(400, headers).end(JSON.stringify({ ...body, error: { code: 'unsupported_api_for_model' } }));
+        res.writeHead(404, headers).end(JSON.stringify({ ...body, error: { code: 'model_not_found' } }));
       } else if (outcome === 'oversized response') {
         res.writeHead(200, headers);
         res.write(`{"pad":"${'x'.repeat(1_048_576)}",`);
