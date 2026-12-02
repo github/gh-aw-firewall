@@ -3,15 +3,11 @@
 const { validateReasoningEffort } = require('./reasoning-effort-validation');
 const { sanitizeForLog } = require('./logging');
 const { parseBodyAsObject } = require('./body-utils');
-const { getPricingEndpoint } = require('./proxy-utils');
-const { recognizeAgentEndpointProtocol } = require('./routing-catalogue');
 const { buildDecisionEndpointError } = require('./decision-model-endpoints');
 
 function validateAttemptModel({ body, provider, upstreamPath, req, targetHost, targetScheme }) {
   const parsed = parseBodyAsObject(body);
-  const pathname = upstreamPath.split('?', 1)[0].replace(/\/+$/, '');
-  if (req.method === 'POST' && (provider === 'copilot' || provider === 'openai') &&
-      (getPricingEndpoint(upstreamPath) || recognizeAgentEndpointProtocol(pathname))) {
+  if (req.method === 'POST') {
     const error = buildDecisionEndpointError({
       model: parsed?.model,
       path: upstreamPath, provider, req, targetHost, targetScheme,

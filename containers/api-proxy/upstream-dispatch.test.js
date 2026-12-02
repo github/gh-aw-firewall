@@ -40,12 +40,17 @@ function setup() {
 
 beforeEach(() => validateReasoningEffort.mockReset());
 
-test('validates the final model and path of a retried request', () => {
+test.each([
+  ['/v1/responses', 'gpt-6-luna-decisions?effort=high'],
+  ['/v1/responses/compact', 'gpt-6-luna-decisions'],
+  ['/v1/embeddings', 'microsoft-decision-1-1'],
+  ['/v1/completions', 'microsoft-decision-1-1'],
+])('rejects incompatible retried requests to %s for %s', (upstreamPath, model) => {
   const h = setup();
   h.dispatch({}, {
     ...h.context,
-    provider: 'copilot', targetHost: 'api.githubcopilot.com', upstreamPath: '/v1/responses',
-    body: Buffer.from('{"model":"gpt-6-luna-decisions"}'), hasRetried: true,
+    provider: 'copilot', targetHost: 'api.githubcopilot.com', upstreamPath,
+    body: Buffer.from(JSON.stringify({ model })), hasRetried: true,
   });
   expect(h.https.request).not.toHaveBeenCalled();
   expect(JSON.parse(h.context.res.end.mock.calls[0][0])).toMatchObject({

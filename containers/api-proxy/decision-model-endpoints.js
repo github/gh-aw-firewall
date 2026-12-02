@@ -1,6 +1,7 @@
 'use strict';
 
 const { isNativeMaintainedEndpointScope, lookupExactModelEndpoints } = require('./model-api-mapping');
+const { splitModelParameters } = require('./model-parameters');
 const { getDecisionProtocol, getPricingEndpoint } = require('./proxy-utils');
 const { getReasoningScope } = require('./model-reasoning');
 
@@ -29,7 +30,9 @@ function buildDecisionEndpointError({ model, path, provider, req, targetHost, ta
   if (typeof model !== 'string' || !model.trim() || (provider !== 'copilot' && provider !== 'openai')) return null;
   const scope = getReasoningScope(provider, targetHost, targetScheme, req);
   if (!isFirstPartyDecisionScope(provider, scope)) return null;
-  const id = model.trim().toLowerCase();
+  const { baseModel } = splitModelParameters(model);
+  const id = baseModel.trim().toLowerCase();
+  if (!id) return null;
   const protocol = getPricingEndpoint(path);
   const live = getLiveEndpoints(req.awfRuntimePricing, provider, id);
   if (protocol) {
