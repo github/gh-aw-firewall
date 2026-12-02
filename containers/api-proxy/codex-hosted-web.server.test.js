@@ -63,6 +63,7 @@ describe('Codex hosted-web policy through the OpenAI adapter', () => {
     ['/v1/responses', { tools: [{ type: 'web_search_future' }] }],
     ['/v1/alpha/search', { input: 'private query' }],
     ['/alpha/search/?source=codex', {}],
+    ['/%76%31/alpha/search', {}],
     ['/v1/chat/completions', { model: 'gpt-4o-search-preview', messages: [] }],
     ['/v1/chat/completions', { model: 'gpt-5', web_search_options: {}, messages: [] }],
   ])('rejects hosted retrieval at %s when policy is omitted, including BYOK', async (path, body) => {

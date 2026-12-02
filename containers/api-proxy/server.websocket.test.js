@@ -261,11 +261,10 @@ describe('proxyWebSocket', () => {
       });
     });
 
-    it('replaces Codex placeholder auth through the OpenAI adapter before the WSS upgrade', async () => {
+    it('replaces Codex placeholder auth from the OpenAI adapter in the WSS transport', async () => {
       jest.spyOn(http, 'request').mockReturnValue(connectReq);
       jest.spyOn(tls, 'connect').mockReturnValue(tlsSocket);
       const { createOpenAIAdapter } = require('./providers/openai');
-      const { createWebSocketUpgradeHandler } = require('./server-factory');
       const adapter = createOpenAIAdapter({ OPENAI_API_KEY: 'test-only-sidecar-key' });
       const placeholder = 'sk-placeholder-for-api-proxy';
       const req = makeUpgradeReq();
@@ -273,7 +272,8 @@ describe('proxyWebSocket', () => {
       req.headers['proxy-authorization'] = 'Bearer ' + placeholder;
       req.headers['x-api-key'] = placeholder;
 
-      createWebSocketUpgradeHandler(adapter, wsProxy)(req, socket, Buffer.alloc(0));
+      wsProxy(req, socket, Buffer.alloc(0), adapter.getTargetHost(req),
+        adapter.getAuthHeaders(req), adapter.name, adapter.getBasePath(req));
       connectReq.emit('connect', { statusCode: 200 }, tunnel);
       tlsSocket.emit('secureConnect');
       const upgrade = tlsSocket.write.mock.calls.find(

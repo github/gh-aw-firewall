@@ -357,7 +357,7 @@ function makeCodexHostedWebTransform(policy) {
   return (bodyBuffer, req) => {
     let pathname = '';
     try {
-      pathname = new URL(req?.url || '/', 'http://localhost').pathname.replace(/\/+$/, '') || '/';
+      pathname = decodeURIComponent(new URL(req?.url || '/', 'http://localhost').pathname).replace(/\/+$/, '') || '/';
     } catch {}
     if (pathname === '/batches' || pathname === '/v1/batches') {
       throw new CodexHostedWebPolicyError(

@@ -64,9 +64,22 @@ describe('Gemini hosted retrieval policy', () => {
   });
 
   it('rejects uninspectable generation batches', () => {
+    for (const suffix of ['', '/', '?key=not-a-secret']) {
+      expect(() => makeGeminiHostedWebTransform(disabled)(Buffer.from('{}'), {
+        url: `/v1beta/models/gemini:batchGenerateContent${suffix}`,
+      })).toThrow(expect.objectContaining({ code: 'gemini_hosted_web_policy_unsupported' }));
+    }
     expect(() => makeGeminiHostedWebTransform(disabled)(Buffer.from('{}'), {
-      url: '/v1beta/models/gemini:batchGenerateContent',
+      url: '/v1beta/models/gemini%3AbatchGenerateContent',
     })).toThrow(expect.objectContaining({ code: 'gemini_hosted_web_policy_unsupported' }));
+  });
+
+  it('rejects agent-backed Interactions with implicit retrieval even without tools', () => {
+    const body = { agent: 'deep-research-preview-04-2026', input: 'private query', background: true };
+    expect(() => applyGeminiHostedWebPolicy(body, disabled))
+      .toThrow(expect.objectContaining({ code: 'gemini_hosted_web_disabled' }));
+    expect(() => applyGeminiHostedWebPolicy(body, allow))
+      .toThrow(expect.objectContaining({ code: 'gemini_hosted_web_policy_unsupported' }));
   });
 
   it('leaves ordinary contents and non-retrieval tools byte-for-byte unchanged', () => {
@@ -74,6 +87,8 @@ describe('Gemini hosted retrieval policy', () => {
       { functionDeclarations: [{ name: 'google_search', parameters: { type: 'object' } }] },
       { function_declarations: [{ name: 'url_context' }] },
       { type: 'function', name: 'google_search', parameters: { type: 'object' } },
+      { type: 'function', function: { name: 'local_tool', parameters: { type: 'object' } } },
+      { type: 'code_execution' }, { type: 'computer_use' },
       { codeExecution: {} }, { computerUse: {} },
     ];
     for (const policy of [undefined, allow, block]) {

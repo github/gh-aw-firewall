@@ -945,6 +945,10 @@ proven provider-enforced domain filter. Non-retrieval tool declarations remain
 unchanged. Opaque batch and `cachedContent` / `cached_content` references are
 rejected rather than bypassing inspection.
 
+Agent-backed Interactions (including Deep Research via top-level `agent`) can
+enable hosted retrieval without `tools`. AWF rejects all such requests: disabled
+for omitted/disabled policies, unsupported for enabled policies.
+
 See [§9.11 of the AWF config spec](./awf-config-spec.md#911-gemini-hosted-web-policy)
 for the configuration and enforcement contract.
 

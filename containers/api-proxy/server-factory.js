@@ -161,6 +161,16 @@ function createWebSocketUpgradeHandler(adapter, proxyWebSocket, { modelBudgetEna
       return;
     }
 
+    // Trusted services support HTTP/SSE only; upgrades require a separate contract.
+    // Buffered SigV4 and renewable broker auth do not support WebSockets.
+    // Never forward an upgrade without a supported authentication path.
+    if (adapter.getRequestSigner?.() || adapter.renewableAuth || adapter.trustedService) {
+      auditEnclaveResponse(503, 'local');
+      socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
     // Opaque frames bypass HTTP body transforms and their hosted-tool policy.
     if (adapter._hostedWebPolicy) {
       auditEnclaveResponse(403, 'local');
@@ -169,16 +179,6 @@ function createWebSocketUpgradeHandler(adapter, proxyWebSocket, { modelBudgetEna
         message: 'Hosted-web policy requires inspectable HTTP requests; WebSocket upgrades are not supported.',
       } });
       socket.write(`HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
-      socket.destroy();
-      return;
-    }
-
-    // Trusted services support HTTP/SSE only; upgrades require a separate contract.
-    // Buffered SigV4 and renewable broker auth do not support WebSockets.
-    // Never forward an upgrade without a supported authentication path.
-    if (adapter.getRequestSigner?.() || adapter.renewableAuth || adapter.trustedService) {
-      auditEnclaveResponse(503, 'local');
-      socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
     }

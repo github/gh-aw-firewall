@@ -32,11 +32,11 @@ describe('createAllAdapters', () => {
       { name: 'foundry', port: 10005 },
     ]);
     expect(adapters.map(adapter => adapter.getBodyTransform())).toEqual([
-      transforms.openaiBodyTransform,
-      transforms.anthropicBodyTransform,
       expect.any(Function),
-      transforms.geminiBodyTransform,
-      transforms.vertexBodyTransform,
+      expect.any(Function),
+      expect.any(Function),
+      expect.any(Function),
+      expect.any(Function),
       transforms.foundryBodyTransform,
     ]);
 

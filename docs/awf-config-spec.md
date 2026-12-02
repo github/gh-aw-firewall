@@ -1490,6 +1490,10 @@ because no provider-enforced domain filter has been proven for that surface.
 Non-retrieval tool declarations, including function declarations, remain
 unchanged.
 
+Agent-backed Interactions (including Deep Research via top-level `agent`) can
+enable hosted retrieval without `tools`. All such requests MUST be rejected:
+disabled for omitted/disabled policies, unsupported for enabled policies.
+
 HTTP requests and SSE responses are supported. Hosted-web-enforced routes MUST
 reject opaque WebSocket upgrades because AWF cannot inspect later frames.
 Compressed request bodies MUST be rejected with `hosted_web_transport_unsupported`.
