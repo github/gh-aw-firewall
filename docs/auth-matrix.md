@@ -252,6 +252,7 @@ egress to it, the hostname entry is `--allow-domains api.githubcopilot.com`,
 not a URL or `/v1/decisions` path; this permits the host, not only that endpoint.
 No agent allowlist addition is needed for the trusted api-proxy, which is
 [exempt from domain ACLs](./api-proxy-sidecar.md#architecture).
+
 The standalone gh-aw evals job described below is outside AWF, so its egress
 is not controlled by this flag. Allowlisting does not make a PAT acceptable.
 
@@ -278,6 +279,14 @@ logs, not by rewriting the response into a synthetic JSON error. The gh-aw
 client must classify plain text separately; the integration-header fix in
 [gh-aw#75859](https://github.com/github/gh-aw/pull/75859) leaves unsupported-authentication
 diagnostics out of scope.
+
+### `/v1/systemone`
+
+The GitHub Copilot mapping recognizes `microsoft-decision-1-1` on
+`POST /v1/systemone`. System One uses the same credential injection pipeline,
+but its acceptance of Actions job tokens, PATs, or other credentials is not
+verified here. Neither the Decisions observation above nor Foundry System One
+authentication establishes Copilot System One credential eligibility.
 
 ### BYOK (Bring Your Own Key)
 

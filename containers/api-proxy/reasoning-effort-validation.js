@@ -1,5 +1,6 @@
 'use strict';
 
+const { parseBodyAsObject } = require('./body-utils');
 const {
   getRequestReasoning, assessReasoningEffort, getDirectMaintainedEfforts,
 } = require('./model-reasoning');
@@ -25,12 +26,7 @@ function getReasoningEffort(parsed, url) {
 }
 
 function validateReasoningEffort(body, provider, url, runtimeCatalog, req, options) {
-  let parsed;
-  try {
-    parsed = JSON.parse(body.toString('utf8'));
-  } catch {
-    return;
-  }
+  const parsed = Buffer.isBuffer(body) || typeof body === 'string' ? parseBodyAsObject(body) : body;
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || typeof parsed.model !== 'string') return;
 
   const requested = getReasoningEffort(parsed, url);

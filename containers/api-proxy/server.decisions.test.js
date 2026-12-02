@@ -15,6 +15,19 @@ jest.mock('./providers/copilot-auth', () => {
   };
 });
 
+jest.mock('./model-reasoning', () => {
+  const actual = jest.requireActual('./model-reasoning');
+  return {
+    ...actual,
+    getReasoningScope(provider, targetHost, targetScheme, req) {
+      if (mockGithubBackend && provider === 'copilot') {
+        return actual.getReasoningScope(provider, 'api.githubcopilot.com', 'https', req);
+      }
+      return actual.getReasoningScope(provider, targetHost, targetScheme, req);
+    },
+  };
+});
+
 jest.mock('./otel', () => ({
   startRequestSpan: () => ({ setAttribute() {}, setAttributes() {}, addEvent() {} }),
   setTokenAttributes() {},
@@ -67,16 +80,19 @@ describe('OpenAI Decisions HTTP conformance', () => {
   let proxyCore;
   let closeLogStream;
   let tokenLogDir;
+  let runtimeCatalogue;
 
   setupServerTestEnv(() => {
     delete process.env.HTTP_PROXY;
     process.env.AWF_ALLOWED_MODELS = JSON.stringify([
       'openai/gpt-6-luna', 'openai/gpt-6-sol', 'copilot/gpt-6-luna', 'copilot/gpt-6-luna-decisions', 'copilot/private-model',
+      'copilot/microsoft-decision-1-1',
     ]);
     process.env.AWF_DISALLOWED_MODELS = JSON.stringify(['openai/gpt-6-sol']);
     tokenLogDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-decisions-'));
     process.env.AWF_TOKEN_LOG_DIR = tokenLogDir;
     proxyCore = require('./proxy-request');
+    runtimeCatalogue = require('./runtime-model-catalog');
     ({ closeLogStream } = require('./token-tracker'));
   });
 
@@ -89,6 +105,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
     delete process.env.AWF_MAX_RUNS;
     delete process.env.AWF_DEFAULT_AI_CREDITS_PRICING;
     mockGithubBackend = false;
+    runtimeCatalogue.clearRuntimeModels();
     proxyCore.resetAiCreditsGuardForTests();
     proxyCore.resetMaxRunsGuardForTests();
     requests = [];
@@ -124,22 +141,25 @@ describe('OpenAI Decisions HTTP conformance', () => {
     await startProviderProxy(adapter);
   }
 
-  async function startCopilotProxy(token, githubBackend = false) {
+  async function startCopilotProxy(token, githubBackend = false, purpose) {
     await new Promise(resolve => proxy.close(resolve));
     mockGithubBackend = githubBackend;
     const { createCopilotAdapter } = require('./providers/copilot');
     await startProviderProxy(createCopilotAdapter({
       COPILOT_GITHUB_TOKEN: token,
       COPILOT_API_TARGET: `http://127.0.0.1:${upstream.address().port}`,
-    }));
+    }), purpose);
   }
 
-  async function startProviderProxy(adapter) {
+  async function startProviderProxy(adapter, purpose) {
     const { createProviderServer } = require('./server-factory');
     proxy = createProviderServer(adapter, {
       handleManagementEndpoint: () => false,
       checkRateLimit: proxyCore.checkRateLimit,
-      proxyRequest: proxyCore.proxyRequest,
+      proxyRequest(req, ...args) {
+        if (purpose) req.awfRequestContext = { purpose };
+        return proxyCore.proxyRequest(req, ...args);
+      },
       proxyWebSocket: proxyCore.proxyWebSocket,
     });
     await listen(proxy);
@@ -355,16 +375,98 @@ describe('OpenAI Decisions HTTP conformance', () => {
     expect(proxyCore.getAiCreditsReflectState().total).toBe(0);
   });
 
-  test('GitHub Decisions preflight warns for ordinary Luna even without response usage', async () => {
+  test('GitHub Decisions preflight warns for the dedicated model even without response usage', async () => {
     await startCopilotProxy('gho_' + 'sidecar-placeholder', true);
     respond = (_req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ model: 'gpt-6-luna' }));
     };
     const logs = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
-    await post('/decisions', { model: 'gpt-6-luna', input: 'Evidence', questions });
+    await post('/decisions', { model: 'gpt-6-luna-decisions', input: 'Evidence', questions });
     expect(getStructuredLogs(logs, 'unsupported_endpoint_ai_credits_pricing')).toHaveLength(1);
     expect(getStructuredLogs(logs, 'token_budget_usage')).toEqual([]);
+  });
+
+  test.each([
+    ['decisions', 'gpt-6-luna-decisions', 'gpt-6-luna', 50],
+    ['systemone', 'microsoft-decision-1-1', 'microsoft-decision-1.1', 4],
+  ])('records internal %s usage under the dispatched model without charging a model-level price', async (endpoint, model, echo, output) => {
+    process.env.AWF_DEFAULT_AI_CREDITS_PRICING = JSON.stringify({ input: 2, cachedInput: 0, cacheWrite: 0, output: 4 });
+    await startCopilotProxy('gho_' + 'sidecar-placeholder', true, 'routing_classification');
+    const logs = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    respond = (_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ model: echo, usage: { input_tokens: 100, output_tokens: output } }));
+    };
+
+    await post(`/${endpoint}`, { model });
+    expect(requests[0].url).toBe(`/v1/${endpoint}`);
+    expect(getStructuredLogs(logs, 'unsupported_endpoint_ai_credits_pricing')).toEqual([
+      expect.objectContaining({ provider: 'copilot', endpoint, reason: 'no_supported_scoped_tariff' }),
+    ]);
+    expect(getStructuredLogs(logs, 'token_budget_usage')).toEqual([]);
+    await closeLogStream();
+    const records = fs.readFileSync(path.join(tokenLogDir, 'token-usage.jsonl'), 'utf8')
+      .trim().split('\n').map(line => JSON.parse(line));
+    const record = records.at(-1);
+    expect(record).toMatchObject({
+      provider: 'copilot', model, input_tokens: 100, output_tokens: output,
+      path: `/v1/${endpoint}`, purpose: 'routing_classification',
+    });
+    expect(record).not.toHaveProperty('ai_credits_this_response');
+  });
+
+  test.each([
+    ['/responses', 'microsoft-decision-1-1'],
+    ['/messages', 'microsoft-decision-1-1'],
+    ['/systemone', 'gpt-6-luna-decisions'],
+    ['/decisions', 'gpt-6-luna'],
+  ])('rejects unsupported GitHub Copilot pair %s / %s before dispatch', async (endpoint, model) => {
+    await startCopilotProxy('gho_' + 'sidecar-placeholder', true);
+    await expect(post(endpoint, { model })).rejects.toMatchObject({
+      status: 400, error: { code: 'unsupported_endpoint_for_model' },
+    });
+    expect(requests).toHaveLength(0);
+  });
+
+  test('keeps the existing invocation limit behavior for custom System One deployments', async () => {
+    process.env.AWF_MAX_RUNS = '1';
+    await startCopilotProxy('gho_' + 'sidecar-placeholder');
+    await post('/systemone', { model: 'private-model' });
+    await post('/systemone', { model: 'private-model' });
+    expect(requests.map(request => request.url)).toEqual(['/v1/systemone', '/v1/systemone']);
+  });
+
+  test('live Copilot discovery overrides maintained endpoint support but does not authorize agent use', async () => {
+    await startCopilotProxy('gho_' + 'sidecar-placeholder', true);
+    const model = 'microsoft-decision-1-1';
+    const records = runtimeCatalogue.parseProviderModelMetadata('copilot', {
+      data: [{ id: model, supported_endpoints: ['/responses'] }],
+    }, { scope: { provider: 'copilot', channel: 'copilot-api' } });
+    runtimeCatalogue.replaceRuntimeModels('copilot', records);
+    for (const endpoint of ['/systemone', '/responses']) {
+      await expect(post(endpoint, { model })).rejects.toMatchObject({
+        status: 400, error: { code: 'unsupported_endpoint_for_model' },
+      });
+    }
+    expect(requests).toHaveLength(0);
+  });
+
+  test('rejects a decision-only model identified by a Responses upgrade', async () => {
+    await startCopilotProxy('gho_' + 'sidecar-placeholder', true);
+    const result = await new Promise((resolve, reject) => {
+      const req = http.get(`${baseURL}/responses?model=microsoft-decision-1-1`, {
+        headers: { Connection: 'Upgrade', Upgrade: 'websocket' },
+      }, res => {
+        let body = '';
+        res.on('data', chunk => { body += chunk; });
+        res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(body) }));
+        res.on('error', reject);
+      });
+      req.on('error', reject);
+    });
+    expect(result).toMatchObject({ status: 400, body: { error: { code: 'unsupported_endpoint_for_model' } } });
+    expect(requests).toHaveLength(0);
   });
 
   test('custom Copilot backend charges configured Decisions prices and enforces the budget', async () => {

@@ -543,11 +543,11 @@ test('defers primary model-policy guard so retired primary can reach permitted e
   expect(JSON.parse(sent(0)).model).toBe('chosen-1');
 });
 
-test('does not intercept non-inference routes such as /v1/decisions for pre-dispatch explicit fallback', async () => {
+test('does not apply pre-dispatch explicit model fallback to Decisions', async () => {
   load({ AWF_FALLBACK_MODELS: 'chosen-1', AWF_MODEL_FALLBACK: '{"enabled":false}' });
   catalog.replaceRuntimeModels('copilot', [record('chosen-1')]);
   const { bytes } = await start(
-    { model: 'decision-model', input: 'allow?' },
+    { model: 'gpt-6-luna-decisions', input: 'allow?' },
     'copilot',
     '/v1/decisions',
   );

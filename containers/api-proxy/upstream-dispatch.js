@@ -2,7 +2,7 @@
 
 const { rebuildBodyFramingHeaders, getRequestCancellation } = require('./upstream-request-utils');
 const { createAttemptRecovery } = require('./upstream-attempt-recovery');
-const { rejectInvalidReasoningEffort, rejectEnclaveBudgetAttempt } = require('./upstream-dispatch-guards');
+const { rejectInvalidModelRequest, rejectEnclaveBudgetAttempt } = require('./upstream-dispatch-guards');
 const { signOutboundRequest, buildUpstreamRequestOptions } = require('./upstream-dispatch-transport');
 const { handleDispatchUpstreamResponse } = require('./upstream-dispatch-response');
 const { MODEL_NOT_SUPPORTED_RETRY_DELAYS_MS } = require('./upstream-dispatch-retry');
@@ -114,7 +114,7 @@ function createDispatchUpstreamRequest({
       return;
     }
 
-    if (rejectInvalidReasoningEffort({
+    if (rejectInvalidModelRequest({
       body, provider, upstreamPath, req, res, targetHost, targetScheme, requestId, startTime, span,
     }, { metrics, otel, logRequest })) return;
     const budgetAttempt = modelBudget.beginAttempt({

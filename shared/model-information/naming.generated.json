@@ -606,6 +606,14 @@
     },
     {
       "identity": {
+        "key": "copilot/microsoft-decision-1-1",
+        "provider": "copilot",
+        "rawId": "microsoft-decision-1-1",
+        "lookupId": "microsoft-decision-1-1"
+      }
+    },
+    {
+      "identity": {
         "key": "copilot/o3",
         "provider": "copilot",
         "rawId": "o3",

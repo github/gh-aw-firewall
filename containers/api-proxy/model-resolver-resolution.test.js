@@ -759,9 +759,16 @@ describe('resolveModel automatic selection', () => {
       .toBe('gpt-6-luna-decisions');
   });
 
-  it('keeps models selectable when the provider publishes no metadata for them', () => {
+  it('keeps an unknown-role model selectable without live metadata', () => {
     clearRuntimeModels();
-    expect(resolveModel('gpt-6', aliases, models, 'copilot', [], noFallback).resolvedModel).toBe('gpt-6-luna-decisions');
+    const modelsWithUnclassifiedCandidate = { copilot: [...models.copilot, 'gpt-6-unclassified'] };
+    expect(resolveModel('gpt-6', aliases, modelsWithUnclassifiedCandidate, 'copilot', [], noFallback)?.resolvedModel)
+      .toBe('gpt-6-unclassified');
+  });
+
+  it('excludes a known decision-only model from wildcard selection without live metadata', () => {
+    clearRuntimeModels();
+    expect(resolveModel('gpt-6', aliases, models, 'copilot', [], noFallback)).toBeNull();
   });
 
   it('returns null for unknown models instead of synthesizing a middle-power fallback', () => {

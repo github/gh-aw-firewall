@@ -3,13 +3,13 @@
 const { getCatalogueLoader } = require('../catalogue-loader');
 const {
   getModelApiMappingReflect,
+  isNativeMaintainedEndpointScope,
   lookupExactModelEndpoints,
   lookupModelRoutingMetadata,
 } = require('../model-api-mapping');
 const { isModelPermittedByPolicy } = require('../guards/model-policy-guard');
 const {
   canonicalizeAgentEndpoint,
-  isNativeMaintainedEndpointScope,
   normalizeModel,
 } = require('../routing-catalogue');
 const { getReasoningScope } = require('../model-reasoning');
@@ -20,7 +20,7 @@ const {
 } = require('../routing-candidates');
 const { reflectScopedAuto } = require('../scoped-auto-model');
 const { projectModelDecisionDiagnostics } = require('../model-decision-diagnostics');
-const { getAutomaticSelectionBlock } = require('../automatic-selection');
+const { getAutomaticModelEligibilityBlock } = require('../automatic-model-eligibility');
 const { getSupportedSelectorProviders, isSupportedSelectorAdapter } = require('../tier-model-selector');
 
 function filterModelCatalogue(entries, provider, modelPolicy, getModel) {
@@ -79,11 +79,11 @@ function buildRoutingModelMetadata(provider, modelIds, runtimeRecords, scope, ro
       typeof runtime?.modelPickerEnabled === 'boolean' ||
       (Number.isInteger(runtime?.capabilities?.limits?.max_context_window_tokens) &&
         runtime.capabilities.limits.max_context_window_tokens > 0);
-    const hasMaintainedMetadata = maintained !== null;
+    const hasMaintainedMetadata = maintained !== null || endpointMapping?.contextWindowTokens !== undefined;
     const choiceConstraints = provider === 'gemini' ? { requiresTools: true } : {};
     const candidateMetadataComplete = getModelRoutingChoices(normalized, provider, null, choiceConstraints).length > 0 ||
       (allowedProtocols !== null && getModelRoutingChoices(normalized, provider, allowedProtocols, choiceConstraints).length > 0);
-    const automaticSelectionBlock = getAutomaticSelectionBlock(runtime);
+    const automaticSelectionBlock = getAutomaticModelEligibilityBlock(runtime, id, provider, scope);
     return {
       model_id: id,
       source: runtimeHasMetadata && hasMaintainedMetadata

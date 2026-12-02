@@ -75,7 +75,7 @@ function createUpstreamResponseHandlers({
   });
 
   function handleUpstreamResponse(proxyRes, requestHeaders, {
-    body, res, provider, requestId, req, targetHost, upstreamPath, startTime, span, requestBytes,
+    body, res, provider, requestId, req, targetHost, targetScheme, upstreamPath, startTime, span, requestBytes,
     hasRetried, onRetry,
     modelNotSupportedRetryCount = 0, onModelNotSupportedRetry,
     onModelEndpointBlockedRetry,
@@ -110,7 +110,7 @@ function createUpstreamResponseHandlers({
         ? buildCopilotWireAuthDiagnostic(req, requestHeaders, targetHost, upstreamPath) : undefined,
     };
     const completionCtx = {
-      startTime, provider, req, upstreamPath, requestBytes, targetHost, requestId, wireApiCompatibility,
+      startTime, provider, req, upstreamPath, requestBytes, targetHost, targetScheme, requestId, wireApiCompatibility,
       copilotAuthDiagnostic: authErrCtx.copilotAuthDiagnostic,
     };
 
@@ -243,7 +243,7 @@ function createUpstreamResponseHandlers({
     }
 
     setupTokenTracking(proxyRes, body, {
-      requestId, provider, req, res, targetHost, upstreamPath, startTime, billingInfo,
+      requestId, provider, req, res, targetHost, targetScheme, upstreamPath, startTime, billingInfo,
       initiatorSent, span, isStreaming,
       trackTokenUsage,
       sanitizeForLog,

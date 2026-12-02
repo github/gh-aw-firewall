@@ -8,6 +8,8 @@ const { getModelUnavailability } = require('./model-recovery');
 const { isGithubCopilotCatalogTarget } = require('./providers/copilot-auth');
 const { pinRequestEligibility } = require('./model-eligibility');
 const { getRequestModel } = require('./model-fallback-chain');
+const { buildDecisionEndpointError } = require('./decision-model-endpoints');
+const { endpointForPath, RESPONSES_ENDPOINT } = require('./wire-api/shared');
 
 function createProxyWebSocket({
   limiter,
@@ -112,6 +114,19 @@ function createProxyWebSocket({
     const eligibilityModel = getRequestModel(null, req.url) ||
       (requestModel ? { model: requestModel, location: 'query' } : null);
     const upstreamPath = buildUpstreamPath(req.url, targetHost, basePath);
+
+    const endpointError = requestModel && endpointForPath(upstreamPath) === RESPONSES_ENDPOINT
+      ? buildDecisionEndpointError({
+        model: requestModel, path: upstreamPath, provider, req, targetHost, targetScheme: lifecycleHooks.targetScheme,
+      }) : null;
+    if (endpointError) {
+      logRequest('warn', 'websocket_upgrade_rejected', {
+        request_id: requestId, provider, reason: endpointError.code,
+      });
+      const body = JSON.stringify({ error: endpointError });
+      socket.end(`HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+      return;
+    }
 
     if (enforceWebSocketGuards({
       socket, logRequest, requestId, provider, requestModel, eligibilityModel, req,

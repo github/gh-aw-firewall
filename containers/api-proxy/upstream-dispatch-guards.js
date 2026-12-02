@@ -2,44 +2,55 @@
 
 const { validateReasoningEffort } = require('./reasoning-effort-validation');
 const { sanitizeForLog } = require('./logging');
+const { parseBodyAsObject } = require('./body-utils');
+const { buildDecisionEndpointError } = require('./decision-model-endpoints');
 
-function rejectInvalidReasoningEffort({
+function validateAttemptModel({ body, provider, upstreamPath, req, targetHost, targetScheme }) {
+  const parsed = parseBodyAsObject(body);
+  if (req.method === 'POST') {
+    const error = buildDecisionEndpointError({
+      model: parsed?.model,
+      path: upstreamPath, provider, req, targetHost, targetScheme,
+    });
+    if (error) return error;
+  }
+  try {
+    validateReasoningEffort(parsed, provider, upstreamPath, req.awfRuntimePricing, req, { targetHost, targetScheme });
+  } catch (error) {
+    if (error.code !== 'unsupported_reasoning_effort') throw error;
+    return error;
+  }
+  return null;
+}
+
+function rejectInvalidModelRequest({
   body, provider, upstreamPath, req, res, targetHost, targetScheme, requestId, startTime, span,
 }, { metrics, otel, logRequest }) {
-  try {
-    validateReasoningEffort(body, provider, upstreamPath, req.awfRuntimePricing, req, { targetHost, targetScheme });
-  } catch (err) {
-    if (err.code !== 'unsupported_reasoning_effort') throw err;
-    if (res.headersSent) return true;
+  const err = validateAttemptModel({ body, provider, upstreamPath, req, targetHost, targetScheme });
+  if (!err) return false;
+  if (res.headersSent) return true;
 
-    const statusCode = err.statusCode || 400;
-    const duration = Date.now() - startTime;
-    metrics.gaugeDec('active_requests', { provider });
-    metrics.increment('requests_total', { provider, method: req.method, status_class: '4xx' });
-    logRequest?.('warn', 'request_validation_failed', {
-      request_id: requestId,
-      provider,
-      method: req.method,
-      path: sanitizeForLog(req.url),
-      status: statusCode,
-      duration_ms: duration,
-      error_code: err.code,
-    });
-    otel.endSpan(span, statusCode);
-    if (req.awfRouting) {
-      req.awfRouting.localError = { code: err.code, type: err.type || 'invalid_request_error' };
-    }
-    res.writeHead(statusCode, { 'Content-Type': 'application/json', 'X-Request-ID': requestId });
-    res.end(JSON.stringify({
-      error: {
-        message: err.message,
-        type: err.type || 'invalid_request_error',
-        code: err.code,
-      },
-    }));
-    return true;
+  const statusCode = err.statusCode || 400;
+  const duration = Date.now() - startTime;
+  metrics.gaugeDec('active_requests', { provider });
+  metrics.increment('requests_total', { provider, method: req.method, status_class: '4xx' });
+  logRequest?.('warn', 'request_validation_failed', {
+    request_id: requestId,
+    provider,
+    method: req.method,
+    path: sanitizeForLog(req.url),
+    status: statusCode,
+    duration_ms: duration,
+    error_code: err.code,
+  });
+  otel.endSpan(span, statusCode);
+  const type = err.type || 'invalid_request_error';
+  if (req.awfRouting) {
+    req.awfRouting.localError = { code: err.code, type };
   }
-  return false;
+  res.writeHead(statusCode, { 'Content-Type': 'application/json', 'X-Request-ID': requestId });
+  res.end(JSON.stringify({ error: { message: err.message, type, code: err.code } }));
+  return true;
 }
 
 function rejectEnclaveBudgetAttempt(budgetAttempt, {
@@ -105,4 +116,4 @@ function rejectEnclaveBudgetAttempt(budgetAttempt, {
   return true;
 }
 
-module.exports = { rejectInvalidReasoningEffort, rejectEnclaveBudgetAttempt };
+module.exports = { rejectInvalidModelRequest, rejectEnclaveBudgetAttempt };

@@ -304,6 +304,17 @@ not turn a PAT into an endpoint-supported credential. See the
 fine-grained PAT rejection, OAuth/App-token caveats, and `pat_unsupported` log
 reason.
 
+On GitHub Copilot, `gpt-6-luna-decisions` uses `/v1/decisions`, and
+`microsoft-decision-1-1` uses `/v1/systemone`. These models are not automatic
+agent candidates. AWF checks the final model and endpoint before dispatch,
+including on retry. An incompatible pair returns HTTP 400 with
+`unsupported_endpoint_for_model`. The two request formats are not translated.
+For Responses WebSockets, AWF checks the model if the upgrade request
+identifies it. This check does not validate models supplied in later frames.
+Successful calls to either native Copilot decision endpoint count toward
+`AWF_MAX_RUNS`. Existing custom backends and Foundry deployments keep their
+own contracts.
+
 ### Restrict BYOK models
 
 Set `apiProxy.allowedModels` in the AWF config file to an operator-approved
