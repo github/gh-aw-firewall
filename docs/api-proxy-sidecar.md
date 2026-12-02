@@ -1769,17 +1769,17 @@ nonzero.
 When a v3 router table lists decision classifiers, the proxy can try GitHub
 Copilot's System One endpoint (`/v1/systemone`) before the existing generative
 classifier order. It sends the four rubric questions and one escaped conversation
-in a single request, without reasoning effort. Decision models are never selected
-to run the agent. Older routers and tables without a decision order keep the
-generative path.
+in a single request, without reasoning effort, and asks for an uncompressed JSON
+reply. Decision models are never selected to run the agent. Older routers and
+tables without a decision order keep the generative path.
 
 The proxy skips entries it cannot use with the configured provider, model policy,
 context limit, or credit budget. In particular, with an active AI-credit cap it
 skips System One until an endpoint-specific rate is available. Skips do not
 consume attempts. A refusal, unusable answer, or recognized endpoint rejection
 uses one of the two attempts; the remaining attempt goes to the generative list,
-not another decision model. Usage received within the existing accounting
-limits is still recorded under the dispatched model and endpoint before
+not another decision model. Usage in uncompressed JSON within the existing
+accounting limits is recorded under the dispatched model and endpoint before
 fallback. Authentication, quota, budget, policy, and cancellation failures
 do not trigger another classifier call.
 

@@ -268,6 +268,23 @@ describe('routing provider executor', () => {
     else expect(result).toEqual({ statusCode: 200, responseTooLarge: true });
   });
 
+  it.each([
+    { 'content-type': 'text/event-stream' },
+    { 'content-type': 'application/json; profile="text/event-stream"' },
+    { 'content-type': 'application/json', 'content-encoding': 'gzip' },
+  ])('stops reading oversized System One replies outside the plain JSON contract (%p)', async headers => {
+    const written = jest.fn();
+    const executor = createExecutor({
+      proxyRequest: (_req, res) => {
+        res.writeHead(200, headers);
+        res.write(Buffer.alloc(MAX_CLASSIFIER_RESPONSE_BYTES + 1), written);
+      },
+    });
+    await expect(executor.execute({ ...request, path: '/v1/systemone' }))
+      .resolves.toEqual({ statusCode: 200, responseTooLarge: true });
+    expect(written).toHaveBeenCalledWith(expect.objectContaining({ code: 'routing_contract_error' }));
+  });
+
   it('cancels execution when the caller aborts before or during the call', async () => {
     const preAborted = new AbortController();
     preAborted.abort();

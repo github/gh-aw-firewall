@@ -9,14 +9,15 @@ const { createRoutingError } = require('./routing-errors');
 const { isNativeAdapter } = require('./routing-catalogue');
 const { ADMISSION_MODES, evaluateModelAdmission } = require('./model-admission');
 const { SYSTEM_ONE_PATH } = require('./routing-decision-classifier');
+const { isStreamingResponse } = require('./token-parsers');
 
 const MAX_CLASSIFIER_RESPONSE_BYTES = 1_048_576;
 
 class BufferedResponse extends Writable {
-  constructor(maxBytes, drainOnOverflow) {
+  constructor(maxBytes, isSystemOne) {
     super();
     this.maxBytes = maxBytes;
-    this.drainOnOverflow = drainOnOverflow;
+    this.isSystemOne = isSystemOne;
     this.responseTooLarge = false;
     this.statusCode = 200;
     this.headers = {};
@@ -43,12 +44,17 @@ class BufferedResponse extends Writable {
     }
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     if (this.bytes + buffer.length > this.maxBytes) {
-      if (this.drainOnOverflow && this.statusCode >= 200 && this.statusCode < 300) {
-        // Keep the separately bounded usage tracker alive through the end of the response.
+      if (this.isSystemOne && this.statusCode >= 200 && this.statusCode < 300) {
         this.responseTooLarge = true;
         this.chunks.length = 0;
-        callback();
-        return;
+        const contentType = this.headers['content-type']?.split(';', 1)[0].trim().toLowerCase();
+        const encoding = this.headers['content-encoding']?.trim().toLowerCase();
+        // Only plain JSON reaches the bounded tracker and finalizes on upstream end.
+        if (contentType === 'application/json' && !isStreamingResponse(this.headers) &&
+            (!encoding || encoding === 'identity')) {
+          callback();
+          return;
+        }
       }
       callback(createRoutingError('routing_contract_error', 'The classifier response exceeded its size limit'));
       return;
@@ -129,6 +135,7 @@ function createRoutingProviderExecutor({
       req.url = request.path;
       req.complete = false;
       req.headers = { accept: 'application/json', 'content-type': 'application/json', 'content-length': String(body.length) };
+      if (isDecision) req.headers['accept-encoding'] = 'identity';
       req.awfRequestContext = Object.freeze({ purpose: 'routing_classification', signal });
       req.awfEligibility = request.awfEligibility;
       req.awfEligibilityScope = request.awfEligibilityScope;
@@ -153,7 +160,10 @@ function createRoutingProviderExecutor({
           return;
         }
         signal?.addEventListener('abort', onAbort, { once: true });
-        res.once('error', error => settle(reject, error));
+        res.once('error', error => {
+          if (res.responseTooLarge && error.code === 'routing_contract_error') settle(resolve, res.result());
+          else settle(reject, error);
+        });
         res.once('finish', () => settle(resolve, normalizeResult(res.result(), isDecision)));
         const dispatch = (headers) => {
           if (settled) return;

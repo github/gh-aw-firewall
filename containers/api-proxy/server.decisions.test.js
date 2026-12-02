@@ -558,6 +558,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
       if (!success) expectedPaths.push('/responses');
       expect(requests.map(({ url }) => url.replace(/^\/v1\/responses$/, '/responses'))).toEqual(expectedPaths);
       if (eligible) {
+        expect(requests[0].headers['accept-encoding']).toBe('identity');
         const originalPlan = await client.classify(classifyRequest, { timeoutMs: 2000, includeDecisionPlan: true });
         const legacyPlan = await client.classify(classifyRequest, { timeoutMs: 2000 });
         const { decision_plan: rubric, ranked_decision_choices: decisionChoices, ...generativePlan } = originalPlan;
