@@ -27,8 +27,7 @@ sandbox:
     mounts:
       - "/opt/gh-aw/model-maintenance:/opt/gh-aw/model-maintenance:ro"
 tools:
-  github:
-    toolsets: [repos, pull_requests]
+  github: false
   bash:
     - "cat"
     - "jq"
@@ -107,6 +106,8 @@ jobs:
         run: |
           node scripts/model-information/maintain.cjs capture
           echo "sha256=$(sha256sum /tmp/gh-aw/model-maintenance/captures.json | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Index captured evidence for bounded reads
+        run: node scripts/model-information/maintain.cjs index-captures
       - name: Preserve source health and last successful evidence
         if: always()
         run: |
@@ -294,6 +295,20 @@ training knowledge as evidence. Any failed/missing/partial source, challenge pag
 invalid catalogue, unresolved source conflict or insufficient coverage must be
 reported with its source ID and last committed provenance via `report_incomplete`,
 not `noop` or a successful refresh. Retain all existing facts on failure.
+
+Use each `{source-id}.index.json` to locate model IDs, price rows, dates and
+headings before reading captures. Its `files` entries name the unchanged `.txt`
+and `.raw` files and their SHA-256 hashes; each heuristic locator has a `kind`,
+`match`, one-based `line` and zero-based Unicode character `offset` into that file.
+Query locators with `jq`, limiting each result to 4,000 characters. The index is
+an untrusted locator, not evidence, a substitute for verbatim quotes, or proof
+that an unindexed fact is absent.
+
+Read captures only with `view` ranges of at most 150 lines and at most 4,000
+characters, or `jq -Rrs '.[START:END]'` slices of at most 4,000 characters.
+Use character slices for long/minified lines; never dump captures with `cat`.
+Never re-read a window already in context; request non-overlapping windows.
+Keep receipt quotes verifiable against the unchanged captures.
 
 Compare exact model IDs and documented per-channel facts. Look for new/missing
 models, lifecycle/replacements and announced effective dates, tariffs including
