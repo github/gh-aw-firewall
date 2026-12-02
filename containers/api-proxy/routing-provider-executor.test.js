@@ -241,10 +241,12 @@ describe('routing provider executor', () => {
 
   it.each([
     [400, { code: 'unsupported_api_for_model' }, true],
+    [400, 'The requested model is not supported', true],
     [404, { message: 'Model is not accessible via the /v1/systemone endpoint' }, true],
     [404, { code: 'model_not_found' }, true],
     [404, { code: 'not_found' }, false],
     [400, { code: 'invalid_request' }, false],
+    [400, 'The request could not be processed', false],
     [400, { code: 'insufficient_quota', message: 'The requested model is not supported' }, false],
     [401, { message: 'The requested model is not supported' }, false],
     [403, { type: 'model_policy_violation' }, false],

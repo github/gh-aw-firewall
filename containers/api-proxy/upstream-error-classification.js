@@ -45,10 +45,11 @@ function parseUpstreamRejection(body) {
   } catch {
     return { code: 'provider_unavailable' };
   }
-  const { code, type, message } = envelope?.error || {};
+  const error = envelope?.error;
+  const { code, type, message } = error ?? {};
   return {
     code: typeof code === 'string' ? code : (typeof type === 'string' ? type : 'provider_unavailable'),
-    message: message ?? envelope?.message,
+    message: typeof error === 'string' ? error : message ?? envelope?.message,
   };
 }
 
