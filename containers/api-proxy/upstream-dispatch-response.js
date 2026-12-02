@@ -54,7 +54,7 @@ function handleDispatchUpstreamResponse(proxyRes, {
     return;
   }
   handleUpstreamResponse(protectedResponse, outboundHeaders, {
-    body, res, provider, requestId, req, targetHost, upstreamPath, startTime, span, requestBytes,
+    body, res, provider, requestId, req, targetHost, targetScheme, upstreamPath, startTime, span, requestBytes,
     hasRetried,
     modelNotSupportedRetryCount,
     codexCompatibility,

@@ -105,9 +105,11 @@ describe('automatic resolver choices', () => {
     expect(resolveModel('large', aliases, excludedModels, 'copilot')).toBeNull();
   });
 
-  test('retains existing behavior when metadata is missing', () => {
+  test('excludes exact maintained decision-only models when live metadata is missing', () => {
     clearRuntimeModels();
-    expect(resolveModel('large', aliases, models, 'copilot').resolvedModel).toBe('gpt-6-luna-decisions');
+    const choice = resolveModel('large', aliases, models, 'copilot');
+    expect(choice.candidates).toContain('gpt-5.5');
+    expect(choice.candidates).not.toContain('gpt-6-luna-decisions');
   });
 });
 

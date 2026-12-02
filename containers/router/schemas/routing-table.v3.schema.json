@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/github/gh-aw-firewall/main/containers/router/schemas/routing-table.v3.schema.json",
+  "title": "gh-aw-router routing table, schema version 3",
+  "description": "One routing table for one fixed profile. The router also enforces that all 240 label cells occur exactly once, groups with identical rankings are combined, and every ranking and classification_choices permute the first ranking's catalogue. A model with explicit efforts is not also ranked without one. A bundle shares one schema version, repository, agent catalogue, generative classifier order, and decision classifier order, with at most one table per profile. Publication validates model roles against the AWF catalogue. This schema is frozen once published.",
+  "$comment": "Patterns use literal characters, explicit character classes, groups, alternation, quantifiers, ^ and $, so ECMA-262, Python re and RE2 validators agree. Whitespace is the set Python's str.strip() removes. The trimmed reference also rejects a final newline in engines where $ can match before it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "profile", "repository", "classification_choices", "decision_classifier_choices", "rankings"],
+  "properties": {
+    "schema_version": {
+      "description": "Table format version. Every table includes it.",
+      "type": "integer",
+      "const": 3
+    },
+    "profile": {
+      "description": "The fixed goal and mode this table serves. The request mode auto is not a table profile.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["goal", "mode"],
+      "properties": {
+        "goal": {"enum": ["cost", "cost-speed"]},
+        "mode": {"enum": ["economy", "balanced", "robust"]}
+      }
+    },
+    "repository": {
+      "description": "The repository the rankings were generated for, or global. No leading or trailing whitespace.",
+      "type": "string",
+      "minLength": 1,
+      "$ref": "#/$defs/trimmed"
+    },
+    "classification_choices": {
+      "description": "The generative classifier order, a full permutation of the agent model and effort catalogue.",
+      "$ref": "#/$defs/modelIdentities"
+    },
+    "decision_classifier_choices": {
+      "description": "Independent decision classifier order, which may be empty. Listing a model here does not add it to the agent catalogue.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/decisionIdentity"}
+    },
+    "rankings": {
+      "description": "Ranking groups. Each assigns one ranked list of model identities to a set of label cells.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/rankingGroup"}
+    }
+  },
+  "$defs": {
+    "rankingGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["applies_to", "choices"],
+      "properties": {
+        "applies_to": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/labelKey"}
+        },
+        "choices": {"$ref": "#/$defs/modelIdentities"}
+      }
+    },
+    "modelIdentities": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/modelIdentity"}
+    },
+    "labelKey": {
+      "description": "A label cell as task_type/scope/task_complexity.",
+      "type": "string",
+      "pattern": "^(analyze|review|plan|fix|refactor|chore|implement|unknown)/(local|multi_file|subsystem|cross_system|unknown)/(trivial|easy|medium|hard|expert|unknown)$",
+      "$ref": "#/$defs/trimmed"
+    },
+    "modelIdentity": {
+      "description": "A provider-qualified model, provider/model, optionally followed by :effort. The model part has exactly one slash, no colon, and no leading or trailing whitespace.",
+      "type": "string",
+      "pattern": "^[^/:\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000][^/:]*/[^/:]*[^/:\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000](:(none|minimal|low|medium|high|xhigh|max))?$",
+      "$ref": "#/$defs/trimmed"
+    },
+    "decisionIdentity": {
+      "description": "A canonical provider/model without an effort suffix, query, or fragment.",
+      "type": "string",
+      "pattern": "^[^/:?#\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000][^/:?#]*/[^/:?#]*[^/:?#\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]$",
+      "$ref": "#/$defs/trimmed"
+    },
+    "trimmed": {
+      "description": "No leading or trailing whitespace, where whitespace is every character that Python's str.isspace() accepts.",
+      "not": {
+        "type": "string",
+        "pattern": "^[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]|[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]$"
+      }
+    }
+  }
+}

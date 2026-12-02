@@ -64,7 +64,12 @@ describe('upstream-response', () => {
     });
   });
 
-  test('accounts for Foundry decisions using the resolved upstream path', () => {
+  test.each([
+    ['foundry', 'resource.services.ai.azure.com', 'https', '/providers/microsoft/v1/systemone', 1],
+    ['copilot', 'api.githubcopilot.com', 'https', '/v1/systemone', 1],
+    ['copilot', 'api.githubcopilot.com', 'http', '/v1/systemone', 0],
+    ['copilot', 'deployment.example.com', 'https', '/v1/systemone', 0],
+  ])('accounts for System One on %s at %s over %s by its resolved upstream path', (provider, targetHost, targetScheme, upstreamPath, calls) => {
     const deps = createDependencies();
     const { handleUpstreamResponse } = createUpstreamResponseHandlers(deps);
     const proxyRes = createProxyRes({
@@ -78,11 +83,12 @@ describe('upstream-response', () => {
     handleUpstreamResponse(proxyRes, {}, {
       body,
       res,
-      provider: 'foundry',
-      requestId: 'foundry-relative-decision',
+      provider,
+      requestId: 'system-one-decision',
       req,
-      targetHost: 'resource.services.ai.azure.com',
-      upstreamPath: '/providers/microsoft/v1/systemone',
+      targetHost,
+      targetScheme,
+      upstreamPath,
       startTime: Date.now(),
       span: {},
       requestBytes: body.length,
@@ -90,7 +96,7 @@ describe('upstream-response', () => {
     proxyRes.emit('data', Buffer.from('{}'));
     proxyRes.emit('end');
 
-    expect(deps.applyMaxRunsInvocation).toHaveBeenCalledTimes(1);
+    expect(deps.applyMaxRunsInvocation).toHaveBeenCalledTimes(calls);
   });
 
   test.each([false, true])('distinguishes upstream stream failure from downstream cancellation (client closes first: %s)', clientClosesFirst => {

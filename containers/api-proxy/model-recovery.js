@@ -16,7 +16,7 @@ const {
 } = require('./model-eligibility');
 const { assessRequestCompatibility } = require('./protocol-compatibility/assessment');
 const { getRequestReasoning, getReasoningScope } = require('./model-reasoning');
-const { getAutomaticSelectionBlock } = require('./automatic-selection');
+const { getAutomaticModelEligibilityBlock } = require('./automatic-model-eligibility');
 const { lookupExactModelProtocolToolCalls } = require('./model-api-mapping');
 const {
   DEFAULT_CODING_TIERS,
@@ -117,7 +117,7 @@ function hasResponsesContinuation(parsed, req) {
 // capabilities are not evidence that a replacement can preserve a feature.
 function isRecoveryCompatible(record, provider, parsed, url, originalRecord, req = {}) {
   const protocol = protocolForUrl(url);
-  if (!parsed || !protocol || getAutomaticSelectionBlock(record) !== null) return false;
+  if (!parsed || !protocol || getAutomaticModelEligibilityBlock(record) !== null) return false;
   if (typeof parsed.model === 'string' && parsed.model.includes('?')) return false;
   const scope = getReasoningScope(
     provider,

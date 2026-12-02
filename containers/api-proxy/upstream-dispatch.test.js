@@ -40,6 +40,43 @@ function setup() {
 
 beforeEach(() => validateReasoningEffort.mockReset());
 
+test.each([
+  ['/v1/responses', 'gpt-6-luna-decisions?effort=high'],
+  ['/v1/responses/compact', 'gpt-6-luna-decisions'],
+  ['/v1/embeddings', 'microsoft-decision-1-1'],
+  ['/v1/completions', 'microsoft-decision-1-1'],
+])('rejects incompatible retried requests to %s for %s', (upstreamPath, model) => {
+  const h = setup();
+  h.dispatch({}, {
+    ...h.context,
+    provider: 'copilot', targetHost: 'api.githubcopilot.com', upstreamPath,
+    body: Buffer.from(JSON.stringify({ model })), hasRetried: true,
+  });
+  expect(h.https.request).not.toHaveBeenCalled();
+  expect(JSON.parse(h.context.res.end.mock.calls[0][0])).toMatchObject({
+    error: { code: 'unsupported_endpoint_for_model' },
+  });
+});
+
+test.each(['/v1/decisions', '/v1/responses'])('keeps native OpenAI Luna dual-use on %s', upstreamPath => {
+  const h = setup();
+  h.dispatch({}, {
+    ...h.context, upstreamPath, targetHost: 'api.openai.com',
+    body: Buffer.from('{"model":"gpt-6-luna"}'),
+  });
+  expect(h.https.request).toHaveBeenCalledTimes(1);
+});
+
+test('does not apply native Copilot protocol evidence to a cleartext deployment', () => {
+  const h = setup();
+  h.dispatch({}, {
+    ...h.context,
+    provider: 'copilot', targetHost: 'api.githubcopilot.com', targetScheme: 'http',
+    upstreamPath: '/v1/systemone', body: Buffer.from('{"model":"deployment-model"}'),
+  });
+  expect(h.http.request).toHaveBeenCalledTimes(1);
+});
+
 test('rechecks trace propagation for each outbound attempt before signing', () => {
   const saved = process.env.OPENAI_API_TARGET;
   process.env.OPENAI_API_TARGET = 'https://api.example.com';
@@ -143,7 +180,7 @@ test('rejects unsupported reasoning effort before beginning a budget attempt', (
   h.context.req.awfRouting = {};
   h.dispatch({}, h.context);
   expect(validateReasoningEffort).toHaveBeenCalledWith(
-    h.context.body, 'openai', h.context.upstreamPath, undefined, h.context.req,
+    { model: 'fixture', messages: [] }, 'openai', h.context.upstreamPath, undefined, h.context.req,
     { targetHost: h.context.targetHost, targetScheme: 'https' },
   );
   expect(h.modelBudget.beginAttempt).not.toHaveBeenCalled();

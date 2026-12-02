@@ -18,7 +18,7 @@
  * Resolution is recursive (aliases can reference other aliases), loop-detected,
  * case-insensitive, and sorted by semver semantics (highest version first).
  * Wildcard matches only consider models that can be selected automatically
- * (see automatic-selection.js); exact entries are kept as written.
+ * (see automatic-model-eligibility.js); exact entries are kept as written.
  */
 
 const { globMatch, extractVersionNumbers, compareByVersion, stripRedundantProviderPrefix } = require('./model-utils');

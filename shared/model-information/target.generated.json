@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogRevision": "9bbfe07451287ac69e650110274b3791b9046971a85f01e8491bf2a016b65d0e",
+  "catalogRevision": "5e27a3bd97d0f88df4f0ae2eb327c0dbde2449a3d1448f6be2c38374beb02cdc",
   "generatedAt": "2026-11-30T21:00:00.000Z",
   "models": [
     {
@@ -10571,6 +10571,51 @@
         "at": "2026-11-24T16:52:42.277Z",
         "confidence": "verified"
       }
+    },
+    {
+      "schemaVersion": 1,
+      "identity": {
+        "key": "copilot/microsoft-decision-1-1",
+        "provider": "copilot",
+        "rawId": "microsoft-decision-1-1",
+        "lookupId": "microsoft-decision-1-1"
+      },
+      "lifecycle": {
+        "status": "active"
+      },
+      "modelType": "other",
+      "provenance": {
+        "authority": "maintained",
+        "source": "https://github.com/github/gh-aw-firewall/issues/12493",
+        "revision": "copilot-systemone-protocol-2026-12-01",
+        "at": "2026-12-01T00:00:00Z",
+        "confidence": "verified"
+      },
+      "limits": {
+        "contextTokens": 32767,
+        "provenance": {
+          "authority": "maintained",
+          "source": "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-microsoft-decision",
+          "revision": "conservative-copilot-bound-2026-12-01",
+          "at": "2026-12-01T00:00:00Z",
+          "confidence": "policy_fallback"
+        }
+      },
+      "protocols": [
+        {
+          "protocol": "systemone",
+          "support": {
+            "state": "supported",
+            "provenance": {
+              "authority": "maintained",
+              "source": "https://github.com/github/gh-aw-firewall/issues/12493",
+              "revision": "copilot-systemone-protocol-2026-12-01",
+              "at": "2026-12-01T00:00:00Z",
+              "confidence": "verified"
+            }
+          }
+        }
+      ]
     },
     {
       "schemaVersion": 1,

@@ -1929,6 +1929,13 @@
     },
     "copilot": {
       "endpoints": {
+        "systemone": {
+          "path": "/v1/systemone",
+          "basePath": "/v1",
+          "resourcePath": "/systemone",
+          "description": "Microsoft System One decision API. Foundry support does not establish Copilot credential eligibility.",
+          "source": "https://github.com/github/gh-aw-firewall/issues/12493"
+        },
         "decisions": {
           "path": "/v1/decisions",
           "basePath": "/v1",
@@ -1984,7 +1991,25 @@
               }
             }
           }
+        ],
+        "microsoft-decision-1-1": [
+          {
+            "protocol": "systemone",
+            "support": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://github.com/github/gh-aw-firewall/issues/12493",
+                "revision": "copilot-systemone-protocol-2026-12-01",
+                "at": "2026-12-01T00:00:00Z",
+                "confidence": "verified"
+              }
+            }
+          }
         ]
+      },
+      "modelContextWindows": {
+        "microsoft-decision-1-1": 32767
       }
     },
     "anthropic": {

@@ -1,9 +1,10 @@
 'use strict';
 
 const { createRoutingError } = require('./routing-errors');
-const { lookupExactModelEndpoints, lookupModelRoutingMetadata } = require('./model-api-mapping');
+const { isNativeMaintainedEndpointScope, lookupExactModelEndpoints, lookupModelRoutingMetadata } = require('./model-api-mapping');
 const { createModelReasoningIndex, resolveModelReasoning, pinModelReasoning, NATIVE_PROVIDER_HOSTS } = require('./model-reasoning');
-const { isAutomaticModelEligible } = require('./automatic-model-eligibility');
+const { getAutomaticModelEligibilityBlock } = require('./automatic-model-eligibility');
+const { getDecisionProtocol } = require('./proxy-utils');
 
 function isNativeAdapter(adapter, provider) {
   if (
@@ -65,14 +66,6 @@ function freezeModel(model) {
   return Object.freeze(model);
 }
 
-function isNativeMaintainedEndpointScope(provider, scope) {
-  if (scope?.deployment !== undefined) return false;
-  if (provider === 'copilot') {
-    return scope?.channel === undefined || scope.channel === 'copilot-api';
-  }
-  return scope?.channel === undefined || scope.channel === 'native-api';
-}
-
 function normalizeModel(id, metadata, provider, scope, records, reasoningOptions) {
   const mapped = scope?.deployment === undefined &&
     (scope?.channel === undefined || scope.channel === 'native-api')
@@ -94,7 +87,7 @@ function normalizeModel(id, metadata, provider, scope, records, reasoningOptions
   const runtimeContextWindow = limits?.max_context_window_tokens;
   const contextWindow = Number.isInteger(runtimeContextWindow) && runtimeContextWindow > 0
     ? runtimeContextWindow
-    : mapped?.contextWindowTokens;
+    : endpointMapping?.contextWindowTokens ?? mapped?.contextWindowTokens;
   const supportedEndpoints = Array.isArray(metadata?.supportedEndpoints)
     ? metadata.supportedEndpoints
     : endpointMapping?.endpoints.map(endpoint => endpointMapping.endpointPaths?.[endpoint] || endpoint);
@@ -102,8 +95,8 @@ function normalizeModel(id, metadata, provider, scope, records, reasoningOptions
     ? supportedEndpoints.flatMap(endpoint => {
       const agentProtocol = recognizeAgentEndpointProtocol(endpoint);
       if (agentProtocol) return [agentProtocol];
-      // Catalogue visibility only: Decisions has no automatic routing/translation choice.
-      if (['decisions', '/decisions', '/v1/decisions'].includes(endpoint)) return ['decisions'];
+      const decisionProtocol = getDecisionProtocol(endpoint);
+      if (decisionProtocol) return [decisionProtocol];
       return [];
     })
     : undefined;
@@ -114,7 +107,7 @@ function normalizeModel(id, metadata, provider, scope, records, reasoningOptions
       : provider === 'gemini'
         ? new Set(['generate-content'])
         : provider === 'copilot'
-          ? new Set(['responses', 'chat-completions', 'messages', 'decisions'])
+          ? new Set(['responses', 'chat-completions', 'messages', 'decisions', 'systemone'])
           : new Set(['responses', 'chat-completions', 'decisions']);
 
   const geminiLacksGenerateContent = provider === 'gemini' &&
@@ -132,7 +125,7 @@ function normalizeModel(id, metadata, provider, scope, records, reasoningOptions
     ...(efforts === undefined ? {} : { efforts }),
     ...(Number.isInteger(contextWindow) && contextWindow > 0 ? { contextWindow } : {}),
     ...(Array.isArray(filteredProtocols) ? { protocols: filteredProtocols } : {}),
-    ...(!isAutomaticModelEligible(metadata) ? { automaticSelectionEligible: false } : {}),
+    ...(getAutomaticModelEligibilityBlock(metadata, id, provider, scope) ? { automaticSelectionEligible: false } : {}),
     ...(typeof metadata?.modelPickerEnabled === 'boolean'
       ? { modelPickerEnabled: metadata.modelPickerEnabled }
       : {}),
@@ -209,7 +202,6 @@ module.exports = {
   createRoutingCatalogue,
   hasLiveEndpointMetadata,
   isNativeAdapter,
-  isNativeMaintainedEndpointScope,
   normalizeModel,
   recognizeAgentEndpointProtocol,
 };

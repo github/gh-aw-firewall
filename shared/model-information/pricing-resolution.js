@@ -111,8 +111,8 @@ function resolveCentralTariff(capture, fact) {
  * Each reached source is read once. Matching remains adapter-owned.
  */
 function resolvePricing(capture) {
-  // Existing sources do not carry endpoint-scoped Copilot Decisions tariffs.
-  if (capture.scope?.provider === 'copilot' && capture.endpoint === 'decisions' &&
+  // Existing sources do not carry endpoint-scoped Copilot decision tariffs.
+  if (capture.scope?.provider === 'copilot' && ['decisions', 'systemone'].includes(capture.endpoint) &&
       capture.githubCopilotBackend !== false) {
     return outcome(capture, null, undefined, true);
   }
