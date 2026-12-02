@@ -164,7 +164,9 @@ function getModelPolicyBlockState(model, provider = null) {
  * @returns {{ error: object }}
  */
 function buildModelPolicyError(state) {
-  const message = state.reason === 'dynamic_model_unverifiable'
+  const message = state.reason === 'model_unverifiable'
+    ? 'The request model could not be identified reliably, so the configured model policy cannot be enforced.'
+    : state.reason === 'dynamic_model_unverifiable'
     ? `Model '${state.model}' selects a concrete model at runtime, so the configured denylist cannot be proven. Explicitly allow 'auto' to opt in.`
     : state.reason === 'disallowed'
     ? `Model '${state.model}' is not permitted: it is explicitly disallowed by the model policy.`

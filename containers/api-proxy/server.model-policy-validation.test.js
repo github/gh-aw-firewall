@@ -1,0 +1,177 @@
+'use strict';
+
+const https = require('https');
+const zlib = require('zlib');
+const {
+  makeReq, makeRes, flushPromises, createMockUpstreamCycle,
+} = require('./test-helpers/server-mock-factories');
+
+describe('HTTP inference model policy validation', () => {
+  const originalEnv = { ...process.env };
+  let proxyRequest;
+
+  function load(policy = { AWF_DISALLOWED_MODELS: '["blocked-model"]' }) {
+    delete process.env.AWF_ALLOWED_MODELS;
+    delete process.env.AWF_DISALLOWED_MODELS;
+    Object.assign(process.env, policy);
+    jest.isolateModules(() => {
+      ({ proxyRequest } = require('./proxy-request'));
+    });
+  }
+
+  beforeEach(() => {
+    for (const key of Object.keys(process.env)) {
+      if (key.startsWith('AWF_')) delete process.env[key];
+    }
+    delete process.env.HTTPS_PROXY;
+    load();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    process.env = { ...originalEnv };
+  });
+
+  async function send(body, { path = '/v1/chat/completions', provider = 'openai',
+    method = 'POST', headers = {}, basePath = '', bodyTransform = null } = {}) {
+    const upstream = createMockUpstreamCycle(https);
+    const req = makeReq(path, headers);
+    req.method = method;
+    const res = makeRes();
+    proxyRequest(req, res, 'api.example.com', {}, provider, basePath, bodyTransform);
+    req.emit('data', Buffer.from(body));
+    req.emit('end');
+    await flushPromises();
+    return { upstream, res };
+  }
+
+  function expectBlocked({ upstream, res }, reason) {
+    expect(upstream.spy).not.toHaveBeenCalled();
+    expect(res.writeHead).toHaveBeenCalledWith(403, expect.any(Object));
+    expect(JSON.parse(res.end.mock.calls[0][0]).error).toMatchObject({
+      type: 'model_policy_violation', reason,
+    });
+  }
+
+  it('still rejects a valid request for a disallowed model', async () => {
+    expectBlocked(await send('{"model":"blocked-model","messages":[]}'), 'disallowed');
+  });
+
+  it.each([
+    '{"model":"blocked-model","messages":[]}X',
+    '\uFEFF{"model":"blocked-model","messages":[]}',
+    '',
+    '{}',
+    'null',
+    '[]',
+    '{"model":null}',
+    '{"model":42}',
+    '{"model":["blocked-model"]}',
+    '{"model":{}}',
+    '{"model":""}',
+    '{"model":"   "}',
+  ])('rejects an unverifiable inference model in %j', async body => {
+    expectBlocked(await send(body), 'model_unverifiable');
+  });
+
+  it('fails closed under an allowlist as well as a denylist', async () => {
+    load({ AWF_ALLOWED_MODELS: '["allowed-model"]' });
+    expectBlocked(await send('{"model":"blocked-model"}X'), 'model_unverifiable');
+  });
+
+  it.each([
+    ['copilot', '/chat/completions'],
+    ['openai', '/v1/responses/?stream=true'],
+    ['openai', '/v1/decisions'],
+    ['openai', '/v1/completions'],
+    ['openai', '/v1/embeddings'],
+    ['anthropic', '/v1/messages'],
+    ['anthropic', '/messages'],
+    ['openai', '/v1\\responses'],
+    ['openai', '/v1/unused/../responses'],
+    ['openai', '/v1/%63hat/completions'],
+    ['openai', '/v1/chat%2Fcompletions'],
+  ])('rejects an unverifiable model for %s %s', async (provider, path) => {
+    expectBlocked(await send('{"model":"blocked-model"}X', { provider, path }), 'model_unverifiable');
+  });
+
+  it.each(['POST', 'PUT', 'PATCH'])('does not trust content-type on %s inference', async method => {
+    expectBlocked(await send('{"model":"blocked-model"}X', {
+      method, headers: { 'content-type': 'text/plain' },
+    }), 'model_unverifiable');
+  });
+
+  it('checks the final transformed body before dispatch', async () => {
+    expectBlocked(await send('{"model":"allowed-model","messages":[]}', {
+      bodyTransform: () => Buffer.from('{"model":"blocked-model"}X'),
+    }), 'model_unverifiable');
+  });
+
+  it('does not defer an unverifiable model rejection to fallback', async () => {
+    expectBlocked(await send('{"model":"blocked-model"}X', {
+      bodyTransform: (_body, req) => {
+        req.awfLocalFallbackState = { provider: 'openai', model: null };
+        return null;
+      },
+    }), 'model_unverifiable');
+  });
+
+  it('rejects compressed inference bytes that cannot be checked', async () => {
+    expectBlocked(await send(zlib.gzipSync('{"model":"blocked-model","messages":[]}'), {
+      headers: { 'content-encoding': 'gzip' },
+    }), 'model_unverifiable');
+  });
+
+  it('recognizes inference with an upstream base-path prefix', async () => {
+    expectBlocked(await send('{"model":"blocked-model"}X', {
+      path: '/responses', basePath: '/custom/v1',
+    }), 'model_unverifiable');
+  });
+
+  it('allows a valid permitted model', async () => {
+    const { upstream, res } = await send('{"model":"allowed-model","messages":[]}');
+    expect(upstream.spy).toHaveBeenCalledTimes(1);
+    expect(res.end).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['POST', '/v1/files', 'multipart/form-data; boundary=test', '--test\r\nfile bytes'],
+    ['POST', '/v1/uploads', 'application/octet-stream', 'file bytes'],
+    ['POST', '/v1/responses/resp_123/cancel', 'application/json', '{}'],
+    ['POST', '/v1/threads/thread_123/messages', 'application/json', '{"role":"user","content":"hello"}'],
+    ['POST', '/v1/batches', 'application/json', '{"input_file_id":"file_123"}'],
+    ['GET', '/v1/models', 'application/json', ''],
+  ])('preserves %s %s without a model', async (method, path, contentType, body) => {
+    const { upstream, res } = await send(body, {
+      method, path, headers: { 'content-type': contentType },
+    });
+    expect(upstream.spy).toHaveBeenCalledTimes(1);
+    expect(res.end).not.toHaveBeenCalled();
+    expect(Buffer.concat(upstream.upstreamRequest.write.mock.calls.map(([chunk]) => chunk)))
+      .toEqual(Buffer.from(body));
+  });
+
+  it('preserves malformed-body passthrough when no model policy is configured', async () => {
+    load({});
+    const body = '{"model":"blocked-model"}X';
+    const { upstream, res } = await send(body);
+    expect(upstream.spy).toHaveBeenCalledTimes(1);
+    expect(res.end).not.toHaveBeenCalled();
+    expect(upstream.upstreamRequest.write).toHaveBeenCalledWith(Buffer.from(body));
+  });
+
+  it.each(['gemini', 'vertex'])('checks the URL model for %s even with a conflicting body model', async provider => {
+    expectBlocked(await send('{"model":"allowed-model","contents":[]}', {
+      provider, path: '/v1beta/models/blocked-model:generateContent',
+    }), 'disallowed');
+  });
+
+  it.each(['gemini', 'vertex'])('allows %s inference with a model only in the URL', async provider => {
+    load({ AWF_ALLOWED_MODELS: '["allowed-model"]' });
+    const { upstream, res } = await send('{"contents":[]}', {
+      provider, path: '/v1beta/models/allowed-model:streamGenerateContent?alt=sse',
+    });
+    expect(upstream.spy).toHaveBeenCalledTimes(1);
+    expect(res.end).not.toHaveBeenCalled();
+  });
+});
