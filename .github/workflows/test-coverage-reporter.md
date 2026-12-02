@@ -47,9 +47,9 @@ tools:
 model: summarization
 engine:
   id: copilot
-  concurrency: "test-coverage-reporter-agent-${{ github.event_name }}-${{ github.event.workflow_run.head_sha || github.sha }}"
   version: "1.0.101"
   checksums-sha256: 018625eac68670d66ede904b9b82cdcd6ab8f87ba20e6e1fbdf0b62c8295d5be
+  concurrency: "test-coverage-reporter-agent-${{ github.event_name }}-${{ github.event.workflow_run.head_sha || github.sha }}"
 safe-outputs:
   threat-detection:
     enabled: false
