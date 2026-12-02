@@ -2281,7 +2281,7 @@ Exchanges the GitHub OIDC JWT at `https://auth.openai.com/oauth/token` for a sho
 
 Both OpenAI IDs must be set for the sidecar to treat OpenAI WIF as configured. See [auth-matrix.md](auth-matrix.md#openai-native-workload-identity-federation) for the header and egress details.
 
-The sidecar caches the access token and refreshes it at 75% of its lifetime: a 300-second token refreshes after 225 seconds, rather than immediately. If a refresh fails, the sidecar retries no later than halfway through the token's remaining lifetime and, once the token has expired, keeps retrying with a fixed backoff.
+The sidecar caps the exchanged token lifetime at 3600 seconds, even when the exchange returns a longer `expires_in`. It caches the access token and refreshes it at 75% of its lifetime: a 300-second token refreshes after 225 seconds, rather than immediately. If a refresh fails, the sidecar retries no later than halfway through the token's remaining lifetime and, once the token has expired, keeps retrying with a fixed backoff.
 
 ### Anthropic API
 
