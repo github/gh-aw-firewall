@@ -71,7 +71,6 @@ function createRoutingStages({ signal, deadline, clock, random }) {
   return {
     runPhase,
     callPlanner,
-    getSnapshot,
     async getRoute(planner, config, pool, conversation, classification) {
       const routeRequest = {
         objective: config.objective,

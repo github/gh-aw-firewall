@@ -33,16 +33,17 @@ function sanitizeConversationPayload(value) {
 
 async function classifyRouting({
   conversation, pool, planner, executor, observer, eligibilityRequest,
-  callPlanner, getCopilotSnapshot, policy, signal, deadline, clock, attemptTimeoutMs, maxAttempts, purpose, onAttempt,
+  callPlanner, policy, signal, deadline, clock, attemptTimeoutMs, maxAttempts, purpose, onAttempt,
 }) {
   const sanitizedConversation = sanitizeConversationPayload(conversation);
   const classifyRequest = deepFreezeJson({ conversation: sanitizedConversation, models: pool.choices });
   assertPlanningRequestSize(classifyRequest);
 
+  const includeDecisionPlan = pool.snapshot.provider === 'copilot';
   let classifierPlan;
   try {
     const rawPlan = await callPlanner(({ signal: phaseSignal, timeoutMs }) =>
-      planner.classify(classifyRequest, { signal: phaseSignal, timeoutMs, includeDecisionPlan: true }));
+      planner.classify(classifyRequest, { signal: phaseSignal, timeoutMs, includeDecisionPlan }));
     classifierPlan = validateClassifyResponse(rawPlan, pool.choices);
   } catch (error) {
     if (error?.statusCode === 422 && error.body?.code === 'no_route') {
@@ -51,7 +52,7 @@ async function classifyRouting({
     mapPlannerFailure(error, 'classify');
   }
 
-  const decisionCandidate = await selectDecisionClassifier(classifierPlan, { getCopilotSnapshot, eligibilityRequest, policy });
+  const decisionCandidate = selectDecisionClassifier(classifierPlan, { snapshot: pool.snapshot, eligibilityRequest, policy });
   return runClassifierAttempts({
     classifierPlan, decisionCandidate, pool, executor, observer, eligibilityRequest,
     signal, deadline, clock, attemptTimeoutMs, maxAttempts, purpose, onAttempt,

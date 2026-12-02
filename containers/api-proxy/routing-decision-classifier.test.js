@@ -1,7 +1,7 @@
 'use strict';
 
 const { decodeSystemOne } = require('./routing-decision-classifier');
-const { createHarness, VALID_CLASSIFICATION, classifierBody } = require('./routing-controller.helpers');
+const { createHarness, VALID_CLASSIFICATION, classifierBody, snapshot } = require('./routing-controller.helpers');
 const { createSystemClock } = require('./routing-planner');
 
 const MICROSOFT = 'microsoft-decision-1-1';
@@ -78,6 +78,30 @@ describe('System One classifier', () => {
     expect(calls.route[0].classification).toEqual(VALID_CLASSIFICATION);
     expect(records.at(-1)).toMatchObject({ classifier_model: `github-copilot/${MICROSOFT}`, classifier_effort: null, classifier_attempts: 1 });
   });
+
+  it.each([
+    ['openai', 'responses', '/responses', 'gpt-test'],
+    ['anthropic', 'messages', '/v1/messages', 'claude-test'],
+  ])('keeps %s classification on the configured provider even if a decision plan is returned',
+    async (provider, protocol, path, id) => {
+      const getSnapshot = jest.fn(async ({ provider: requested }) => requested === 'copilot'
+        ? snapshot([decisionModel(MICROSOFT)])
+        : snapshot([{ id, efforts: ['medium'], protocols: [protocol], contextWindow: 128_000 }], requested));
+      const { controller, planner, calls } = createHarness({
+        provider,
+        dependencies: { catalogue: { getSnapshot } },
+        classifyResponse: req => plan(req.models),
+        executeResult: () => provider === 'anthropic'
+          ? response({ content: [{ type: 'text', text: JSON.stringify(VALID_CLASSIFICATION) }] })
+          : generativeSuccess(),
+      });
+
+      await expect(controller.run()).resolves.toMatchObject({ ok: true, selection: { provider } });
+      expect(planner.classify.mock.calls[0][1].includeDecisionPlan).toBe(false);
+      expect(getSnapshot.mock.calls.map(([request]) => request.provider)).toEqual([provider]);
+      expect(calls.execute).toEqual([expect.objectContaining({ provider, path, body: expect.objectContaining({ model: id }) })]);
+      expect(calls.route[0].classification).toEqual(VALID_CLASSIFICATION);
+    });
 
   it.each([
     ['refusal', { answers: { refusal: { type: 'refusal' } } }],

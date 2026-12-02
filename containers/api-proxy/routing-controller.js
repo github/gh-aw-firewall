@@ -83,9 +83,6 @@ function createRoutingController(dependencies) {
           const classified = await classifyRouting({
             conversation, pool, planner, executor, observer, eligibilityRequest, policy,
             callPlanner: classificationStages.callPlanner,
-            getCopilotSnapshot: () => pool.snapshot.provider === 'copilot'
-              ? pool.snapshot
-              : classificationStages.getSnapshot(catalogue, 'copilot'),
             signal, deadline: classificationDeadline, clock,
             attemptTimeoutMs: CLASSIFIER_ATTEMPT_TIMEOUT_MS, maxAttempts: CLASSIFIER_MAX_ATTEMPTS, purpose: PURPOSE,
             onAttempt: count => { actualAttempts = count; },

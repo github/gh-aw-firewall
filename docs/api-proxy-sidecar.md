@@ -1766,12 +1766,14 @@ nonzero.
 
 ### Task classification
 
-When a v3 router table lists decision classifiers, the proxy can try GitHub
-Copilot's System One endpoint (`/v1/systemone`) before the existing generative
-classifier order. It sends the four rubric questions and one escaped conversation
+When routing is configured for GitHub Copilot and a v3 router table lists
+decision classifiers, the proxy can try Copilot's System One endpoint
+(`/v1/systemone`) before the existing generative classifier order. It sends the
+four rubric questions and one escaped conversation
 in a single request, without reasoning effort, and asks for an uncompressed JSON
-reply. Decision models are never selected to run the agent. Older routers and
-tables without a decision order keep the generative path.
+reply. Decision models are never selected to run the agent. Other configured
+providers, older routers, and tables without a decision order keep the
+generative path.
 
 The proxy skips entries it cannot use with the configured provider, model policy,
 context limit, or credit budget. In particular, with an active AI-credit cap it

@@ -46,20 +46,15 @@ function buildSystemOneRequest(wireModel, plan, evidence) {
   };
 }
 
-async function selectDecisionClassifier(plan, { getCopilotSnapshot, eligibilityRequest, policy }) {
-  if (!plan.decision_plan) return null;
+function selectDecisionClassifier(plan, { snapshot, eligibilityRequest, policy }) {
+  if (!plan.decision_plan || snapshot.provider !== PROVIDER) return null;
   const evidence = decisionEvidence(plan.prompt);
-  let models;
+  const models = snapshot.configured && snapshot.discovery === 'complete' && Array.isArray(snapshot.models)
+    ? snapshot.models : [];
   for (const identity of plan.ranked_decision_choices) {
     if (!identity.startsWith(`${CANONICAL_PROVIDER}/`)) {
       logDecisionOutcome(identity, 'skipped', 'unsupported_backend');
       continue;
-    }
-    if (!models) {
-      const snapshot = await getCopilotSnapshot();
-      models = snapshot?.provider === PROVIDER && snapshot.configured && snapshot.discovery === 'complete' &&
-        Array.isArray(snapshot.models)
-        ? snapshot.models : [];
     }
     const model = models.find(({ id }) =>
       `${CANONICAL_PROVIDER}/${stripRedundantProviderPrefix(id, CANONICAL_PROVIDER)}`.toLowerCase() === identity.toLowerCase());
