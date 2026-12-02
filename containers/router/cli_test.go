@@ -73,7 +73,7 @@ func expectedOutput(t *testing.T, tables, command string, body []byte) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err = service.Classify(req)
+		result, err = service.Classify(req, false)
 		if err != nil {
 			t.Fatal(err)
 		}
