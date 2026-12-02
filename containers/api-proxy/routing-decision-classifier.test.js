@@ -2,6 +2,7 @@
 
 const { decodeSystemOne } = require('./routing-decision-classifier');
 const { createHarness, VALID_CLASSIFICATION, classifierBody } = require('./routing-controller.helpers');
+const { createSystemClock } = require('./routing-planner');
 
 const MICROSOFT = 'microsoft-decision-1-1';
 const SECOND_DECISION = 'second-systemone';
@@ -157,13 +158,15 @@ describe('System One classifier', () => {
     'reserves a complete /route attempt after stalled %s', async (phase, jobMs, classifyMs) => {
       jest.useFakeTimers();
       const stall = () => new Promise(() => {});
+      const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
       const { controller, planner, calls, executor } = createHarness({
         models: [...generativeModels, decisionModel(MICROSOFT)],
         classifyResponse: req => phase === 'planner' ? stall() : plan(req.models),
+        dependencies: { clock: { ...createSystemClock(), sleep } },
       });
       const route = planner.route.getMockImplementation();
       planner.route.mockImplementation(async (...args) => {
-        await new Promise(resolve => setTimeout(resolve, 4_200));
+        await sleep(4_200);
         return route(...args);
       });
       if (phase === 'inference') executor.execute.mockImplementation(stall);
