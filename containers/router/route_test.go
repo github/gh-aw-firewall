@@ -412,7 +412,7 @@ func TestBundledProfilesRouteAndClassify(t *testing.T) {
 	alias.ID = "alias"
 	offered = slices.Insert(offered, 1, alias)
 	req := &ClassifyRequest{Conversation: List[Message]{userText("Classify this request")}, Models: offered}
-	resp, err := s.Classify(req)
+	resp, err := s.Classify(req, false)
 	if err != nil {
 		t.Fatal(err)
 	}

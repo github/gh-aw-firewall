@@ -155,7 +155,7 @@ func (t *Table) Route(req *RouteRequest) (*RouteResponse, error) {
 }
 
 // Service serves one routing profile per table. Every table shares the
-// repository, model catalogue and classifier order of the first.
+// repository, model catalogue and classifier orders of the first served table.
 type Service struct {
 	tables  map[Profile]*Table
 	primary *Table
@@ -215,20 +215,33 @@ func NewService(tables []*Table) (*Service, error) {
 	}
 	s := &Service{tables: map[Profile]*Table{}}
 	seen := map[Profile]bool{}
+	var reference *Table
 	for _, t := range tables {
 		if seen[t.Profile] {
 			return nil, fmt.Errorf("more than one routing table declares %s", t.Profile.Key())
 		}
 		seen[t.Profile] = true
+		if t.schemaVersion != tables[0].schemaVersion {
+			return nil, errors.New("routing profiles must share one schema_version")
+		}
+		if t.Profile.Goal == GoalCostSpeed && t.schemaVersion == 2 {
+			continue
+		}
+		if reference == nil {
+			reference = t
+		}
+		if t.Repository != reference.Repository || !sameCatalogue(t.Pairs, reference.Pairs) ||
+			!slices.Equal(t.Classification, reference.Classification) {
+			return nil, errors.New("routing profiles must share one repository, model catalogue, and classifier order")
+		}
+		if !slices.Equal(t.DecisionClassification, reference.DecisionClassification) {
+			return nil, errors.New("routing profiles must share one decision classifier order")
+		}
 		if t.Profile.Goal == GoalCostSpeed {
 			continue
 		}
 		if s.primary == nil {
 			s.primary = t
-		}
-		if t.Repository != s.primary.Repository || !sameCatalogue(t.Pairs, s.primary.Pairs) ||
-			!slices.Equal(t.Classification, s.primary.Classification) {
-			return nil, errors.New("routing profiles must share one repository, model catalogue, and classifier order")
 		}
 		s.tables[t.Profile] = t
 	}
@@ -278,9 +291,13 @@ func (s *Service) Capabilities() Capabilities {
 	}
 }
 
-// Classify plans a classifier call over the shared classifier order.
-func (s *Service) Classify(req *ClassifyRequest) (*ClassifyResponse, error) {
-	return ClassificationPlan(req, s.primary.Classification)
+// Classify plans a classifier call over the shared classifier orders.
+func (s *Service) Classify(req *ClassifyRequest, includeDecisions bool) (*ClassifyResponse, error) {
+	var decisions []string
+	if includeDecisions {
+		decisions = s.primary.DecisionClassification
+	}
+	return ClassificationPlan(req, s.primary.Classification, decisions)
 }
 
 // Route resolves automatic mode and ranks the offered models with the profile's

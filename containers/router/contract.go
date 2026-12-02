@@ -273,9 +273,27 @@ type ClassifyRequest struct {
 
 // ClassifyResponse is a classifier call plan.
 type ClassifyResponse struct {
-	Prompt        string        `json:"prompt"`
-	RankedChoices []ModelChoice `json:"ranked_choices"`
-	SystemPrompt  string        `json:"system_prompt"`
+	Prompt                string        `json:"prompt"`
+	RankedChoices         []ModelChoice `json:"ranked_choices"`
+	SystemPrompt          string        `json:"system_prompt"`
+	RankedDecisionChoices []string      `json:"ranked_decision_choices,omitzero"`
+	DecisionPlan          *DecisionPlan `json:"decision_plan,omitzero"`
+}
+
+// DecisionPlan carries the rubric without repeating the evidence in Prompt.
+type DecisionPlan struct {
+	SharedInstructions string                      `json:"shared_instructions"`
+	Questions          map[string]DecisionQuestion `json:"questions"`
+}
+
+type DecisionQuestion struct {
+	Instructions string           `json:"instructions"`
+	Choices      []DecisionChoice `json:"choices"`
+}
+
+type DecisionChoice struct {
+	Value       string `json:"value"`
+	Description string `json:"description,omitzero"`
 }
 
 // RouteRequest asks for a ranking of offered models.

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: gh-aw-router HTTP API
-  version: 0.4.1
+  version: 0.5.0
   license:
     name: MIT
     identifier: MIT
@@ -15,7 +15,7 @@ info:
     economy, balanced, robust, or auto. Auto uses the supplied classification's mode,
     falling back to balanced when classification is absent or its mode is unknown.
     /capabilities lists the fixed profiles the loaded tables serve.
-    Routing tables (schema_version 2) each carry one fixed profile. Legacy cost-speed
+    Routing tables (schema_version 2 or 3) each carry one fixed profile. Legacy cost-speed
     tables remain readable for bundle upgrades, but are never advertised or served.
     Other schema versions are rejected. Unserved profiles return invalid_request without fallback.
     Planning requests contain only decision inputs. Execution identity and
@@ -78,8 +78,25 @@ paths:
         Model choices follow the embedded classification_choices list, filtered
         to exact offered models and efforts. The first returned choice is preferred.
         Reasoning models require an explicit effort. No default effort is inferred.
-        If no offered choice is in the classifier cell, the response is 422 with
-        code no_route. Malformed requests are still rejected with invalid_request.
+        For callers that opt in, a v3 table with a nonempty decision order can also
+        return ranked_decision_choices and decision_plan together, even when
+        ranked_choices is empty. The caller checks the decision identities against
+        its own backend eligibility rules. The only escaped evidence is in prompt:
+        take the suffix after the single "\n\n" immediately before "<conversation_data>\n",
+        retaining the conversation_data tags. Use system_prompt, the plan's
+        shared_instructions and that evidence with the four named questions.
+        If the complete encoded response exceeds 1048576 bytes, the decision
+        fields are both dropped and a fitting generative plan is returned, if any.
+        Without a decision plan or a generative match the response is 422 with
+        code no_route. Invalid requests are still rejected.
+      parameters:
+        - in: header
+          name: X-AWF-Include-Decision-Plan
+          required: false
+          description: The value 1 opts into the optional decision classifier fields. Older routers ignore it.
+          schema:
+            type: string
+            const: "1"
       requestBody:
         required: true
         content:
@@ -228,6 +245,16 @@ components:
       type: object
       additionalProperties: false
       required: [system_prompt, prompt, ranked_choices]
+      dependentRequired:
+        decision_plan: [ranked_decision_choices]
+        ranked_decision_choices: [decision_plan]
+      if:
+        not:
+          required: [decision_plan]
+      then:
+        properties:
+          ranked_choices:
+            minItems: 1
       properties:
         system_prompt:
           type: string
@@ -236,9 +263,63 @@ components:
           type: string
         ranked_choices:
           type: array
-          minItems: 1
           items:
             $ref: "#/components/schemas/ModelChoice"
+        ranked_decision_choices:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: Canonical provider/model identities without effort, in table preference order.
+          items:
+            type: string
+            pattern: "^[^/:]+/[^/:]+$"
+        decision_plan:
+          $ref: "#/components/schemas/DecisionPlan"
+
+    DecisionPlan:
+      type: object
+      additionalProperties: false
+      required: [shared_instructions, questions]
+      properties:
+        shared_instructions:
+          type: string
+          minLength: 1
+        questions:
+          type: object
+          additionalProperties: false
+          required: [task_type, scope, task_complexity, mode]
+          properties:
+            task_type:
+              $ref: "#/components/schemas/DecisionQuestion"
+            scope:
+              $ref: "#/components/schemas/DecisionQuestion"
+            task_complexity:
+              $ref: "#/components/schemas/DecisionQuestion"
+            mode:
+              $ref: "#/components/schemas/DecisionQuestion"
+
+    DecisionQuestion:
+      type: object
+      additionalProperties: false
+      required: [instructions, choices]
+      properties:
+        instructions:
+          type: string
+          minLength: 1
+        choices:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [value]
+            properties:
+              value:
+                type: string
+                minLength: 1
+              description:
+                type: string
+                minLength: 1
 
     ClassifierOutput:
       type: object

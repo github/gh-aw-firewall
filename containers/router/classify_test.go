@@ -18,7 +18,7 @@ func TestClassificationPlanFollowsPreferenceOrder(t *testing.T) {
 		{"provider/reasoning", EffortMedium},
 		{"provider/reasoning", EffortHigh},
 		{Model: "provider/fast"},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestClassificationKeepsUntrustedTaskTextAsEscapedData(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			resp, err := ClassificationPlan(classifyRequest(c.text, ModelChoice{ID: "fast", Model: "provider/fast"}),
-				[]Pair{{Model: "provider/fast"}})
+				[]Pair{{Model: "provider/fast"}}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -107,13 +107,13 @@ func TestClassificationRequiresAuthoredUserText(t *testing.T) {
 		userText("  "),
 		{Role: RoleUser, Parts: List[Part]{{ToolResult: &ToolResult{ID: ptr("call"), Text: ptr("output")}}}},
 	}}
-	_, err := ClassificationPlan(req, nil)
+	_, err := ClassificationPlan(req, nil, nil)
 	wantKind(t, err, BadRequest, "authored user message")
 }
 
 func TestClassificationRequiresAnOfferedPreference(t *testing.T) {
 	req := classifyRequest("Explain this", ModelChoice{ID: "other", Model: "provider/other"})
-	_, err := ClassificationPlan(req, []Pair{{Model: "provider/preferred"}})
+	_, err := ClassificationPlan(req, []Pair{{Model: "provider/preferred"}}, nil)
 	wantKind(t, err, NoRoute, "none of the available models")
 }
 
@@ -122,7 +122,7 @@ func TestClassificationKeepsExactEfforts(t *testing.T) {
 		plain := ModelChoice{ID: "plain", Model: "provider/plain"}
 		reasoning := ModelChoice{ID: "reasoning", Model: "provider/reasoning", Effort: effort}
 		preferences := []Pair{{"provider/reasoning", effort}, {Model: "provider/plain"}}
-		resp, err := ClassificationPlan(classifyRequest("Classify this", plain, reasoning), preferences)
+		resp, err := ClassificationPlan(classifyRequest("Classify this", plain, reasoning), preferences, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -130,7 +130,7 @@ func TestClassificationKeepsExactEfforts(t *testing.T) {
 			t.Errorf("%s: ranked %v", effort, resp.RankedChoices)
 		}
 		reasoning.Effort = ""
-		_, err = ClassificationPlan(classifyRequest("Classify this", plain, reasoning), preferences)
+		_, err = ClassificationPlan(classifyRequest("Classify this", plain, reasoning), preferences, nil)
 		wantKind(t, err, BadRequest, `reasoning effort must be specified for "provider/reasoning"`)
 	}
 }
@@ -140,7 +140,7 @@ func TestClassificationOffersEachPairOnce(t *testing.T) {
 		ModelChoice{ID: "a", Model: "provider/fast"},
 		ModelChoice{ID: "b", Model: "provider/reasoning", Effort: EffortLow},
 		ModelChoice{ID: "c", Model: "provider/fast"})
-	resp, err := ClassificationPlan(req, []Pair{{Model: "provider/fast"}, {"provider/reasoning", EffortMedium}})
+	resp, err := ClassificationPlan(req, []Pair{{Model: "provider/fast"}, {"provider/reasoning", EffortMedium}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

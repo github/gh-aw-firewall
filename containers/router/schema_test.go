@@ -18,6 +18,33 @@ import (
 var publishedSchemas = map[string]string{
 	"routing-table.v1.schema.json": "c76de15239db5d6ee9bfc3fa4f4b797887efe04f40334e2ca9e8afe5377461cd",
 	"routing-table.v2.schema.json": "f9e8b9fc5927b88f11beb25c9b369b43f30e80f1602a1c0cd9bc0cfca9b1b142",
+	"routing-table.v3.schema.json": "ce7cd150d426f5de5d28e4b8e9716963fd83e1deb0f26cdd4fbeff437c5e6bc6",
+}
+
+func TestDecisionSchemaMatchesRuntime(t *testing.T) {
+	var schema struct {
+		Defs map[string]struct {
+			Pattern string `json:"pattern"`
+		} `json:"$defs"`
+	}
+	data, err := os.ReadFile(filepath.Join("schemas", "routing-table.v3.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &schema); err != nil {
+		t.Fatal(err)
+	}
+	pattern := regexp.MustCompile(schema.Defs["decisionIdentity"].Pattern)
+	for _, identity := range append(decisionDocument()["decision_classifier_choices"].([]string),
+		"openai/gpt-6-luna:low", "openai/gpt-6-luna ", "openai/gpt-6-luna\n", "openai/gpt-6/luna", "gpt-6-luna",
+	) {
+		doc := decisionDocument()
+		doc["decision_classifier_choices"] = []string{identity}
+		_, err := ParseTable(marshal(t, doc))
+		if got := pattern.MatchString(identity); got != (err == nil) {
+			t.Errorf("%q: schema pattern accepts = %v, parser error = %v", identity, got, err)
+		}
+	}
 }
 
 func TestPublishedSchemasAreFrozen(t *testing.T) {

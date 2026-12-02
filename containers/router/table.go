@@ -17,18 +17,22 @@ type Table struct {
 	Repository string
 	// Pairs is the model catalogue, in the order of the first ranking.
 	Pairs []Pair
-	// Classification is the classifier preference order.
+	// Classification is the generative classifier preference order.
 	Classification []Pair
+	// DecisionClassification is the independent order for decision classifiers.
+	DecisionClassification []string
+	schemaVersion          schemaVersion
 	// positions maps a label cell key to each pair's rank in that cell.
 	positions map[string]map[Pair]int
 }
 
 type tableDocument struct {
-	SchemaVersion         schemaVersion   `json:"schema_version"`
-	Profile               *Profile        `json:"profile"`
-	Repository            string          `json:"repository"`
-	ClassificationChoices List[string]    `json:"classification_choices"`
-	Rankings              List[rankGroup] `json:"rankings"`
+	SchemaVersion             schemaVersion   `json:"schema_version"`
+	Profile                   *Profile        `json:"profile"`
+	Repository                string          `json:"repository"`
+	ClassificationChoices     List[string]    `json:"classification_choices"`
+	DecisionClassifierChoices List[string]    `json:"decision_classifier_choices"`
+	Rankings                  List[rankGroup] `json:"rankings"`
 }
 
 type rankGroup struct {
@@ -36,18 +40,25 @@ type rankGroup struct {
 	Choices   List[string] `json:"choices"`
 }
 
-// schemaVersion accepts only the JSON integer 2. An omitted version means 2.
-type schemaVersion struct{}
+// schemaVersion accepts only the supported JSON integer literals.
+type schemaVersion int
 
-func (schemaVersion) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+func (v *schemaVersion) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	tok, err := dec.ReadToken()
 	if err != nil {
 		return err
 	}
-	if tok.Kind() != '0' || tok.String() != "2" {
-		return errors.New("schema_version must be 2")
+	if tok.Kind() == '0' {
+		switch tok.String() {
+		case "2":
+			*v = 2
+			return nil
+		case "3":
+			*v = 3
+			return nil
+		}
 	}
-	return nil
+	return errors.New("schema_version must be 2 or 3")
 }
 
 // LoadTable reads and validates the routing table at path.
@@ -66,7 +77,7 @@ func LoadTable(path string) (*Table, error) {
 // ParseTable validates a routing table: its schema, a fixed profile, canonical
 // model identities, full label coverage and rankings that permute one catalogue.
 func ParseTable(data []byte) (*Table, error) {
-	var doc tableDocument
+	doc := tableDocument{SchemaVersion: 2}
 	if err := checkSyntax(data); err != nil {
 		return nil, fmt.Errorf("invalid JSON: %w", err)
 	}
@@ -88,6 +99,10 @@ func ParseTable(data []byte) (*Table, error) {
 		return nil, errors.New("routing table repository must be canonical")
 	case len(doc.ClassificationChoices) == 0:
 		return nil, errors.New("classification_choices: must not be empty")
+	case doc.SchemaVersion == 2 && doc.DecisionClassifierChoices != nil:
+		return nil, errors.New("decision_classifier_choices: requires schema_version 3")
+	case doc.SchemaVersion == 3 && doc.DecisionClassifierChoices == nil:
+		return nil, errors.New("decision_classifier_choices: field required in schema_version 3")
 	case len(doc.Rankings) == 0:
 		return nil, errors.New("rankings: must not be empty")
 	}
@@ -98,9 +113,22 @@ func ParseTable(data []byte) (*Table, error) {
 	}
 
 	t := &Table{
-		Profile:    *doc.Profile,
-		Repository: doc.Repository,
-		positions:  make(map[string]map[Pair]int),
+		Profile:                *doc.Profile,
+		Repository:             doc.Repository,
+		DecisionClassification: doc.DecisionClassifierChoices,
+		schemaVersion:          doc.SchemaVersion,
+		positions:              make(map[string]map[Pair]int),
+	}
+	seenDecisions := make(map[string]bool, len(t.DecisionClassification))
+	for _, value := range t.DecisionClassification {
+		pair, err := ParsePair(value)
+		if err != nil || pair.Effort != "" {
+			return nil, fmt.Errorf("decision_classifier_choices: expected canonical provider/model without effort, got %q", value)
+		}
+		if seenDecisions[value] {
+			return nil, fmt.Errorf("decision_classifier_choices: duplicate model %q", value)
+		}
+		seenDecisions[value] = true
 	}
 	explicit := map[string]bool{}
 	for _, value := range doc.Rankings[0].Choices {

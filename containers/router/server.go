@@ -26,13 +26,14 @@ import (
 )
 
 const (
-	maxBodyBytes      = 1 << 20
-	maxInFlight       = 64
-	headerReadTimeout = 10 * time.Second
-	readTimeout       = 30 * time.Second
-	writeTimeout      = 30 * time.Second
-	idleTimeout       = 5 * time.Second
-	drainTimeout      = 500 * time.Millisecond
+	maxBodyBytes       = 1 << 20
+	decisionPlanHeader = "X-AWF-Include-Decision-Plan"
+	maxInFlight        = 64
+	headerReadTimeout  = 10 * time.Second
+	readTimeout        = 30 * time.Second
+	writeTimeout       = 30 * time.Second
+	idleTimeout        = 5 * time.Second
+	drainTimeout       = 500 * time.Millisecond
 )
 
 // server is the HTTP adapter for a Service. It wraps a ServeMux with the
@@ -62,7 +63,10 @@ func newServer(service *Service, logger *slog.Logger) *server {
 	})
 	s.handle("/classify", http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
 		plan(s, w, r, planner[ClassifyRequest, ClassifyResponse]{
-			operation: "classify", decode: DecodeClassifyRequest, serve: s.service.Classify, describe: describeClassify,
+			operation: "classify", decode: DecodeClassifyRequest, describe: describeClassify,
+			serve: func(req *ClassifyRequest) (*ClassifyResponse, error) {
+				return s.service.Classify(req, r.Header.Get(decisionPlanHeader) == "1")
+			},
 		})
 	})
 	s.handle("/route", http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
