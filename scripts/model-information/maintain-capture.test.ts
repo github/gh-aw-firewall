@@ -69,10 +69,12 @@ describe('offline scheduled source maintenance: capture', () => {
         expect(file.sha256).toBe(hash(bytes));
         const characters = Array.from(bytes.toString('utf8'));
         for (const locator of file.locators) {
-          expect(Object.keys(locator).sort()).toEqual(['kind', 'line', 'offset']);
+          expect(Object.keys(locator).sort()).toEqual(['kind', 'line', 'match', 'offset']);
           expect(Number.isInteger(locator.offset)).toBe(true);
           expect(locator.offset).toBeGreaterThanOrEqual(0);
           expect(locator.offset).toBeLessThan(characters.length);
+          expect(characters.slice(locator.offset, locator.offset + Array.from(locator.match).length).join(''))
+            .toBe(locator.match);
           expect(characters.slice(0, locator.offset).filter(character => character === '\n').length + 1)
             .toBe(locator.line);
         }
@@ -94,7 +96,7 @@ describe('offline scheduled source maintenance: capture', () => {
       const lineOffset = document.split('\n').slice(0, line - 1)
         .reduce((offset, text) => offset + text.length + 1, 0);
       const offset = Array.from(document.slice(0, document.indexOf(match, lineOffset))).length;
-      expect(raw.locators).toContainEqual({ kind, line, offset });
+      expect(raw.locators).toContainEqual({ kind, line, match, offset });
     }
     expect(raw.locators.at(-1).offset).toBeGreaterThan(4000);
     expect(index.files[0].locators.every((locator: { line: number }) => locator.line === 1)).toBe(true);
