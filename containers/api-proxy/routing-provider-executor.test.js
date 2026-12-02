@@ -239,6 +239,35 @@ describe('routing provider executor', () => {
     await expect(executor.execute(request)).rejects.toMatchObject({ code: 'routing_contract_error' });
   });
 
+  it.each([
+    [400, { code: 'unsupported_api_for_model' }, true],
+    [404, { message: 'Model is not accessible via the /v1/systemone endpoint' }, true],
+    [400, { code: 'invalid_request' }, false],
+    [400, { code: 'insufficient_quota', message: 'The requested model is not supported' }, false],
+    [401, { message: 'The requested model is not supported' }, false],
+    [403, { type: 'model_policy_violation' }, false],
+    [403, { type: 'ai_credits_limit_exceeded' }, false],
+    [429, { type: 'rate_limit_exceeded' }, false],
+    [503, { code: 'service_unavailable' }, false],
+  ])('admits only a model or endpoint rejection to System One fallback (%s, %p)', async (status, error, mayFallback) => {
+    const executor = createExecutor({ proxyRequest: (_req, res) => respond(res, status, JSON.stringify({ error })) });
+    const result = await executor.execute({ ...request, path: '/v1/systemone' });
+    if (mayFallback) expect(result).toMatchObject({ availabilityFailure: true });
+    else expect(result).toMatchObject({ terminal: { code: error.code || error.type || 'provider_unavailable' } });
+  });
+
+  it.each([0, 1])('buffers a successful System One response at 1 MiB + %d bytes', async extra => {
+    const limit = 1_048_576;
+    const remaining = limit - Buffer.byteLength('{"pad":""}');
+    const padding = '\\"'.repeat(Math.floor(remaining / 4)) + 'x'.repeat(remaining % 4);
+    const body = JSON.stringify({ pad: padding + 'x'.repeat(extra) });
+    expect(Buffer.byteLength(body)).toBe(limit + extra);
+    const executor = createExecutor({ proxyRequest: (_req, res) => respond(res, 200, body) });
+    const result = await executor.execute({ ...request, path: '/v1/systemone' });
+    if (extra === 0) expect(result.body.toString()).toBe(body);
+    else expect(result).toEqual({ statusCode: 200, responseTooLarge: true });
+  });
+
   it('cancels execution when the caller aborts before or during the call', async () => {
     const preAborted = new AbortController();
     preAborted.abort();

@@ -113,5 +113,5 @@ function extractClassifierOutput(protocol, raw) {
 
 module.exports = {
   CLASSIFIER_MESSAGE_OVERHEAD_TOKENS, CLASSIFIER_OUTPUT_TOKENS, CLASSIFIER_REASONING_OUTPUT_TOKENS,
-  buildClassifierRequest, extractClassifierOutput, preflightClassifierRequest,
+  buildClassifierRequest, extractClassifierOutput, parseProviderEnvelope, preflightClassifierRequest,
 };

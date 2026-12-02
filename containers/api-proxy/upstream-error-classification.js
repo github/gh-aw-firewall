@@ -19,7 +19,7 @@ const MODEL_ENDPOINT_BLOCKED_PATTERN = /not accessible via the .+? endpoint/i;
  * Return true when the response body contains a Copilot "model not supported"
  * error message.
  *
- * @param {Buffer} body
+ * @param {Buffer|string} body
  * @returns {boolean}
  */
 function parseModelNotSupportedFromBody(body) {
@@ -30,7 +30,7 @@ function parseModelNotSupportedFromBody(body) {
  * Return true when the response body indicates the model is not accessible
  * via the requested endpoint.
  *
- * @param {Buffer} body
+ * @param {Buffer|string} body
  * @returns {boolean}
  */
 function parseModelEndpointBlockedFromBody(body) {

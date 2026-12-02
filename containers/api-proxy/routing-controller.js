@@ -76,13 +76,26 @@ function createRoutingController(dependencies) {
       try {
         rawCapabilities = await routerStages.getCapabilities(planner, config, routerIdentity);
         catalogueOverlap = countCatalogueOverlap(rawCapabilities, pool.choices);
-        const classified = await classifyRouting({
-          conversation, pool, planner, executor, observer, eligibilityRequest,
-          callPlanner: routerStages.callPlanner, signal, deadline: routerDeadline, clock,
-          attemptTimeoutMs: CLASSIFIER_ATTEMPT_TIMEOUT_MS, maxAttempts: CLASSIFIER_MAX_ATTEMPTS, purpose: PURPOSE,
-          onAttempt: count => { actualAttempts = count; },
-        });
-        ({ classification, successfulClassifier, degradedReason, actualAttempts } = classified);
+        const classificationDeadline = computeRouterDeadline(clock.now(), routerDeadline);
+        const classificationStages = createRoutingStages({ signal, deadline: classificationDeadline, clock, random });
+        try {
+          const classified = await classifyRouting({
+            conversation, pool, planner, executor, observer, eligibilityRequest, policy,
+            callPlanner: classificationStages.callPlanner,
+            getCopilotSnapshot: () => pool.snapshot.provider === 'copilot'
+              ? pool.snapshot
+              : classificationStages.getSnapshot(catalogue, 'copilot'),
+            signal, deadline: classificationDeadline, clock,
+            attemptTimeoutMs: CLASSIFIER_ATTEMPT_TIMEOUT_MS, maxAttempts: CLASSIFIER_MAX_ATTEMPTS, purpose: PURPOSE,
+            onAttempt: count => { actualAttempts = count; },
+          });
+          ({ classification, successfulClassifier, degradedReason, actualAttempts } = classified);
+        } catch (error) {
+          if (!(error instanceof RoutingError) ||
+              !(error.code === 'routing_timeout' ||
+                (error.code === 'router_unavailable' && error.cause?.code === 'ETIMEDOUT'))) throw error;
+          degradedReason = 'routing_timeout';
+        }
 
         ({ route, resolvedTopKRank } = await routerStages.getRoute(planner, config, pool, conversation, classification));
       } catch (error) {

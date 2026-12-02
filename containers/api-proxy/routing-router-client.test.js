@@ -16,6 +16,9 @@ describe('routing router client', () => {
       req.on('end', () => {
         seen.push({ path: req.url, method: req.method, body: Buffer.concat(chunks).toString('utf8') });
         if (req.url === '/healthz') return res.writeHead(204).end();
+        if (req.headers['x-awf-include-decision-plan'] === '1') {
+          return res.writeHead(200).end(Buffer.concat(chunks));
+        }
         if (Buffer.concat(chunks).toString('utf8') === '{"failure":true}') {
           return res.writeHead(500).end('{"error":"retry"}');
         }
@@ -49,6 +52,22 @@ describe('routing router client', () => {
     const client = createRoutingRouterClient({ baseUrl });
     await expect(client.route({ failure: true }, { timeoutMs: 1000 }))
       .rejects.toMatchObject({ statusCode: 500, transient: true, body: { error: 'retry' } });
+  });
+
+  it('opts in without changing the escaped classify JSON at the 1 MiB boundary', async () => {
+    const client = createRoutingRouterClient({ baseUrl });
+    const limit = 1_048_576;
+    const request = { conversation: [{ role: 'user', parts: [{ text: '' }] }], models: [] };
+    const length = limit - Buffer.byteLength(JSON.stringify(request));
+    request.conversation[0].parts[0].text = '\\"'.repeat(Math.floor(length / 4)) + 'x'.repeat(length % 4);
+    const options = { timeoutMs: 2000, includeDecisionPlan: true };
+    await expect(client.classify(request, options)).resolves.toEqual(request);
+    expect(Buffer.byteLength(seen.at(-1).body)).toBe(limit);
+
+    const calls = seen.length;
+    request.conversation[0].parts[0].text += 'x';
+    await expect(client.classify(request, options)).rejects.toMatchObject({ code: 'routing_input_too_large' });
+    expect(seen).toHaveLength(calls);
   });
 });
 

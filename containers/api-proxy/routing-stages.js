@@ -65,10 +65,13 @@ function createRoutingStages({ signal, deadline, clock, random }) {
   const callPlanner = operation => callPlannerWithRetry(operation, {
     signal, deadline, clock, random,
   });
+  const getSnapshot = (catalogue, provider, scope) => runPhase(({ signal: phaseSignal }) =>
+    catalogue.getSnapshot({ signal: phaseSignal, provider, scope }));
 
   return {
     runPhase,
     callPlanner,
+    getSnapshot,
     async getRoute(planner, config, pool, conversation, classification) {
       const routeRequest = {
         objective: config.objective,
@@ -128,11 +131,8 @@ function createRoutingStages({ signal, deadline, clock, random }) {
       return rawCapabilities;
     },
     async getCandidates(catalogue, config, policy, eligibilityRequest) {
-      const snapshot = await runPhase(({ signal: phaseSignal }) =>
-        catalogue.getSnapshot({
-          signal: phaseSignal, provider: config.provider || 'copilot', scope: eligibilityRequest.awfEligibilityScope,
-        }));
-      return buildRoutingCandidates({
+      const snapshot = await getSnapshot(catalogue, config.provider || 'copilot', eligibilityRequest.awfEligibilityScope);
+      const pool = buildRoutingCandidates({
         catalogue: snapshot,
         policy,
         candidateModels: config.candidateModels,
@@ -142,6 +142,7 @@ function createRoutingStages({ signal, deadline, clock, random }) {
         requiresTools: true,
         eligibilityRequest,
       });
+      return Object.freeze({ ...pool, snapshot });
     },
     async getConversation(loadConversation, conversationFile) {
       const loadedConversation = await runPhase(({ signal: phaseSignal }) =>

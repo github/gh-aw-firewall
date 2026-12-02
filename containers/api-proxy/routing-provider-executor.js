@@ -6,8 +6,10 @@ const { parseModelEndpointBlockedFromBody, parseModelNotSupportedFromBody } = re
 const { createRoutingError } = require('./routing-errors');
 const { isNativeAdapter } = require('./routing-catalogue');
 const { ADMISSION_MODES, evaluateModelAdmission } = require('./model-admission');
+const { SYSTEM_ONE_PATH } = require('./routing-decision-classifier');
 
 const MAX_CLASSIFIER_RESPONSE_BYTES = 1_048_576;
+const DECISION_ENDPOINT_ERRORS = new Set(['unsupported_endpoint_for_model', 'unsupported_api_for_model', 'model_not_supported']);
 
 class BufferedResponse extends Writable {
   constructor(maxBytes) {
@@ -56,15 +58,21 @@ function parseErrorBody(body) {
   }
 }
 
-function normalizeResult(result) {
+function normalizeResult(result, isDecision) {
   if (result.statusCode >= 200 && result.statusCode < 300) return result;
-  if (result.statusCode >= 500 || parseModelNotSupportedFromBody(result.body) || parseModelEndpointBlockedFromBody(result.body)) {
-    return { ...result, availabilityFailure: true };
-  }
-  const providerError = parseErrorBody(result.body)?.error;
+  const parsed = parseErrorBody(result.body);
+  const providerError = parsed?.error;
   const code = typeof providerError?.code === 'string'
     ? providerError.code
     : (typeof providerError?.type === 'string' ? providerError.type : 'provider_unavailable');
+  const unavailable = () => parseModelNotSupportedFromBody(result.body) || parseModelEndpointBlockedFromBody(result.body);
+  const message = providerError?.message ?? parsed?.message;
+  const mayFallback = isDecision
+    ? [400, 404].includes(result.statusCode) && (DECISION_ENDPOINT_ERRORS.has(code) ||
+      (code === 'provider_unavailable' && typeof message === 'string' &&
+        (parseModelNotSupportedFromBody(message) || parseModelEndpointBlockedFromBody(message))))
+    : result.statusCode >= 500 || unavailable();
+  if (mayFallback) return { ...result, availabilityFailure: true };
   return { ...result, terminal: { code, detail: `Classifier execution was rejected with ${code}` } };
 }
 
@@ -111,6 +119,7 @@ function createRoutingProviderExecutor({
         return Promise.reject(createRoutingError('routing_configuration_error', 'The provider executor requires a trusted routing purpose'));
       }
       const provider = request.provider || 'copilot';
+      const isDecision = request.path === SYSTEM_ONE_PATH;
       const adapter = resolveAdapter(provider);
       if (!isNativeAdapter(adapter, provider)) {
         return Promise.reject(createRoutingError('provider_unavailable', 'The selected native provider is not configured'));
@@ -145,8 +154,15 @@ function createRoutingProviderExecutor({
           return;
         }
         signal?.addEventListener('abort', onAbort, { once: true });
-        res.once('error', error => settle(reject, error));
-        res.once('finish', () => settle(resolve, normalizeResult(res.result())));
+        res.once('error', error => {
+          if (isDecision && error.code === 'routing_contract_error' &&
+              res.statusCode >= 200 && res.statusCode < 300) {
+            settle(resolve, { statusCode: res.statusCode, responseTooLarge: true });
+          } else {
+            settle(reject, error);
+          }
+        });
+        res.once('finish', () => settle(resolve, normalizeResult(res.result(), isDecision)));
         const dispatch = (headers) => {
           if (settled) return;
           proxyRequest(

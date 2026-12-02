@@ -6,6 +6,13 @@ const { createRoutingError } = require('./routing-errors');
 const MAX_PLANNING_REQUEST_BYTES = 1_048_576;
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const MODES = ['economy', 'balanced', 'robust'];
+const CLASSIFIER_AXES = Object.freeze({
+  task_type: ['analyze', 'review', 'plan', 'fix', 'refactor', 'chore', 'implement', 'unknown'],
+  scope: ['local', 'multi_file', 'subsystem', 'cross_system', 'unknown'],
+  task_complexity: ['trivial', 'easy', 'medium', 'hard', 'expert', 'unknown'],
+  mode: [...MODES, 'unknown'],
+});
+const AXIS_NAMES = Object.keys(CLASSIFIER_AXES);
 
 const definitions = {
   effort: { type: 'string', enum: EFFORTS },
@@ -83,20 +90,8 @@ const definitions = {
     type: 'object',
     additionalProperties: false,
     required: ['task_type', 'scope', 'task_complexity'],
-    properties: {
-      task_type: {
-        type: 'string',
-        enum: ['analyze', 'review', 'plan', 'fix', 'refactor', 'chore', 'implement', 'unknown'],
-      },
-      scope: {
-        type: 'string',
-        enum: ['local', 'multi_file', 'subsystem', 'cross_system', 'unknown'],
-      },
-      task_complexity: {
-        type: 'string',
-        enum: ['trivial', 'easy', 'medium', 'hard', 'expert', 'unknown'],
-      },
-    },
+    properties: Object.fromEntries(AXIS_NAMES.filter(name => name !== 'mode')
+      .map(name => [name, { type: 'string', enum: CLASSIFIER_AXES[name] }])),
   },
   classifierOutput: {
     type: 'object',
@@ -104,7 +99,7 @@ const definitions = {
     required: ['labels', 'mode'],
     properties: {
       labels: { $ref: '#/$defs/labels' },
-      mode: { type: 'string', enum: [...MODES, 'unknown'] },
+      mode: { type: 'string', enum: CLASSIFIER_AXES.mode },
     },
   },
 };
@@ -170,8 +165,48 @@ const validateClassifyResponseSchema = compile({
     prompt: { type: 'string' },
     ranked_choices: {
       type: 'array',
-      minItems: 1,
       items: { $ref: '#/$defs/choice' },
+    },
+    ranked_decision_choices: {
+      type: 'array',
+      minItems: 1,
+      uniqueItems: true,
+      items: { type: 'string', pattern: '^[^/:?#]+/[^/:?#]+$' },
+    },
+    decision_plan: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['shared_instructions', 'questions'],
+      properties: {
+        shared_instructions: { type: 'string', minLength: 1 },
+        questions: {
+          type: 'object',
+          additionalProperties: false,
+          required: AXIS_NAMES,
+          properties: Object.fromEntries(Object.entries(CLASSIFIER_AXES).map(([name, values]) => [name, {
+            type: 'object',
+            additionalProperties: false,
+            required: ['instructions', 'choices'],
+            properties: {
+              instructions: { type: 'string', minLength: 1 },
+              choices: {
+                type: 'array',
+                minItems: values.length,
+                maxItems: values.length,
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['value'],
+                  properties: {
+                    value: { type: 'string', enum: values },
+                    description: { type: 'string' },
+                  },
+                },
+              },
+            },
+          }])),
+        },
+      },
     },
   },
 });
@@ -248,8 +283,20 @@ function validateRankedChoices(rankedChoices, offeredChoices, context) {
 }
 
 function validateClassifyResponse(response, offeredChoices) {
-  if (!validateClassifyResponseSchema(response)) {
+  if (!validateClassifyResponseSchema(response) ||
+      Boolean(response.decision_plan) !== Boolean(response.ranked_decision_choices) ||
+      (!response.decision_plan && response.ranked_choices.length === 0)) {
     contractError('The router classifier plan is invalid');
+  }
+  if (response.decision_plan) {
+    if (response.ranked_decision_choices.some(model => model.trim() !== model || /[\r\n]/.test(model))) {
+      contractError('The router decision order contains an invalid model identity');
+    }
+    for (const { choices } of Object.values(response.decision_plan.questions)) {
+      if (new Set(choices.map(choice => choice.value)).size !== choices.length) {
+        contractError('The router decision rubric contains duplicate choices');
+      }
+    }
   }
   validateRankedChoices(response.ranked_choices, offeredChoices, 'The router classifier plan');
   return response;
@@ -266,7 +313,11 @@ function validateClassifierOutput(raw) {
   } catch {
     return null;
   }
-  return validateClassifierOutputSchema(parsed) ? parsed : null;
+  return validateClassifierResult(parsed);
+}
+
+function validateClassifierResult(value) {
+  return validateClassifierOutputSchema(value) ? value : null;
 }
 
 function validateRouteResponse(response, offeredChoices) {
@@ -301,12 +352,14 @@ function assertPlanningRequestSize(value) {
 }
 
 module.exports = {
+  AXIS_NAMES,
   MAX_PLANNING_REQUEST_BYTES,
   assertPlanningRequestSize,
   getSerializedByteLength,
   toRouteCandidates,
   validateCapabilities,
   validateClassifierOutput,
+  validateClassifierResult,
   validateClassifyResponse,
   validateConversation,
   validateRouteResponse,
