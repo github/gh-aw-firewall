@@ -1,5 +1,6 @@
 import * as fs from 'fs';
-import * as net from 'net';
+import { once } from 'events';
+import net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { createHostExecutorSocket } from './host-executor-socket';
@@ -25,11 +26,15 @@ describe('host executor socket framing boundary', () => {
     };
     const handle = jest.fn((_request: HostExecutorRequest) => response);
     const diagnostics = { record: jest.fn() };
+    const createServer = jest.spyOn(net, 'createServer');
     const socket = createHostExecutorSocket({ socketPath, capability, runId: request.runId, handle, diagnostics });
+    const server: net.Server = createServer.mock.results[0].value;
+    createServer.mockRestore();
     let client: net.Socket | undefined;
     try {
       await socket.listen();
       expect(fs.statSync(socketPath).mode & 0o777).toBe(0o600);
+      const accepted = once(server, 'connection');
       client = net.createConnection(socketPath);
       const connection = client;
       const received = new Promise<Buffer>((resolve, reject) => {
@@ -42,12 +47,14 @@ describe('host executor socket framing boundary', () => {
         connection.once('connect', resolve);
         connection.once('error', reject);
       });
+      const serverConnection: net.Socket = (await accepted)[0];
       const frame = frameHostExecutorMessage(Buffer.from(JSON.stringify({
         ...request, capability: capability.toString('hex'),
       })));
       for (const fragment of [frame.subarray(0, 1), frame.subarray(1, 4), frame.subarray(4, 20), frame.subarray(20)]) {
+        const receivedFragment = once(serverConnection, 'data');
         connection.write(fragment);
-        await new Promise<void>((resolve) => setTimeout(resolve, 10));
+        await receivedFragment;
         expect(handle).not.toHaveBeenCalled();
       }
       connection.end();
