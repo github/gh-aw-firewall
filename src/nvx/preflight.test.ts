@@ -1,11 +1,7 @@
 import {
   NVX_ARTIFACT_RELEASE_TAG,
-  NVX_ARTIFACT_REPOSITORY,
   NVX_ARTIFACT_SIGNER_WORKFLOW,
   NVX_AGENT_REGRESSION_SIGNER_WORKFLOW,
-  NVX_COMMIT,
-  NVX_OPENVMM_COMMIT,
-  NVX_RELEASE_TAG,
   NVX_BUILD_TEST_SIGNER_WORKFLOW,
   NVX_SMOKE_SIGNER_WORKFLOW,
   NVX_VALIDATION_SIGNER_WORKFLOW,
@@ -16,6 +12,7 @@ import {
   type NvxArtifactSnapshot,
   type NvxPreflightDependencies,
 } from './preflight';
+import { buildNvxArtifactManifest } from './test-fixtures.test-utils';
 
 const DIGESTS = {
   openvmm: '2'.repeat(64),
@@ -24,26 +21,7 @@ const DIGESTS = {
 };
 
 function manifest() {
-  return JSON.stringify({
-    schemaVersion: 2,
-    release: {
-      repository: NVX_ARTIFACT_REPOSITORY,
-      workflow: NVX_ARTIFACT_SIGNER_WORKFLOW,
-      tag: NVX_ARTIFACT_RELEASE_TAG,
-      sourceCommit: 'a'.repeat(40),
-    },
-    upstream: {
-      releaseTag: NVX_RELEASE_TAG,
-      nvxCommit: NVX_COMMIT,
-      openvmmCommit: NVX_OPENVMM_COMMIT,
-    },
-    architecture: 'x86_64',
-    artifacts: {
-      openvmm: { file: 'openvmm', sizeBytes: 100, sha256: DIGESTS.openvmm },
-      kernel: { file: 'vmlinux', sizeBytes: 100, sha256: DIGESTS.kernel },
-      initramfs: { file: 'initramfs.cpio.gz', sizeBytes: 100, sha256: DIGESTS.initramfs },
-    },
-  });
+  return JSON.stringify(buildNvxArtifactManifest(DIGESTS));
 }
 
 const options = {
