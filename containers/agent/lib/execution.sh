@@ -203,7 +203,12 @@ run_agent_with_token_protection() {
 
 log_execution_context() {
 echo "[entrypoint] Switching to awfuser (UID: $(id -u awfuser), GID: $(id -g awfuser))"
-echo "[entrypoint] Executing command: $@"
+local cmd_name="$1"
+local arg_count=0
+if [ "$#" -gt 0 ]; then
+  arg_count=$(($# - 1))
+fi
+echo "[entrypoint] Executing command: ${cmd_name:-<none>} (args: $arg_count)"
 echo ""
 }
 
