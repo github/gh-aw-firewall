@@ -106,7 +106,7 @@ describe('offline scheduled source maintenance: capture', () => {
           .map(({ offset }) => characters.slice(offset, offset + Array.from(text).length).join(''));
         expect(excerpts).toContain(text);
       }
-      expect(locators.at(-1)?.offset).toBeGreaterThan(4000);
+      expect(locators[locators.length - 1]?.offset).toBeGreaterThan(4000);
     }
     expect(textIndex.locators.every((locator: { line: number }) => locator.line === 1)).toBe(true);
   });
