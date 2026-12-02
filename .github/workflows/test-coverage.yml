@@ -44,6 +44,15 @@ jobs:
       - name: Run tests with coverage (PR branch)
         run: npm run test:coverage
 
+      - name: Upload coverage summary for reporter
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-summary-${{ github.sha }}
+          path: coverage/coverage-summary.json
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Save PR coverage
         run: cp coverage/coverage-summary.json /tmp/pr-coverage-summary.json
 

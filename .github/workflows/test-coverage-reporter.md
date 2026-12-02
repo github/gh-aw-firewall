@@ -2,17 +2,23 @@
 description: |
   Daily workflow that measures test coverage, identifies files with declining coverage or
   newly-uncovered code paths, and posts a trend report as a GitHub Discussion.
-  Runs daily on a schedule and on pushes to main that touch src/**/*.ts to catch coverage
-  regressions early. Complements test-coverage-improver (which writes actual tests) by
+  Runs daily on a schedule and after Test Coverage completes for pushes to main to catch
+  coverage regressions early. Reuses coverage from the triggering revision when available.
+  Complements test-coverage-improver (which writes actual tests) by
   providing visibility into coverage trends over time.
 
 on:
   schedule: daily
-  push:
+  workflow_run:
+    workflows: ["Test Coverage"]
+    types: [completed]
     branches: [main]
-    paths:
-      - 'src/**/*.ts'
   workflow_dispatch:
+
+if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository) }}
+
+checkout:
+  ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
 permissions:
   copilot-requests: write
@@ -26,7 +32,7 @@ sandbox:
     id: awf
 strict: false
 concurrency:
-  group: "test-coverage-reporter-${{ github.ref }}"
+  group: "test-coverage-reporter-${{ github.event_name }}-${{ github.event.workflow_run.head_sha || github.sha }}"
   cancel-in-progress: false
 network:
   allowed:
@@ -41,6 +47,7 @@ tools:
 model: summarization
 engine:
   id: copilot
+  concurrency: "test-coverage-reporter-agent-${{ github.event_name }}-${{ github.event.workflow_run.head_sha || github.sha }}"
   version: "1.0.101"
   checksums-sha256: 018625eac68670d66ede904b9b82cdcd6ab8f87ba20e6e1fbdf0b62c8295d5be
 safe-outputs:
@@ -63,11 +70,52 @@ steps:
   - name: Install dependencies
     run: set -o pipefail && npm ci 2>&1 | tail -5
 
-  - name: Build
-    run: set -o pipefail && npm run build 2>&1 | tail -5
+  - name: Download coverage summary
+    id: download-coverage
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+    continue-on-error: true
+    uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+    with:
+      name: coverage-summary-${{ github.event.workflow_run.head_sha }}
+      path: ${{ runner.temp }}/coverage-artifact
+      run-id: ${{ github.event.workflow_run.id }}
+      github-token: ${{ github.token }}
+
+  - name: Validate coverage summary
+    id: coverage-artifact
+    if: steps.download-coverage.outcome == 'success'
+    env:
+      COVERAGE_SHA: ${{ github.event.workflow_run.head_sha }}
+      COVERAGE_ARTIFACT: ${{ runner.temp }}/coverage-artifact/coverage-summary.json
+    run: |
+      if [ "$(git rev-parse HEAD)" != "$COVERAGE_SHA" ]; then
+        echo "::warning::Coverage revision does not match checkout; running coverage locally"
+        exit 0
+      fi
+      if node <<'NODE'
+      const fs = require('fs');
+      const summary = JSON.parse(fs.readFileSync(process.env.COVERAGE_ARTIFACT, 'utf8'));
+      const metrics = ['statements', 'branches', 'functions', 'lines'];
+      if (!summary.total || !Object.values(summary).every(entry =>
+        metrics.every(metric => Number.isFinite(entry?.[metric]?.pct) &&
+          entry[metric].pct >= 0 && entry[metric].pct <= 100))) {
+        throw new Error('Invalid coverage summary');
+      }
+      // Producer and consumer workspaces may have different absolute paths.
+      const normalized = Object.fromEntries(Object.entries(summary).map(([file, value]) =>
+        [file.replace(/^.*\/src\//, 'src/'), value]));
+      fs.mkdirSync('coverage', { recursive: true });
+      fs.writeFileSync('coverage/coverage-summary.json', JSON.stringify(normalized));
+      NODE
+      then
+        echo "available=true" >> "$GITHUB_OUTPUT"
+      else
+        echo "::warning::Coverage artifact is missing or invalid; running coverage locally"
+      fi
 
   - name: Run coverage
     id: coverage
+    if: steps.coverage-artifact.outputs.available != 'true'
     run: |
       set +e
       set -o pipefail
