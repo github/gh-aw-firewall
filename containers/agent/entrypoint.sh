@@ -2,7 +2,7 @@
 set -e
 
 # Resolve modules relative to this script, not the caller's working directory.
-AWF_ENTRYPOINT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+AWF_ENTRYPOINT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/identity-dns-ssl.sh
 source "${AWF_ENTRYPOINT_DIR}/lib/identity-dns-ssl.sh"
 # shellcheck source=lib/agent-config.sh
