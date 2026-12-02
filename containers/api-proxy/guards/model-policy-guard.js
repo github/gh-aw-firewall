@@ -160,7 +160,7 @@ function getModelPolicyBlockState(model, provider = null) {
 /**
  * Builds the structured 403 error response body for a model-policy rejection.
  *
- * @param {{ model: string, reason: string }} state
+ * @param {{ model: string|null, reason: string }} state
  * @returns {{ error: object }}
  */
 function buildModelPolicyError(state) {
