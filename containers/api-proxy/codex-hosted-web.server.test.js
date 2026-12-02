@@ -57,12 +57,43 @@ describe('Codex hosted-web policy through the OpenAI adapter', () => {
     })).toThrow(/AWF_CODEX_HOSTED_WEB_POLICY/);
   });
 
-  it('does not install an extra transform when policy is omitted', () => {
-    const marker = body => body;
-    expect(createOpenAIAdapter(
-      { OPENAI_API_KEY: 'sk-test' },
-      { bodyTransform: marker },
-    ).getBodyTransform()).toBe(marker);
+  it.each([
+    ['/v1/responses', { tools: [{ type: 'web_search' }] }],
+    ['/responses', { tools: [{ type: 'web_search_preview' }] }],
+    ['/v1/responses', { tools: [{ type: 'web_search_future' }] }],
+    ['/v1/alpha/search', { input: 'private query' }],
+    ['/alpha/search/?source=codex', {}],
+    ['/v1/chat/completions', { model: 'gpt-4o-search-preview', messages: [] }],
+    ['/v1/chat/completions', { model: 'gpt-5', web_search_options: {}, messages: [] }],
+  ])('rejects hosted retrieval at %s when policy is omitted, including BYOK', async (path, body) => {
+    const adapter = createOpenAIAdapter({
+      OPENAI_API_KEY: 'sk-test', OPENAI_API_TARGET: 'byok.example',
+    });
+    const { res, upstreamBody } = await dispatch(adapter, path, body);
+    expect(upstreamBody).toBeNull();
+    expect(https.request).not.toHaveBeenCalled();
+    expect(res.writeHead).toHaveBeenCalledWith(403, expect.any(Object));
+    expect(JSON.parse(res.end.mock.calls[0][0]).error.code).toBe('codex_hosted_web_disabled');
+  });
+
+  it('rejects opaque file-backed batches instead of skipping their hosted tools', async () => {
+    const adapter = createOpenAIAdapter({ OPENAI_API_KEY: 'sk-test' });
+    const { res } = await dispatch(adapter, '/v1/batches', {
+      input_file_id: 'file-private', endpoint: '/v1/responses', completion_window: '24h',
+    });
+    expect(https.request).not.toHaveBeenCalled();
+    expect(JSON.parse(res.end.mock.calls[0][0]).error.code).toBe('codex_hosted_web_policy_unsupported');
+  });
+
+  it('rejects Chat hosted search when an explicit domain policy cannot be enforced', async () => {
+    const adapter = createOpenAIAdapter({
+      OPENAI_API_KEY: 'sk-test', AWF_CODEX_HOSTED_WEB_POLICY: POLICY,
+    });
+    const { res } = await dispatch(adapter, '/v1/chat/completions', {
+      model: 'gpt-4o-search-preview', web_search_options: {}, messages: [],
+    });
+    expect(https.request).not.toHaveBeenCalled();
+    expect(JSON.parse(res.end.mock.calls[0][0]).error.code).toBe('codex_hosted_web_policy_unsupported');
   });
 
   it('sends an exactly enforced Responses body upstream after model transforms', async () => {
@@ -139,7 +170,6 @@ describe('Codex hosted-web policy through the OpenAI adapter', () => {
   ])('rejects disabled hosted web at %s without upstream dispatch', async (path, body) => {
     const adapter = createOpenAIAdapter({
       OPENAI_API_KEY: 'sk-test',
-      AWF_CODEX_HOSTED_WEB_POLICY: '{"enabled":false}',
     });
     const { res, upstreamBody } = await dispatch(adapter, path, body);
     expect(https.request).not.toHaveBeenCalled();

@@ -78,10 +78,8 @@ describe('hosted web tool matcher', () => {
 });
 
 describe('parseClaudeHostedWebPolicy', () => {
-  it('returns null when unset or blank', () => {
-    expect(parseClaudeHostedWebPolicy(undefined)).toBeNull();
-    expect(parseClaudeHostedWebPolicy(null)).toBeNull();
-    expect(parseClaudeHostedWebPolicy('  ')).toBeNull();
+  it.each([undefined, null, '', '  '])('defaults to disabled when unset or blank (%p)', raw => {
+    expect(parseClaudeHostedWebPolicy(raw)).toEqual(DISABLED_POLICY);
   });
 
   it('parses an allowlist policy', () => {
@@ -283,8 +281,11 @@ describe('applyClaudeHostedWebPolicy', () => {
 });
 
 describe('makeClaudeHostedWebTransform', () => {
-  it('returns null (no-op) when no policy is configured', () => {
-    expect(makeClaudeHostedWebTransform(null)).toBeNull();
+  it.each([undefined, null])('rejects hosted tools when no policy is configured (%p)', policy => {
+    const transform = makeClaudeHostedWebTransform(policy);
+    expect(() => transform(Buffer.from(JSON.stringify(messages([{ type: 'web_search_20250305' }])))))
+      .toThrow(expect.objectContaining({ code: 'claude_hosted_web_disabled' }));
+    expect(transform(Buffer.from(JSON.stringify(messages(undefined))))).toBeNull();
   });
 
   it('serializes the enforced policy into the upstream body', () => {

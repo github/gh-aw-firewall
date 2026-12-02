@@ -12,6 +12,8 @@ const { bearerAuthHeaders, providerKeyHeaders } = require('./auth-headers');
 const { GOOGLE_PROVIDER_SPECS } = require('./google-provider-specs');
 const { buildOidcUnavailableScaffold } = require('../oidc-adapter-utils');
 const { hasSelectedCloudOidcTarget } = require('./cloud-oidc-init');
+const { composeBodyTransforms } = require('../proxy-utils');
+const { parseGeminiHostedWebPolicy, makeGeminiHostedWebTransform } = require('../gemini-hosted-web');
 
 function isGcpOidcRequested(env) {
   return (env.AWF_AUTH_TYPE || '').trim().toLowerCase() === 'github-oidc'
@@ -59,6 +61,7 @@ function createGoogleAuthAdapter(env, deps = {}, opts) {
   } = opts;
 
   const gcpOidcRequested = isGcpOidcRequested(env);
+  const hostedWebPolicy = parseGeminiHostedWebPolicy(env.AWF_GEMINI_HOSTED_WEB_POLICY);
 
   return createStandardProviderAdapter(env, deps, {
     envVars: {
@@ -69,6 +72,10 @@ function createGoogleAuthAdapter(env, deps = {}, opts) {
     name,
     port,
     defaultTarget,
+    prepareConfig: (config) => ({
+      ...config,
+      bodyTransform: composeBodyTransforms(config.bodyTransform, makeGeminiHostedWebTransform(hostedWebPolicy)),
+    }),
     createOidcAuthOptions: () => ({ skipWhen: !gcpOidcRequested, allowCloudOidc: gcpOidcRequested }),
     createHeaderBuilders: ({ apiKey }) => ({
       buildOidcHeaders: bearerAuthHeaders,
@@ -107,6 +114,7 @@ function createGoogleAuthAdapter(env, deps = {}, opts) {
         ...(transformRequestUrl !== undefined ? { transformRequestUrl } : {}),
         extra: {
           _oidcProvider: oidcProvider,
+          _hostedWebPolicy: hostedWebPolicy,
         },
       };
     },

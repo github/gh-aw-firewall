@@ -53,6 +53,16 @@ function createProxyHandler(adapter, checkRateLimit, proxyRequest) {
     const contentLength = parseInt(req.headers['content-length'] || '0', 10);
     if (checkRateLimit(req, res, adapter.name, contentLength)) return;
 
+    if (adapter._hostedWebPolicy && req.headers['content-encoding'] &&
+        req.headers['content-encoding'].toLowerCase() !== 'identity') {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: {
+        code: 'hosted_web_transport_unsupported',
+        message: 'Hosted-web policy requires an uncompressed request body.',
+      } }));
+      return;
+    }
+
     if (adapter.transformRequestUrl) {
       req.url = adapter.transformRequestUrl(req.url);
     }
@@ -147,6 +157,18 @@ function createWebSocketUpgradeHandler(adapter, proxyWebSocket, { modelBudgetEna
     if (!adapter.isEnabled()) {
       auditEnclaveResponse(503, 'local');
       socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    // Opaque frames bypass HTTP body transforms and their hosted-tool policy.
+    if (adapter._hostedWebPolicy) {
+      auditEnclaveResponse(403, 'local');
+      const body = JSON.stringify({ error: {
+        code: 'hosted_web_transport_unsupported',
+        message: 'Hosted-web policy requires inspectable HTTP requests; WebSocket upgrades are not supported.',
+      } });
+      socket.write(`HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
       socket.destroy();
       return;
     }

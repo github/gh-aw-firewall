@@ -8,6 +8,7 @@ import { generateDockerCompose } from '../compose-generator';
 import { buildApiProxyServiceConfig } from './api-proxy-service-config';
 import { normalizeCodexHostedWebPolicy } from '../codex-hosted-web-policy';
 import { normalizeClaudeHostedWebPolicy } from '../claude-hosted-web-policy';
+import { normalizeGeminiHostedWebPolicy } from '../gemini-hosted-web-policy';
 import * as hostIdentity from '../host-identity';
 import {
   ENCLAVE_AGENT_API_PROXY_IP,
@@ -95,20 +96,23 @@ describe('unified enclave agent executor compose assembly', () => {
     { enabled: true, allowedDomains: ['docs.github.com'] },
     { enabled: true, blockedDomains: ['example.com'] },
   ])('disables dedicated hosted-web access independently of primary policy %j', policy => {
-    const wrapper = config({ codexHostedWeb: policy, claudeHostedWeb: policy });
+    const wrapper = config({ codexHostedWeb: policy, claudeHostedWeb: policy, geminiHostedWeb: policy });
     const original = JSON.stringify(wrapper);
     const result = buildEnclaveMcpService({ config: wrapper, imageConfig: ghcr, networkConfig });
     expect(result.agentApiProxyService?.environment).toMatchObject({
       AWF_CODEX_HOSTED_WEB_POLICY: '{"enabled":false}',
       AWF_CLAUDE_HOSTED_WEB_POLICY: '{"enabled":false}',
+      AWF_GEMINI_HOSTED_WEB_POLICY: '{"enabled":false}',
     });
     const primary = buildApiProxyServiceConfig({
       config: wrapper, imageConfig: ghcr, networkConfig, apiProxyLogsPath: '/tmp/proxy-logs',
     }).environment;
     expect(primary.AWF_CODEX_HOSTED_WEB_POLICY)
-      .toBe(policy ? JSON.stringify(normalizeCodexHostedWebPolicy(policy)) : undefined);
+      .toBe(JSON.stringify(normalizeCodexHostedWebPolicy(policy)));
     expect(primary.AWF_CLAUDE_HOSTED_WEB_POLICY)
-      .toBe(policy ? JSON.stringify(normalizeClaudeHostedWebPolicy(policy)) : undefined);
+      .toBe(JSON.stringify(normalizeClaudeHostedWebPolicy(policy)));
+    expect(primary.AWF_GEMINI_HOSTED_WEB_POLICY)
+      .toBe(JSON.stringify(normalizeGeminiHostedWebPolicy(policy)));
     expect(JSON.stringify(wrapper)).toBe(original);
   });
 

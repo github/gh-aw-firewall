@@ -251,6 +251,7 @@ describe('buildConfig', () => {
           anthropicCacheTailTtl: '1h',
           claudeHostedWeb: { enabled: true, allowedDomains: ['example.com'] },
           codexHostedWeb: { enabled: false },
+          geminiHostedWeb: { enabled: false },
           defaultAiCreditsPricing: { input: 3, output: 15 },
           apiProxyProviders: { custom: { models: {} } },
           modelCatalogue: { enabled: true, offline: true },

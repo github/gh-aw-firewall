@@ -16,7 +16,9 @@ function isValidDomain(value) {
 }
 
 function parseHostedWebPolicy(raw, envName) {
-  if (raw === undefined || raw === null || String(raw).trim() === '') return null;
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return { enabled: false, mode: null, domains: [] };
+  }
   let parsed;
   try {
     parsed = JSON.parse(String(raw));

@@ -11,6 +11,7 @@ import type {
 import type { ModelRoutingConfig } from './types/api-proxy-routing-options';
 import type { ClaudeHostedWebConfig } from './claude-hosted-web-policy';
 import type { CodexHostedWebConfig } from './codex-hosted-web-policy';
+import type { GeminiHostedWebConfig } from './gemini-hosted-web-policy';
 import type { ModelCatalogueOptions } from './types/rate-limit-options';
 import { parseAiCreditSuffix } from './ai-credits';
 import { validateDatabricksHost } from './api-proxy-config-validation';
@@ -50,6 +51,7 @@ export interface AwfFileConfig {
     hostedWeb?: {
       claude?: ClaudeHostedWebConfig;
       codex?: CodexHostedWebConfig;
+      gemini?: GeminiHostedWebConfig;
     };
     maxAiCredits?: number | string;
     defaultAiCreditsPricing?: {

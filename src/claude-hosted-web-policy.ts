@@ -10,6 +10,6 @@ type NormalizedClaudeHostedWebPolicy = NormalizedHostedWebPolicy;
 export function normalizeClaudeHostedWebPolicy(
   config: ClaudeHostedWebConfig | undefined,
   source = 'config',
-): NormalizedClaudeHostedWebPolicy | undefined {
+): NormalizedClaudeHostedWebPolicy {
   return normalizeHostedWebPolicy(config, 'claude', source);
 }

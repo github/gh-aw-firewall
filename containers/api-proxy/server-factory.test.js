@@ -153,6 +153,44 @@ describe('createProviderServer', () => {
     expect(clientSocket.destroy).toHaveBeenCalled();
   });
 
+  test.each(['openai', 'anthropic', 'gemini', 'vertex'])(
+    'rejects opaque WebSocket upgrades on the %s hosted-web-enforced route', name => {
+      const { createAllAdapters } = require('./providers');
+      const adapter = createAllAdapters({
+        OPENAI_API_KEY: 'test-key', ANTHROPIC_API_KEY: 'test-key',
+        GEMINI_API_KEY: 'test-key', GOOGLE_API_KEY: 'test-key',
+      }).find(item => item.name === name);
+      const socket = makeTrackedSocket();
+      const proxyWebSocket = jest.fn();
+      const server = createProviderServer(adapter, {
+        handleManagementEndpoint: () => false, reflectEndpoints: () => [],
+        checkRateLimit: () => false, proxyRequest: jest.fn(), proxyWebSocket,
+      });
+      server.emit('upgrade', { url: '/v1/realtime', headers: {} }, socket, Buffer.alloc(0));
+      expect(proxyWebSocket).not.toHaveBeenCalled();
+      expect(socket.write).toHaveBeenCalledWith(expect.stringContaining('hosted_web_transport_unsupported'));
+      expect(socket.destroy).toHaveBeenCalled();
+    },
+  );
+
+  test('rejects compressed bodies that would bypass hosted-web inspection', () => {
+    const { createOpenAIAdapter } = require('./providers/openai');
+    const proxyRequest = jest.fn();
+    const server = createProviderServer(createOpenAIAdapter({ OPENAI_API_KEY: 'test-key' }), {
+      handleManagementEndpoint: () => false, reflectEndpoints: () => [],
+      checkRateLimit: () => false, proxyRequest, proxyWebSocket: jest.fn(),
+    });
+    const req = new EventEmitter();
+    Object.assign(req, {
+      url: '/v1/responses', method: 'POST', headers: { 'content-encoding': 'gzip' },
+    });
+    const res = { writeHead: jest.fn(), end: jest.fn() };
+    server.emit('request', req, res);
+    expect(proxyRequest).not.toHaveBeenCalled();
+    expect(res.writeHead).toHaveBeenCalledWith(403, expect.any(Object));
+    expect(JSON.parse(res.end.mock.calls[0][0]).error.code).toBe('hosted_web_transport_unsupported');
+  });
+
   test('shutdownConnections closes tracked upgraded sockets', async () => {
     const clientSocket = makeTrackedSocket();
     const upstreamSocket = makeTrackedSocket();

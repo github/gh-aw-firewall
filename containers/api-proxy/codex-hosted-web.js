@@ -147,6 +147,13 @@ function isRecognizedToolType(type) {
 }
 
 function enforceResponses(body, policy) {
+  if (body && (hasField(body, 'web_search_options') ||
+      (typeof body.model === 'string' && /(?:^|[-_/])search(?:[-_/]|$)/i.test(body.model)))) {
+    throw new CodexHostedWebPolicyError(
+      policy.enabled ? 'codex_hosted_web_policy_unsupported' : 'codex_hosted_web_disabled',
+      'OpenAI Chat hosted search has no supported provider-enforced domain filter.',
+    );
+  }
   if (!body || !Array.isArray(body.tools)) return null;
   let matched = false;
   const tools = body.tools.map(tool => {
@@ -346,12 +353,18 @@ function enforceStandalone(body, policy) {
 }
 
 function makeCodexHostedWebTransform(policy) {
-  if (!policy) return null;
+  policy = policy || { enabled: false };
   return (bodyBuffer, req) => {
     let pathname = '';
     try {
       pathname = new URL(req?.url || '/', 'http://localhost').pathname.replace(/\/+$/, '') || '/';
     } catch {}
+    if (pathname === '/batches' || pathname === '/v1/batches') {
+      throw new CodexHostedWebPolicyError(
+        'codex_hosted_web_policy_unsupported',
+        'OpenAI file-backed batches cannot be inspected for hosted retrieval tools.',
+      );
+    }
     const standalone = SEARCH_PATHS.has(pathname);
     let body;
     try {

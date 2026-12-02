@@ -10,6 +10,6 @@ type NormalizedCodexHostedWebPolicy = NormalizedHostedWebPolicy;
 export function normalizeCodexHostedWebPolicy(
   config: CodexHostedWebConfig | undefined,
   source = 'config',
-): NormalizedCodexHostedWebPolicy | undefined {
+): NormalizedCodexHostedWebPolicy {
   return normalizeHostedWebPolicy(config, 'codex', source);
 }

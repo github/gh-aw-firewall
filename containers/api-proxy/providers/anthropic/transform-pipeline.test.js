@@ -83,11 +83,15 @@ describe('Anthropic transform pipeline', () => {
     expect(adapter._hostedWebPolicy).toEqual(POLICY);
   });
 
-  it('preserves null and base-only fast paths', () => {
+  it('enforces the disabled default with or without a base transform', () => {
     const pipeline = createAnthropicTransformPipeline({}, parseAnthropicOptimisationConfig({}));
     const baseTransform = () => null;
-    expect(pipeline.compose(null)).toBeNull();
-    expect(pipeline.compose(baseTransform)).toBe(baseTransform);
+    const ordinary = Buffer.from('{"messages":[]}');
+    const hosted = Buffer.from('{"tools":[{"type":"web_search_20250305"}]}');
+    for (const transform of [pipeline.compose(null), pipeline.compose(baseTransform)]) {
+      expect(transform(ordinary)).toBeNull();
+      expect(() => transform(hosted)).toThrow(expect.objectContaining({ code: 'claude_hosted_web_disabled' }));
+    }
   });
 
   it('continues to enforce policy when the base transform returns null', () => {
@@ -118,6 +122,8 @@ describe('Anthropic transform pipeline', () => {
     const adapter = createAllAdapters({}, { anthropicBodyTransform: bodyTransform })
       .find(provider => provider.name === 'anthropic');
     expect(adapter.port).toBe(10001);
-    expect(adapter.getBodyTransform()).toBe(bodyTransform);
+    expect(adapter.getBodyTransform()(Buffer.from('{"messages":[]}'))).toBeNull();
+    expect(() => adapter.getBodyTransform()(Buffer.from('{"tools":[{"type":"web_fetch_20250910"}]}')))
+      .toThrow(expect.objectContaining({ code: 'claude_hosted_web_disabled' }));
   });
 });

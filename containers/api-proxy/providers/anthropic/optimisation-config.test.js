@@ -78,7 +78,7 @@ describe('parseAnthropicOptimisationConfig', () => {
       _stripAnsi: true,
       _transformFile: undefined,
       _customTransformLoaded: false,
-      _hostedWebPolicy: null,
+      _hostedWebPolicy: { enabled: false, mode: null, domains: [] },
       _optimisationsTransform: expect.any(Function),
     }));
   });

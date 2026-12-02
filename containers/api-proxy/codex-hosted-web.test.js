@@ -11,6 +11,19 @@ const allow = { enabled: true, mode: 'allow', domains: ['docs.github.com'], maxU
 const block = { enabled: true, mode: 'block', domains: ['evil.example'] };
 
 describe('Codex hosted-web policy', () => {
+  it.each([undefined, null, '', '  '])('defaults to disabled when unset or blank (%p)', raw => {
+    expect(parseCodexHostedWebPolicy(raw)).toEqual({ enabled: false, mode: null, domains: [] });
+  });
+
+  it.each([undefined, null])('rejects hosted tools without a policy (%p)', policy => {
+    const transform = makeCodexHostedWebTransform(policy);
+    expect(() => transform(Buffer.from('{"tools":[{"type":"web_search"}]}')))
+      .toThrow(expect.objectContaining({ code: 'codex_hosted_web_disabled' }));
+    expect(() => transform(Buffer.from('{}'), { url: '/v1/alpha/search' }))
+      .toThrow(expect.objectContaining({ code: 'codex_hosted_web_disabled' }));
+    expect(transform(Buffer.from('{"input":"ordinary request"}'))).toBeNull();
+  });
+
   it('validates serialized policy at startup', () => {
     expect(() => parseCodexHostedWebPolicy('{"enabled":true}'))
       .toThrow(/AWF_CODEX_HOSTED_WEB_POLICY/);

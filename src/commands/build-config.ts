@@ -286,6 +286,7 @@ function buildApiProxyConfig(inputs: BuildConfigInputs, env: NodeJS.ProcessEnv) 
     anthropicCacheTailTtl: options.anthropicCacheTailTtl,
     claudeHostedWeb: options.claudeHostedWeb,
     codexHostedWeb: options.codexHostedWeb,
+    geminiHostedWeb: options.geminiHostedWeb,
     apiProxyProviders: options.apiProxyProviders,
     ...resolveApiCredentials(options, {
       resolvedCopilotApiTarget: inputs.resolvedCopilotApiTarget,

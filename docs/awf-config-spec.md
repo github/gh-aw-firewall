@@ -233,6 +233,7 @@ AWF settings MAY be supplied via config files, including stdin (`--config -`).
 - `apiProxy.anthropicCacheTailTtl` → `--anthropic-cache-tail-ttl <5m|1h>`
 - `apiProxy.hostedWeb.claude` → *(config-only; maps to `AWF_CLAUDE_HOSTED_WEB_POLICY` — AWF-owned domain policy for Anthropic-hosted `web_search_*`/`web_fetch_*` server tools; see [§9.8 Claude Hosted Web Search and Fetch](#98-claude-hosted-web-search-and-fetch))*
 - `apiProxy.hostedWeb.codex` → *(config-only; maps to `AWF_CODEX_HOSTED_WEB_POLICY` — AWF-owned domain policy for OpenAI Responses `web_search` and Codex `/v1/alpha/search`; see [§9.9 Codex/OpenAI Hosted Web Policy](#99-codexopenai-hosted-web-policy))*
+- `apiProxy.hostedWeb.gemini` → *(config-only; maps to `AWF_GEMINI_HOSTED_WEB_POLICY` — AWF-owned hosted-retrieval policy for Gemini and Vertex routes; see [§9.11 Gemini Hosted Web Policy](#911-gemini-hosted-web-policy))*
 - `apiProxy.maxAiCredits` → `--max-ai-credits <number>` *(maps to `AWF_MAX_AI_CREDITS` for positive budgets)*
 - `apiProxy.defaultAiCreditsPricing` → *(config-only; maps to `AWF_DEFAULT_AI_CREDITS_PRICING`)*
 - `apiProxy.modelPricingCatalog` → *(config-only; maps to `AWF_MODEL_PRICING_CATALOG` — versioned, provider-scoped model prices; see the AI credits pricing section)*
@@ -1020,17 +1021,32 @@ raw IP address, CIDR, wildcard, `localhost`-style single-label name, Docker
 service alias, or empty string. Duplicates are removed after normalization. A
 parent domain also covers its subdomains, matching Anthropic's semantics.
 
-Absence of `apiProxy.hostedWeb.claude` preserves the pre-existing pass-through
-behaviour. **Warning: omitting the object does not constrain Claude-hosted
-egress.** A compiler such as gh-aw can opt into enforcement by always emitting
-the object when workflow frontmatter declares a network policy.
+Absence of `apiProxy.hostedWeb.claude` MUST disable Claude-hosted search and
+fetch. The same disabled default applies independently to omitted `.codex` and
+`.gemini` policies. Sidecar adapters MUST enforce this default even when no
+serialized policy is supplied, regardless of the selected engine or BYOK
+configuration. Existing explicit enabled Claude/Codex allowlist and blocklist
+policies retain their behavior.
+
+A compiler such as gh-aw MUST emit an explicit hosted-web policy for workflows
+that intentionally use hosted retrieval. Declaring `network.hosted-web` or the
+compiler's equivalent explicit policy is required; ordinary network access
+does not opt into provider-hosted retrieval.
 
 The hosted-web list is intentionally explicit rather than derived from
 `network.allowDomains`. The network list may contain provider API endpoints,
 internal services, or ecosystem expansions that are inappropriate to disclose to
 or authorize for provider-hosted retrieval. Sensitive, secret-derived allowlist
 entries (see [§9.7](#97-secret-backed-openai-target)) MUST NOT be disclosed to
-the provider.
+the provider. There is no `network.allowDomains` fallback and no unrestricted
+hosted-web setting.
+
+Hosted-web-enforced routes support inspected HTTP requests and SSE responses.
+They MUST reject opaque WebSocket upgrades because later frames cannot be
+inspected. Compressed request bodies MUST be rejected with
+`hosted_web_transport_unsupported`. Embedded batch requests MUST be inspected;
+opaque file-backed batch and cache references that hide hosted tools MUST be
+rejected.
 
 The behaviour is identical for a JSON file, a YAML file, JSON on stdin, and YAML
 on stdin. Validation errors from `--config -` identify `stdin` as the source and
@@ -1064,7 +1080,7 @@ The effective configured policy is selected before request processing:
 1. an explicit CLI option, if one is added in a later revision;
 2. the AWF configuration document, including JSON or YAML supplied via
    `--config -`;
-3. AWF's internal default (no enforcement; current compatibility behaviour).
+3. AWF's internal default (hosted retrieval disabled at the sidecar adapter).
 
 #### 9.8.3 Request-Level Precedence
 
@@ -1100,8 +1116,8 @@ A conforming implementation:
 
 1. MUST parse and validate the serialized policy once at sidecar startup and MUST
    fail startup — not the first request — on an invalid internal policy.
-2. MUST apply enforcement only to Anthropic Messages request bodies that contain
-   a matching hosted tool. A configured policy MUST NOT mutate an ordinary
+2. MUST enforce matching hosted tools in Anthropic Messages request bodies,
+   including embedded batch requests. A policy MUST NOT mutate an ordinary
    Messages request, including requests to custom Anthropic-compatible endpoints
    that implement no hosted server tools.
 3. MUST recognize versioned tool types with a validated `web_search_YYYYMMDD` /
@@ -1158,12 +1174,13 @@ Configuration-source precedence is:
 
 1. an explicit CLI option, if one is added in the future;
 2. the validated AWF document, including JSON/YAML via `--config -`; and
-3. compatibility behavior.
+3. hosted retrieval disabled at the sidecar adapter.
 
 The initial implementation is config-only. `AWF_CODEX_HOSTED_WEB_POLICY` is an
 internal transport generated from validated config and cannot independently
-override it. Omission preserves pass-through behavior and **does not constrain
-Codex-hosted egress**.
+override it. Omission MUST disable Codex-hosted retrieval, regardless of engine
+or BYOK configuration. Explicit enabled allowlist/blocklist semantics remain
+unchanged.
 
 #### 9.9.1 Request Precedence
 
@@ -1219,6 +1236,11 @@ Recognized standalone command families are `search_query`, `image_query`,
 dated hosted-tool names fail closed. Enforcement runs after existing OpenAI
 body/model transforms and immediately before dispatch, so no later transform
 can remove or expand the effective policy.
+
+OpenAI Chat hosted search MUST be rejected because it has no supported
+provider-enforced domain filters. Ordinary Chat requests without hosted search
+remain unchanged. The HTTP/SSE, WebSocket, and batch inspection requirements
+in [§9.8.1](#981-configuration-contract) also apply to OpenAI routes.
 
 #### 9.9.3 Stable Errors and Compiler Contract
 
@@ -1409,6 +1431,70 @@ publishing a workflow-frontmatter recipe, it must hand off validated AWF
 configuration and secret references, establish the supported service addressing,
 and gate LLM and native-telemetry support independently on their minimum
 versions. See [gh-aw #38925](https://github.com/github/gh-aw/issues/38925).
+
+### 9.11 Gemini Hosted Web Policy
+
+*This section is normative.*
+
+Google-hosted retrieval runs outside the agent's network boundary. AWF MUST
+enforce `apiProxy.hostedWeb.gemini` at the sidecar adapter on both Gemini and
+Vertex routes using `AWF_GEMINI_HOSTED_WEB_POLICY`. This internal variable MUST
+come only from validated AWF configuration, never from the agent. Invalid
+serialized policy MUST fail sidecar startup.
+
+The config object shares Claude's closed-object shape, domain normalization,
+and `maxUses` validation in [§9.8.1](#981-configuration-contract): `enabled` is
+required; `enabled: true` requires exactly one non-empty `allowedDomains` or
+`blockedDomains`; `enabled: false` permits neither; and `maxUses`, when present,
+MUST be a positive integer. An omitted policy MUST default to disabled at the
+adapter, regardless of engine or BYOK configuration. There is no
+`network.allowDomains` fallback or unrestricted mode.
+
+```yaml
+apiProxy:
+  hostedWeb:
+    gemini:
+      enabled: true
+      blockedDomains:
+        - untrusted.example
+        - ads.example
+```
+
+**Configuration acceptance does not imply supported tool execution.** All
+Gemini hosted retrieval is currently unsupported, including Google Search under
+either enabled allowlist or blocklist policies. Matching tools MUST be rejected
+before upstream dispatch with `gemini_hosted_web_policy_unsupported`.
+
+The Gemini Developer API does not support `excludeDomains`; the
+[public JavaScript SDK's Developer API converter](https://github.com/googleapis/js-genai/blob/0d73363e6cc1a88684963395c18cc518e2d3c2ac/src/converters/_models_converters.ts#L3290-L3306)
+rejects that field. AWF MUST NOT invent or inject an unsupported domain
+filter. Vertex routes MUST use the same conservative rejection because the
+exclusion filter's subdomain semantics are not established. Neither route
+currently offers a domain-scoped hosted-retrieval opt-in.
+
+| Surface | Required behavior |
+|---|---|
+| `googleSearch` / `google_search` | Reject under either enabled domain mode; no supported domain boundary |
+| `urlContext` / `url_context` | Reject; no supported provider filter enforces the domain boundary |
+| `googleSearchRetrieval` / `google_search_retrieval` | Reject; no supported provider filter enforces the domain boundary |
+| `enterpriseWebSearch` / `enterprise_web_search`, `retrieval`, `googleMaps` / `google_maps`, `fileSearch` / `file_search` | Reject; no supported provider filter enforces the domain boundary |
+| Unknown retrieval shapes | Fail closed rather than forwarding without a proven bound |
+
+The stable config shape retains `allowedDomains`, `blockedDomains`, and
+positive-integer `maxUses` validation. Accepting any of these fields MUST NOT
+authorize unsupported provider tools or silently discard a configured bound.
+Request-provided exclusions MUST NOT bypass the rejection.
+
+Gemini Interactions typed retrieval tools MUST fail closed as unsupported
+because no provider-enforced domain filter has been proven for that surface.
+Non-retrieval tool declarations, including function declarations, remain
+unchanged.
+
+HTTP requests and SSE responses are supported. Hosted-web-enforced routes MUST
+reject opaque WebSocket upgrades because AWF cannot inspect later frames.
+Compressed request bodies MUST be rejected with `hosted_web_transport_unsupported`.
+Opaque batch and `cachedContent` / `cached_content` references MUST be rejected
+rather than allowing uninspected hosted retrieval.
 
 ## 10. AI Credit and Runtime Controls
 

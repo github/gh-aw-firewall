@@ -42,6 +42,7 @@ export function mapAwfFileConfigToCliOptions(config: AwfFileConfig): Record<stri
     anthropicCacheTailTtl: config.apiProxy?.anthropicCacheTailTtl as '5m' | '1h' | undefined,
     claudeHostedWeb: config.apiProxy?.hostedWeb?.claude,
     codexHostedWeb: config.apiProxy?.hostedWeb?.codex,
+    geminiHostedWeb: config.apiProxy?.hostedWeb?.gemini,
     maxAiCredits: config.apiProxy?.maxAiCredits === -1 || config.apiProxy?.maxAiCredits === 0
       ? undefined
       : config.apiProxy?.maxAiCredits,
