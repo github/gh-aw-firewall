@@ -328,6 +328,38 @@ function loadCaptures(directory, trustedManifestSha256) {
   return captures;
 }
 
+function indexCaptures(directory) {
+  for (const capture of loadCaptures(directory)) {
+    const files = ['txt', 'raw'].map(extension => {
+      const file = `${capture.id}.${extension}`;
+      const bytes = fs.readFileSync(path.join(directory, file));
+      const locators = [];
+      let offset = 0;
+      const markers = {
+        heading: /^#{1,6}[ \t]+[^\r\n]{1,160}|<h[1-6]\b[^>]{0,300}>[^<\r\n]{0,160}/gim,
+        model: /"id"\s*:\s*"[^"\r\n]{1,160}"|\b(?:gpt|claude|gemini|grok|deepseek|kimi|mai)[-_.][a-z0-9._/-]{1,120}|\bo[134](?:[-.][a-z0-9._/-]+)?\b/gi,
+        price: /[$€£]\s*\d+(?:[.,]\d+)*|\b(?:price|pricing|input|output|cache[ -]?(?:read|write))\b/gi,
+        date: /\b\d{4}-\d{2}-\d{2}\b|\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}\b/gi,
+      };
+      for (const [lineIndex, line] of bytes.toString('utf8').split('\n').entries()) {
+        for (const [kind, pattern] of Object.entries(markers)) {
+          let column = 0;
+          let previousIndex = 0;
+          for (const match of line.matchAll(pattern)) {
+            column += Array.from(line.slice(previousIndex, match.index)).length;
+            previousIndex = match.index;
+            locators.push({ line: lineIndex + 1, offset: offset + column, kind, match: match[0] });
+          }
+        }
+        offset += Array.from(line).length + 1;
+      }
+      locators.sort((a, b) => a.offset - b.offset);
+      return { file, sha256: hash(bytes), locators };
+    });
+    writeCapture(directory, `${capture.id}.index.json`, json({ schemaVersion: 1, files }));
+  }
+}
+
 function refreshImport(cwd, directory) {
   const capture = loadCaptures(directory).find(item => item.id === 'openrouter-models');
   const bytes = fs.readFileSync(path.join(directory, 'openrouter-models.raw'));
@@ -882,6 +914,8 @@ async function main() {
     const captures = await captureSources(directory);
     console.log(json(captures));
     if (captures.some(item => item.status !== 'ok')) throw new Error('Source retrieval failed; see captures.json for affected sources');
+  } else if (command === 'index-captures') {
+    indexCaptures(directory);
   } else if (command === 'refresh-import') {
     console.log(refreshImport(targetRoot, directory) ? 'Import source changed; regenerate before review' : 'Import facts unchanged');
   } else if (command === 'refresh-copilot-pricing') {
@@ -904,13 +938,13 @@ async function main() {
   } else if (command === 'select-pr') {
     console.log(json(selectPullRequest(read(directory))));
   } else {
-    throw new Error('Expected capture, refresh-import, refresh-copilot-pricing, report, verify, verify-committed, check-pending-tiers or select-pr');
+    throw new Error('Expected capture, index-captures, refresh-import, refresh-copilot-pricing, report, verify, verify-committed, check-pending-tiers or select-pr');
   }
 }
 
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
 module.exports = {
-  captureSources, loadCaptures, refreshImport, proposeCopilotPricing, buildReport, selectPullRequest, checkPendingTierFacts,
+  captureSources, loadCaptures, indexCaptures, refreshImport, proposeCopilotPricing, buildReport, selectPullRequest, checkPendingTierFacts,
   refreshCopilotPricing: proposeCopilotPricing,
   facts, differences, reviewReasons, inspectCatalogue, documentText, hash, json, allowed, projections,
   catalogueFacts, runtimeResolutionFacts, runtimeConsumerEffects, verifyCommittedTree, maintenanceTitle,
