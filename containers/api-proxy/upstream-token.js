@@ -2,7 +2,7 @@
 
 const { computeTokenBudgetUsage } = require('./token-budget-log');
 const { getPricingEndpoint } = require('./proxy-utils');
-const { isGithubCopilotCatalogTarget } = require('./providers/copilot-auth');
+const { getReasoningScope } = require('./model-reasoning');
 const { extractRequestModel } = require('./upstream-error-logging');
 
 function setupTokenTracking(proxyRes, body, {
@@ -15,7 +15,9 @@ function setupTokenTracking(proxyRes, body, {
   const requestedEndpoint = wireApiCompatibility?.requestedEndpoint || null;
   const upstreamEndpoint = wireApiCompatibility?.upstreamEndpoint || null;
   const endpoint = getPricingEndpoint(upstreamEndpoint || upstreamPath || requestedEndpoint || req.url);
-  const githubCopilotBackend = targetHost ? isGithubCopilotCatalogTarget(`${targetScheme}://${targetHost}`) : undefined;
+  const githubCopilotBackend = provider === 'copilot' && targetHost
+    ? getReasoningScope(provider, targetHost, targetScheme).deployment === undefined
+    : undefined;
   const preferDispatchedModel = provider === 'copilot' && githubCopilotBackend &&
     purpose === 'routing_classification' && endpoint !== undefined;
   const requestModel = extractRequestModel(body);

@@ -16,7 +16,7 @@ const { buildCommonGuardChecks } = require('./guards/common-guard-checks');
 const { evaluateModelEligibility, buildEligibilityError, getAliasEligibilityRejection } = require('./model-eligibility');
 const { getRequestModel } = require('./model-fallback-chain');
 const { getPricingEndpoint } = require('./proxy-utils');
-const { isGithubCopilotCatalogTarget } = require('./providers/copilot-auth');
+const { getReasoningScope } = require('./model-reasoning');
 const {
   getMaxRunsBlockState,
   buildMaxRunsExceededError,
@@ -180,7 +180,9 @@ function enforceGuards({ body, provider, req, res, requestId, startTime, span, i
   const pricingOptions = {
     ...(Object.hasOwn(req, 'awfCatalogue') ? { catalogue: req.awfCatalogue, runtimeCatalog: req.awfRuntimePricing } : {}),
     ...(upstreamPath ? { endpoint: getPricingEndpoint(upstreamPath) } : {}),
-    ...(targetHost ? { githubCopilotBackend: isGithubCopilotCatalogTarget(`${targetScheme}://${targetHost}`) } : {}),
+    ...(provider === 'copilot' && targetHost ? {
+      githubCopilotBackend: getReasoningScope(provider, targetHost, targetScheme).deployment === undefined,
+    } : {}),
   };
   const guardChecks = getCurrentGuardChecks(model, provider, pricingOptions);
 
