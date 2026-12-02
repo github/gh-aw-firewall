@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
@@ -25,6 +26,16 @@ func syntheticDocument(choices ...string) map[string]any {
 			"choices":    anys(choices),
 		}},
 	}
+}
+
+func decisionDocument() map[string]any {
+	doc := syntheticDocument("provider/fast", "openai/gpt-6-luna:low")
+	doc["schema_version"] = 3
+	doc["classification_choices"] = []string{"openai/gpt-6-luna:low", "provider/fast"}
+	doc["decision_classifier_choices"] = []string{
+		"github-copilot/microsoft-decision-1-1", "github-copilot/gpt-6-luna-decisions", "openai/gpt-6-luna",
+	}
+	return doc
 }
 
 func allLabelKeys() []string {
@@ -171,6 +182,99 @@ func TestParseTableAcceptsOmittedSchemaVersion(t *testing.T) {
 	doc := syntheticDocument()
 	delete(doc, "schema_version")
 	mustTable(t, doc)
+}
+
+func TestParseDecisionTable(t *testing.T) {
+	doc := decisionDocument()
+	table := mustTable(t, doc)
+	if !slices.Equal(table.DecisionClassification, doc["decision_classifier_choices"].([]string)) {
+		t.Errorf("decision order = %v", table.DecisionClassification)
+	}
+	if want := []Pair{{"openai/gpt-6-luna", EffortLow}, {Model: "provider/fast"}}; !slices.Equal(table.Classification, want) {
+		t.Errorf("generative order = %v, want %v", table.Classification, want)
+	}
+	doc["decision_classifier_choices"] = []string{}
+	mustTable(t, doc)
+}
+
+func TestTableSchemaVersionNumbers(t *testing.T) {
+	for _, version := range []string{"3.0", "30e-1"} {
+		doc := decisionDocument()
+		doc["schema_version"] = jsontext.Value(version)
+		mustTable(t, doc)
+	}
+	for _, version := range []string{"2.0", "2e0", "3.0000000000000000001", "null"} {
+		doc := syntheticDocument()
+		doc["schema_version"] = jsontext.Value(version)
+		if _, err := ParseTable(marshal(t, doc)); err == nil || !strings.Contains(err.Error(), "schema_version must be") {
+			t.Errorf("schema_version %s: expected unsupported version, got %v", version, err)
+		}
+	}
+}
+
+func TestParseDecisionTableRejections(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		mutate func(map[string]any)
+	}{
+		{"v2 with decision field", func(d map[string]any) { d["schema_version"] = 2 }},
+		{"implicit v2 with decision field", func(d map[string]any) { delete(d, "schema_version") }},
+		{"v3 with missing decision field", func(d map[string]any) { delete(d, "decision_classifier_choices") }},
+		{"v3 with null decision field", func(d map[string]any) { d["decision_classifier_choices"] = nil }},
+		{"duplicate decision identity", func(d map[string]any) { d["decision_classifier_choices"] = []string{"p/m", "p/m"} }},
+		{"noncanonical decision identity", func(d map[string]any) { d["decision_classifier_choices"] = []string{"p/m\n"} }},
+		{"decision identity with effort", func(d map[string]any) { d["decision_classifier_choices"] = []string{"p/m:low"} }},
+		{"decision identity with query", func(d map[string]any) { d["decision_classifier_choices"] = []string{"p/m?effort=low"} }},
+		{"decision identity with fragment", func(d map[string]any) { d["decision_classifier_choices"] = []string{"p/m#fragment"} }},
+		{"not a qualified decision identity", func(d map[string]any) { d["decision_classifier_choices"] = []string{"m"} }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			doc := decisionDocument()
+			c.mutate(doc)
+			if _, err := ParseTable(marshal(t, doc)); err == nil || !strings.Contains(err.Error(), "decision_classifier_choices") {
+				t.Fatalf("expected decision_classifier_choices rejection, got %v", err)
+			}
+		})
+	}
+}
+
+func TestServiceRequiresSharedDecisionContract(t *testing.T) {
+	first := mustTable(t, decisionDocument())
+	for _, c := range []struct {
+		name   string
+		goal   string
+		mutate func(map[string]any)
+		want   string
+	}{
+		{"shared v3", "cost", func(map[string]any) {}, ""},
+		{"mixed v2 and v3", "cost", func(d map[string]any) {
+			d["schema_version"] = 2
+			delete(d, "decision_classifier_choices")
+		}, "schema_version"},
+		{"mixed with legacy profile", "cost-speed", func(d map[string]any) {
+			d["schema_version"] = 2
+			delete(d, "decision_classifier_choices")
+		}, "schema_version"},
+		{"different decision order", "cost", func(d map[string]any) {
+			slices.Reverse(d["decision_classifier_choices"].([]string))
+		}, "decision classifier order"},
+		{"different ignored legacy decision order", "cost-speed", func(d map[string]any) {
+			d["decision_classifier_choices"] = []string{}
+		}, "decision classifier order"},
+		{"different generative order", "cost", func(d map[string]any) {
+			slices.Reverse(d["classification_choices"].([]string))
+		}, "classifier order"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			doc := decisionDocument()
+			doc["profile"] = map[string]any{"goal": c.goal, "mode": "economy"}
+			c.mutate(doc)
+			_, err := NewService([]*Table{first, mustTable(t, doc)})
+			if (c.want == "" && err != nil) || (c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want))) {
+				t.Fatalf("error = %v, want %q", err, c.want)
+			}
+		})
+	}
 }
 
 func TestParseTableRepeatedKeys(t *testing.T) {
