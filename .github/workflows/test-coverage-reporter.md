@@ -94,17 +94,66 @@ steps:
       fi
       if node <<'NODE'
       const fs = require('fs');
-      const summary = JSON.parse(fs.readFileSync(process.env.COVERAGE_ARTIFACT, 'utf8'));
+      const raw = fs.readFileSync(process.env.COVERAGE_ARTIFACT, 'utf8');
+      const summary = JSON.parse(raw);
       const metrics = ['statements', 'branches', 'functions', 'lines'];
-      if (!summary.total || !Object.keys(summary).some(file => file !== 'total') ||
-        !Object.values(summary).every(entry =>
-          metrics.every(metric => Number.isFinite(entry?.[metric]?.pct) &&
-            entry[metric].pct >= 0 && entry[metric].pct <= 100))) {
-        throw new Error('Invalid coverage summary');
+      const MAX_KEYS = 20000;
+      const MAX_KEY_LENGTH = 512;
+      const CONTROL_CHARS = /[\u0000-\u001F\u007F]/;
+
+      if (!summary || typeof summary !== 'object' || Array.isArray(summary)) {
+        throw new Error('Invalid coverage summary root');
       }
-      // Producer and consumer workspaces may have different absolute paths.
-      const normalized = Object.fromEntries(Object.entries(summary).map(([file, value]) =>
-        [file.replace(/^.*\/src\//, 'src/'), value]));
+
+      const entries = Object.entries(summary);
+      if (entries.length === 0 || entries.length > MAX_KEYS) {
+        throw new Error('Invalid coverage summary size');
+      }
+
+      const normalized = {};
+      let hasNonTotal = false;
+
+      for (const [file, value] of entries) {
+        if (typeof file !== 'string' || file.length === 0 || file.length > MAX_KEY_LENGTH || CONTROL_CHARS.test(file)) {
+          throw new Error('Invalid coverage summary key');
+        }
+
+        // Producer and consumer workspaces may have different absolute paths.
+        const key = file === 'total' ? 'total' : file.replace(/^.*\/src\//, 'src/');
+
+        // Strict allowlist: only "total" or "src/..."
+        if (key !== 'total') {
+          if (!key.startsWith('src/')) throw new Error('Disallowed coverage summary key');
+          if (key.includes('..') || key.includes('\\') || CONTROL_CHARS.test(key)) {
+            throw new Error('Unsafe coverage summary key');
+          }
+          hasNonTotal = true;
+        }
+
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+          throw new Error('Invalid coverage summary entry');
+        }
+
+        const metricKeys = Object.keys(value);
+        if (metricKeys.some(k => !metrics.includes(k))) {
+          throw new Error('Unexpected coverage metric key');
+        }
+
+        if (!metrics.every(metric =>
+          Number.isFinite(value?.[metric]?.pct) &&
+          value[metric].pct >= 0 &&
+          value[metric].pct <= 100
+        )) {
+          throw new Error('Invalid coverage metric values');
+        }
+
+        normalized[key] = value;
+      }
+
+      if (!normalized.total || !hasNonTotal) {
+        throw new Error('Coverage summary missing total or file entries');
+      }
+
       fs.mkdirSync('coverage', { recursive: true });
       fs.writeFileSync('coverage/coverage-summary.json', JSON.stringify(normalized));
       NODE
