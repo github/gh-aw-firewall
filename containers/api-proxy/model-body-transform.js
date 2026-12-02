@@ -200,7 +200,7 @@ function hasStrictFallbackOptOutAlias(aliasModels, requestedModel, provider) {
 }
 
 function recordResolutionOutcome(context, result) {
-  const { req, eligibilityRequest, parsedRequestBody, updateResolutionMetadata } = context;
+  const { req, parsedRequestBody, updateResolutionMetadata } = context;
   const { provider, modelAliases } = context.state;
   if (context.selectorResolved) {
     const details = {
