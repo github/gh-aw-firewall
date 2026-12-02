@@ -80,8 +80,8 @@ describe('System One classifier', () => {
   });
 
   it.each([
-    ['openai', 'responses', '/responses', 'gpt-test'],
-    ['anthropic', 'messages', '/v1/messages', 'claude-test'],
+    ['openai', 'responses', '/responses', 'gpt-5.4'],
+    ['anthropic', 'messages', '/v1/messages', 'claude-opus-5-5'],
   ])('keeps %s classification on the configured provider even if a decision plan is returned',
     async (provider, protocol, path, id) => {
       const getSnapshot = jest.fn(async ({ provider: requested }) => requested === 'copilot'
