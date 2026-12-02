@@ -85,6 +85,7 @@ describe('host CoreCLR IPC isolation', () => {
       }
     }
     const entrypoint = path.resolve(__dirname, '../../containers/agent/entrypoint.sh');
+    const entrypointLib = path.join(path.dirname(entrypoint), 'lib');
     const args = ['run', '--rm', '--network', 'none'];
     for (const volume of volumes) {
       const source = volume.split(':')[0];
@@ -106,6 +107,8 @@ describe('host CoreCLR IPC isolation', () => {
     for (const tmpfs of service.tmpfs || []) args.push('--tmpfs', tmpfs);
     args.push('--volume', `${entrypoint}:/run/ipc-entrypoint.sh:ro`,
       '--volume', `${entrypoint}:/host/run/ipc-entrypoint.sh:ro`,
+      '--volume', `${entrypointLib}:/run/lib:ro`,
+      '--volume', `${entrypointLib}:/host/run/lib:ro`,
       '--env', `HOME=${home}`, '--env', 'TMPDIR=/tmp',
       '--env', 'RUNNER_TEMP=/tmp/runner-temp');
     const identity = `${process.getuid!()}:${process.getgid!()}`;

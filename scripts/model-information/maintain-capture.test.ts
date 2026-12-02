@@ -5,7 +5,7 @@ import {
 } from './maintain.test-helpers';
 
 const {
-  captureSources, loadCaptures, refreshImport, buildReport, documentText, hash, json,
+  captureSources, loadCaptures, indexCaptures, refreshImport, buildReport, documentText, hash, json,
 } = require('./maintain.cjs');
 const sources = require('./maintenance-sources.json');
 
@@ -39,6 +39,82 @@ describe('offline scheduled source maintenance: capture', () => {
     source.textSha256 = hash(fs.readFileSync(textPath));
     fs.writeFileSync(path.join(evidence, 'captures.json'), json(captures));
     expect(() => loadCaptures(evidence, trustedDigest)).toThrow('Trusted capture manifest mismatch');
+  });
+
+  it('indexes evidence locations without copying captured text or changing bytes and hashes', async () => {
+    const document = [
+      '# Official model prices',
+      '<h2>Model catalogue for gpt-6.1-sol on 2026-12-02</h2>',
+      '🚀 gpt-6.1-sol costs $1.25 per million input tokens from 2026-12-02.',
+      'Published December 2, 2026. "id": "vendor/new-model-1"',
+      `${'padding '.repeat(600)}claude-sonnet-5 supports tool calls.`,
+    ].join('\r\n');
+    await captureSources(evidence, async (url: string) =>
+      url === sources.find((source: { id: string }) => source.id === 'openai-models').urls[0]
+        ? new Response(document) : fakeFetch()(url));
+    const originals = new Map(fs.readdirSync(evidence).map(file =>
+      [file, fs.readFileSync(path.join(evidence, file))]));
+    expect(originals.get('openai-models.raw')).toEqual(Buffer.from(document));
+    indexCaptures(evidence);
+    for (const [file, bytes] of originals) {
+      expect(fs.readFileSync(path.join(evidence, file))).toEqual(bytes);
+    }
+    for (const capture of loadCaptures(evidence)) {
+      const index = JSON.parse(fs.readFileSync(path.join(evidence, `${capture.id}.index.json`), 'utf8'));
+      expect(index.schemaVersion).toBe(1);
+      expect(index.files.map((file: { file: string }) => file.file)).toEqual([
+        `${capture.id}.txt`, `${capture.id}.raw`,
+      ]);
+      for (const file of index.files) {
+        const bytes = fs.readFileSync(path.join(evidence, file.file));
+        expect(file.sha256).toBe(hash(bytes));
+        const characters = Array.from(bytes.toString('utf8'));
+        for (const locator of file.locators) {
+          expect(Object.keys(locator).sort()).toEqual(['kind', 'line', 'offset']);
+          expect(locator.kind).toMatch(/^(heading|model|price|date)$/);
+          expect(Number.isInteger(locator.offset)).toBe(true);
+          expect(locator.offset).toBeGreaterThanOrEqual(0);
+          expect(locator.offset).toBeLessThan(characters.length);
+          expect(characters.slice(0, locator.offset).filter(character => character === '\n').length + 1)
+            .toBe(locator.line);
+        }
+      }
+    }
+    const index = JSON.parse(fs.readFileSync(path.join(evidence, 'openai-models.index.json'), 'utf8'));
+    const [textIndex, rawIndex] = index.files;
+    for (const [file, expected] of [
+      [textIndex, [
+        ['price', 1, '$1.25'],
+        ['model', 1, 'claude-sonnet-5'],
+      ]],
+      [rawIndex, [
+        ['heading', 1, '# Official model prices'],
+        ['model', 2, 'gpt-6.1-sol'],
+        ['date', 2, '2026-12-02'],
+        ['model', 3, 'gpt-6.1-sol'],
+        ['model', 4, '"id": "vendor/new-model-1"'],
+        ['price', 3, '$1.25'],
+        ['date', 4, 'December 2, 2026'],
+        ['model', 5, 'claude-sonnet-5'],
+      ]],
+    ] as const) {
+      const characters = Array.from(originals.get(file.file)!.toString('utf8'));
+      const locators: { kind: string; line: number; offset: number }[] = file.locators;
+      for (const [kind, line, text] of expected) {
+        const excerpts = locators
+          .filter(locator => locator.kind === kind && locator.line === line)
+          .map(({ offset }) => characters.slice(offset, offset + Array.from(text).length).join(''));
+        expect(excerpts).toContain(text);
+      }
+      expect(locators[locators.length - 1]?.offset).toBeGreaterThan(4000);
+    }
+    expect(textIndex.locators.every((locator: { line: number }) => locator.line === 1)).toBe(true);
+  });
+
+  it('does not index tampered or incomplete evidence as successful captures', () => {
+    fs.appendFileSync(path.join(evidence, 'openai-models.raw'), 'tampered');
+    expect(() => indexCaptures(evidence)).toThrow('hash mismatch');
+    expect(fs.readdirSync(evidence).some(file => file.endsWith('.index.json'))).toBe(false);
   });
 
   it('requires a well-formed trusted capture manifest', () => {
