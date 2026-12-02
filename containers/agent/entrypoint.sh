@@ -15,6 +15,7 @@ source "${AWF_ENTRYPOINT_DIR}/lib/chroot-staging.sh"
 source "${AWF_ENTRYPOINT_DIR}/lib/chroot-shims.sh"
 # shellcheck source=lib/chroot-env.sh
 source "${AWF_ENTRYPOINT_DIR}/lib/chroot-env.sh"
+# Compatibility marker for CLI image checks: AWF_PRIVATE_HOST_SOCKET_GATE_V1.
 # shellcheck source=lib/execution.sh
 source "${AWF_ENTRYPOINT_DIR}/lib/execution.sh"
 
