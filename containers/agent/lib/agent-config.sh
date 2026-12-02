@@ -219,11 +219,18 @@ case "${ENGINE_NAME}:${CODEX_MODEL}" in
 esac
 }
 
+redact_proxy_url() {
+  # Redact URL userinfo to avoid leaking proxy credentials in logs.
+  # Example: http://user:pass@proxy:8080 -> http://***@proxy:8080
+  local value="$1"
+  printf '%s\n' "$value" | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]+@#\1***@#'
+}
+
 log_environment_details() {
 # Print proxy environment
 echo "[entrypoint] Proxy configuration:"
-echo "[entrypoint]   HTTP_PROXY=$HTTP_PROXY"
-echo "[entrypoint]   HTTPS_PROXY=$HTTPS_PROXY"
+echo "[entrypoint]   HTTP_PROXY=$(redact_proxy_url "${HTTP_PROXY:-}")"
+echo "[entrypoint]   HTTPS_PROXY=$(redact_proxy_url "${HTTPS_PROXY:-}")"
 
 # Print network information
 echo "[entrypoint] Network information:"
