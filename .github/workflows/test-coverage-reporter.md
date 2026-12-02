@@ -2,17 +2,23 @@
 description: |
   Daily workflow that measures test coverage, identifies files with declining coverage or
   newly-uncovered code paths, and posts a trend report as a GitHub Discussion.
-  Runs daily on a schedule and on pushes to main that touch src/**/*.ts to catch coverage
-  regressions early. Complements test-coverage-improver (which writes actual tests) by
+  Runs daily on a schedule and after Test Coverage completes for pushes to main to catch
+  coverage regressions early. Reuses coverage from the triggering revision when available.
+  Complements test-coverage-improver (which writes actual tests) by
   providing visibility into coverage trends over time.
 
 on:
   schedule: daily
-  push:
+  workflow_run:
+    workflows: ["Test Coverage"]
+    types: [completed]
     branches: [main]
-    paths:
-      - 'src/**/*.ts'
   workflow_dispatch:
+
+if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository) }}
+
+checkout:
+  ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
 permissions:
   copilot-requests: write
@@ -26,7 +32,7 @@ sandbox:
     id: awf
 strict: false
 concurrency:
-  group: "test-coverage-reporter-${{ github.ref }}"
+  group: "test-coverage-reporter-${{ github.event_name }}-${{ github.event.workflow_run.head_sha || github.sha }}"
   cancel-in-progress: false
 network:
   allowed:
@@ -43,6 +49,7 @@ engine:
   id: copilot
   version: "1.0.101"
   checksums-sha256: 018625eac68670d66ede904b9b82cdcd6ab8f87ba20e6e1fbdf0b62c8295d5be
+  concurrency: "test-coverage-reporter-agent-${{ github.event_name }}-${{ github.event.workflow_run.head_sha || github.sha }}"
 safe-outputs:
   threat-detection:
     enabled: false
@@ -63,11 +70,102 @@ steps:
   - name: Install dependencies
     run: set -o pipefail && npm ci 2>&1 | tail -5
 
-  - name: Build
-    run: set -o pipefail && npm run build 2>&1 | tail -5
+  - name: Download coverage summary
+    id: download-coverage
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+    continue-on-error: true
+    uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+    with:
+      name: coverage-summary-${{ github.event.workflow_run.head_sha }}
+      path: ${{ runner.temp }}/coverage-artifact
+      run-id: ${{ github.event.workflow_run.id }}
+      github-token: ${{ github.token }}
+
+  - name: Validate coverage summary
+    id: coverage-artifact
+    if: steps.download-coverage.outcome == 'success'
+    env:
+      COVERAGE_SHA: ${{ github.event.workflow_run.head_sha }}
+      COVERAGE_ARTIFACT: ${{ runner.temp }}/coverage-artifact/coverage-summary.json
+    run: |
+      if [ "$(git rev-parse HEAD)" != "$COVERAGE_SHA" ]; then
+        echo "::warning::Coverage revision does not match checkout; running coverage locally"
+        exit 0
+      fi
+      if node <<'NODE'
+      const fs = require('fs');
+      const raw = fs.readFileSync(process.env.COVERAGE_ARTIFACT, 'utf8');
+      const summary = JSON.parse(raw);
+      const metrics = ['statements', 'branches', 'functions', 'lines'];
+      const MAX_KEYS = 20000;
+      const MAX_KEY_LENGTH = 512;
+      const CONTROL_CHARS = /[\u0000-\u001F\u007F]/;
+
+      if (!summary || typeof summary !== 'object' || Array.isArray(summary)) {
+        throw new Error('Invalid coverage summary root');
+      }
+
+      const entries = Object.entries(summary);
+      if (entries.length === 0 || entries.length > MAX_KEYS) {
+        throw new Error('Invalid coverage summary size');
+      }
+
+      const normalized = {};
+      let hasNonTotal = false;
+
+      for (const [file, value] of entries) {
+        if (typeof file !== 'string' || file.length === 0 || file.length > MAX_KEY_LENGTH || CONTROL_CHARS.test(file)) {
+          throw new Error('Invalid coverage summary key');
+        }
+
+        // Producer and consumer workspaces may have different absolute paths.
+        const key = file === 'total' ? 'total' : file.replace(/^.*\/src\//, 'src/');
+
+        // Strict allowlist: only "total" or "src/..."
+        if (key !== 'total') {
+          if (!key.startsWith('src/')) throw new Error('Disallowed coverage summary key');
+          if (key.includes('..') || key.includes('\\') || CONTROL_CHARS.test(key)) {
+            throw new Error('Unsafe coverage summary key');
+          }
+          hasNonTotal = true;
+        }
+
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+          throw new Error('Invalid coverage summary entry');
+        }
+
+        const metricKeys = Object.keys(value);
+        if (metricKeys.some(k => !metrics.includes(k))) {
+          throw new Error('Unexpected coverage metric key');
+        }
+
+        if (!metrics.every(metric =>
+          Number.isFinite(value?.[metric]?.pct) &&
+          value[metric].pct >= 0 &&
+          value[metric].pct <= 100
+        )) {
+          throw new Error('Invalid coverage metric values');
+        }
+
+        normalized[key] = value;
+      }
+
+      if (!normalized.total || !hasNonTotal) {
+        throw new Error('Coverage summary missing total or file entries');
+      }
+
+      fs.mkdirSync('coverage', { recursive: true });
+      fs.writeFileSync('coverage/coverage-summary.json', JSON.stringify(normalized));
+      NODE
+      then
+        echo "available=true" >> "$GITHUB_OUTPUT"
+      else
+        echo "::warning::Coverage artifact is missing or invalid; running coverage locally"
+      fi
 
   - name: Run coverage
     id: coverage
+    if: steps.coverage-artifact.outputs.available != 'true'
     run: |
       set +e
       set -o pipefail

@@ -143,12 +143,31 @@ message, with no tools. Its expected output has this shape, defined by
 Forward the validated classifier output unchanged in `/route`'s `classification` field,
 as the routing example does. `/classify` itself returns a call plan, not this inferred result.
 The caller runs the classifier and passes its output to `/route`.
-Successful classification plans always contain at least one eligible choice.
-If no offered classifier choice is supported, `/classify` returns `422 no_route`.
-An empty successful ranking is not a signal to continue without classification.
+Without an opt-in decision plan, `/classify` returns `422 no_route` if no
+offered generative classifier is supported.
 Before executing a plan, the caller must check the complete generated messages against
 the classifier model's context capacity, including output and reasoning allowance.
 Prompt escaping can expand the input. The HTTP request-size limit does not prove fit.
+
+To opt into decision classification, send `X-AWF-Include-Decision-Plan: 1` with
+the same request body. Older routers and tables without a decision order return
+the same generative response as before. A v3 table with a nonempty decision order
+can return two additional fields:
+
+- `ranked_decision_choices`: ordered `provider/model` identities without effort or parameters.
+  The caller checks whether each is eligible on its configured backend.
+- `decision_plan`: `shared_instructions` and `questions` keyed by `task_type`,
+  `scope`, `task_complexity`, and `mode`. Each question has `instructions` and
+  ordered `choices` with a `value` and, where needed, a `description`.
+
+The generative prompts are unchanged. Reuse the evidence from `prompt` by finding the
+single `\n\n<conversation_data>\n` boundary and taking the suffix beginning with
+`<conversation_data>`, including the tags. No other field repeats the evidence.
+`ranked_choices` still contains only offered generative model and effort choices
+and may be empty only when the two decision fields are present. The router omits
+both decision fields if the serialized response would exceed 1,048,576 bytes.
+It then returns the original generative plan if it fits, or `422 no_route`.
+The CLI does not opt in.
 
 Set `objective.mode` to `"auto"` to use `classification.mode`, which recommends `economy`,
 `balanced`, or `robust`. Auto falls back to `balanced` when `classification` is omitted or
@@ -376,12 +395,13 @@ A resolved profile that is not served fails with `invalid_request`. An inferred 
 never silently becomes `balanced` because a table is unavailable. Single-file deployments work only when the
 resolved profile matches that file.
 
-Cost tables loaded together must agree on their repository, model catalogue, and classifier
-order, so they differ only in their routing order. Select a directory or a single file with
+Tables loaded together must share one schema version. Served cost tables must agree on
+their repository, agent catalogue, and generative classifier order. In v3 bundles every
+profile must also share those properties and the same decision order. Select a directory or a single file with
 `--routing-tables` or `GH_AW_ROUTER_ROUTING_TABLES`, and mount or publish generated tables
 read-only.
 
-Only `schema_version` 2 is supported, and the loader rejects any other value. Version 2 replaced
+The loader supports `schema_version` 2 and 3. Version 2 replaced
 the `explain` task type with `analyze` and `review`, so version 1 tables no longer load. A table
 declares one fixed `cost` profile (or a legacy `cost-speed` profile) and carries no
 default-effort aliases. This format marker remains independent because tables can be supplied
@@ -395,9 +415,20 @@ no two groups have the same ranking, and a model listed with explicit efforts is
 without one. The schema requires `schema_version`, which the loader defaults to 2 when it's
 missing.
 
-A published schema file never changes. A format change adds a new schema file, such as
-`routing-table.v3.schema.json`, and bumps `schema_version`. Every table must validate against
-the schema for its `schema_version`.
+[Version 3](schemas/routing-table.v3.schema.json) adds a required
+`decision_classifier_choices` array. The list can be empty, but its entries must be
+unique canonical `provider/model` strings without an effort suffix, query, or fragment.
+It does not change the generative `classification_choices`, agent rankings, or
+`/capabilities` catalogue.
+For example, `openai/gpt-6-luna` can be a decision choice while
+`openai/gpt-6-luna:low` keeps its normal generative and agent positions. For publication,
+AWF checks generative preferences and agent rankings against its model catalogue to
+reject decision-only identities, including ones written with efforts. The API proxy
+also checks model roles for automatic selection at runtime.
+
+A published schema file never changes. Every table must validate against the schema for
+its `schema_version`. The bundled production tables are still v2. Deploy a v3-capable
+reader before mounting a generated v3 bundle, and replace all profiles together.
 
 ### Cost-only migration and release gates
 
@@ -440,7 +471,7 @@ The HTTP corpus runs against three- and six-table bundles, and bundle regression
 compare fixed and automatic cost routing across every label cell. Missing or invalid required
 cost tables are rejected for either bundle shape. Published table schemas v1/v2 stay frozen;
 schema v2 still describes readable legacy files, not the set of served request goals.
-No new table format or schema version is needed.
+The cost-only migration itself does not require a change in table format.
 
 Keep old six-table release artifacts, image digests, schemas, and matching contracts available
 for old pinned readers. Never replace bytes under an old release or digest. Do not pair a new

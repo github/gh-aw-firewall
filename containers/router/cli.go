@@ -212,7 +212,7 @@ func (c *command) execute(service *Service, stdin io.Reader) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return service.Classify(req)
+		return service.Classify(req, false)
 	}
 	req, err := DecodeRouteRequest(body)
 	if err != nil {

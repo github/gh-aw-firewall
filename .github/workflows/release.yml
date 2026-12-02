@@ -400,6 +400,7 @@ jobs:
         id: router_args
         run: |
           set -euo pipefail
+          node scripts/ci/check-router-table-models.cjs containers/router/routing
           echo "vcs_ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "openapi_sha256=$(sha256sum containers/router/openapi.yaml | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
 
