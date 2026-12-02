@@ -201,7 +201,15 @@ describe('maintained model compilation', () => {
     const catalogue = require('../../shared/model-information/catalog.generated.json');
     const members = naming.models.filter((model: { identity: { family?: string } }) => model.identity.family);
     const nativeProtocols = require('../../shared/model-information/sources/native-protocols.json');
-    expect(naming.models).toHaveLength(63 + nativeProtocols.models.length);
+    expect(naming.models).toHaveLength(64 + nativeProtocols.models.length);
+    expect(naming.models).toContainEqual({
+      identity: {
+        key: 'copilot/microsoft-decision-1-1',
+        provider: 'copilot',
+        rawId: 'microsoft-decision-1-1',
+        lookupId: 'microsoft-decision-1-1',
+      },
+    });
     expect(members).toHaveLength(22);
     expect(new Set(members.map((model: { identity: { family: string } }) => model.identity.family)).size).toBe(9);
     expect(naming.rules).toEqual([]);
