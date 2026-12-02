@@ -710,6 +710,20 @@ ignore:
       version: "7.5.19"
       type: npm
 
+  # GHSA-25mm-r35j-6hgm (tar >=7.5.22 <8.0.0, HIGH): UnpackSync never completes
+  #   sync-stream extraction after a failing entry. Process-only availability
+  #   impact in the npm-bundled tar; npm extracts complete package archives it
+  #   fetches itself. Every published tar release is affected and the fix
+  #   (8.0.0) is not yet on npm as of 2026-12-02. Temporary acceptance scoped to
+  #   the observed version; revisit by 2026-12-16 (matching the npm audit
+  #   allowlist expiry) and delete once a fixed tar ships.
+  #   Advisory: https://github.com/advisories/GHSA-25mm-r35j-6hgm
+  - vulnerability: GHSA-25mm-r35j-6hgm
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+
   # ── brace-expansion bundled inside the vendored npm CLI ──────────────────────
   #
   # GHSA-mh99-v99m-4gvg (brace-expansion <=5.0.7 -> 5.0.8, HIGH):

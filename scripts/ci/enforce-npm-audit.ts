@@ -5,6 +5,20 @@ const allowed = new Set([
   'astro:GHSA-r3h5-4585-7x3w',
   'cross-spawn:GHSA-ghv9-86vm-4v8m',
   'picomatch:GHSA-fc5q-39xc-vjpf',
+  // Temporary: no fixed tar release is published on npm yet.
+  'tar:GHSA-3wwj-8j6r-q339',
+  'tar:GHSA-4pf9-5fpx-xmr6',
+  'tar:GHSA-7c32-79xj-j3jp',
+  'tar:GHSA-ffhw-4r4q-5cwv',
+  'tar:GHSA-gvrf-jx37-rjv5',
+  'tar:GHSA-hqgx-p3r3-2cfg',
+  'tar:GHSA-jmj2-9c5q-vw73',
+  'tar:GHSA-mhqm-9wj8-w7r4',
+  'tar:GHSA-mpg7-vg3p-wc3m',
+  'tar:GHSA-ph3c-p786-j4rp',
+  'tar:GHSA-qv2w-fc3h-pm27',
+  'tar:GHSA-rgjp-p5j7-w36x',
+  'tar:GHSA-wpwg-r92p-fjjh',
 ]);
 
 function record(value: unknown): value is Record<string, unknown> {

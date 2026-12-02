@@ -5,6 +5,84 @@
       "package": "cross-spawn",
       "expires": "2026-12-15",
       "reason": "The advisory affects only Windows batch-file spawning; AWF runs only on Linux hosts (Docker, iptables, chroot). The first patched release, 7.1.0, is not yet published on npm as of 2026-12-01 (latest is 7.0.6)."
+    },
+    {
+      "advisory": "GHSA-3wwj-8j6r-q339",
+      "package": "tar",
+      "expires": "2026-12-16",
+      "reason": "Temporary acceptance: reached only via the @yao-pkg/pkg build-time packager, which does not extract untrusted archives at runtime. Every published tar release (latest 7.5.23) is affected; the fixes (8.0.0/8.0.2, or 7.5.24) are not yet on npm as of 2026-12-02. Remove when a fixed tar is published."
+    },
+    {
+      "advisory": "GHSA-4pf9-5fpx-xmr6",
+      "package": "tar",
+      "expires": "2026-12-16",
+      "reason": "Temporary acceptance: reached only via the @yao-pkg/pkg build-time packager, which does not extract untrusted archives at runtime. Every published tar release (latest 7.5.23) is affected; the fixes (8.0.0/8.0.2, or 7.5.24) are not yet on npm as of 2026-12-02. Remove when a fixed tar is published."
+    },
+    {
+      "advisory": "GHSA-7c32-79xj-j3jp",
+      "package": "tar",
+      "expires": "2026-12-16",
+      "reason": "Temporary acceptance: reached only via the @yao-pkg/pkg build-time packager, which does not extract untrusted archives at runtime. Every published tar release (latest 7.5.23) is affected; the fixes (8.0.0/8.0.2, or 7.5.24) are not yet on npm as of 2026-12-02. Remove when a fixed tar is published."
+    },
+    {
+      "advisory": "GHSA-ffhw-4r4q-5cwv",
+      "package": "tar",
+      "expires": "2026-12-16",
+      "reason": "Temporary acceptance: reached only via the @yao-pkg/pkg build-time packager, which does not extract untrusted archives at runtime. Every published tar release (latest 7.5.23) is affected; the fixes (8.0.0/8.0.2, or 7.5.24) are not yet on npm as of 2026-12-02. Remove when a fixed tar is published."
+    },
+    {
+      "advisory": "GHSA-gvrf-jx37-rjv5",
+      "package": "tar",
+      "expires": "2026-12-16",
+      "reason": "Temporary acceptance: reached only via the @yao-pkg/pkg build-time packager, which does not extract untrusted archives at runtime. Every published tar release (latest 7.5.23) is affected; the fixes (8.0.0/8.0.2, or 7.5.24) are not yet on npm as of 2026-12-02. Remove when a fixed tar is published."
+    },
+    {
+      "advisory": "GHSA-hqgx-p3r3-2cfg",
+      "package": "tar",
+      "expires": "2026-12-16",
+      "reason": "Temporary acceptance: reached only via the @yao-pkg/pkg build-time packager, which does not extract untrusted archives at runtime. Every published tar release (latest 7.5.23) is affected; the fixes (8.0.0/8.0.2, or 7.5.24) are not yet on npm as of 2026-12-02. Remove when a fixed tar is published."
+    },
+    {
+      "advisory": "GHSA-jmj2-9c5q-vw73",
+      "package": "tar",
+      "expires": "2026-12-16",
+      "reason": "Temporary acceptance: reached only via the @yao-pkg/pkg build-time packager, which does not extract untrusted archives at runtime. Every published tar release (latest 7.5.23) is affected; the fixes (8.0.0/8.0.2, or 7.5.24) are not yet on npm as of 2026-12-02. Remove when a fixed tar is published."
+    },
+    {
+      "advisory": "GHSA-mhqm-9wj8-w7r4",
+      "package": "tar",
+      "expires": "2026-12-16",
+      "reason": "Temporary acceptance: reached only via the @yao-pkg/pkg build-time packager, which does not extract untrusted archives at runtime. Every published tar release (latest 7.5.23) is affected; the fixes (8.0.0/8.0.2, or 7.5.24) are not yet on npm as of 2026-12-02. Remove when a fixed tar is published."
+    },
+    {
+      "advisory": "GHSA-mpg7-vg3p-wc3m",
+      "package": "tar",
+      "expires": "2026-12-16",
+      "reason": "Temporary acceptance: reached only via the @yao-pkg/pkg build-time packager, which does not extract untrusted archives at runtime. Every published tar release (latest 7.5.23) is affected; the fixes (8.0.0/8.0.2, or 7.5.24) are not yet on npm as of 2026-12-02. Remove when a fixed tar is published."
+    },
+    {
+      "advisory": "GHSA-ph3c-p786-j4rp",
+      "package": "tar",
+      "expires": "2026-12-16",
+      "reason": "Temporary acceptance: reached only via the @yao-pkg/pkg build-time packager, which does not extract untrusted archives at runtime. Every published tar release (latest 7.5.23) is affected; the fixes (8.0.0/8.0.2, or 7.5.24) are not yet on npm as of 2026-12-02. Remove when a fixed tar is published."
+    },
+    {
+      "advisory": "GHSA-qv2w-fc3h-pm27",
+      "package": "tar",
+      "expires": "2026-12-16",
+      "reason": "Temporary acceptance: reached only via the @yao-pkg/pkg build-time packager, which does not extract untrusted archives at runtime. Every published tar release (latest 7.5.23) is affected; the fixes (8.0.0/8.0.2, or 7.5.24) are not yet on npm as of 2026-12-02. Remove when a fixed tar is published."
+    },
+    {
+      "advisory": "GHSA-rgjp-p5j7-w36x",
+      "package": "tar",
+      "expires": "2026-12-16",
+      "reason": "Temporary acceptance: reached only via the @yao-pkg/pkg build-time packager, which does not extract untrusted archives at runtime. Every published tar release (latest 7.5.23) is affected; the fixes (8.0.0/8.0.2, or 7.5.24) are not yet on npm as of 2026-12-02. Remove when a fixed tar is published."
+    },
+    {
+      "advisory": "GHSA-wpwg-r92p-fjjh",
+      "package": "tar",
+      "expires": "2026-12-16",
+      "reason": "Temporary acceptance: reached only via the @yao-pkg/pkg build-time packager, which does not extract untrusted archives at runtime. Every published tar release (latest 7.5.23) is affected; the fixes (8.0.0/8.0.2, or 7.5.24) are not yet on npm as of 2026-12-02. Remove when a fixed tar is published."
     }
   ]
 }

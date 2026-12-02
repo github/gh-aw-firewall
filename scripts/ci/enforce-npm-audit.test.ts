@@ -65,11 +65,30 @@ describe('npm audit acceptance', () => {
       metadata: { vulnerabilities: { high: 0, critical: 2 } },
     };
     expect(validateAcceptances(rootConfig, currentTime).map((entry) => entry.package))
-      .toEqual(['cross-spawn']);
+      .toEqual(['cross-spawn', ...Array(13).fill('tar')]);
     expect(() => enforceNpmAudit(crossSpawnReport, rootConfig, currentTime)).not.toThrow();
     expect(() => enforceNpmAudit(report(), rootConfig, currentTime)).toThrow('Unaccepted');
     expect(() => enforceNpmAudit(
       crossSpawnReport, rootConfig, new Date('2026-12-15T00:00:00Z'),
+    )).toThrow('expired');
+  });
+
+  it('accepts only the listed tar advisories, including via @yao-pkg/pkg', () => {
+    const currentTime = new Date('2026-12-02T00:00:00Z');
+    const tarReport = (id: string) => ({
+      auditReportVersion: 2,
+      vulnerabilities: {
+        tar: { severity: 'high', via: [advisory('tar', id)] },
+        '@yao-pkg/pkg': { severity: 'high', via: ['tar'] },
+      },
+      metadata: { vulnerabilities: { high: 2, critical: 0 } },
+    });
+    expect(() => enforceNpmAudit(tarReport('GHSA-rgjp-p5j7-w36x'), rootConfig, currentTime))
+      .not.toThrow();
+    expect(() => enforceNpmAudit(tarReport('GHSA-unlisted'), rootConfig, currentTime))
+      .toThrow('Unaccepted');
+    expect(() => enforceNpmAudit(
+      tarReport('GHSA-rgjp-p5j7-w36x'), rootConfig, new Date('2026-12-16T00:00:00Z'),
     )).toThrow('expired');
   });
 
