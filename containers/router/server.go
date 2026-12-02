@@ -26,14 +26,15 @@ import (
 )
 
 const (
-	maxBodyBytes       = 1 << 20
-	decisionPlanHeader = "X-AWF-Include-Decision-Plan"
-	maxInFlight        = 64
-	headerReadTimeout  = 10 * time.Second
-	readTimeout        = 30 * time.Second
-	writeTimeout       = 30 * time.Second
-	idleTimeout        = 5 * time.Second
-	drainTimeout       = 500 * time.Millisecond
+	maxBodyBytes             = 1 << 20
+	maxClassifyResponseBytes = 1 << 20 // API-proxy router client limit.
+	decisionPlanHeader       = "X-AWF-Include-Decision-Plan"
+	maxInFlight              = 64
+	headerReadTimeout        = 10 * time.Second
+	readTimeout              = 30 * time.Second
+	writeTimeout             = 30 * time.Second
+	idleTimeout              = 5 * time.Second
+	drainTimeout             = 500 * time.Millisecond
 )
 
 // server is the HTTP adapter for a Service. It wraps a ServeMux with the
@@ -63,7 +64,7 @@ func newServer(service *Service, logger *slog.Logger) *server {
 	})
 	s.handle("/classify", http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
 		plan(s, w, r, planner[ClassifyRequest, ClassifyResponse]{
-			operation: "classify", decode: DecodeClassifyRequest, describe: describeClassify,
+			operation: "classify", decode: DecodeClassifyRequest, describe: describeClassify, encode: encodeClassifyPlan,
 			serve: func(req *ClassifyRequest) (*ClassifyResponse, error) {
 				return s.service.Classify(req, r.Header.Get(decisionPlanHeader) == "1")
 			},
@@ -311,6 +312,7 @@ type planner[Req, Resp any] struct {
 	operation string
 	decode    func([]byte) (*Req, error)
 	serve     func(*Req) (*Resp, error)
+	encode    func(*Resp) ([]byte, error)
 	describe  func(req *Req, resp *Resp) (spanAttrs, metricAttrs []attribute.KeyValue)
 }
 
@@ -356,7 +358,12 @@ func plan[Req, Resp any](s *server, w http.ResponseWriter, r *http.Request, p pl
 			span.End()
 		}
 	}()
-	if resp, err = p.serve(req); err != nil {
+	var data []byte
+	resp, err = p.serve(req)
+	if err == nil && p.encode != nil {
+		data, err = p.encode(resp)
+	}
+	if err != nil {
 		switch KindOf(err) {
 		case NoRoute:
 			outcome = outcomeNoRoute
@@ -366,8 +373,27 @@ func plan[Req, Resp any](s *server, w http.ResponseWriter, r *http.Request, p pl
 		sendPlanningError(w, err)
 		return
 	}
-	sendJSON(w, resp)
+	if p.encode == nil {
+		sendJSON(w, resp)
+	} else {
+		send(w, http.StatusOK, data)
+	}
 	outcome = outcomeOK
+}
+
+func encodeClassifyPlan(resp *ClassifyResponse) ([]byte, error) {
+	data, err := json.Marshal(resp)
+	if err != nil || resp.DecisionPlan == nil || len(data) <= maxClassifyResponseBytes {
+		return data, err
+	}
+	if len(resp.RankedChoices) != 0 {
+		resp.DecisionPlan, resp.RankedDecisionChoices = nil, nil
+		data, err = json.Marshal(resp)
+		if err != nil || len(data) <= maxClassifyResponseBytes {
+			return data, err
+		}
+	}
+	return nil, requestError(NoRoute, "no classifier plan fits within the %d-byte response limit", maxClassifyResponseBytes)
 }
 
 func describeClassify(req *ClassifyRequest, resp *ClassifyResponse) (spanAttrs, _ []attribute.KeyValue) {

@@ -154,7 +154,7 @@ the same request body. Older routers and tables without a decision order return
 the same generative response as before. A v3 table with a nonempty decision order
 can return two additional fields:
 
-- `ranked_decision_choices`: ordered `provider/model` identities without effort.
+- `ranked_decision_choices`: ordered `provider/model` identities without effort or parameters.
   The caller checks whether each is eligible on its configured backend.
 - `decision_plan`: `shared_instructions` and `questions` keyed by `task_type`,
   `scope`, `task_complexity`, and `mode`. Each question has `instructions` and
@@ -417,8 +417,9 @@ missing.
 
 [Version 3](schemas/routing-table.v3.schema.json) adds a required
 `decision_classifier_choices` array. The list can be empty, but its entries must be
-unique canonical `provider/model` strings with no effort suffix. It does not change the
-generative `classification_choices`, agent rankings, or `/capabilities` catalogue.
+unique canonical `provider/model` strings without an effort suffix, query, or fragment.
+It does not change the generative `classification_choices`, agent rankings, or
+`/capabilities` catalogue.
 For example, `openai/gpt-6-luna` can be a decision choice while
 `openai/gpt-6-luna:low` keeps its normal generative and agent positions. For publication,
 AWF checks generative preferences and agent rankings against its model catalogue to

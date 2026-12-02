@@ -10,6 +10,7 @@
   "properties": {
     "schema_version": {
       "description": "Table format version. Every table includes it.",
+      "type": "integer",
       "const": 3
     },
     "profile": {
@@ -80,14 +81,15 @@
       "$ref": "#/$defs/trimmed"
     },
     "decisionIdentity": {
-      "description": "A canonical provider/model without an effort suffix.",
+      "description": "A canonical provider/model without an effort suffix, query, or fragment.",
       "type": "string",
-      "pattern": "^[^/:\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000][^/:]*/[^/:]*[^/:\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]$",
+      "pattern": "^[^/:?#\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000][^/:?#]*/[^/:?#]*[^/:?#\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]$",
       "$ref": "#/$defs/trimmed"
     },
     "trimmed": {
       "description": "No leading or trailing whitespace, where whitespace is every character that Python's str.isspace() accepts.",
       "not": {
+        "type": "string",
         "pattern": "^[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]|[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]$"
       }
     }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
@@ -196,6 +197,21 @@ func TestParseDecisionTable(t *testing.T) {
 	mustTable(t, doc)
 }
 
+func TestTableSchemaVersionNumbers(t *testing.T) {
+	for _, version := range []string{"3.0", "30e-1"} {
+		doc := decisionDocument()
+		doc["schema_version"] = jsontext.Value(version)
+		mustTable(t, doc)
+	}
+	for _, version := range []string{"2.0", "2e0", "3.0000000000000000001", "null"} {
+		doc := syntheticDocument()
+		doc["schema_version"] = jsontext.Value(version)
+		if _, err := ParseTable(marshal(t, doc)); err == nil || !strings.Contains(err.Error(), "schema_version must be") {
+			t.Errorf("schema_version %s: expected unsupported version, got %v", version, err)
+		}
+	}
+}
+
 func TestParseDecisionTableRejections(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -208,6 +224,8 @@ func TestParseDecisionTableRejections(t *testing.T) {
 		{"duplicate decision identity", func(d map[string]any) { d["decision_classifier_choices"] = []string{"p/m", "p/m"} }},
 		{"noncanonical decision identity", func(d map[string]any) { d["decision_classifier_choices"] = []string{"p/m\n"} }},
 		{"decision identity with effort", func(d map[string]any) { d["decision_classifier_choices"] = []string{"p/m:low"} }},
+		{"decision identity with query", func(d map[string]any) { d["decision_classifier_choices"] = []string{"p/m?effort=low"} }},
+		{"decision identity with fragment", func(d map[string]any) { d["decision_classifier_choices"] = []string{"p/m#fragment"} }},
 		{"not a qualified decision identity", func(d map[string]any) { d["decision_classifier_choices"] = []string{"m"} }},
 	} {
 		t.Run(c.name, func(t *testing.T) {

@@ -254,6 +254,7 @@ components:
       then:
         properties:
           ranked_choices:
+            type: array
             minItems: 1
       properties:
         system_prompt:
@@ -269,10 +270,10 @@ components:
           type: array
           minItems: 1
           uniqueItems: true
-          description: Canonical provider/model identities without effort, in table preference order.
+          description: Canonical provider/model identities without effort, query, or fragment, in table preference order.
           items:
             type: string
-            pattern: "^[^/:]+/[^/:]+$"
+            pattern: "^[^/:?#]+/[^/:?#]+$"
         decision_plan:
           $ref: "#/components/schemas/DecisionPlan"
 

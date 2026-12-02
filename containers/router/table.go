@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"math/big"
 	"os"
 	"slices"
 	"strings"
@@ -40,7 +41,7 @@ type rankGroup struct {
 	Choices   List[string] `json:"choices"`
 }
 
-// schemaVersion accepts only the supported JSON integer literals.
+// schemaVersion keeps v2's literal check and matches the v3 schema's numeric const.
 type schemaVersion int
 
 func (v *schemaVersion) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
@@ -49,13 +50,18 @@ func (v *schemaVersion) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		return err
 	}
 	if tok.Kind() == '0' {
-		switch tok.String() {
+		switch raw := tok.String(); raw {
 		case "2":
 			*v = 2
 			return nil
 		case "3":
 			*v = 3
 			return nil
+		default:
+			if n, ok := new(big.Rat).SetString(raw); ok && n.Cmp(big.NewRat(3, 1)) == 0 {
+				*v = 3
+				return nil
+			}
 		}
 	}
 	return errors.New("schema_version must be 2 or 3")
@@ -122,8 +128,8 @@ func ParseTable(data []byte) (*Table, error) {
 	seenDecisions := make(map[string]bool, len(t.DecisionClassification))
 	for _, value := range t.DecisionClassification {
 		pair, err := ParsePair(value)
-		if err != nil || pair.Effort != "" {
-			return nil, fmt.Errorf("decision_classifier_choices: expected canonical provider/model without effort, got %q", value)
+		if err != nil || pair.Effort != "" || strings.ContainsAny(value, "?#") {
+			return nil, fmt.Errorf("decision_classifier_choices: expected canonical provider/model without effort or parameters, got %q", value)
 		}
 		if seenDecisions[value] {
 			return nil, fmt.Errorf("decision_classifier_choices: duplicate model %q", value)

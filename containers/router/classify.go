@@ -1,16 +1,14 @@
 package main
 
 import (
-	"encoding/json/v2"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 )
 
 const (
-	maxPriorTurns            = 6
-	maxPriorTurnRunes        = 400
-	maxClassifyResponseBytes = 1 << 20 // API-proxy router client limit.
+	maxPriorTurns     = 6
+	maxPriorTurnRunes = 400
 )
 
 // SystemPrompt is the classifier's system message.
@@ -190,34 +188,11 @@ func ClassificationPlan(req *ClassifyRequest, preferences []Pair, decisions []st
 		Prompt:        ClassificationPrompt(authored),
 		RankedChoices: ranked,
 	}
-	if len(decisions) == 0 {
-		return resp, nil
+	if len(decisions) != 0 {
+		resp.RankedDecisionChoices = decisions
+		resp.DecisionPlan = structuredDecisionPlan()
 	}
-	return boundedDecisionPlan(resp, decisions)
-}
-
-func boundedDecisionPlan(resp *ClassifyResponse, decisions []string) (*ClassifyResponse, error) {
-	resp.RankedDecisionChoices = decisions
-	resp.DecisionPlan = structuredDecisionPlan()
-	// Use the HTTP encoder so escaping and every serialized field count.
-	data, err := json.Marshal(resp)
-	if err != nil {
-		return nil, err
-	}
-	if len(data) <= maxClassifyResponseBytes {
-		return resp, nil
-	}
-	resp.DecisionPlan, resp.RankedDecisionChoices = nil, nil
-	if len(resp.RankedChoices) != 0 {
-		data, err := json.Marshal(resp)
-		if err != nil {
-			return nil, err
-		}
-		if len(data) <= maxClassifyResponseBytes {
-			return resp, nil
-		}
-	}
-	return nil, requestError(NoRoute, "no classifier plan fits within the 1048576-byte response limit")
+	return resp, nil
 }
 
 // ClassificationPrompt escapes the authored user turns and keeps the current

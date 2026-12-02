@@ -6,6 +6,7 @@ import { join } from 'node:path';
 test.each([
   ['github-copilot/microsoft-decision-1-1', undefined, 'github-copilot/microsoft-decision-1-1'],
   [undefined, 'github-copilot/gpt-6-luna-decisions:low', 'github-copilot/gpt-6-luna-decisions:low'],
+  [undefined, 'github-copilot/gpt-6-luna-decisions?effort=low', 'github-copilot/gpt-6-luna-decisions?effort=low'],
   ['openai/gpt-6-luna:low', 'openai/gpt-6-luna:low', undefined],
 ])('checks generative %s and agent %s choices against the AWF catalogue', (classifier, agent, rejected) => {
   const directory = mkdtempSync(join(tmpdir(), 'router-table-models-'));
