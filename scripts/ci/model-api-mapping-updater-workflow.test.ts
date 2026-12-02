@@ -83,6 +83,33 @@ describe('scheduled canonical model source maintenance', () => {
     expect(create['github-token-for-extra-empty-commit']).toBe('none');
   });
 
+  it('omits unused GitHub MCP tools while retaining pre-agent PR selection and safe outputs', () => {
+    expect(frontmatter.tools.github).toBe(false);
+    const manifestLine = lockText.split('\n').find(line => line.startsWith('# gh-aw-manifest: '))!;
+    const manifest = JSON.parse(manifestLine.slice('# gh-aw-manifest: '.length));
+    expect(manifest.mcp_servers.some((server: { name: string }) => server.name === 'github')).toBe(false);
+    expect(manifest.mcp_servers.some((server: { name: string }) => server.name === 'safeoutputs')).toBe(true);
+    const selector = frontmatter.jobs.select_maintenance_pr.steps.find((step: any) => step.id === 'select');
+    expect(selector.run).toContain('gh pr list');
+    expect(selector.env.GH_TOKEN).toBe('${{ github.token }}');
+  });
+
+  it('indexes original captures before upload and requires bounded non-repeated evidence reads', () => {
+    for (const producer of [frontmatter.jobs.select_maintenance_pr, lock.jobs.select_maintenance_pr]) {
+      const capture = producer.steps.findIndex((step: any) => step.id === 'capture');
+      const index = producer.steps.findIndex((step: any) =>
+        step.run === 'node scripts/model-information/maintain.cjs index-captures');
+      const upload = producer.steps.findIndex((step: any) => step.name === 'Upload captured evidence');
+      expect(index).toBeGreaterThan(capture);
+      expect(index).toBeLessThan(upload);
+    }
+    expect(source).toContain('{source-id}.index.json');
+    expect(source).toContain('at most 150 lines and at most 4,000');
+    expect(source).toContain("`jq -Rrs '.[START:END]'` slices of at most 4,000 characters");
+    expect(source).toContain('Never re-read a window already in context');
+    expect(source).toContain('not evidence, a substitute for verbatim quotes');
+  });
+
   it('preserves independent validation, reuses the selected branch, and gates safe outputs', () => {
     const steps = frontmatter.steps as { name: string; run?: string; if?: string }[];
     const prepare = steps.find(step => step.name === 'Check out the selected maintenance PR')!.run!;
