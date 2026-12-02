@@ -109,13 +109,13 @@ function normalizeModel(id, metadata, provider, scope, records, reasoningOptions
     })
     : undefined;
   const providerProtocols = scope?.deployment !== undefined
-    ? new Set(['responses', 'chat-completions', 'messages', 'decisions', 'systemone'])
+    ? new Set(['responses', 'chat-completions', 'messages', 'decisions'])
     : provider === 'anthropic'
       ? new Set(['messages'])
       : provider === 'gemini'
         ? new Set(['generate-content'])
         : provider === 'copilot'
-          ? new Set(['responses', 'chat-completions', 'messages', 'decisions'])
+          ? new Set(['responses', 'chat-completions', 'messages', 'decisions', 'systemone'])
           : new Set(['responses', 'chat-completions', 'decisions']);
 
   const geminiLacksGenerateContent = provider === 'gemini' &&
