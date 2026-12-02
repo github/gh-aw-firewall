@@ -2,7 +2,7 @@
 
 ## Overview
 
-The firewall uses a containerized architecture with Squid proxy for L7 (HTTP/HTTPS) egress control. The system provides domain-based whitelisting while maintaining full filesystem access for the Copilot CLI and its MCP servers.
+The firewall uses a containerized architecture with Squid proxy for L7 (HTTP/HTTPS) egress control. The system provides domain-based whitelisting while exposing only selected host paths to the Copilot CLI and its MCP servers (see [Selective Mounting](./selective-mounting.md)).
 
 ## High-Level Architecture
 
@@ -28,7 +28,7 @@ The firewall uses a containerized architecture with Squid proxy for L7 (HTTP/HTT
 │  │           ▲                       │   │
 │  │  ┌────────┼───────────────────┐  │   │
 │  │  │ Agent Container            │  │   │
-│  │  │ - Full filesystem access   │  │   │
+│  │  │ - Selective mounts only    │  │   │
 │  │  │ - iptables redirect        │  │   │
 │  │  │ - Spawns MCP servers       │  │   │
 │  │  │ - All traffic → Squid      │  │   │
