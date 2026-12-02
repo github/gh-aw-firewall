@@ -99,6 +99,30 @@ test.each([
 });
 
 test.each([
+  [400, 'The requested model is not supported'],
+  [404, { code: 'model_not_found' }],
+])('records recognized System One %s usage once under the dispatched model', (status, error) => {
+  const usage = { input_tokens: 10, output_tokens: 5 };
+  const requestModel = 'microsoft-decision-1-1';
+  const opts = makeOpts({
+    provider: 'copilot', path: '/v1/systemone', purpose: 'routing_classification',
+    requestModel, preferDispatchedModel: true, trackSystemOneRejection: true,
+  });
+  finalizeHttpTracking(makeState({
+    streaming: false,
+    chunks: [Buffer.from(JSON.stringify({ error, model: 'microsoft-decision-1.1', usage }))],
+  }), { statusCode: status }, opts);
+
+  expect(opts.onUsage).toHaveBeenCalledTimes(1);
+  expect(opts.onUsage).toHaveBeenCalledWith(expect.objectContaining(usage), requestModel);
+  expect(opts.onUsageMissing).not.toHaveBeenCalled();
+  expect(writeTokenUsage).toHaveBeenCalledTimes(1);
+  expect(writeTokenUsage).toHaveBeenCalledWith(expect.objectContaining({
+    ...usage, status, model: requestModel, path: '/v1/systemone', purpose: 'routing_classification',
+  }));
+});
+
+test.each([
   ['non-2xx', {}, { statusCode: 503 }, {}, 'skip_status', true],
   ['System One policy denial with usage', {
     streaming: false,
@@ -107,6 +131,16 @@ test.each([
       usage: { input_tokens: 10, output_tokens: 5 },
     }))],
   }, { statusCode: 400 }, { trackSystemOneRejection: true }, 'skip_status', true],
+  ['System One rejection with tracking disabled', {
+    streaming: false,
+    chunks: [Buffer.from(JSON.stringify({
+      error: { code: 'model_not_found' }, usage: { input_tokens: 10, output_tokens: 5 },
+    }))],
+  }, { statusCode: 404 }, { path: '/v1/systemone' }, 'skip_status', true],
+  ['System One rejection without usage', {
+    streaming: false,
+    chunks: [Buffer.from(JSON.stringify({ error: { code: 'model_not_found' } }))],
+  }, { statusCode: 404 }, { path: '/v1/systemone', trackSystemOneRejection: true }, 'no_usage', false],
   ['missing usage', {}, { statusCode: 200 }, {}, 'no_usage', false],
   ['buffer overflow', { streaming: false, overflow: true }, { statusCode: 200 }, {}, 'no_usage', false],
   ['Cursor native usage', {}, { statusCode: 200 }, { path: '/agent.v1.AgentService/RunSSE?test=1' }, 'unsupported_accounting', true],
