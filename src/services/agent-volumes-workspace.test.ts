@@ -8,14 +8,14 @@ jest.mock('execa', () => require('../test-helpers/mock-execa.test-utils').execaM
 const { getConfig } = useAgentVolumesTestConfig();
 
 describe('agent service', () => {
-  it('should mount workspace directory under /host', () => {
+  it('should keep the running AWF checkout read-only when used as the workspace', () => {
     const result = generateDockerCompose(getConfig(), mockNetworkConfig);
     const agent = result.services.agent;
     const volumes = agent.volumes as string[];
 
     // SECURITY FIX: Should mount only workspace directory under /host (not entire HOME)
     const workspaceDir = process.env.GITHUB_WORKSPACE || process.cwd();
-    expect(volumes).toContain(`${workspaceDir}:/host${workspaceDir}:rw`);
+    expect(volumes).toContain(`${workspaceDir}:/host${workspaceDir}:ro`);
   });
 
   describe('containerWorkDir option', () => {

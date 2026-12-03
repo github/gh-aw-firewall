@@ -6,6 +6,7 @@ import { INIT_SIGNAL_DIR, LEGACY_INIT_SIGNAL_DIR } from '../../constants';
 import { applyHostPathPrefixToVolumes, isSharedDockerHostPathPrefix } from '../host-path-prefix';
 import { hiddenHostRoots, mountedChrootRoots } from '../agent-path-policy';
 import { getRealUserHome } from '../../host-identity';
+import { getAgentHostPath } from '../../host-path';
 import {
   extractCommandBinaryName,
   shouldUseDockerHostStaging,
@@ -180,7 +181,7 @@ function resolveBinaryPath(binaryName: string, commandExecutable: string): strin
     return isExecutableFile(candidate) ? candidate : undefined;
   }
 
-  const pathEntries = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  const pathEntries = (getAgentHostPath() || '').split(path.delimiter).filter(Boolean);
   for (const entry of pathEntries) {
     const candidate = path.join(entry, binaryName);
     if (isExecutableFile(candidate)) {

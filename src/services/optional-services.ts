@@ -97,6 +97,12 @@ export function filterAgentVolumesForSysroot(
   // when they target the chroot home root.  Matching on both source and target
   // keeps AWF's own mounts to the same target subject to the filter.
   const explicitMountSpecs = collectCustomMountSpecs(config);
+  const isProtectedCustomDescendant = (source: string, target: string, mode: string): boolean =>
+    mode === 'ro' && [...explicitMountSpecs].some(spec => {
+      const [parentSource, parentTarget] = spec.split(':');
+      return source.startsWith(`${parentSource}/`) &&
+        target === `${parentTarget}${source.slice(parentSource.length)}`;
+    });
 
   const filtered = agentVolumes.filter(volume => {
     const parts = volume.split(':');
@@ -128,7 +134,8 @@ export function filterAgentVolumesForSysroot(
     if (
       source.startsWith(prefixedEffectiveHome) &&
       target.startsWith(hostHomeMountPrefix) &&
-      !explicitMountSpecs.has(mountSpecKey(source, target))
+      !explicitMountSpecs.has(mountSpecKey(source, target)) &&
+      !isProtectedCustomDescendant(source, target, parts[2])
     ) {
       const normalizedSource = source.replace(/\/+$/, '') || '/';
       const relPath = normalizedSource.slice(prefixedEffectiveHome.length);
@@ -176,9 +183,9 @@ function mountSpecKey(source: string, target: string): string {
 }
 
 /**
- * Removes `/dev/null` credential overlays under `/host$HOME` when no writable
- * mount backs that path.  Without a writable parent, runc cannot create the
- * mountpoint and the agent container fails to start.  The equivalent overlays
+ * Removes `/dev/null` credential overlays when no host-home mount backs them.
+ * Read-only home shares retain masks for visible credentials; missing mask
+ * targets are handled by the topology pruning pass. The equivalent overlays
  * at the un-prefixed `$HOME` path (on the container's own rootfs) are kept.
  */
 function dropUnbackedHostHomeOverlays(
@@ -209,7 +216,13 @@ function dropUnbackedHostHomeOverlays(
   const kept = volumes.filter(volume => {
     const parts = volume.split(':');
     if (parts.length < 2) return true;
-    return !(parts[0] === '/dev/null' && (parts[1] || '').startsWith(overlayPrefix));
+    if (parts[0] !== '/dev/null' || !(parts[1] || '').startsWith(overlayPrefix)) return true;
+    // Executable protection can make a home share read-only. Credentials that
+    // remain visible through it still need masks, unlike unbacked placeholders.
+    return volumes.some(candidate => {
+      const [source, target] = candidate.split(':');
+      return source !== '/dev/null' && target && containsPath(target, parts[1]);
+    });
   });
 
   const dropped = volumes.length - kept.length;

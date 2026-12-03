@@ -20,6 +20,7 @@ import { buildCustomVolumeMounts, buildTemporaryHandoffMounts, buildWorkspaceMou
 import { applyFilesystemWritePolicy, resolveComposeFilesystemAllowWrite } from './filesystem-write-policy';
 import type { LocalSourceResolver } from './mount-topology';
 import type { NestedMountpointOptions } from './nested-mountpoints';
+import { hostExecutableRoots, protectHostExecutables } from './host-executables';
 
 interface AgentVolumesParams {
   config: WrapperConfig;
@@ -144,7 +145,26 @@ export function buildAgentVolumes(params: AgentVolumesParams): string[] {
   const topologyVolumes = filterBeforePruning
     ? volumeFilter(applyHostPathPrefixToVolumes(policyVolumes, config.dockerHostPathPrefix))
     : policyVolumes;
-  const prunedVolumes = pruneUnmountableCredentialOverlays(topologyVolumes, localSourceResolver);
+  const topologySourceRoots = new Map(
+    policyVolumes.flatMap(spec => {
+      const mount = parseMount(spec);
+      const translated = parseMount(applyHostPathPrefixToVolumes([spec], config.dockerHostPathPrefix)[0]);
+      return mount && translated
+        ? [[translated.source, localSourceResolver(mount.source)] as const]
+        : [];
+    }),
+  );
+  const topologySourceResolver: LocalSourceResolver = filterBeforePruning
+    ? createLocalSourceResolver(new Map(
+      [...topologySourceRoots].map(([source, local]) => [source, local ?? '']),
+    ), config.dockerHostPathPrefix)
+    : localSourceResolver;
+  const protectedVolumes = protectHostExecutables(
+    topologyVolumes,
+    hostExecutableRoots([effectiveHome, runnerHome], projectRoot),
+    topologySourceResolver,
+  );
+  const prunedVolumes = pruneUnmountableCredentialOverlays(protectedVolumes, topologySourceResolver);
 
   // A read-only bind cannot host a mountpoint runc still has to create, so any
   // internal mount nested inside one must exist up front. Derived from the final
@@ -153,7 +173,7 @@ export function buildAgentVolumes(params: AgentVolumesParams): string[] {
     prunedVolumes,
     parseInt(getSafeHostUid(), 10),
     parseInt(getSafeHostGid(), 10),
-    localSourceResolver,
+    topologySourceResolver,
     params.nestedMountpointOptions,
   );
 

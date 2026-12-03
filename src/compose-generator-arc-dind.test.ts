@@ -132,6 +132,34 @@ describe('generateDockerCompose: host-gateway IP passthrough (AWF_HOST_GATEWAY_I
 });
 
 describe('generateDockerCompose: sysroot-stage service (runner.topology = arc-dind)', () => {
+  it.each([true, false])('retains executable protections and credential masks through sysroot filters (writable home=%s)', (writableHome) => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-install-home-'));
+    try {
+      fs.mkdirSync(path.join(home, '.local/lib/awf'), { recursive: true });
+      if (writableHome) fs.mkdirSync(path.join(home, '.docker'));
+      fs.mkdirSync(path.join(home, '.config/gh'), { recursive: true });
+      fs.writeFileSync(path.join(home, '.config/gh/hosts.yml'), 'fixture');
+      jest.spyOn(hostIdentity, 'getRealUserHome').mockReturnValue(home);
+      const agent = generateDockerCompose({
+        ...mockConfig,
+        runnerTopology: 'arc-dind',
+        dockerHostPathPrefix: '/daemon',
+        volumeMounts: [`${home}:${home}:rw`],
+      }, mockNetworkConfig, undefined, undefined, {
+        effectiveHome: home,
+        prepareNestedMountpoints: () => [],
+      }).services.agent;
+      expect(agent.volumes).toContain(`/daemon${home}:/host${home}:${writableHome ? 'rw' : 'ro'}`);
+      expect(agent.volumes).toContain(`/daemon${home}/.local:/host${home}/.local:ro`);
+      if (writableHome) {
+        expect(agent.volumes).toContain(`/daemon${home}/.docker:/host${home}/.docker:ro`);
+      }
+      expect(agent.volumes).toContain(`/dev/null:/host${home}/.config/gh/hosts.yml:ro`);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it.each([
     [undefined, '/tmp/gh-aw'],
     ['/tmp', '/tmp/gh-aw'],
@@ -350,7 +378,10 @@ describe('generateDockerCompose: sysroot-stage service (runner.topology = arc-di
     // An explicitly supplied home-root mount (including trailing slash source)
     // survives the filter: the caller vouches for its daemon visibility, and a
     // writable /host$HOME is required by the credential overlays and entrypoint.
-    const effectiveHome = getRealUserHome();
+    const effectiveHome = path.join(mockConfig.workDir, 'fixture-home');
+    fs.mkdirSync(path.join(effectiveHome, '.local'), { recursive: true });
+    fs.mkdirSync(path.join(effectiveHome, '.docker'));
+    jest.spyOn(hostIdentity, 'getRealUserHome').mockReturnValue(effectiveHome);
     const configWithHomeRootMount = {
       ...config,
       volumeMounts: [`${effectiveHome}/:/host${effectiveHome}:rw`],
@@ -381,7 +412,7 @@ describe('generateDockerCompose: sysroot-stage service (runner.topology = arc-di
     // Without such a mount, those overlays are skipped (no writable parent exists).
     expect(
       volumes.some(
-        v => v.startsWith('/dev/null:') && v.split(':')[1].startsWith(`/host${effectiveHome}/`),
+        v => v.startsWith('/dev/null:') && v.split(':')[1].startsWith(`/host${effectiveHomeForFilter}/`),
       ),
     ).toBe(false);
 

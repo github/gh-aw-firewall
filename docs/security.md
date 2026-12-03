@@ -2,6 +2,33 @@ Thanks for helping make GitHub safe for everyone.
 
 # Security
 
+## Host executable integrity
+
+The Compose agent (Docker and gVisor) cannot write the exposed AWF installation,
+its wrapper/bundle, or host executable search directories. AWF reserves
+`~/.local/bin` and `~/.local/lib/awf` in both the runner and selected agent home,
+protects the running installation/runtime (including non-default prefixes), and
+protects inherited PATH directories against planting interpreters or launchers.
+These restrictions also apply to custom source aliases and symlinks, after
+`filesystem.allowWrite` processing. Existing tool caches remain writable outside
+the protected subtrees. Installing or updating tools in protected locations must
+be done in a trusted host step, not by the agent.
+
+Before any CLI helper runs, AWF replaces the **host process** PATH with
+`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`. Docker, OpenSSL,
+cleanup helpers, and their child processes cannot select a helper planted in
+home or workspace directories. Install host helpers in those system locations;
+AWF does not fall back to inherited PATH. The original PATH is retained only for
+agent toolchain discovery inside the sandbox. System executable symlink targets
+and exposed Docker CLI plugin locations are protected as well.
+
+This prevents a sandbox from modifying AWF or planting a host helper for a later
+AWF CLI launch on the same runner, including launches without `--home`. It does
+not make arbitrary later host commands safe: never execute agent-written workspace
+files or cache contents in a credential-bearing host step. Explicit Docker socket
+access grants authority outside this boundary. Other sandbox backends have their
+own export policies; these read-only mount guarantees describe Compose only.
+
 ## Host runtime IPC boundary
 
 AWF must not expose the runner's default temporary-directory IPC to the agent.
