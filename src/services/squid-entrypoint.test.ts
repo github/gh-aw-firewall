@@ -22,6 +22,8 @@ describe('Squid entrypoint builders', () => {
     expect(entrypoint.includes('$$AWF_SQUID_CONFIG_B64')).toBe(injectConfig);
     expect(entrypoint.includes(buildSquidSniGuardInit())).toBe(injectConfig);
     expect(() => execFileSync('/bin/bash', ['-n', '-c', entrypoint.replace(/\$\$/g, '$')])).not.toThrow();
+    const proxyCommand = entrypoint.split(`${buildSquidDropToProxy()} '`)[1].slice(0, -1);
+    expect(() => execFileSync('/bin/bash', ['-n', '-c', proxyCommand.replace(/\$\$/g, '$')])).not.toThrow();
   });
 
   it('propagates SNI guard initialization failure before starting Squid', () => {
