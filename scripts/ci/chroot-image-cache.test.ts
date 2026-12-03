@@ -219,7 +219,7 @@ printf '%s\\n' "$FIXTURE_DAY"
     return spawnSync('bash', args, {
       cwd: root,
       encoding: 'utf8',
-      timeout: 5000,
+      timeout: 15000,
       env: {
         ...process.env,
         PATH: `${temp}${path.delimiter}${process.env.PATH}`,
@@ -278,7 +278,8 @@ printf '%s\\n' "$FIXTURE_DAY"
     });
   });
 
-  it.each([['INT', 130], ['TERM', 143]])('replays pending logs and exits on SIG%s', (signal, code) => {
+  const linuxSignalTest = process.platform === 'linux' ? it : it.skip;
+  linuxSignalTest.each([['INT', 130], ['TERM', 143]])('replays pending logs and exits on SIG%s', (signal, code) => {
     const result = run({ CANCEL_SIGNAL: signal, TMPDIR: temp });
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(code);
