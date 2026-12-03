@@ -72,7 +72,7 @@ function selectDecisionClassifier(plan, { snapshot, eligibilityRequest, policy }
     const admission = evaluateModelAdmission(model.id, PROVIDER, {
       mode: ADMISSION_MODES.STATIC, policy, eligibilityRequest,
       pricingOptions: {
-        endpoint: 'systemone', upstreamPath: snapshot.systemOneUpstreamPath,
+        endpoint: 'systemone', upstreamPath: snapshot.nativeSystemOneUpstreamPath,
         purpose: 'routing_classification', githubCopilotBackend: true,
       },
     });

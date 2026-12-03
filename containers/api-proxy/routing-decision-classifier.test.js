@@ -55,13 +55,14 @@ describe('System One classifier', () => {
   });
 
   it.each([
-    ['/v1', true],
-    ['/api/v1', false],
-  ])('budgets a decision-only plan only on the exact upstream endpoint (base %s)', async (basePath, eligible) => {
+    ['https://api.githubcopilot.com', '/v1', true],
+    ['https://api.githubcopilot.com', '/api/v1', false],
+    ['http://api.githubcopilot.com', '/v1', false],
+  ])('budgets a decision-only plan only on the exact GitHub upstream (%s, base %s)', async (target, basePath, eligible) => {
     process.env.AWF_MAX_AI_CREDITS = '1';
     const catalogue = createRoutingCatalogue({
       getCopilotAdapter: () => createCopilotAdapter({
-        COPILOT_GITHUB_TOKEN: 'offline-placeholder', COPILOT_API_BASE_PATH: basePath,
+        COPILOT_GITHUB_TOKEN: 'offline-placeholder', COPILOT_API_TARGET: target, COPILOT_API_BASE_PATH: basePath,
       }),
       getDiscoveredModels: () => [MICROSOFT],
       getRuntimeModels: () => [],

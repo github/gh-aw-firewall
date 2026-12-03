@@ -2,7 +2,9 @@
 
 const { createRoutingError } = require('./routing-errors');
 const { isNativeMaintainedEndpointScope, lookupExactModelEndpoints, lookupModelRoutingMetadata } = require('./model-api-mapping');
-const { createModelReasoningIndex, resolveModelReasoning, pinModelReasoning, NATIVE_PROVIDER_HOSTS } = require('./model-reasoning');
+const {
+  createModelReasoningIndex, resolveModelReasoning, pinModelReasoning, getReasoningScope, NATIVE_PROVIDER_HOSTS,
+} = require('./model-reasoning');
 const { getAutomaticModelEligibilityBlock } = require('./automatic-model-eligibility');
 const { buildUpstreamPath, getDecisionProtocol, SYSTEM_ONE_PATH } = require('./proxy-utils');
 
@@ -194,9 +196,13 @@ function createRoutingCatalogue({ getAdapter, getCopilotAdapter, getDiscoveredMo
       if (provider !== 'copilot' || !snapshot.models.some(model => model.protocols?.includes('systemone'))) {
         return snapshot;
       }
+      const targetHost = adapter.getTargetHost();
+      if (!targetHost || getReasoningScope(provider, targetHost, adapter.getTargetScheme?.()).deployment !== undefined) {
+        return snapshot;
+      }
       return Object.freeze({
         ...snapshot,
-        systemOneUpstreamPath: buildUpstreamPath(SYSTEM_ONE_PATH, adapter.getTargetHost(), adapter.getBasePath() || ''),
+        nativeSystemOneUpstreamPath: buildUpstreamPath(SYSTEM_ONE_PATH, targetHost, adapter.getBasePath() || ''),
       });
     },
   });
