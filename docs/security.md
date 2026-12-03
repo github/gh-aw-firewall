@@ -21,6 +21,11 @@ sibling tool data (for example Python user-site directories beside an absent
 Installing or updating tools in protected locations must be done in a trusted
 host step, not by the agent.
 
+Tools that store mutable state beside protected paths need a writable sandbox
+location. For example, headless Chrome can set
+`XDG_CONFIG_HOME="$(mktemp -d)"` for profiles and crash reports in the sandbox's
+private `/tmp`, instead of using a potentially read-only `~/.config`.
+
 Before any CLI helper runs, AWF replaces the **host process** PATH with
 `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`. Docker, OpenSSL,
 cleanup helpers, and their child processes cannot select a helper planted in
