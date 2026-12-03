@@ -325,6 +325,14 @@ request for `gpt-5.4`. An omitted allowlist does not restrict models; an
 empty list or invalid `AWF_ALLOWED_MODELS` value prevents the proxy from
 starting rather than silently disabling the policy.
 
+When an allowlist or denylist is configured, JSON inference requests with an
+unidentifiable model (including malformed JSON, a missing model, or a non-string
+or empty model) return HTTP 403 with `model_policy_violation` and reason
+`model_unverifiable`. Native Gemini, Vertex, and Bedrock model routes use the
+model in the upstream URL, regardless of listener. Requests whose URL cannot
+be classified are also rejected while a model policy is configured.
+Non-inference endpoints, including multipart file uploads, are otherwise unaffected.
+
 For gh-aw workflows, `models.allowed` and `models.blocked` set this request
 policy. On AWF v0.28.33 or later,
 `engine.model-routing.allowed-models` is only a router-candidate list: it

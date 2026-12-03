@@ -166,6 +166,10 @@ The mock host-orchestration test supplies its own bounded timeout executable so
 these provider-free tests also run on hosts without GNU `timeout`; the Linux
 live harness continues to require the real host timeout.
 
+With model policy enabled, the model-less envelope is now rejected locally with
+403 `model_unverifiable` and never reaches the fixture upstream. Recovery
+scenarios without model policy still reproduce the upstream 422.
+
 ### Follow-up run and task-handoff fix
 
 The [reviewed follow-up run](https://github.com/github/gh-aw-firewall/actions/runs/42896199716)

@@ -8,7 +8,7 @@
  *
  * Strategy:
  *  1. Write a sentinel file to the probe directory.
- *  2. Run `docker run --rm -v <dir>:/probe:ro <image> test -f /probe/<sentinel>`.
+ *  2. Run `docker run --rm --mount type=bind,source=<dir>,target=/probe,readonly <image> test -f /probe/<sentinel>`.
  *  3. If the file IS visible → shared filesystem → no prefix needed.
  *  4. If the file is NOT visible → split filesystem → try candidate prefixes.
  *  5. For each candidate prefix, try mounting `<prefix><dir>:/probe:ro` and
@@ -143,11 +143,13 @@ async function checkDockerReachable(): Promise<boolean> {
  */
 async function runProbe(mountSource: string, sentinelName: string): Promise<ProbeOutcome> {
   try {
-    const volumeMount = [mountSource, '/probe:ro'].join(':');
+    const sourceField = `source=${mountSource}`;
+    const escapedSource = /[",\r\n]/.test(sourceField) ? `"${sourceField.replace(/"/g, '""')}"` : sourceField;
+    const volumeMount = `type=bind,${escapedSource},target=/probe,readonly`;
     const targetPath = ['/probe', sentinelName].join('/');
     const result = await execa(
       'docker',
-      ['run', '--rm', '-v', volumeMount, PROBE_IMAGE, 'test', '-f', targetPath],
+      ['run', '--rm', '--mount', volumeMount, PROBE_IMAGE, 'test', '-f', targetPath],
       {
         env: getLocalDockerEnv(),
         timeout: PROBE_TIMEOUT_MS,
@@ -155,16 +157,19 @@ async function runProbe(mountSource: string, sentinelName: string): Promise<Prob
       },
     );
 
+    if (result.timedOut) {
+      return 'error';
+    }
     if (result.exitCode === 0) {
       return 'visible';
     }
-    // Exit codes 125, 126, 127 indicate Docker/container infrastructure errors
-    // (e.g., image pull failure, mount error, command not found)
-    if (result.exitCode !== undefined && result.exitCode >= 125) {
-      return 'error';
+    if (result.exitCode === 125 &&
+      /invalid mount config for type "bind": bind source path does not exist:/.test(result.stderr || '')) {
+      return 'not-visible';
     }
-    // Exit code 1 from `test -f` means file not found — legitimate split-fs signal
-    return 'not-visible';
+    // Only exit code 1 from `test -f` confirms that the sentinel is absent.
+    // Timeouts, signals, and Docker/container errors are inconclusive.
+    return result.exitCode === 1 ? 'not-visible' : 'error';
   } catch {
     // Timeout or ENOENT (docker binary missing) — infrastructure error
     return 'error';

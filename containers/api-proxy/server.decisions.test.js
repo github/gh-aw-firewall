@@ -762,7 +762,17 @@ describe('OpenAI Decisions HTTP conformance', () => {
     expect(result.usage.input_tokens).toEqual(expect.any(Number));
   }, 30000);
 
-  test.each(['not-json', '{"model":"gpt-6-luna","questions":[]}'])('preserves malformed requests for upstream validation', async body => {
+  test('rejects malformed JSON before dispatch when model policy is configured', async () => {
+    const result = await fetch(`${baseURL}/decisions`, { method: 'POST', body: 'not-json' });
+    expect(result.status).toBe(403);
+    expect((await result.json()).error).toMatchObject({
+      type: 'model_policy_violation', reason: 'model_unverifiable',
+    });
+    expect(requests).toHaveLength(0);
+  });
+
+  test('preserves an invalid inference schema with an identifiable model for upstream validation', async () => {
+    const body = '{"model":"gpt-6-luna","questions":[]}';
     respond = (_req, res) => {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end('{"error":{"type":"invalid_request_error","message":"Malformed request"}}');
