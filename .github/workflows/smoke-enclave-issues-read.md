@@ -106,12 +106,16 @@ post-steps:
         .split("\n")
         .filter(Boolean)
         .map((line) => JSON.parse(line));
+      const terminalOutputs = outputs.filter((record) =>
+        record.type === "noop" || record.type === "report_incomplete");
+      if (terminalOutputs.length !== 1) {
+        throw new Error("agent did not report exactly one terminal safe output");
+      }
       const prefix = "ENCLAVE_ISSUES_READ_PASS ";
-      const result = outputs.find((record) =>
-        record.type === "noop" &&
-        typeof record.message === "string" &&
-        record.message.startsWith(prefix));
-      if (!result) {
+      const result = terminalOutputs[0];
+      if (result.type !== "noop" ||
+          typeof result.message !== "string" ||
+          !result.message.startsWith(prefix)) {
         throw new Error("agent did not report the enclave Issues read result through noop");
       }
       const payload = JSON.parse(result.message.slice(prefix.length));
@@ -190,5 +194,11 @@ this prefix followed immediately by the enclave result's compact JSON:
 ENCLAVE_ISSUES_READ_PASS {"list_read":true,"issue_read":true,"comments_read":true,"issue_number":<discovered number>}
 ```
 
-For any failure, call `safeoutputs missing_data`; never report a failure through
-`noop`.
+For any failure (including an enclave error, any false boolean, a zero issue
+number, or an invalid/missing result), call `report_incomplete` on the `safeoutputs`
+MCP server with a concise reason based only on the bounded enclave result. Never
+report a failure through `noop`. `report_missing_data` is diagnostic only and
+does not replace this terminal output.
+
+Finish with exactly one terminal safe output: `noop` on success or
+`report_incomplete` on failure.
