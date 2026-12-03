@@ -37,12 +37,18 @@ describe('createAllAdapters', () => {
       expect.any(Function),
       expect.any(Function),
       expect.any(Function),
-      transforms.foundryBodyTransform,
+      expect.any(Function),
     ]);
 
     const copilotBody = Buffer.from('{}');
     transforms.copilotBodyTransform.mockReturnValue(null);
     adapters[2].getBodyTransform()(copilotBody);
     expect(transforms.copilotBodyTransform).toHaveBeenCalledWith(copilotBody);
+
+    const foundryBody = Buffer.from('{}');
+    const foundryReq = { url: '/responses' };
+    transforms.foundryBodyTransform.mockReturnValue(null);
+    adapters[5].getBodyTransform()(foundryBody, foundryReq);
+    expect(transforms.foundryBodyTransform).toHaveBeenCalledWith(foundryBody, foundryReq);
   });
 });
