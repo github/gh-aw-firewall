@@ -41,7 +41,7 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 | trustAnchors parameter must be non-empty | RT-005 | runtime | fixed |
 | JDK cacerts symlink target is missing inside the agent chroot | RT-005 | runtime | fixed |
 | AWF trust policy: missing CA input | RT-006 | runtime | fixed |
-| [entrypoint][WARN] NODE_EXTRA_CA_CERTS=<path> is not visible in the agent chroot | RT-006 | runtime | fixed |
+| `[entrypoint][WARN] NODE_EXTRA_CA_CERTS=<path>` is not visible in the agent chroot | RT-006 | runtime | fixed |
 | EACCES while a tool writes temporary or session state | RT-007 | runtime | workaround |
 | Host TMPDIR is not forwarded by --env-all | RT-007 | runtime | workaround |
 | the sandbox uses private temporary storage | RT-007 | runtime | workaround |
@@ -290,7 +290,7 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 - **Boundary:** runtime · **Status:** fixed
 - **Affects:** runner=arc-dind, runtime=chroot, provider=any, auth=any
 - **Versions:** introduced=unknown, fixed=unknown
-- **Symptoms:** AWF trust policy: missing CA input · [entrypoint][WARN] NODE_EXTRA_CA_CERTS=<path> is not visible in the agent chroot
+- **Symptoms:** AWF trust policy: missing CA input · `[entrypoint][WARN] NODE_EXTRA_CA_CERTS=<path>` is not visible in the agent chroot
 - **Discriminating conditions:** The agent runs on an ARC or DinD runner where NODE_EXTRA_CA_CERTS is inherited from the runner and references a file that exists only on the runner filesystem · AWF_CA_CHROOT is unset and AWF_SSL_BUMP_ENABLED is not true, so the extra path is the only candidate for the optional extra CA input · Distinguish from an ssl-bump run: with AWF_SSL_BUMP_ENABLED=true an unstaged AWF CA fails closed with 'refusing to start ssl-bump without AWF trust' instead of skipping
 - **Root cause:** The CA resolver previously fell back to the raw NODE_EXTRA_CA_CERTS path when it was absent under /host, passing a nonexistent input to the trust filter, which aborted startup with 'missing CA input'. Current source resolves a relative path against the chroot workdir, requires the candidate to resolve under /host, and skips an absent optional extra with a warning. Mandatory AWF CA trust is still staged and required.
 - **Safe probe:** `docker exec awf-agent sh -c 'if [ "${AWF_SSL_BUMP_ENABLED:-}" = true ]; then echo ssl-bump-enabled-check-startup-logs; elif [ -z "${NODE_EXTRA_CA_CERTS:-}" ]; then echo extra-CA-unset; else workdir=${AWF_WORKDIR:-${HOME:-/}}; case "$workdir" in /host*) workdir=${workdir#/host}; workdir=${workdir:-/};; esac; case "$NODE_EXTRA_CA_CERTS" in /*) candidate=/host$NODE_EXTRA_CA_CERTS;; *) (cd "/host$workdir" 2>/dev/null) || workdir=/; candidate=$(realpath -e -- "/host$workdir/$NODE_EXTRA_CA_CERTS" 2>/dev/null) || candidate=; case "$candidate" in /host/*) ;; *) candidate=;; esac;; esac; if [ -f "$candidate" ]; then echo extra-CA-present; else echo extra-CA-not-visible; fi; fi'` → Run against a retained container with the affected configuration. The probe checks the container's initial environment and reproduces the optional resolver's workdir fallback and relative-path containment check, without printing paths or certificate contents. It does not reconstruct entrypoint environment changes or pre-start filesystem state; trust overlays may also change visibility after startup. For ssl-bump, inspect startup logs instead. A missing optional extra on fixed source is skipped with a warning; this probe alone cannot establish the cause of an abort.

@@ -330,7 +330,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | trustAnchors parameter must be non-empty | RT-005 | runtime | fixed |
 | JDK cacerts symlink target is missing inside the agent chroot | RT-005 | runtime | fixed |
 | AWF trust policy: missing CA input | RT-006 | runtime | fixed |
-| [entrypoint][WARN] NODE_EXTRA_CA_CERTS=<path> is not visible in the agent chroot | RT-006 | runtime | fixed |
+| `[entrypoint][WARN] NODE_EXTRA_CA_CERTS=<path>` is not visible in the agent chroot | RT-006 | runtime | fixed |
 | EACCES while a tool writes temporary or session state | RT-007 | runtime | workaround |
 | Host TMPDIR is not forwarded by --env-all | RT-007 | runtime | workaround |
 | the sandbox uses private temporary storage | RT-007 | runtime | workaround |

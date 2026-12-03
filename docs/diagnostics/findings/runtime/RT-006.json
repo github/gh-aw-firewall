@@ -5,7 +5,7 @@
   "title": "ARC DinD agent startup aborts on an inherited NODE_EXTRA_CA_CERTS path absent from the chroot",
   "symptoms": [
     "AWF trust policy: missing CA input",
-    "[entrypoint][WARN] NODE_EXTRA_CA_CERTS=<path> is not visible in the agent chroot"
+    "`[entrypoint][WARN] NODE_EXTRA_CA_CERTS=<path>` is not visible in the agent chroot"
   ],
   "conditions": [
     "The agent runs on an ARC or DinD runner where NODE_EXTRA_CA_CERTS is inherited from the runner and references a file that exists only on the runner filesystem",
