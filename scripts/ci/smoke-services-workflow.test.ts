@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
 import * as yaml from 'js-yaml';
@@ -82,6 +83,10 @@ describe('Smoke Services workflow token optimization', () => {
   ])('enforces a nonzero workflow step exit for %s', (
     _name, redisReply, redisStatus, readyStatus, queryReply, queryStatus, expectedStatus,
   ) => {
+    const evidenceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'smoke-services-evidence-'));
+    const evidenceFile = path.join(evidenceDir, 'nested', 'connectivity.txt');
+    fs.mkdirSync(path.dirname(evidenceFile));
+    fs.writeFileSync(evidenceFile, 'STATUS=PASS\n');
     const result = spawnSync('bash', ['-euc', `
       sudo() {
         while [ "$1" != -- ]; do shift; done
@@ -105,10 +110,32 @@ describe('Smoke Services workflow token optimization', () => {
         READY_STATUS: String(readyStatus),
         QUERY_REPLY: String(queryReply),
         QUERY_STATUS: String(queryStatus),
+        SMOKE_SERVICES_EVIDENCE_FILE: evidenceFile,
       },
     });
-    expect(result.error).toBeUndefined();
-    expect(result.status).toBe(expectedStatus);
+    try {
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(expectedStatus);
+      if (expectedStatus === 0) {
+        expect(fs.readFileSync(evidenceFile, 'utf-8')).toBe(
+          'REDIS=PONG\nPG_READY=accepting connections\nPG_QUERY=1\nSTATUS=PASS\n',
+        );
+      } else {
+        expect(fs.existsSync(evidenceFile)).toBe(false);
+      }
+    } finally {
+      fs.rmSync(evidenceDir, { recursive: true, force: true });
+    }
+  });
+
+  it('hands off persisted evidence instead of repeating credentialed service checks', () => {
+    const prompt = source.split(/^---$/m)[2];
+
+    expect(connectivityStep.run).toContain('/tmp/gh-aw/smoke-services/connectivity.txt');
+    expect(prompt).toContain('cat /tmp/gh-aw/smoke-services/connectivity.txt');
+    expect(prompt).toContain('Do NOT rerun these checks');
+    expect(prompt).toContain('If the file is missing or unreadable, mark every check ❌');
+    expect(prompt).not.toMatch(/testpass|PGPASSWORD|psql -h|redis-cli -h/);
   });
 
   it('disables GitHub MCP and specifies ordered safe-output instructions', () => {

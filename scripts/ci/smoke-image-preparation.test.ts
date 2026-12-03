@@ -210,6 +210,7 @@ ${command}
           PATH: process.env.PATH,
           GITHUB_ENV: path.join(directory, 'env'),
           CALLS: callsPath,
+          SMOKE_SERVICES_EVIDENCE_FILE: path.join(directory, 'evidence', 'connectivity.txt'),
         },
       });
       expect(probeResult.error).toBeUndefined();
