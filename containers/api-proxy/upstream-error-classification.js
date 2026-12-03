@@ -53,7 +53,7 @@ function parseUpstreamRejection(body) {
   };
 }
 
-function isSystemOneEndpointRejection(status, { code, message }) {
+function isDecisionEndpointRejection(status, { code, message }) {
   if (status !== 400 && status !== 404) return false;
   return (status === 404 && code === 'model_not_found') || DECISION_ENDPOINT_ERRORS.has(code) ||
     ((code === 'provider_unavailable' || code === 'invalid_request_error') && typeof message === 'string' &&
@@ -61,7 +61,7 @@ function isSystemOneEndpointRejection(status, { code, message }) {
 }
 
 module.exports = {
-  isSystemOneEndpointRejection,
+  isDecisionEndpointRejection,
   parseModelNotSupportedFromBody,
   parseModelEndpointBlockedFromBody,
   parseUpstreamRejection,

@@ -10,7 +10,7 @@ const {
   auditTrack,
 } = require('./token-persistence');
 const { warnCacheReadRollupMismatch, mergeBudgetFields } = require('./token-tracker-shared');
-const { isSystemOneEndpointRejection, parseUpstreamRejection } = require('./upstream-error-classification');
+const { isDecisionEndpointRejection, parseUpstreamRejection } = require('./upstream-error-classification');
 const {
   extractUsageFromTrackedState,
   hasCompleteModelUsage,
@@ -191,9 +191,9 @@ function recordUsage(state, proxyRes, opts, usage, normalized, model, duration) 
 function finalizeHttpTracking(state, proxyRes, opts) {
   const { onSpanEnd } = opts;
   const status = proxyRes.statusCode;
-  const trackRejection = opts.trackSystemOneRejection && (status === 400 || status === 404) &&
+  const trackRejection = opts.automaticDecision && (status === 400 || status === 404) &&
     !state.streaming && !state.overflow &&
-    isSystemOneEndpointRejection(status, parseUpstreamRejection(Buffer.concat(state.chunks)));
+    isDecisionEndpointRejection(status, parseUpstreamRejection(Buffer.concat(state.chunks)));
   let missingUsageAfterSpan = false;
   if ((status < 200 || status >= 300) && !trackRejection) {
     skipUnsuccessfulResponse(proxyRes, opts);
@@ -202,7 +202,7 @@ function finalizeHttpTracking(state, proxyRes, opts) {
     const { streaming, compressed, contentEncoding } = state;
     const duration = Date.now() - startTime;
     const { usage, model: responseModel } = extractUsageFromTrackedState(state);
-    const model = opts.preferDispatchedModel ? opts.requestModel || responseModel : responseModel;
+    const model = opts.automaticDecision ? opts.requestModel || responseModel : responseModel;
 
     logRequest('debug', 'token_track_end', {
       request_id: requestId,

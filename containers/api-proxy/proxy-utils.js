@@ -11,6 +11,7 @@
 const { URL } = require('url');
 
 const SYSTEM_ONE_PATH = '/v1/systemone';
+const DECISIONS_PATH = '/v1/decisions';
 
 /**
  * Normalizes an API target value to a host (including its port), optionally prefixed with an
@@ -386,6 +387,7 @@ module.exports = {
   normalizeBasePath,
   buildUpstreamPath,
   SYSTEM_ONE_PATH,
+  DECISIONS_PATH,
   getDecisionProtocol,
   getPricingEndpoint,
   stripGeminiKeyParam,

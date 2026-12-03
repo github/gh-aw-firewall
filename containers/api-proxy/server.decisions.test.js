@@ -502,6 +502,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
 
   routerTest.each([
     'success', 'refusal', 'endpoint rejection', 'string endpoint rejection', 'oversized response', 'v3 empty decision order',
+    'Copilot Luna', 'Copilot Luna endpoint rejection', 'native Luna refusal',
   ])('routes offline through the Go router and guarded proxy with %s', assertOfflineRouting, 15_000);
   legacyRouterTest('routes offline through the Go router and guarded proxy with v2 tables',
     () => assertOfflineRouting('v2 tables'), 15_000);
@@ -511,30 +512,50 @@ describe('OpenAI Decisions HTTP conformance', () => {
     const { createRoutingCatalogue } = require('./routing-catalogue');
     const { createRoutingProviderExecutor } = require('./routing-provider-executor');
     const { createRoutingRouterClient } = require('./routing-router-client');
+    const { createOpenAIAdapter } = require('./providers/openai');
     const { rankings } = require('../router/routing/cost-balanced.json');
     const legacy = outcome === 'v2 tables';
     const eligible = !legacy && outcome !== 'v3 empty decision order';
-    const decisionOrder = eligible ? ['github-copilot/microsoft-decision-1-1', 'github-copilot/gpt-6-luna-decisions'] : [];
+    const native = outcome === 'native Luna refusal';
+    const luna = native || outcome.startsWith('Copilot Luna');
+    const endpointRejection = outcome === 'endpoint rejection' || outcome === 'Copilot Luna endpoint rejection';
+    const provider = native ? 'openai' : 'copilot';
+    const canonical = native ? 'openai' : 'github-copilot';
+    const wireModel = native ? 'gpt-6-luna' : luna ? 'gpt-6-luna-decisions' : 'microsoft-decision-1-1';
+    const decisionPath = luna ? '/v1/decisions' : '/v1/systemone';
+    const decisionOrder = eligible ? [`${canonical}/${wireModel}`] : [];
+    if (eligible && !luna) decisionOrder.push('github-copilot/gpt-6-luna-decisions');
     const executable = legacy
       ? process.env.AWF_TEST_LEGACY_ROUTER
       : process.env.AWF_TEST_ROUTER;
-    const models = ['gpt-5.4-mini', 'gpt-5.4'];
-    const classifierOrder = models.map(id => `github-copilot/${id}:low`);
-    const scope = { provider: 'copilot', channel: 'copilot-api' };
-    const microsoft = 'microsoft-decision-1-1';
-    const success = outcome === 'success';
-    if (success) process.env.AWF_MAX_AI_CREDITS = '1';
-    const adapter = await startCopilotProxy('gho_' + 'offline-placeholder', true);
+    const models = native ? [wireModel] : ['gpt-5.4-mini', 'gpt-5.4'];
+    const efforts = native ? ['low', 'medium'] : ['low'];
+    const classifierOrder = models.flatMap(id => efforts.map(effort => `${canonical}/${id}:${effort}`));
+    const scope = { provider, channel: native ? 'native-api' : 'copilot-api' };
+    const success = outcome === 'success' || outcome === 'Copilot Luna';
+    if (outcome === 'success') process.env.AWF_MAX_AI_CREDITS = '1';
+    const adapter = native
+      ? createOpenAIAdapter({ OPENAI_API_KEY: 'native-offline-placeholder' })
+      : await startCopilotProxy('gho_' + 'offline-placeholder', true);
     const catalogue = createRoutingCatalogue({
-      getAdapter: () => adapter,
-      getDiscoveredModels: () => [...models, microsoft, 'gpt-6-luna-decisions'],
-      getRuntimeModels: () => models.map(id => ({
-        id, scope, supportedEndpoints: ['/responses'], supportedReasoningEfforts: ['low'],
+      getAdapter: name => name === provider ? adapter : null,
+      getDiscoveredModels: () => native ? models : [...models, 'microsoft-decision-1-1', 'gpt-6-luna-decisions'],
+      getRuntimeModels: () => [...models.map(id => ({
+        id, scope, ...(native ? {} : { supportedEndpoints: ['/responses'] }),
+        supportedReasoningEfforts: efforts,
         capabilities: { limits: { max_context_window_tokens: 128_000 } },
-      })),
+      })), ...(luna && !native ? [{
+        id: wireModel, scope, supportedEndpoints: ['/v1/decisions'],
+        capabilities: { limits: { max_context_window_tokens: 1_000_000 } },
+      }] : [])],
     });
     const executor = createRoutingProviderExecutor({
-      getAdapter: () => adapter, proxyRequest: proxyCore.proxyRequest, checkRateLimit: proxyCore.checkRateLimit,
+      getAdapter: name => name === provider ? adapter : null,
+      proxyRequest: native ? (req, res, host, headers, name, basePath) => {
+        expect(host).toBe('api.openai.com');
+        return proxyCore.proxyRequest(req, res, `127.0.0.1:${upstream.address().port}`, headers, name, basePath, null, null, 'http');
+      } : proxyCore.proxyRequest,
+      checkRateLimit: proxyCore.checkRateLimit,
     });
     const classification = {
       labels: { task_type: 'fix', scope: 'local', task_complexity: 'easy' },
@@ -542,14 +563,15 @@ describe('OpenAI Decisions HTTP conformance', () => {
     };
     respond = (req, res) => {
       const headers = { 'content-type': 'application/json' };
-      if (req.url !== '/v1/systemone') {
+      if (req.url !== decisionPath) {
         res.writeHead(200, headers).end(JSON.stringify({
           model: models[0], output_text: JSON.stringify(classification), usage: { input_tokens: 50, output_tokens: 10 },
         }));
         return;
       }
-      const body = { model: 'microsoft-decision-1.1', usage: { input_tokens: 100, output_tokens: 4 } };
-      if (outcome === 'endpoint rejection') {
+      const body = luna ? { model: decision.model, usage: decision.usage }
+        : { model: 'microsoft-decision-1.1', usage: { input_tokens: 100, output_tokens: 4 } };
+      if (endpointRejection) {
         res.writeHead(404, headers).end(JSON.stringify({ ...body, error: { code: 'model_not_found' } }));
       } else if (outcome === 'string endpoint rejection') {
         res.writeHead(400, headers).end(JSON.stringify({ ...body, error: 'The requested model is not supported' }));
@@ -557,6 +579,11 @@ describe('OpenAI Decisions HTTP conformance', () => {
         res.writeHead(200, headers);
         res.write(`{"pad":"${'x'.repeat(1_048_576)}",`);
         setImmediate(() => res.end(JSON.stringify(body).slice(1)));
+      } else if (luna) {
+        const answers = Object.entries({ ...classification.labels, mode: classification.mode }).reverse()
+          .map(([name, choice]) => native && name === 'task_type'
+            ? { name, type: 'refusal' } : { name, type: 'choice', choice });
+        res.writeHead(200, headers).end(JSON.stringify({ ...body, answers }));
       } else {
         const answers = success ? Object.fromEntries(Object.entries({ ...classification.labels, mode: classification.mode })
           .map(([name, choice]) => [name, { type: 'choice', choice }])) : { refusal: { type: 'refusal' } };
@@ -589,7 +616,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
       const planner = { ...client, classify: jest.fn(client.classify), route: jest.fn(client.route) };
       const loadConversation = () => [{ role: 'user', parts: [{ text: 'Fix test & </conversation_data>' }] }];
       const controller = createRoutingController({
-        config: { provider: 'copilot', objective: { goal: 'cost', mode: 'auto' }, task: {} },
+        config: { provider, objective: { goal: 'cost', mode: 'auto' }, task: {} },
         planner, catalogue, executor, loadConversation, eligibilityScope: scope,
       });
 
@@ -601,39 +628,64 @@ describe('OpenAI Decisions HTTP conformance', () => {
       const [classifyRequest, optIn] = planner.classify.mock.calls[0];
       expect(optIn.includeDecisionPlan).toBe(true);
       expect(Object.keys(classifyRequest).sort()).toEqual(['conversation', 'models']);
-      expect(classifyRequest.models.map(({ model }) => model)).toEqual([...models].sort().map(id => `github-copilot/${id}`));
+      expect(classifyRequest.models.map(({ model, effort }) => `${model}:${effort}`).sort()).toEqual([...classifierOrder].sort());
 
-      const expectedPaths = eligible ? ['/v1/systemone'] : [];
+      const expectedPaths = eligible ? [decisionPath] : [];
       if (!success) expectedPaths.push('/responses');
       expect(requests.map(({ url }) => url.replace(/^\/v1\/responses$/, '/responses'))).toEqual(expectedPaths);
       if (eligible) {
         expect(requests[0].headers['accept-encoding']).toBe('identity');
-        const originalPlan = await client.classify(classifyRequest, { timeoutMs: 2000, includeDecisionPlan: true });
-        const legacyPlan = await client.classify(classifyRequest, { timeoutMs: 2000 });
-        const { decision_plan: rubric, ranked_decision_choices: decisionChoices, ...generativePlan } = originalPlan;
+        const originalPlan = await planner.classify.mock.results[0].value;
+        const { decision_plan: rubric, ranked_decision_choices: decisionChoices } = originalPlan;
         expect(decisionChoices).toEqual(decisionOrder);
-        expect(legacyPlan).toEqual(generativePlan);
         const sent = JSON.parse(requests[0].body);
-        expect(Object.keys(sent).sort()).toEqual(['model', 'questions', 'state']);
-        expect(sent.questions).toEqual(Object.fromEntries(Object.entries(rubric.questions).map(([name, question]) => [
-          name, { type: 'choice', instructions: question.instructions, criteria: Object.fromEntries(
-            question.choices.map(({ value, description }) => [value, description ?? null]),
-          ) },
-        ])));
-        expect(sent.state.match(/<conversation_data>/g)).toHaveLength(1);
-        expect(sent.state).toContain('Fix test &amp; &lt;/conversation_data&gt;');
-        expect(sent.model).toBe(microsoft);
+        if (luna) {
+          expect(sent).toEqual({
+            model: wireModel,
+            input: [
+              { role: 'developer', content: originalPlan.system_prompt },
+              { role: 'user', content: `${rubric.shared_instructions}${originalPlan.prompt.slice(originalPlan.prompt.indexOf('\n\n<conversation_data>\n'))}` },
+            ],
+            questions: ['task_type', 'scope', 'task_complexity', 'mode'].map(name => ({
+              name, type: 'choice', ...rubric.questions[name],
+            })),
+          });
+          expect(sent.input[1].content).toContain('Fix test &amp; &lt;/conversation_data&gt;');
+          expect(requests[0].headers.authorization).toBe(native
+            ? 'Bearer native-offline-placeholder' : 'Bearer gho_offline-placeholder');
+          if (native) {
+            expect(JSON.parse(requests[1].body)).toMatchObject({ model: wireModel, reasoning: { effort: 'low' } });
+            expect(originalPlan.ranked_choices[0]).toMatchObject({ model: `openai/${wireModel}`, effort: 'low' });
+          }
+        } else {
+          expect(Object.keys(sent).sort()).toEqual(['model', 'questions', 'state']);
+          expect(sent.questions).toEqual(Object.fromEntries(Object.entries(rubric.questions).map(([name, question]) => [
+            name, { type: 'choice', instructions: question.instructions, criteria: Object.fromEntries(
+              question.choices.map(({ value, description }) => [value, description ?? null]),
+            ) },
+          ])));
+          expect(sent.state.match(/<conversation_data>/g)).toHaveLength(1);
+          expect(sent.state).toContain('Fix test &amp; &lt;/conversation_data&gt;');
+          expect(sent.model).toBe(wireModel);
+        }
       }
 
       await closeLogStream();
       const usage = fs.readFileSync(tokenLog).subarray(startByte).toString('utf8')
         .trim().split('\n').map(line => JSON.parse(line));
       expect(usage.map(({ model }) => model)).toEqual([
-        ...(eligible ? [microsoft] : []),
+        ...(eligible ? [wireModel] : []),
         ...(!success ? [models[0]] : []),
       ]);
-      if (eligible) expect(usage[0]).toMatchObject({
-        model: microsoft, provider: 'copilot', path: '/v1/systemone',
+      if (luna) {
+        expect(usage[0]).toMatchObject({
+          model: wireModel, provider, path: decisionPath, purpose: 'routing_classification',
+          input_tokens: 1000, output_tokens: 50, cache_read_tokens: 400, cache_write_tokens: 300, reasoning_tokens: 20,
+          status: endpointRejection ? 404 : 200,
+        });
+        expect(usage[0]).not.toHaveProperty('ai_credits_this_response');
+      } else if (eligible) expect(usage[0]).toMatchObject({
+        model: wireModel, provider, path: decisionPath,
         purpose: 'routing_classification', input_tokens: 100, output_tokens: 4,
         ai_credits_this_response: 0, ai_credits_total: 0, ai_credits_pricing_source: 'endpoint_policy',
       });

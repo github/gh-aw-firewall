@@ -1,11 +1,14 @@
 'use strict';
 
-const { decodeSystemOne } = require('./routing-decision-classifier');
+const { decodeDecisionResponse } = require('./routing-decision-classifier');
+const { createRoutingCatalogue } = require('./routing-catalogue');
 const { createHarness, VALID_CLASSIFICATION, classifierBody, snapshot } = require('./routing-controller.helpers');
 const { createSystemClock } = require('./routing-planner');
 
 const MICROSOFT = 'microsoft-decision-1-1';
 const SECOND_DECISION = 'second-systemone';
+const COPILOT_LUNA = 'gpt-6-luna-decisions';
+const NATIVE_LUNA = 'gpt-6-luna';
 const decisionModel = id => ({ id, protocols: ['systemone'], contextWindow: 32_767, automaticSelectionEligible: false });
 const generativeModels = ['a-test', 'b-test'].map(id => ({
   id, efforts: ['low'], protocols: ['responses'], contextWindow: 128_000,
@@ -39,7 +42,7 @@ function answersFor(overrides = {}) {
 const response = body => ({ statusCode: 200, body: Buffer.from(JSON.stringify(body)) });
 const generativeSuccess = () => ({ statusCode: 200, body: classifierBody(JSON.stringify(VALID_CLASSIFICATION)) });
 
-describe('System One classifier', () => {
+describe('Decision classifiers', () => {
   beforeEach(() => {
     const env = { ...process.env };
     for (const key of ['AWF_MAX_AI_CREDITS', 'AWF_DEFAULT_AI_CREDITS_PRICING', 'AWF_ALLOWED_MODELS', 'AWF_DISALLOWED_MODELS']) {
@@ -97,7 +100,7 @@ describe('System One classifier', () => {
       });
 
       await expect(controller.run()).resolves.toMatchObject({ ok: true, selection: { provider } });
-      expect(planner.classify.mock.calls[0][1].includeDecisionPlan).toBe(false);
+      expect(planner.classify.mock.calls[0][1].includeDecisionPlan).toBe(provider === 'openai');
       expect(getSnapshot.mock.calls.map(([request]) => request.provider)).toEqual([provider]);
       expect(calls.execute).toEqual([expect.objectContaining({ provider, path, body: expect.objectContaining({ model: id }) })]);
       expect(calls.route[0].classification).toEqual(VALID_CLASSIFICATION);
@@ -174,15 +177,67 @@ describe('System One classifier', () => {
     const answers = answersFor({ scope: 'unknown', mode: 'unknown' });
     answers.scope.probabilities = { cross_system: 0.1, subsystem: 0.3, multi_file: 0.3, local: 0.1, unknown: 0.4 };
     answers.mode.probabilities = { robust: 0.5, economy: 0.1, balanced: 0.3 };
-    expect(decodeSystemOne({ answers }, questions)).toEqual({
+    expect(decodeDecisionResponse('systemone', { answers }, questions)).toEqual({
       classification: { labels: { ...VALID_CLASSIFICATION.labels, scope: 'multi_file' }, mode: 'robust' },
     });
     answers.scope.probabilities.local = Number.NaN;
-    expect(decodeSystemOne({ answers }, questions)).toEqual({ reason: 'invalid_classifier_output' });
+    expect(decodeDecisionResponse('systemone', { answers }, questions)).toEqual({ reason: 'invalid_classifier_output' });
     answers.task_type.choice = 'unknown';
-    expect(decodeSystemOne({ answers }, questions)).toEqual({
+    expect(decodeDecisionResponse('systemone', { answers }, questions)).toEqual({
       classification: { labels: { task_type: 'unknown', scope: 'unknown', task_complexity: 'unknown' }, mode: 'unknown' },
     });
+  });
+
+  it.each([
+    ['copilot', 'live endpoint mismatch', 'github-copilot', COPILOT_LUNA, 'copilot-api'],
+    ['copilot', 'no Decisions tariff', 'github-copilot', COPILOT_LUNA, 'copilot-api'],
+    ['openai', 'no Decisions tariff', 'openai', NATIVE_LUNA, 'native-api'],
+    ['openai', 'a noncanonical upstream path', 'openai', NATIVE_LUNA, 'native-api'],
+  ])('skips %s Luna Decisions when there is %s', async (provider, reason, canonical, id, channel) => {
+    if (reason === 'no Decisions tariff') {
+      process.env.AWF_MAX_AI_CREDITS = '1';
+      process.env.AWF_DEFAULT_AI_CREDITS_PRICING = '{"input":1,"cachedInput":1,"cacheWrite":1,"output":1}';
+    }
+    const models = [
+      { id: 'gpt-5.4', supportedEndpoints: ['/responses'], supportedReasoningEfforts: ['low'] },
+      { id, supportedEndpoints: [reason === 'live endpoint mismatch' ? '/responses' : '/v1/decisions'] },
+    ].map(model => ({ ...model, capabilities: { limits: { max_context_window_tokens: 128_000 } } }));
+    const catalogue = createRoutingCatalogue({
+      getAdapter: name => ({
+        name, isEnabled: () => true, getRoutingProviderIdentity: () => canonical,
+        getTargetHost: () => provider === 'copilot' ? 'api.githubcopilot.com' : 'api.openai.com',
+        getBasePath: () => reason === 'a noncanonical upstream path' ? '/custom' : '/v1',
+      }),
+      getDiscoveredModels: () => models.map(model => model.id),
+      getRuntimeModels: () => models,
+    });
+    const { controller, calls } = createHarness({
+      provider,
+      dependencies: { catalogue, eligibilityScope: { provider, channel } },
+      classifyResponse: req => ({ ...plan(req.models), ranked_decision_choices: [`${canonical}/${id}`] }),
+    });
+    await expect(controller.run()).resolves.toMatchObject({ ok: true, degradedClassification: false });
+    expect(calls.execute.map(req => [req.path, req.body.model])).toEqual([['/responses', 'gpt-5.4']]);
+  });
+
+  it('uses the rubric order to break probability ties and rejects ambiguous named answers', () => {
+    const answers = Object.entries(answersFor({ scope: 'unknown' })).map(([name, answer]) => ({ name, ...answer }));
+    const scope = answers.find(({ name }) => name === 'scope');
+    scope.probabilities = [
+      { value: 'cross_system', probability: 0.1 },
+      { value: 'subsystem', probability: 0.3 },
+      { value: 'multi_file', probability: 0.3 },
+      { value: 'local', probability: 0.1 },
+    ];
+    expect(decodeDecisionResponse('decisions', { answers }, questions)).toEqual({
+      classification: { ...VALID_CLASSIFICATION, labels: { ...VALID_CLASSIFICATION.labels, scope: 'multi_file' } },
+    });
+    const duplicate = [...answers.slice(0, -1), answers[0]];
+    expect(decodeDecisionResponse('decisions', { answers: duplicate }, questions))
+      .toEqual({ reason: 'invalid_classifier_output' });
+    scope.probabilities.push({ value: 'multi_file', probability: 0.1 });
+    expect(decodeDecisionResponse('decisions', { answers }, questions))
+      .toEqual({ reason: 'invalid_classifier_output' });
   });
 
   it.each([['planner', 20_000, 10_000], ['inference', 50_000, 40_000]])(

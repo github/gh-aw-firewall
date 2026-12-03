@@ -13,6 +13,7 @@ const path = require('path');
 const { logRequest } = require('./logging');
 const { callerRecordFields } = require('./caller-header');
 const { STEERING_TRIGGER_THRESHOLD } = require('./guards/steering-thresholds');
+const { getPricingEndpoint } = require('./proxy-utils');
 
 // Token usage log file path (inside the mounted log volume)
 const TOKEN_LOG_DIR = process.env.AWF_TOKEN_LOG_DIR || '/var/log/api-proxy';
@@ -318,6 +319,8 @@ function buildTokenUsageRecord(normalized, opts) {
     output_tokens: normalized.output_tokens,
     cache_read_tokens: normalized.cache_read_tokens,
     cache_write_tokens: normalized.cache_write_tokens,
+    ...(purpose === 'routing_classification' && normalized.reasoning_tokens > 0 && getPricingEndpoint(reqPath) === 'decisions'
+      ? { reasoning_tokens: normalized.reasoning_tokens } : {}),
     duration_ms: duration,
     response_bytes: responseBytes,
     ...callerRecordFields(purpose, caller),
