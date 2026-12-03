@@ -92,8 +92,6 @@ function resolveCopilotCredentials(env, rawTarget) {
   const databricksSelected = (env.AWF_AUTH_TYPE || '').trim().toLowerCase() === 'github-oidc'
     && (env.AWF_AUTH_PROVIDER || '').trim().toLowerCase() === 'databricks'
     && !!(env.COPILOT_API_TARGET || '').trim();
-  // Fine-grained PATs require bearer authentication on every Copilot target. OAuth and classic
-  // PATs retain the target-dependent token prefix required by Enterprise hosts.
   const githubTokenAuthPrefix = getGitHubTokenAuthPrefix(githubToken, rawTarget, env);
   const authPrefix = apiKey ? 'Bearer' : githubTokenAuthPrefix;
   const inferenceCredentialSource = apiKey ? 'provider_api_key' : githubToken ? 'github_token' : 'none';
@@ -252,9 +250,8 @@ function isGhesInstance(resolvedTarget, env = process.env) {
 }
 
 /**
- * GitHub-hosted Copilot endpoints that authenticate a GitHub OAuth/PAT token
- * directly and therefore require the `token <value>` Authorization prefix
- * (rather than `Bearer <value>`) for GitHub credentials.
+ * GitHub-hosted Copilot endpoints where AWF uses the `token <value>`
+ * Authorization prefix for OAuth tokens and classic PATs.
  *
  * Enterprise and Business endpoints behave this way; the standard
  * `api.githubcopilot.com` endpoint and GHEC data-residency targets instead
@@ -269,18 +266,17 @@ function isGhecCopilotApiTarget(target) {
   return /^copilot-api\.[^.]+\.ghe\.com$/.test(target);
 }
 
-function isFineGrainedPat(token) {
-  return typeof token === 'string' && token.startsWith('github_pat_');
-}
-
 function getGitHubTokenAuthPrefix(token, resolvedTarget, env = process.env) {
-  if (isFineGrainedPat(token)) return 'Bearer';
+  // Business and Enterprise reject the legacy scheme for these token types.
+  if (typeof token === 'string' && (token.startsWith('github_pat_') || token.startsWith('ghs_'))) {
+    return 'Bearer';
+  }
   return copilotTargetRequiresGitHubTokenPrefix(resolvedTarget, env) ? 'token' : 'Bearer';
 }
 
 /**
- * Decide whether a GitHub OAuth/PAT token sent to the Copilot API must use the
- * `token <value>` Authorization prefix instead of `Bearer <value>`.
+ * Decide whether to use the legacy `token <value>` Authorization prefix based
+ * on the Copilot target and platform, after any credential-specific override.
  *
  * This is true when either:
  *   1. The resolved target is a known GitHub-hosted Copilot endpoint that
@@ -293,16 +289,13 @@ function getGitHubTokenAuthPrefix(token, resolvedTarget, env = process.env) {
  * An explicit non-GHES AWF_PLATFORM_TYPE overrides the GHES heuristics (case 2)
  * but never overrides known catalog endpoints (case 1).
  *
- * BYOK API keys always use `Bearer`; this predicate only governs the GitHub
- * token case (callers gate on the absence of a real BYOK key).
- *
  * @param {string} resolvedTarget - The resolved Copilot API target hostname
  * @param {Record<string, string|undefined>} env - Environment variables
  * @returns {boolean}
  */
 function copilotTargetRequiresGitHubTokenPrefix(resolvedTarget, env = process.env) {
   // Known GitHub-hosted Copilot endpoints always require the 'token' prefix for
-  // GitHub OAuth/PAT credentials, regardless of platform type. This check must
+  // GitHub OAuth tokens and classic PATs, regardless of platform type. This check must
   // come before the AWF_PLATFORM_TYPE guard so that an explicit platform type
   // does not suppress the required 'token' prefix.
   const target = getCopilotTargetIdentity(resolvedTarget);
