@@ -441,6 +441,7 @@ describe('integration suite workflow', () => {
     { log: '#3 preparing build cache for export\\n#3 writing layer sha256:abc 12.34MB done\\n#3 DONE 1.0s', warning: false },
     { log: '#3 ERROR: failed to export cache: timeout', warning: true },
     { log: '#3 preparing build cache for export\\n#3 ERROR: maximum timeout reached', warning: true },
+    { log: '#3 preparing build cache for export\\n#3 2.5s error writing layer: no space left on device', warning: true },
     { log: '#3 exporting to GitHub Actions Cache\\n#3 ERROR: permission denied', warning: true },
     { log: 'ERROR: failed to solve: cache export failed', warning: true },
     { log: '#3 error writing layer: timeout', warning: true },

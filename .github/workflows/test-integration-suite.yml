@@ -64,9 +64,9 @@ jobs:
                 status=$?
               fi
               if awk '
+                tolower($0) ~ /^#[0-9]+ (preparing build cache for export|exporting.*cache)/ { exporters[$1] = 1 }
+                exporters[$1] && tolower($0) ~ /error:|failed|error writing (layer|config)/ { failed = 1 }
                 /^#[0-9]+ / && tolower($2) !~ /^(error:?|failed|exporting|preparing|writing)$/ { next }
-                tolower($0) ~ /preparing build cache for export|exporting.*cache/ { exporters[$1] = 1 }
-                exporters[$1] && /ERROR:|error:|failed/ { failed = 1 }
                 tolower($0) ~ /(error|failed).*export.*cache|export.*cache.*(error|failed)|cache.*export.*(error|failed)|error writing (layer|config)/ { failed = 1 }
                 END { exit !failed }
               ' "$log_file"; then
