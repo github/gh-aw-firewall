@@ -190,5 +190,11 @@ this prefix followed immediately by the enclave result's compact JSON:
 ENCLAVE_ISSUES_READ_PASS {"list_read":true,"issue_read":true,"comments_read":true,"issue_number":<discovered number>}
 ```
 
-For any failure, call `safeoutputs missing_data`; never report a failure through
-`noop`.
+For any failure (including an enclave error, any false boolean, a zero issue
+number, or an invalid/missing result), call `report_incomplete` on the `safeoutputs`
+MCP server with a concise reason based only on the bounded enclave result. Never
+report a failure through `noop`. `report_missing_data` is diagnostic only and
+does not replace this terminal output.
+
+Finish with exactly one terminal safe output: `noop` on success or
+`report_incomplete` on failure.

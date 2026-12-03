@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 import * as yaml from 'js-yaml';
 import Ajv from 'ajv';
 import { applyGeneralWorkflowPatches } from './apply-general-workflow-patches';
@@ -327,5 +327,53 @@ ${command.replace('/usr/local/bin/awf', JSON.stringify(awf))} --config /tmp/awf-
     expect(source).toContain('max-output-bytes: 1024');
     expect(source).toContain('"issue_number": { "type": "integer"');
     expect(source).toContain('ENCLAVE_ISSUES_READ_PASS');
+  });
+
+  it('requires a terminal incomplete output on every failure path', () => {
+    expect(source).toContain('call `report_incomplete` on the `safeoutputs`');
+    expect(source).toContain('reason based only on the bounded enclave result');
+    expect(source).toContain('Never\nreport a failure through `noop`');
+    expect(source).toContain('`report_missing_data` is diagnostic only');
+    expect(source).toContain('Finish with exactly one terminal safe output');
+    expect(source).toContain('`report_incomplete` on failure');
+    expect(source).not.toContain('call `safeoutputs missing_data`');
+    const manifest = JSON.parse(lock.match(/^# gh-aw-manifest: (.+)$/m)![1]) as {
+      mcp_servers: Array<{ name: string; tools: string[] }>;
+    };
+    expect(manifest.mcp_servers.find(server => server.name === 'safeoutputs')?.tools)
+      .toEqual(expect.arrayContaining(['noop', 'report_incomplete']));
+  });
+
+  it.each([
+    ['successful reads', { type: 'noop', message: 'ENCLAVE_ISSUES_READ_PASS ' +
+      '{"list_read":true,"issue_read":true,"comments_read":true,"issue_number":42}' }, true],
+    ['failed comments read', { type: 'noop', message: 'ENCLAVE_ISSUES_READ_PASS ' +
+      '{"list_read":true,"issue_read":true,"comments_read":false,"issue_number":42}' }, false],
+    ['incomplete result', { type: 'report_incomplete', reason: 'comments read failed' }, false],
+    ['diagnostic only', { type: 'report_missing_data', reason: 'comments read failed' }, false],
+  ])('keeps the success validator fail-closed for %s', (_name, output, passes) => {
+    const frontmatter = yaml.load(source.split('---')[1]) as {
+      'post-steps': Array<{ name: string; run: string }>;
+    };
+    const run = frontmatter['post-steps'].find(step =>
+      step.name === 'Validate read-only enclave invocation')!.run;
+    const script = run.split("<<'NODE'\n")[1].split('\nNODE')[0];
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'enclave-issues-output-'));
+    try {
+      const audit = path.join(directory, 'audit.jsonl');
+      const outputs = path.join(directory, 'outputs.jsonl');
+      fs.writeFileSync(audit, JSON.stringify({
+        kind: 'invocation', repo: 'github/gh-aw', sensitivity: 'internal',
+      }) + '\n');
+      fs.writeFileSync(outputs, JSON.stringify(output) + '\n');
+      const result = spawnSync(process.execPath, ['-', audit, outputs], {
+        input: script, encoding: 'utf8', timeout: 5000,
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(passes ? 0 : 1);
+      if (!passes) expect(result.stderr).toMatch(/agent (?:did not report|reported an invalid)/);
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
