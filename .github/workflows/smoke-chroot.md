@@ -111,17 +111,17 @@ steps:
 
       # Test Python version in chroot
       echo "Testing Python..."
-      CHROOT_PYTHON=$(awf --build-local --allow-domains localhost -- sh -c 'printf "AWF_PYTHON_VERSION="; python3 --version' > "$RAW_DIR/python-raw.log" 2>&1 && grep -oP '^AWF_PYTHON_VERSION=\KPython \d+\.\d+\.\d+$' "$RAW_DIR/python-raw.log") || CHROOT_PYTHON="FAILED"
+      CHROOT_PYTHON=$(awf --build-local --allow-domains localhost -- sh -c 'printf "AWF_PYTHON_VERSION="; python3 --version' > "$RAW_DIR/python-raw.log" 2>&1 && sed -nE 's/^AWF_PYTHON_VERSION=(Python [0-9]+\.[0-9]+\.[0-9]+)$/\1/p' "$RAW_DIR/python-raw.log" | grep .) || CHROOT_PYTHON="FAILED"
       show_raw_on_failure python "$CHROOT_PYTHON"
 
       # Test Node version in chroot
       echo "Testing Node..."
-      CHROOT_NODE=$(awf --build-local --allow-domains localhost -- sh -c 'printf "AWF_NODE_VERSION="; node --version' > "$RAW_DIR/node-raw.log" 2>&1 && grep -oP '^AWF_NODE_VERSION=\Kv\d+\.\d+\.\d+$' "$RAW_DIR/node-raw.log") || CHROOT_NODE="FAILED"
+      CHROOT_NODE=$(awf --build-local --allow-domains localhost -- sh -c 'printf "AWF_NODE_VERSION="; node --version' > "$RAW_DIR/node-raw.log" 2>&1 && sed -nE 's/^AWF_NODE_VERSION=(v[0-9]+\.[0-9]+\.[0-9]+)$/\1/p' "$RAW_DIR/node-raw.log" | grep .) || CHROOT_NODE="FAILED"
       show_raw_on_failure node "$CHROOT_NODE"
 
       # Test Go version in chroot ("go version" prints "go version goX.Y.Z os/arch")
       echo "Testing Go..."
-      CHROOT_GO=$(awf --build-local --allow-domains localhost -- sh -c 'printf "AWF_GO_VERSION="; go version' > "$RAW_DIR/go-raw.log" 2>&1 && grep -oP '^AWF_GO_VERSION=go version \Kgo\d+\.\d+(\.\d+)?(?= |$)' "$RAW_DIR/go-raw.log") || CHROOT_GO="FAILED"
+      CHROOT_GO=$(awf --build-local --allow-domains localhost -- sh -c 'printf "AWF_GO_VERSION="; go version' > "$RAW_DIR/go-raw.log" 2>&1 && sed -nE 's/^AWF_GO_VERSION=go version (go[0-9]+\.[0-9]+(\.[0-9]+)?)( .*)?$/\1/p' "$RAW_DIR/go-raw.log" | grep .) || CHROOT_GO="FAILED"
       show_raw_on_failure go "$CHROOT_GO"
 
       # Save chroot versions
@@ -141,17 +141,17 @@ steps:
       GO_MATCH="NO"
 
       # Compare Python (extract version number - chroot already extracted as "Python X.Y.Z")
-      HOST_PY_NUM=$(echo "$HOST_PYTHON_VERSION" | grep -oP 'Python \d+\.\d+\.\d+' || echo "")
+      HOST_PY_NUM=$(echo "$HOST_PYTHON_VERSION" | sed -nE 's/.*(Python [0-9]+\.[0-9]+\.[0-9]+).*/\1/p')
       CHROOT_PY_NUM="$CHROOT_PYTHON"
       [ "$HOST_PY_NUM" = "$CHROOT_PY_NUM" ] && [ -n "$HOST_PY_NUM" ] && PYTHON_MATCH="YES"
 
       # Compare Node (extract version number - already extracted as v\d+.\d+.\d+)
-      HOST_NODE_NUM=$(echo "$HOST_NODE_VERSION" | grep -oP 'v\d+\.\d+\.\d+' || echo "")
+      HOST_NODE_NUM=$(echo "$HOST_NODE_VERSION" | sed -nE 's/.*(v[0-9]+\.[0-9]+\.[0-9]+).*/\1/p')
       CHROOT_NODE_NUM="$CHROOT_NODE"
       [ "$HOST_NODE_NUM" = "$CHROOT_NODE_NUM" ] && [ -n "$HOST_NODE_NUM" ] && NODE_MATCH="YES"
 
       # Compare Go (extract version number - chroot already extracted as "goX.Y.Z")
-      HOST_GO_NUM=$(echo "$HOST_GO_VERSION" | grep -oP 'go\d+\.\d+(\.\d+)?' || echo "")
+      HOST_GO_NUM=$(echo "$HOST_GO_VERSION" | sed -nE 's/.*(go[0-9]+\.[0-9]+(\.[0-9]+)?).*/\1/p')
       CHROOT_GO_NUM="$CHROOT_GO"
       [ "$HOST_GO_NUM" = "$CHROOT_GO_NUM" ] && [ -n "$HOST_GO_NUM" ] && GO_MATCH="YES"
 

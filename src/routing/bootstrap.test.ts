@@ -161,7 +161,7 @@ describe('routing bootstrap', () => {
       const conversationFile = path.join(tempDir, 'conversation.json');
       writeConversation(conversationFile);
       const config = makeConfig(workDirFor(tempDir), conversationFile);
-      config.modelRouting = { ...config.modelRouting!, adaptiveSummaryFile: path.join(tempDir, 'summary.json') };
+      config.modelRouting = { ...config.modelRouting!, adaptiveSummaryFile: path.join(config.workDir, 'summary.json') };
       expect(() => stageRoutingConversation(config))
         .toThrow('apiProxy.routing.adaptiveSummaryFile must not be in an agent-visible path');
       expect(config.modelRoutingBootstrap).toBeUndefined();
@@ -328,7 +328,7 @@ describe('routing bootstrap', () => {
     }
   });
 
-  it('waits for a valid selection and reports routing failures with exit 78', async () => {
+  it('polls for a valid selection and reports routing failures with exit 78', async () => {
     const outputDir = path.join(tempDir, 'output');
     fs.mkdirSync(outputDir);
     const state = {
@@ -339,15 +339,21 @@ describe('routing bootstrap', () => {
       containerInputFile: '/run/awf-routing/input/conversation.json',
       containerOutputDir: '/run/awf-routing/output',
     };
-    fs.writeFileSync(path.join(outputDir, 'selection.json'), JSON.stringify({
-      schema: 'awf-routing-selection/v1',
-      engine: 'copilot',
-      provider: 'copilot',
-      choice: { id: 'one', model: 'copilot/gpt-5', effort: 'medium' },
-      wire_model: 'gpt-5',
-    }));
-
-    await expect(waitForRoutingSelection(state, 1)).resolves.toBeUndefined();
+    jest.useFakeTimers();
+    try {
+      const selection = waitForRoutingSelection(state, 1_000);
+      fs.writeFileSync(path.join(outputDir, 'selection.json'), JSON.stringify({
+        schema: 'awf-routing-selection/v1',
+        engine: 'copilot',
+        provider: 'copilot',
+        choice: { id: 'one', model: 'copilot/gpt-5', effort: 'medium' },
+        wire_model: 'gpt-5',
+      }));
+      await jest.advanceTimersToNextTimerAsync();
+      await expect(selection).resolves.toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
 
     fs.unlinkSync(path.join(outputDir, 'selection.json'));
     fs.writeFileSync(path.join(outputDir, 'failure.json'), JSON.stringify({
