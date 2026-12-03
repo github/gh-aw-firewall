@@ -10,6 +10,8 @@
 
 const { URL } = require('url');
 
+const SYSTEM_ONE_PATH = '/v1/systemone';
+
 /**
  * Normalizes an API target value to a host (including its port), optionally prefixed with an
  * explicit `http://` scheme.
@@ -383,6 +385,7 @@ module.exports = {
   parseApiTargetAndBasePath,
   normalizeBasePath,
   buildUpstreamPath,
+  SYSTEM_ONE_PATH,
   getDecisionProtocol,
   getPricingEndpoint,
   stripGeminiKeyParam,

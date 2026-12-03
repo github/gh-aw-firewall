@@ -1784,9 +1784,12 @@ providers, older routers, and tables without a decision order keep the
 generative path.
 
 The proxy skips entries it cannot use with the configured provider, model policy,
-context limit, or credit budget. In particular, with an active AI-credit cap it
-skips System One until an endpoint-specific rate is available. Skips do not
-consume attempts. A refusal, unusable answer, or recognized endpoint rejection
+context limit, or credit budget. With an active AI-credit cap, a classifier
+needs a known rate. Automatic `microsoft-decision-1-1` classification sent to
+exactly `/v1/systemone` on first-party GitHub Copilot qualifies at
+[0 AI credits](model-catalogue-publication.md#active-canonical-fallback-pricing).
+Token usage is still recorded, and an exhausted cap still blocks requests.
+Skips do not consume attempts. A refusal, unusable answer, or recognized endpoint rejection
 uses one of the two attempts; the remaining attempt goes to the generative list,
 not another decision model. Usage in uncompressed JSON within the existing
 accounting limits is recorded under the dispatched model and endpoint before

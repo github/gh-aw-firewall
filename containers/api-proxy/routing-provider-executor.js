@@ -8,7 +8,7 @@ const {
 const { createRoutingError } = require('./routing-errors');
 const { isNativeAdapter } = require('./routing-catalogue');
 const { ADMISSION_MODES, evaluateModelAdmission } = require('./model-admission');
-const { SYSTEM_ONE_PATH } = require('./routing-decision-classifier');
+const { SYSTEM_ONE_PATH } = require('./proxy-utils');
 const { isStreamingResponse } = require('./token-parsers');
 
 const MAX_CLASSIFIER_RESPONSE_BYTES = 1_048_576;
