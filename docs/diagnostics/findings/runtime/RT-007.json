@@ -1,0 +1,39 @@
+{
+  "$schema": "../../schema.json",
+  "id": "RT-007",
+  "boundary": "runtime",
+  "title": "Copilot session state falls outside the handoff with EACCES after a host TMPDIR is discarded",
+  "symptoms": [
+    "EACCES while the Copilot agent writes session state",
+    "Host TMPDIR is not forwarded by --env-all",
+    "the sandbox uses private temporary storage"
+  ],
+  "conditions": [
+    "The workflow forwards the host environment with the environment-forwarding flag (--env-all) on an ARC or DinD runner whose host TMPDIR is a non-default private path",
+    "The host TMPDIR is not /tmp, is not set explicitly by --env, --env-file or a sandbox override, and is not excluded with --exclude-env TMPDIR",
+    "Distinguish from a permission problem on the writable /tmp/gh-aw handoff: the failing path is under the discarded host TMPDIR rather than under /tmp/gh-aw"
+  ],
+  "affects": { "runner": "arc-dind", "runtime": "chroot", "provider": "any", "authMode": "any" },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "workaround",
+  "rootCause": "AWF deliberately does not forward an inherited host TMPDIR, because the sandbox uses private tmpfs storage that the host path may not exist or be writable inside. The agent then defaults TMPDIR to /tmp. Earlier releases discarded the value silently, so a tool that still resolved a host-only TMPDIR, such as Copilot session-state derivation, produced EACCES with no diagnostic. The #12227 change keeps the same behavior and adds a warning that names the discarded condition without logging the value.",
+  "probe": {
+    "command": "docker exec awf-agent sh -c 'printf \"%s\\n\" \"${TMPDIR:-unset}\"; test -w \"${TMPDIR:-/tmp}\" && echo writable || echo not-writable'",
+    "expect": "The effective agent TMPDIR should be the sandbox default /tmp (or an explicit sandbox-writable override) and writable. If the warning 'Host TMPDIR is not forwarded' was printed by the awf CLI for this run, the EACCES path is under the discarded host value. The probe does not show the host value, which AWF intentionally does not forward.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Keep the sandbox default private /tmp, or set an explicit sandbox-writable TMPDIR with --env TMPDIR=<sandbox-writable-path> or an env file. Do not restore the host TMPDIR by forwarding the whole host environment, and do not mount the host /tmp to satisfy the tool. Verify that the reported session-state path lies under /tmp/gh-aw before asserting the cause.",
+  "references": [
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/12227", "title": "Warn when --env-all discards host TMPDIR" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/12210", "title": "Cover ARC/DinD Copilot path isolation with private TMPDIR" },
+    { "kind": "code", "ref": "src/services/agent-environment/environment-builder.ts", "title": "Host TMPDIR discard warning and /tmp default" },
+    { "kind": "test", "ref": "src/services/agent-environment/environment-builder.test.ts", "title": "Host TMPDIR warning-condition cases" },
+    { "kind": "test", "ref": "src/compose-generator-arc-dind.test.ts", "title": "ARC/DinD handoff-path TMPDIR regression" },
+    { "kind": "doc", "ref": "docs/environment.md", "title": "Temporary directory environment behavior" },
+    { "kind": "doc", "ref": "docs/arc-dind.md", "title": "ARC/DinD runner guidance" }
+  ],
+  "related": ["A29", "RT-006"],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2026-12-09"
+}

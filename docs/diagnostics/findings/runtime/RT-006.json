@@ -1,0 +1,37 @@
+{
+  "$schema": "../../schema.json",
+  "id": "RT-006",
+  "boundary": "runtime",
+  "title": "ARC DinD agent startup aborts on an inherited NODE_EXTRA_CA_CERTS path absent from the chroot",
+  "symptoms": [
+    "AWF trust policy: missing CA input",
+    "[entrypoint][WARN] NODE_EXTRA_CA_CERTS=<path> is not visible in the agent chroot"
+  ],
+  "conditions": [
+    "The agent runs on an ARC or DinD runner where NODE_EXTRA_CA_CERTS is inherited from the runner and references a file that exists only on the runner filesystem",
+    "AWF_CA_CHROOT is unset and AWF_SSL_BUMP_ENABLED is not true, so the extra path is the only candidate for the optional extra CA input",
+    "Distinguish from an ssl-bump run: with AWF_SSL_BUMP_ENABLED=true an unstaged AWF CA fails closed with 'refusing to start ssl-bump without AWF trust' instead of skipping"
+  ],
+  "affects": { "runner": "arc-dind", "runtime": "chroot", "provider": "any", "authMode": "any" },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "fixed",
+  "rootCause": "The CA resolver previously fell back to the raw NODE_EXTRA_CA_CERTS path when it was absent under /host, passing a nonexistent input to the trust filter, which aborted startup with 'missing CA input'. Current source resolves a relative path against the chroot workdir, requires the candidate to resolve under /host, and skips an absent optional extra with a warning. Mandatory AWF CA trust is still staged and required.",
+  "probe": {
+    "command": "docker exec awf-agent sh -c 'test -n \"${NODE_EXTRA_CA_CERTS:+set}\" && echo NODE_EXTRA_CA_CERTS=set; ls -l /host\"$NODE_EXTRA_CA_CERTS\" 2>&1 | head -1'",
+    "expect": "Reports only whether NODE_EXTRA_CA_CERTS is set and whether its path exists under /host. Read the path value only as a non-secret file location; never print certificate contents. A missing /host path with the current fixed entrypoint is a skipped optional extra (WARN), not a startup failure; a 'missing CA input' abort on the fixed source indicates the wrong source revision or a mandatory AWF CA path, and is not established by this probe alone.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Use source containing the #12189 copy_system_ca_bundle resolver (see containers/agent/lib/chroot-staging.sh). If the bundle is genuinely required for private trust, stage and mount it into the chroot rather than relaxing the filter; do not disable CA verification or distrust-policy checks. If the abort persists on current source, collect the NODE_EXTRA_CA_CERTS form (absolute or relative), CHROOT_WORKDIR, and whether AWF_CA_CHROOT or AWF_SSL_BUMP_ENABLED is set before asserting a cause.",
+  "references": [
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/12189", "title": "Fix ARC DinD startup failures from unresolved extra CA paths" },
+    { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/12185", "title": "ARC DinD: NODE_EXTRA_CA_CERTS not visible to the agent container aborts startup" },
+    { "kind": "code", "ref": "containers/agent/lib/chroot-staging.sh", "title": "copy_system_ca_bundle() optional extra CA resolution" },
+    { "kind": "code", "ref": "containers/agent/trust/filter-ca-store.sh", "title": "Fail-closed trust filter for absent mandatory inputs" },
+    { "kind": "test", "ref": "tests/entrypoint-phase-functions.test.sh", "title": "Optional runner-only extra CA warning and mandatory AWF CA cases" },
+    { "kind": "doc", "ref": "docs/arc-dind.md", "title": "ARC/DinD corporate CA staging" }
+  ],
+  "related": ["RT-005", "A1"],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2026-12-09"
+}
