@@ -18,8 +18,9 @@ function setupTokenTracking(proxyRes, body, {
   const githubCopilotBackend = provider === 'copilot' && targetHost
     ? getReasoningScope(provider, targetHost, targetScheme).deployment === undefined
     : undefined;
-  const preferDispatchedModel = provider === 'copilot' && githubCopilotBackend &&
-    purpose === 'routing_classification' && endpoint !== undefined;
+  const preferDispatchedModel = purpose === 'routing_classification' &&
+    ((provider === 'copilot' && githubCopilotBackend && endpoint !== undefined) ||
+      (provider === 'openai' && endpoint === 'decisions'));
   const requestModel = extractRequestModel(body);
   trackTokenUsage(proxyRes, {
     requestId, provider, path: sanitizeForLog(preferDispatchedModel ? upstreamPath || req.url : req.url),

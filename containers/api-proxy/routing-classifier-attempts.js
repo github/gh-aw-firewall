@@ -2,7 +2,7 @@
 
 const { getModelReasoning } = require('./model-reasoning');
 const { extractClassifierOutput, preflightClassifierRequest } = require('./routing-classifier');
-const { decodeSystemOne, logDecisionOutcome } = require('./routing-decision-classifier');
+const { decodeDecisionResponse, logDecisionOutcome } = require('./routing-decision-classifier');
 const { validateClassifierOutput } = require('./routing-contract');
 const { createRoutingError, RoutingError } = require('./routing-errors');
 const { recordClassifierAttempt } = require('./routing-observation-records');
@@ -113,7 +113,7 @@ async function runClassifierAttempts({
     if (isDecision) {
       const decoded = result.responseTooLarge
         ? { reason: 'classifier_response_too_large' }
-        : decodeSystemOne(result.body, classifierPlan.decision_plan.questions);
+        : decodeDecisionResponse(candidate.protocol, result.body, classifierPlan.decision_plan.questions);
       if (!decoded.classification) {
         degradedReason = decoded.reason;
         logDecisionOutcome(mapping.choice.model, 'fallback', degradedReason);

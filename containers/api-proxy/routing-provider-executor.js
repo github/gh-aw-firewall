@@ -3,21 +3,21 @@
 const { Readable, Writable } = require('stream');
 const { getCurrentGuardChecks } = require('./proxy-guards');
 const {
-  isSystemOneEndpointRejection, parseModelEndpointBlockedFromBody, parseModelNotSupportedFromBody, parseUpstreamRejection,
+  isDecisionEndpointRejection, parseModelEndpointBlockedFromBody, parseModelNotSupportedFromBody, parseUpstreamRejection,
 } = require('./upstream-error-classification');
 const { createRoutingError } = require('./routing-errors');
 const { isNativeAdapter } = require('./routing-catalogue');
 const { ADMISSION_MODES, evaluateModelAdmission } = require('./model-admission');
-const { SYSTEM_ONE_PATH } = require('./proxy-utils');
+const { DECISIONS_PATH, SYSTEM_ONE_PATH } = require('./proxy-utils');
 const { isStreamingResponse } = require('./token-parsers');
 
 const MAX_CLASSIFIER_RESPONSE_BYTES = 1_048_576;
 
 class BufferedResponse extends Writable {
-  constructor(maxBytes, isSystemOne) {
+  constructor(maxBytes, isDecision) {
     super();
     this.maxBytes = maxBytes;
-    this.isSystemOne = isSystemOne;
+    this.isDecision = isDecision;
     this.responseTooLarge = false;
     this.statusCode = 200;
     this.headers = {};
@@ -44,7 +44,7 @@ class BufferedResponse extends Writable {
     }
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     if (this.bytes + buffer.length > this.maxBytes) {
-      if (this.isSystemOne && this.statusCode >= 200 && this.statusCode < 300) {
+      if (this.isDecision && this.statusCode >= 200 && this.statusCode < 300) {
         this.responseTooLarge = true;
         this.chunks.length = 0;
         const contentType = this.headers['content-type']?.split(';', 1)[0].trim().toLowerCase();
@@ -74,7 +74,7 @@ function normalizeResult(result, isDecision) {
   if (result.statusCode >= 200 && result.statusCode < 300) return result;
   const rejection = parseUpstreamRejection(result.body);
   const mayFallback = isDecision
-    ? isSystemOneEndpointRejection(result.statusCode, rejection)
+    ? isDecisionEndpointRejection(result.statusCode, rejection)
     : result.statusCode >= 500 || parseModelNotSupportedFromBody(result.body) || parseModelEndpointBlockedFromBody(result.body);
   if (mayFallback) return { ...result, availabilityFailure: true };
   const { code } = rejection;
@@ -124,7 +124,8 @@ function createRoutingProviderExecutor({
         return Promise.reject(createRoutingError('routing_configuration_error', 'The provider executor requires a trusted routing purpose'));
       }
       const provider = request.provider || 'copilot';
-      const isDecision = provider === 'copilot' && request.path === SYSTEM_ONE_PATH;
+      const isDecision = (provider === 'copilot' && request.path === SYSTEM_ONE_PATH) ||
+        ((provider === 'copilot' || provider === 'openai') && request.path === DECISIONS_PATH);
       const adapter = resolveAdapter(provider);
       if (!isNativeAdapter(adapter, provider)) {
         return Promise.reject(createRoutingError('provider_unavailable', 'The selected native provider is not configured'));

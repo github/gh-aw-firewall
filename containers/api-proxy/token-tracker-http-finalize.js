@@ -10,7 +10,7 @@ const {
   auditTrack,
 } = require('./token-persistence');
 const { warnCacheReadRollupMismatch, mergeBudgetFields } = require('./token-tracker-shared');
-const { isSystemOneEndpointRejection, parseUpstreamRejection } = require('./upstream-error-classification');
+const { isDecisionEndpointRejection, parseUpstreamRejection } = require('./upstream-error-classification');
 const {
   extractUsageFromTrackedState,
   hasCompleteModelUsage,
@@ -193,7 +193,7 @@ function finalizeHttpTracking(state, proxyRes, opts) {
   const status = proxyRes.statusCode;
   const trackRejection = opts.trackSystemOneRejection && (status === 400 || status === 404) &&
     !state.streaming && !state.overflow &&
-    isSystemOneEndpointRejection(status, parseUpstreamRejection(Buffer.concat(state.chunks)));
+    isDecisionEndpointRejection(status, parseUpstreamRejection(Buffer.concat(state.chunks)));
   let missingUsageAfterSpan = false;
   if ((status < 200 || status >= 300) && !trackRejection) {
     skipUnsuccessfulResponse(proxyRes, opts);

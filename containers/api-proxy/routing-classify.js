@@ -2,7 +2,7 @@
 
 const { runClassifierAttempts } = require('./routing-classifier-attempts');
 const { assertPlanningRequestSize, validateClassifyResponse } = require('./routing-contract');
-const { selectDecisionClassifier } = require('./routing-decision-classifier');
+const { selectDecisionClassifier, supportsDecisionClassifier } = require('./routing-decision-classifier');
 const { deepFreezeJson, mapPlannerFailure } = require('./routing-stages');
 
 function sanitizeConversationString(value) {
@@ -39,7 +39,7 @@ async function classifyRouting({
   const classifyRequest = deepFreezeJson({ conversation: sanitizedConversation, models: pool.choices });
   assertPlanningRequestSize(classifyRequest);
 
-  const includeDecisionPlan = pool.snapshot.provider === 'copilot';
+  const includeDecisionPlan = supportsDecisionClassifier(pool.snapshot.provider);
   let classifierPlan;
   try {
     const rawPlan = await callPlanner(({ signal: phaseSignal, timeoutMs }) =>

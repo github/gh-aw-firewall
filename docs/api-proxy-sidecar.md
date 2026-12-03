@@ -1774,18 +1774,22 @@ nonzero.
 
 ### Task classification
 
-When routing is configured for GitHub Copilot and a v3 router table lists
-decision classifiers, the proxy can try Copilot's System One endpoint
-(`/v1/systemone`) before the existing generative classifier order. It sends the
-four rubric questions and one escaped conversation
-in a single request, without reasoning effort, and asks for an uncompressed JSON
-reply. Decision models are never selected to run the agent. Other configured
-providers, older routers, and tables without a decision order keep the
-generative path.
+When a v3 router table lists decision classifiers, the proxy can try Copilot's
+System One endpoint (`/v1/systemone`) or the Decisions endpoint (`/v1/decisions`)
+before the existing generative order. Decisions uses `gpt-6-luna-decisions` on
+GitHub Copilot and `gpt-6-luna` on native OpenAI, with the configured provider's
+credentials and exact endpoint support. Both protocols send the same four
+rubric questions and one escaped conversation, without reasoning effort, and
+ask for an uncompressed JSON reply. Decisions matches choices by answer name,
+not array order. A Decisions call does not remove native Luna from the
+generative order. Other providers, older routers, and tables without a decision
+order keep the generative path.
 
 The proxy skips entries it cannot use with the configured provider, model policy,
 context limit, or credit budget. With an active AI-credit cap, a classifier
-needs a known rate. Automatic `microsoft-decision-1-1` classification sent to
+needs a known endpoint rate. Neither Luna Decisions path has a rate enabled
+for automatic classification, so both are skipped under a cap. Automatic
+`microsoft-decision-1-1` classification sent to
 exactly `/v1/systemone` on first-party GitHub Copilot qualifies at
 [0 AI credits](model-catalogue-publication.md#active-canonical-fallback-pricing).
 Token usage is still recorded, and an exhausted cap still blocks requests.
