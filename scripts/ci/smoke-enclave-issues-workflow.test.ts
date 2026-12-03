@@ -337,6 +337,9 @@ ${command.replace('/usr/local/bin/awf', JSON.stringify(awf))} --config /tmp/awf-
     expect(source).toContain('Finish with exactly one terminal safe output');
     expect(source).toContain('`report_incomplete` on failure');
     expect(source).not.toContain('call `safeoutputs missing_data`');
+    expect(lock).toContain('const terminalOutputs = outputs.filter((record) =>');
+    expect(lock).toContain('agent did not report exactly one terminal safe output');
+    expect(lock).not.toContain('const result = outputs.find');
     const manifest = JSON.parse(lock.match(/^# gh-aw-manifest: (.+)$/m)![1]) as {
       mcp_servers: Array<{ name: string; tools: string[] }>;
     };
@@ -347,6 +350,22 @@ ${command.replace('/usr/local/bin/awf', JSON.stringify(awf))} --config /tmp/awf-
   it.each([
     ['successful reads', { type: 'noop', message: 'ENCLAVE_ISSUES_READ_PASS ' +
       '{"list_read":true,"issue_read":true,"comments_read":true,"issue_number":42}' }, true],
+    ['diagnostic alongside successful reads', [
+      { type: 'report_missing_data', reason: 'comments read may be incomplete' },
+      { type: 'noop', message: 'ENCLAVE_ISSUES_READ_PASS ' +
+        '{"list_read":true,"issue_read":true,"comments_read":true,"issue_number":42}' },
+    ], true],
+    ['duplicate success outputs', [
+      { type: 'noop', message: 'ENCLAVE_ISSUES_READ_PASS ' +
+        '{"list_read":true,"issue_read":true,"comments_read":true,"issue_number":42}' },
+      { type: 'noop', message: 'ENCLAVE_ISSUES_READ_PASS ' +
+        '{"list_read":true,"issue_read":true,"comments_read":true,"issue_number":42}' },
+    ], false],
+    ['conflicting terminal outputs', [
+      { type: 'noop', message: 'ENCLAVE_ISSUES_READ_PASS ' +
+        '{"list_read":true,"issue_read":true,"comments_read":true,"issue_number":42}' },
+      { type: 'report_incomplete', reason: 'comments read failed' },
+    ], false],
     ['failed comments read', { type: 'noop', message: 'ENCLAVE_ISSUES_READ_PASS ' +
       '{"list_read":true,"issue_read":true,"comments_read":false,"issue_number":42}' }, false],
     ['incomplete result', { type: 'report_incomplete', reason: 'comments read failed' }, false],
@@ -365,7 +384,8 @@ ${command.replace('/usr/local/bin/awf', JSON.stringify(awf))} --config /tmp/awf-
       fs.writeFileSync(audit, JSON.stringify({
         kind: 'invocation', repo: 'github/gh-aw', sensitivity: 'internal',
       }) + '\n');
-      fs.writeFileSync(outputs, JSON.stringify(output) + '\n');
+      const outputRecords = Array.isArray(output) ? output : [output];
+      fs.writeFileSync(outputs, outputRecords.map(record => JSON.stringify(record)).join('\n') + '\n');
       const result = spawnSync(process.execPath, ['-', audit, outputs], {
         input: script, encoding: 'utf8', timeout: 5000,
       });

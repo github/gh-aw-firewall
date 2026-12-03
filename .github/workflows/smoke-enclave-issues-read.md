@@ -106,12 +106,16 @@ post-steps:
         .split("\n")
         .filter(Boolean)
         .map((line) => JSON.parse(line));
+      const terminalOutputs = outputs.filter((record) =>
+        record.type === "noop" || record.type === "report_incomplete");
+      if (terminalOutputs.length !== 1) {
+        throw new Error("agent did not report exactly one terminal safe output");
+      }
       const prefix = "ENCLAVE_ISSUES_READ_PASS ";
-      const result = outputs.find((record) =>
-        record.type === "noop" &&
-        typeof record.message === "string" &&
-        record.message.startsWith(prefix));
-      if (!result) {
+      const result = terminalOutputs[0];
+      if (result.type !== "noop" ||
+          typeof result.message !== "string" ||
+          !result.message.startsWith(prefix)) {
         throw new Error("agent did not report the enclave Issues read result through noop");
       }
       const payload = JSON.parse(result.message.slice(prefix.length));
