@@ -15,19 +15,33 @@ function realPath(candidate: string, optional = false): string {
     return fs.realpathSync(candidate);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'ENOTDIR' || (optional && code === 'EACCES')) return candidate;
+    if (optional && code === 'EACCES') return candidate;
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      try {
+        if (fs.lstatSync(candidate).isSymbolicLink()) {
+          return realPath(path.resolve(path.dirname(candidate), fs.readlinkSync(candidate)), optional);
+        }
+      } catch (linkError) {
+        if (!['ENOENT', 'ENOTDIR'].includes((linkError as NodeJS.ErrnoException).code ?? '')) throw linkError;
+      }
+      const parent = path.dirname(candidate);
+      return parent === candidate ? candidate : path.join(realPath(parent, optional), path.basename(candidate));
+    }
     throw error;
   }
 }
 
 export function hostExecutableRoots(homes: string[], projectRoot: string): string[] {
   const agentPath = getAgentHostPath();
+  const entrypoint = process.argv[1] ? path.resolve(process.argv[1]) : undefined;
+  const canonicalEntrypoint = entrypoint ? realPath(entrypoint) : undefined;
   const roots = [
     ...(path.basename(projectRoot) === 'awf' || fs.existsSync(path.join(projectRoot, 'package.json'))
       ? [projectRoot] : []),
     process.execPath,
     '/usr', '/bin', '/sbin', '/lib', '/lib64', '/opt', '/etc',
-    ...(process.argv[1] ? [path.dirname(path.resolve(process.argv[1]))] : []),
+    ...(entrypoint ? [entrypoint, path.dirname(entrypoint)] : []),
+    ...(canonicalEntrypoint ? [canonicalEntrypoint, path.dirname(canonicalEntrypoint)] : []),
     ...homes.flatMap(home => [
       path.join(home, '.local/bin'), path.join(home, '.local/lib/awf'),
       path.join(home, '.docker/cli-plugins'),

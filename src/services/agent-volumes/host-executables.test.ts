@@ -87,6 +87,41 @@ describe('host executable mount protection', () => {
     ]));
   });
 
+  it('protects the real bundle behind a launcher symlink outside the install-prefix heuristic', () => {
+    const install = `${root}/.local/share/custom`;
+    const bundle = `${install}/awf-bundle.js`;
+    fs.mkdirSync(install, { recursive: true });
+    fs.writeFileSync(bundle, 'bundle');
+    const launcher = `${root}/.local/bin/awf`;
+    fs.unlinkSync(launcher);
+    fs.symlinkSync(bundle, launcher);
+    const argv = jest.replaceProperty(process, 'argv', [process.execPath, launcher]);
+    try {
+      const result = protect([
+        `${root}/.local/bin:/bin:rw`,
+        `${root}/.local/share:/share:rw`,
+      ], hostExecutableRoots([root], `${root}/.local`));
+      expect(result).toContain(`${root}/.local/bin:/bin:ro`);
+      expect(result).toContain(`${install}:/share/custom:ro`);
+    } finally {
+      argv.restore();
+    }
+  });
+
+  it.each([true, false])('protects missing PATH directories through symlink ancestors (target exists=%s)', (exists) => {
+    const workspace = `${root}/workspace`;
+    fs.mkdirSync(exists ? `${workspace}/tools` : workspace, { recursive: true });
+    fs.symlinkSync(`${workspace}/tools`, `${root}/.cache/tools`);
+    const result = protect([
+      `${root}/.cache:/cache:rw`,
+      `${workspace}:/workspace:rw`,
+    ], [`${root}/.cache/tools/bin`]);
+    expect(result).toContain(`${root}/.cache:/cache:ro`);
+    expect(result).toContain(exists
+      ? `${workspace}/tools:/workspace/tools:ro`
+      : `${workspace}:/workspace:ro`);
+  });
+
   it('uses runner provenance for translated daemon paths and fails closed if it is unavailable', () => {
     expect(protectHostExecutables(
       ['/daemon/tools:/tools:rw'],
