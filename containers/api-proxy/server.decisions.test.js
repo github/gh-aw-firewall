@@ -627,7 +627,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
       const [classifyRequest, optIn] = planner.classify.mock.calls[0];
       expect(optIn.includeDecisionPlan).toBe(true);
       expect(Object.keys(classifyRequest).sort()).toEqual(['conversation', 'models']);
-      expect(classifyRequest.models.map(({ model, effort }) => `${model}:${effort}`)).toEqual([...classifierOrder].sort());
+      expect(classifyRequest.models.map(({ model, effort }) => `${model}:${effort}`).sort()).toEqual([...classifierOrder].sort());
 
       const expectedPaths = eligible ? [decisionPath] : [];
       if (!success) expectedPaths.push('/responses');
