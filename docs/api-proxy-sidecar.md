@@ -815,8 +815,9 @@ apiProxy:
 ### Hosted web defaults and transport boundaries
 
 Omitting `apiProxy.hostedWeb.claude`, `.codex`, or `.gemini` disables hosted
-retrieval for that provider. Sidecar adapters enforce this default even without
-a serialized policy, regardless of engine or BYOK configuration.
+web retrieval features covered by those provider hosted-web policy paths. This
+default is enforced for those hosted-web controls even without a serialized
+policy, regardless of engine or BYOK configuration.
 `network.allowDomains` is not a fallback. There is no unrestricted setting:
 `enabled: true` requires an explicit allowlist or blocklist.
 
