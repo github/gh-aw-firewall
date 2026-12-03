@@ -95,7 +95,7 @@ function createRoutingRouterClient({
   }
   const serverPort = Number(origin.port || 80);
 
-  function request(path, { operation, method, value, signal, timeoutMs, trace: callTrace, traceContext }) {
+  function request(path, { operation, method, value, signal, timeoutMs, trace: callTrace, traceContext, includeDecisionPlan }) {
     if (signal?.aborted) {
       return Promise.reject(createRoutingError('routing_cancelled', 'Model routing was cancelled'));
     }
@@ -152,6 +152,7 @@ function createRoutingRouterClient({
             ...(body
               ? { accept: 'application/json', 'content-type': 'application/json', 'content-length': String(body.length) }
               : { accept: 'application/json' }),
+            ...(path === '/classify' && includeDecisionPlan ? { 'x-awf-include-decision-plan': '1' } : {}),
             ...traceHeaders(call),
           },
         }, response => {

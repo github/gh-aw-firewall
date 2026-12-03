@@ -10,6 +10,7 @@ const {
   auditTrack,
 } = require('./token-persistence');
 const { warnCacheReadRollupMismatch, mergeBudgetFields } = require('./token-tracker-shared');
+const { isSystemOneEndpointRejection, parseUpstreamRejection } = require('./upstream-error-classification');
 const {
   extractUsageFromTrackedState,
   hasCompleteModelUsage,
@@ -124,7 +125,8 @@ function handleMissingUsage(state, proxyRes, opts) {
     overflow: state.overflow,
     content_encoding: contentEncoding,
     content_type: state.contentType,
-    message: 'No token usage extracted from 2xx response',
+    message: proxyRes.statusCode < 300 ? 'No token usage extracted from 2xx response' :
+      'No token usage extracted from the System One rejection',
   });
   return true;
 }
@@ -188,8 +190,12 @@ function recordUsage(state, proxyRes, opts, usage, normalized, model, duration) 
  */
 function finalizeHttpTracking(state, proxyRes, opts) {
   const { onSpanEnd } = opts;
+  const status = proxyRes.statusCode;
+  const trackRejection = opts.trackSystemOneRejection && (status === 400 || status === 404) &&
+    !state.streaming && !state.overflow &&
+    isSystemOneEndpointRejection(status, parseUpstreamRejection(Buffer.concat(state.chunks)));
   let missingUsageAfterSpan = false;
-  if (proxyRes.statusCode < 200 || proxyRes.statusCode >= 300) {
+  if ((status < 200 || status >= 300) && !trackRejection) {
     skipUnsuccessfulResponse(proxyRes, opts);
   } else {
     const { requestId, provider, startTime } = opts;
