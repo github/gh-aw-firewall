@@ -4,7 +4,7 @@ const { createRoutingError } = require('./routing-errors');
 const { isNativeMaintainedEndpointScope, lookupExactModelEndpoints, lookupModelRoutingMetadata } = require('./model-api-mapping');
 const { createModelReasoningIndex, resolveModelReasoning, pinModelReasoning, NATIVE_PROVIDER_HOSTS } = require('./model-reasoning');
 const { getAutomaticModelEligibilityBlock } = require('./automatic-model-eligibility');
-const { getDecisionProtocol } = require('./proxy-utils');
+const { buildUpstreamPath, getDecisionProtocol, SYSTEM_ONE_PATH } = require('./proxy-utils');
 
 function isNativeAdapter(adapter, provider) {
   if (
@@ -136,7 +136,7 @@ function normalizeModel(id, metadata, provider, scope, records, reasoningOptions
   return normalized;
 }
 
-function buildNormalizedCatalogueSnapshot({ provider, discoveredModels, runtimeModels = [], scope }) {
+function buildNormalizedCatalogueSnapshot({ provider, discoveredModels, runtimeModels = [], scope, systemOneUpstreamPath }) {
   const records = Array.isArray(runtimeModels) ? runtimeModels : [];
   const metadataById = new Map(
     records
@@ -151,6 +151,7 @@ function buildNormalizedCatalogueSnapshot({ provider, discoveredModels, runtimeM
     provider,
     configured: true,
     discovery: 'complete',
+    ...(systemOneUpstreamPath ? { systemOneUpstreamPath } : {}),
     models: Object.freeze(models),
   });
 }
@@ -185,11 +186,17 @@ function createRoutingCatalogue({ getAdapter, getCopilotAdapter, getDiscoveredMo
         });
       }
 
+      const targetHost = provider === 'copilot' ? adapter.getTargetHost?.() : null;
+      const systemOneUpstreamPath = targetHost &&
+        getReasoningScope(provider, targetHost, adapter.getTargetScheme?.()).deployment === undefined
+        ? buildUpstreamPath(SYSTEM_ONE_PATH, targetHost, adapter.getBasePath())
+        : undefined;
       return buildNormalizedCatalogueSnapshot({
         provider,
         discoveredModels: discovered,
         runtimeModels: getRuntimeModels(provider) || [],
         scope,
+        systemOneUpstreamPath,
       });
     },
   });

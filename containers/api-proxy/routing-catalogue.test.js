@@ -94,6 +94,7 @@ describe('routing catalogue', () => {
     const snapshot = await catalogue.getSnapshot();
     expect(snapshot).toEqual({
       provider: 'copilot', configured: true, discovery: 'complete',
+      systemOneUpstreamPath: '/v1/systemone',
       models: [
         { id: 'gpt-test', efforts: ['high', 'low'], protocols: ['responses', 'chat-completions', 'messages'], contextWindow: 128_000 },
         { id: 'missing' },

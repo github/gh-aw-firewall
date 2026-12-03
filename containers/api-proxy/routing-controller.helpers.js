@@ -19,7 +19,10 @@ function capabilities(models = []) {
 }
 
 function snapshot(models, provider = 'copilot') {
-  return { provider, configured: true, discovery: 'complete', models };
+  return {
+    provider, configured: true, discovery: 'complete', models,
+    ...(provider === 'copilot' ? { systemOneUpstreamPath: '/v1/systemone' } : {}),
+  };
 }
 
 function classifierBody(text) {

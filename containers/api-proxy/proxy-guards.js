@@ -202,6 +202,8 @@ function enforceGuards({ body, provider, req, res, requestId, startTime, span, i
   const pricingOptions = {
     ...(Object.hasOwn(req, 'awfCatalogue') ? { catalogue: req.awfCatalogue, runtimeCatalog: req.awfRuntimePricing } : {}),
     ...(upstreamPath ? { endpoint: getPricingEndpoint(upstreamPath) } : {}),
+    ...(req.awfRequestContext?.purpose === 'routing_classification'
+      ? { purpose: req.awfRequestContext.purpose, upstreamPath } : {}),
     ...(provider === 'copilot' && targetHost ? {
       githubCopilotBackend: getReasoningScope(provider, targetHost, targetScheme).deployment === undefined,
     } : {}),

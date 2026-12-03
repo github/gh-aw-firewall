@@ -13,10 +13,15 @@ const { PROVIDER_COPILOT } = require('../../provider-names');
 const { resolvePricing } = require('../../catalogue-contract/pricing-resolution');
 const { resolveModelIdentity } = require('../../model-identity');
 const { lookupExactModelEndpoints } = require('../../model-api-mapping');
-const { getDecisionProtocol } = require('../../proxy-utils');
+const { getDecisionProtocol, SYSTEM_ONE_PATH } = require('../../proxy-utils');
 const exact = require('../../catalogue-contract/exact-pricing');
 
 const PRICING_REPORT_URL = 'https://github.com/github/gh-aw-firewall/issues/new?template=pricing.yml';
+const SYSTEM_ONE_PRICING = Object.freeze({
+  source: 'endpoint_policy',
+  tier: 'default',
+  pricing: Object.freeze(exact.rates({ input: 0, cachedInput: 0, cacheWrite: 0, output: 0 })),
+});
 
 // Conservative fallback pricing ($/1M tokens) used when the model is the
 // 'unknown' sentinel — i.e., both response and request omitted the model name.
@@ -104,6 +109,11 @@ function getPricingEndpoint(model, provider, options, resolvedIdentity) {
 
 function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
   function resolveModelPricing(model, state = getState(), provider = undefined, inputTokens = 0, options = {}) {
+    if (provider === PROVIDER_COPILOT && options.githubCopilotBackend === true &&
+        options.purpose === 'routing_classification' && options.upstreamPath === SYSTEM_ONE_PATH &&
+        model === 'microsoft-decision-1-1') {
+      return SYSTEM_ONE_PRICING;
+    }
     const pricingModel = model.includes('?') ? model.slice(0, model.indexOf('?')) : model;
     let catalogue;
     const scope = provider
@@ -244,7 +254,8 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
   function checkModelPricing(model, provider = undefined, options = {}) {
     if (getState().pricingFailure) return buildPricingResolutionError();
     const cache = model && options.pricingCache instanceof Map ? options.pricingCache : null;
-    const cacheKey = cache ? `${provider || ''}\u0000${model}\u0000${options.endpoint || ''}\u0000${options.githubCopilotBackend ?? ''}` : null;
+    const cacheKey = cache ? [provider, model, options.endpoint, options.githubCopilotBackend,
+      options.purpose, options.upstreamPath].join('\u0000') : null;
     if (cache && cache.has(cacheKey)) return cache.get(cacheKey);
     try {
       getAiCreditsConfig();

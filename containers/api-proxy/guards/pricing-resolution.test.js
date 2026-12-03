@@ -255,6 +255,28 @@ test('custom Copilot backend retains operator prices for Decisions despite GitHu
   expect(charge('gpt-6-luna', { ...options, githubCopilotBackend: true })).toBeNull();
 });
 
+test('only the exact dispatched Copilot System One classification has the no-charge tariff', () => {
+  process.env.AWF_DEFAULT_AI_CREDITS_PRICING = JSON.stringify(rates);
+  const model = 'microsoft-decision-1-1';
+  const options = {
+    endpoint: 'systemone', githubCopilotBackend: true,
+    purpose: 'routing_classification', upstreamPath: '/v1/systemone',
+  };
+  expect(isModelPriceable(model, 'copilot', options)).toBe(true);
+  expect(charge(model, options)).toMatchObject({
+    pricingSource: 'endpoint_policy', fallbackPricingUsed: false,
+    aiCreditsThisResponse: 0, totalAiCredits: 0,
+  });
+  expect(charge(model, { ...options, githubCopilotBackend: false })).toMatchObject({
+    pricingSource: 'configured_default', aiCreditsThisResponse: rates.input * 100,
+  });
+  expect(charge(model, { ...options, githubCopilotBackend: undefined })).toBeNull();
+  expect(charge(model, { ...options, purpose: undefined })).toBeNull();
+  expect(charge(model, { ...options, upstreamPath: '/custom/v1/systemone' })).toBeNull();
+  expect(charge(model, { ...options, upstreamPath: '/v1/systemone?api-version=preview' })).toBeNull();
+  expect(charge('another-systemone', options)).toBeNull();
+});
+
 test.each(['gpt-6-luna-decisions', 'GPT-6-LUNA-DECISIONS', 'gpt-6-luna-decisions?effort=low'])(
   'canonical Decisions-only identity %s stays unpriced with an accurate preflight warning',
   model => {

@@ -117,17 +117,24 @@ describe('System One classifier', () => {
     expect(calls.route[0].classification).toEqual(VALID_CLASSIFICATION);
   });
 
-  it.each(['missing tariff', 'oversized', 'unsupported endpoint', 'policy exclusion'])(
+  it.each(['missing tariff', 'noncanonical path', 'oversized', 'unsupported endpoint', 'policy exclusion'])(
     'leaves both generative attempts after a %s skip', async reason => {
-      if (reason === 'missing tariff') {
+      if (reason === 'missing tariff' || reason === 'noncanonical path') {
         process.env.AWF_MAX_AI_CREDITS = '1';
         process.env.AWF_DEFAULT_AI_CREDITS_PRICING = '{"input":1,"cachedInput":1,"cacheWrite":1,"output":1}';
       }
+      const decision = {
+        ...decisionModel(reason === 'missing tariff' ? SECOND_DECISION : MICROSOFT),
+        ...(reason === 'unsupported endpoint' ? { protocols: ['responses'] } : {}),
+      };
       const { controller, calls } = createHarness({
-        models: [...generativeModels, {
-          ...decisionModel(MICROSOFT), ...(reason === 'unsupported endpoint' ? { protocols: ['responses'] } : {}),
-        }],
-        dependencies: { policy: reason === 'policy exclusion' ? { disallowedModels: [`copilot/${MICROSOFT}`] } : {} },
+        models: [...generativeModels, decision],
+        dependencies: {
+          policy: reason === 'policy exclusion' ? { disallowedModels: [`copilot/${MICROSOFT}`] } : {},
+          ...(reason === 'noncanonical path' ? { catalogue: { getSnapshot: async () => ({
+            ...snapshot([...generativeModels, decision]), systemOneUpstreamPath: '/custom/v1/systemone',
+          }) } } : {}),
+        },
         classifyResponse: req => plan(req.models, reason === 'oversized' ? '&quot;\\'.repeat(6_000) : undefined),
         executeResult: attempt => attempt === 1 ? { statusCode: 503 } : generativeSuccess(),
       });

@@ -77,12 +77,19 @@ is excluded from AI-credit totals, so budget enforcement can undercount spending
 This exclusion applies to GitHub Copilot backends, not custom backends using the
 Copilot adapter, whose configured pricing remains eligible.
 
-GitHub Copilot System One is unresolved for the same reason: no verified
-endpoint tariff. For internal routing classification on either decision API,
-AWF records the dispatched model ID even if the response echoes a different
-name. For example, `gpt-6-luna-decisions` remains the usage identity when
-Copilot returns `gpt-6-luna`. Explicit calls and agent inference retain their
-existing response-model attribution.
+AWF accounts for automatic routing classification sent as
+`microsoft-decision-1-1` to exactly `/v1/systemone` on first-party GitHub Copilot
+at 0 AI credits (`endpoint_policy`). This applies to organization-billed
+GitHub Actions as well. A priced zero keeps token counts and the cumulative
+total in the usage record. It is not a fallback for models missing from the
+[Copilot rate card](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing),
+and does not change pricing for explicit calls, other models, or custom backends.
+
+For internal routing classification on either decision API, AWF records the
+dispatched model ID even if the response echoes a different name. For example,
+`gpt-6-luna-decisions` remains the usage identity when Copilot returns
+`gpt-6-luna`. Explicit calls and agent inference retain their existing
+response-model attribution.
 
 Ordinary `copilot/gpt-6-luna` tariffs, including estimated legacy components,
 do not establish Decisions pricing. The [native OpenAI Decisions guide](https://developers.openai.com/api/docs/guides/decisions)
