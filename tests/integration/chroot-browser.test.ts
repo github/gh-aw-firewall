@@ -18,6 +18,9 @@ describe('Browser launch with chroot-staged libraries', () => {
       getconf GNU_LIBC_VERSION
       gio version
       ldd /opt/google/chrome/chrome
+      # Chrome stores headless profiles and crash reports under its config home.
+      # Keep them in private writable storage, not the read-only runner config.
+      export XDG_CONFIG_HOME="$TMPDIR/awf-browser-config"
       /opt/google/chrome/chrome --headless --no-sandbox --disable-dev-shm-usage \
         --dump-dom 'data:text/html,<title>awf-browser-abi</title>'
     `, {
