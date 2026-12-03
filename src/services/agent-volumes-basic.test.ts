@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import type { WrapperConfig } from '../types';
-import { generateDockerCompose, mockNetworkConfig, useAgentVolumesTestConfig } from './service-test-setup.test-utils';
+import { generateDockerCompose, mockNetworkConfig, useAgentVolumesTestConfig, withEnv } from './service-test-setup.test-utils';
 import { GEMINI_SETTINGS_MOUNT, GEMINI_SETTINGS_SERVICE } from './gemini-settings-service';
 import { getGeminiSystemSettingsPath } from './credentials/gemini-cli-settings';
 
@@ -96,15 +96,19 @@ describe('agent service', () => {
   });
 
   it('should enforce filesystem.allowWrite with read-only parents and writable overlays', () => {
-    const workspaceDir = process.env.GITHUB_WORKSPACE || process.cwd();
+    const workspaceDir = `${getConfig().workDir}/workspace`;
     const writablePath = `${workspaceDir}/src`;
-    const result = generateDockerCompose(
-      {
-        ...getConfig(),
-        filesystemAllowWrite: [writablePath],
-      },
-      mockNetworkConfig,
-    );
+    fs.mkdirSync(writablePath, { recursive: true });
+    let result!: ReturnType<typeof generateDockerCompose>;
+    withEnv({ GITHUB_WORKSPACE: workspaceDir }, () => {
+      result = generateDockerCompose(
+        {
+          ...getConfig(),
+          filesystemAllowWrite: [writablePath],
+        },
+        mockNetworkConfig,
+      );
+    });
     const volumes = result.services.agent.volumes as string[];
 
     expect(volumes).toContain(`${workspaceDir}:${workspaceDir}:ro`);
@@ -155,7 +159,8 @@ describe('agent service', () => {
   });
 
   it('should enforce allowWrite for ARC/DinD custom mount descendants', () => {
-    const source = process.cwd();
+    const source = `${getConfig().workDir}/tools`;
+    fs.mkdirSync(`${source}/src`, { recursive: true });
     const result = generateDockerCompose(
       {
         ...getConfig(),
