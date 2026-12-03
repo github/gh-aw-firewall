@@ -150,7 +150,8 @@ def run(args, **kwargs):
     return subprocess.CompletedProcess(args, rc)
 exit_code = 0
 with patch('subprocess.run', run), patch('datetime.datetime', Clock), \\
-     patch.dict(os.environ, {'GRYPE_DB': '/tmp/mock-db', 'PR_IMAGES': json.dumps(selected)}), \\
+     patch.dict(os.environ, {'GRYPE_DB': '/tmp/mock-db', 'GRYPE_CONFIG': '/tmp/grype-pr.yaml',
+                             'PR_IMAGES': json.dumps(selected)}), \\
      patch('os.path.exists', lambda file: file in archives), patch('os.remove', archives.remove):
     with contextlib.redirect_stdout(io.StringIO()):
         try:
@@ -195,6 +196,15 @@ print(json.dumps({'live': sorted(live), 'archives': sorted(archives), 'cache': s
         expect(agentBuild).toBeDefined();
       }
       const scans = trace.calls.filter((args) => args[1] === 'run');
+      const generatedConfigs = trace.calls.filter(
+        (args) => args[0] === 'python3' && args[1] === 'scripts/ci/generate-grype-config.py',
+      );
+      expect(generatedConfigs).toHaveLength(scans.length);
+      for (const args of generatedConfigs) {
+        expect(args).toEqual([
+          'python3', 'scripts/ci/generate-grype-config.py', '.grype.yaml', '/tmp/grype-pr.yaml',
+        ]);
+      }
       const builds = trace.calls.filter((args) => args[1] === 'buildx');
       expect(builds.length).toBeGreaterThan(0);
       if (failure === 'success' || failure === 'scan') {
@@ -219,6 +229,8 @@ print(json.dumps({'live': sorted(live), 'archives': sorted(archives), 'cache': s
       }
       for (const args of scans) {
         expect(args).toContain(grype);
+        expect(args).toContain('/tmp/grype-pr.yaml:/root/.grype.yaml:ro');
+        expect(args).toContain('--show-suppressed');
         expect(args.slice(args.indexOf('--fail-on'), args.indexOf('--fail-on') + 2))
           .toEqual(['--fail-on', 'high']);
       }
@@ -503,7 +515,8 @@ echo "$*" >> "$TRACE"
       const result = spawnSync('python3', ['-c', `
 import os, sys
 from unittest.mock import patch
-with patch.dict(os.environ, {'GRYPE_DB': '/tmp/mock-db', 'PR_IMAGES': sys.argv[1]}), \\
+with patch.dict(os.environ, {'GRYPE_DB': '/tmp/mock-db', 'GRYPE_CONFIG': '/tmp/grype-pr.yaml',
+                            'PR_IMAGES': sys.argv[1]}), \\
      patch('subprocess.run', side_effect=AssertionError('unexpected Docker command')):
     exec(compile(sys.stdin.read(), '<workflow>', 'exec'))
 `, JSON.stringify(images)], { cwd: root, input: python, encoding: 'utf8' });

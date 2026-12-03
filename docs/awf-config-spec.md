@@ -530,7 +530,7 @@ container regardless of user configuration. Values from `--env-all` and
 | `SQUID_PROXY_HOST` | `squid-proxy` | Proxy hostname (for tools requiring host separately) |
 | `SQUID_PROXY_PORT` | `3128` | Proxy port |
 | `PATH` | *(container default)* | MUST use the container's PATH, not the host's |
-| `HOME` | *(host user's home)* | Derived via `sudo`-aware detection |
+| `HOME` | *(host user's home, or `--home` override)* | Derived via `sudo`-aware detection unless `--home <path>` selects the agent home |
 
 > **Note:** Lowercase `http_proxy` is intentionally NOT set. Certain curl
 > builds on Ubuntu 22.04 ignore uppercase `HTTP_PROXY` for HTTP URLs
