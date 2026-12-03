@@ -153,7 +153,7 @@ function extractCacheReadTokens(usage) {
   return findInTokenEntries(tokenContainers);
 }
 
-function buildUsageFromSource(usageSource) {
+function buildUsageFromSource(usageSource, systemOneClassification) {
   if (!usageSource || typeof usageSource !== 'object') return null;
 
   const usage = {};
@@ -163,6 +163,8 @@ function buildUsageFromSource(usageSource) {
     usage.cache_creation_input_tokens = usageSource.cache_creation_input_tokens;
   } else if (typeof usageSource.input_tokens_details?.cache_write_tokens === 'number') {
     usage.cache_creation_input_tokens = usageSource.input_tokens_details.cache_write_tokens;
+    // The nested write count is part of the OpenAI-style input total.
+    if (systemOneClassification && typeof usage.input_tokens === 'number') usage.input_tokens_include_cache = true;
   }
   if (typeof usageSource.prompt_tokens === 'number') usage.prompt_tokens = usageSource.prompt_tokens;
   if (typeof usageSource.completion_tokens === 'number') usage.completion_tokens = usageSource.completion_tokens;
@@ -372,9 +374,10 @@ function extractCopilotUsageBreakdown(json) {
  * Also extracts the model field if present.
  *
  * @param {Buffer} body - Response body
+ * @param {boolean} [systemOneClassification=false] - Trusted internal System One usage
  * @returns {{ usage: object|null, model: string|null }}
  */
-function extractUsageFromJson(body) {
+function extractUsageFromJson(body, systemOneClassification = false) {
   try {
     const text = body.toString('utf8');
     const json = JSON.parse(text);
@@ -384,7 +387,7 @@ function extractUsageFromJson(body) {
         ? json.response.usage
         : null);
     const result = { usage: null, model: json.model || (json.response && json.response.model) || null };
-    result.usage = buildUsageFromSource(usageSource);
+    result.usage = buildUsageFromSource(usageSource, systemOneClassification);
     result.usage = mergeCopilotBreakdown(result.usage, json);
 
     // Gemini API: usage is in usageMetadata with different field names

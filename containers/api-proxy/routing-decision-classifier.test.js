@@ -3,6 +3,8 @@
 const { decodeSystemOne } = require('./routing-decision-classifier');
 const { createHarness, VALID_CLASSIFICATION, classifierBody, snapshot } = require('./routing-controller.helpers');
 const { createSystemClock } = require('./routing-planner');
+const { createRoutingCatalogue } = require('./routing-catalogue');
+const { createCopilotAdapter } = require('./providers/copilot');
 
 const MICROSOFT = 'microsoft-decision-1-1';
 const SECOND_DECISION = 'second-systemone';
@@ -52,16 +54,34 @@ describe('System One classifier', () => {
     jest.useRealTimers();
   });
 
-  it('uses a priced decision-only plan under a cap even when no generative classifier matched', async () => {
+  it.each([
+    ['/v1', true],
+    ['/api/v1', false],
+  ])('budgets a decision-only plan only on the exact upstream endpoint (base %s)', async (basePath, eligible) => {
     process.env.AWF_MAX_AI_CREDITS = '1';
+    const catalogue = createRoutingCatalogue({
+      getCopilotAdapter: () => createCopilotAdapter({
+        COPILOT_GITHUB_TOKEN: 'offline-placeholder', COPILOT_API_BASE_PATH: basePath,
+      }),
+      getDiscoveredModels: () => [MICROSOFT],
+      getRuntimeModels: () => [],
+    });
+    const copilotSnapshot = await catalogue.getSnapshot();
     const { controller, calls, records } = createHarness({
       config: { candidateModels: ['a-test'], endpoints: ['/responses'], supportedEfforts: ['low'], allowNoEffort: false },
-      models: [...generativeModels, decisionModel(MICROSOFT)],
+      dependencies: { catalogue: { getSnapshot: async () => ({
+        ...copilotSnapshot, models: [...generativeModels, ...copilotSnapshot.models],
+      }) } },
       classifyResponse: () => plan([]),
       executeResult: () => response({ answers: answersFor() }),
     });
     await expect(controller.run()).resolves.toMatchObject({ ok: true, selection: { wire_model: 'a-test' } });
     expect(calls.classify[0].models.map(({ model }) => model)).toEqual(['github-copilot/a-test']);
+    if (!eligible) {
+      expect(calls.execute).toEqual([]);
+      expect(calls.route[0]).not.toHaveProperty('classification');
+      return;
+    }
     expect(calls.execute).toEqual([expect.objectContaining({
       path: '/v1/systemone',
       body: {

@@ -9,6 +9,7 @@
 'use strict';
 
 const { URL } = require('url');
+const SYSTEM_ONE_PATH = '/v1/systemone';
 
 /**
  * Normalizes an API target value to a host (including its port), optionally prefixed with an
@@ -376,6 +377,7 @@ function sanitizeAcceptEncoding(value) {
 }
 
 module.exports = {
+  SYSTEM_ONE_PATH,
   normalizeApiTarget,
   getTargetScheme,
   getTargetHostname,

@@ -3,6 +3,7 @@
 const { logRequest, sanitizeForLog } = require('./logging');
 const { ADMISSION_MODES, evaluateModelAdmission } = require('./model-admission');
 const { stripRedundantProviderPrefix } = require('./model-utils');
+const { SYSTEM_ONE_PATH } = require('./proxy-utils');
 const { CLASSIFIER_MESSAGE_OVERHEAD_TOKENS, parseProviderEnvelope } = require('./routing-classifier');
 const {
   AXIS_NAMES, MAX_PLANNING_REQUEST_BYTES, getSerializedByteLength, validateClassifierResult,
@@ -11,7 +12,6 @@ const { createRoutingError } = require('./routing-errors');
 
 const PROVIDER = 'copilot';
 const CANONICAL_PROVIDER = 'github-copilot';
-const SYSTEM_ONE_PATH = '/v1/systemone';
 const CONVERSATION_BOUNDARY = '\n\n<conversation_data>\n';
 
 function decisionEvidence(prompt) {
@@ -72,7 +72,8 @@ function selectDecisionClassifier(plan, { snapshot, eligibilityRequest, policy }
     const admission = evaluateModelAdmission(model.id, PROVIDER, {
       mode: ADMISSION_MODES.STATIC, policy, eligibilityRequest,
       pricingOptions: {
-        endpoint: 'systemone', requestPath: request.path, purpose: 'routing_classification', githubCopilotBackend: true,
+        endpoint: 'systemone', upstreamPath: snapshot.systemOneUpstreamPath,
+        purpose: 'routing_classification', githubCopilotBackend: true,
       },
     });
     if (!admission.admitted) {
@@ -122,4 +123,4 @@ function decodeSystemOne(body, questions) {
   return classification ? { classification } : invalid;
 }
 
-module.exports = { SYSTEM_ONE_PATH, decodeSystemOne, logDecisionOutcome, selectDecisionClassifier };
+module.exports = { decodeSystemOne, logDecisionOutcome, selectDecisionClassifier };

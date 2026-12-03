@@ -21,7 +21,7 @@ const at = '2026-11-01T00:00:00Z';
 const rates = { input: 2, cachedInput: 0, cacheWrite: null, output: 4 };
 const microsoft = 'microsoft-decision-1-1';
 const systemOneClassifier = {
-  endpoint: 'systemone', requestPath: '/v1/systemone', purpose: 'routing_classification', githubCopilotBackend: true,
+  endpoint: 'systemone', upstreamPath: '/v1/systemone', purpose: 'routing_classification', githubCopilotBackend: true,
 };
 let logs;
 let originalEnv;
@@ -251,8 +251,8 @@ test.each(['gpt-6-luna', 'gpt-6-luna-decisions'])(
 test.each([
   ['different model', 'other-systemone', {}],
   ['model spelling variant', 'microsoft-decision-1.1', {}],
-  ['different decision endpoint', microsoft, { endpoint: 'decisions', requestPath: '/v1/decisions' }],
-  ['noncanonical endpoint path', microsoft, { requestPath: '/other/systemone' }],
+  ['different decision endpoint', microsoft, { endpoint: 'decisions', upstreamPath: '/v1/decisions' }],
+  ['noncanonical endpoint path', microsoft, { upstreamPath: '/other/systemone' }],
   ['direct request', microsoft, { purpose: undefined }],
   ['unknown backend', microsoft, { githubCopilotBackend: undefined }],
 ])('does not apply the System One reference estimate for %s', (_case, model, options) => {

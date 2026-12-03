@@ -4,7 +4,7 @@ const { createRoutingError } = require('./routing-errors');
 const { isNativeMaintainedEndpointScope, lookupExactModelEndpoints, lookupModelRoutingMetadata } = require('./model-api-mapping');
 const { createModelReasoningIndex, resolveModelReasoning, pinModelReasoning, NATIVE_PROVIDER_HOSTS } = require('./model-reasoning');
 const { getAutomaticModelEligibilityBlock } = require('./automatic-model-eligibility');
-const { getDecisionProtocol } = require('./proxy-utils');
+const { buildUpstreamPath, getDecisionProtocol, SYSTEM_ONE_PATH } = require('./proxy-utils');
 
 function isNativeAdapter(adapter, provider) {
   if (
@@ -185,11 +185,18 @@ function createRoutingCatalogue({ getAdapter, getCopilotAdapter, getDiscoveredMo
         });
       }
 
-      return buildNormalizedCatalogueSnapshot({
+      const snapshot = buildNormalizedCatalogueSnapshot({
         provider,
         discoveredModels: discovered,
         runtimeModels: getRuntimeModels(provider) || [],
         scope,
+      });
+      if (provider !== 'copilot' || !snapshot.models.some(model => model.protocols?.includes('systemone'))) {
+        return snapshot;
+      }
+      return Object.freeze({
+        ...snapshot,
+        systemOneUpstreamPath: buildUpstreamPath(SYSTEM_ONE_PATH, adapter.getTargetHost(), adapter.getBasePath() || ''),
       });
     },
   });

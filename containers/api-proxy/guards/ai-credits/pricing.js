@@ -246,7 +246,7 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
     if (getState().pricingFailure) return buildPricingResolutionError();
     const cache = model && options.pricingCache instanceof Map ? options.pricingCache : null;
     const cacheKey = cache ? [provider, model, options.endpoint, options.githubCopilotBackend,
-      options.requestPath, options.purpose].join('\u0000') : null;
+      options.upstreamPath, options.purpose].join('\u0000') : null;
     if (cache && cache.has(cacheKey)) return cache.get(cacheKey);
     try {
       getAiCreditsConfig();

@@ -15,6 +15,7 @@ const { getProviderPricingFact, getProviderPricingModelIds } = require('./provid
 const { getConfiguredPricingFact, getConfiguredPricingModelIds } = require('./model-pricing-catalog');
 const { getRuntimePricingFact, captureRuntimePricing, getRuntimePricingCaptureTime } =
   require('./runtime-model-catalog');
+const { SYSTEM_ONE_PATH } = require('./proxy-utils');
 
 // Bundled and immutable so admission and settlement share the same rates.
 const SYSTEM_ONE_CLASSIFIER_PRICING = Object.freeze({
@@ -35,7 +36,7 @@ const SYSTEM_ONE_CLASSIFIER_PRICING = Object.freeze({
 function getDecisionEndpointPricing(provider, model, options) {
   if (provider === 'copilot' && model === 'microsoft-decision-1-1' &&
       options.githubCopilotBackend === true && options.endpoint === 'systemone' &&
-      options.requestPath === '/v1/systemone' && options.purpose === 'routing_classification') {
+      options.upstreamPath === SYSTEM_ONE_PATH && options.purpose === 'routing_classification') {
     return SYSTEM_ONE_CLASSIFIER_PRICING;
   }
   return undefined;

@@ -17,9 +17,10 @@ const { auditTrack } = require('./token-persistence');
  * remaining partial line and updates `state.observedCacheReadTokens`).
  *
  * @param {object} state - Mutable tracking state from initHttpState
+ * @param {boolean} [systemOneClassification=false] - Trusted internal System One usage
  * @returns {{ usage: object|null, model: string|null }}
  */
-function extractUsageFromTrackedState(state) {
+function extractUsageFromTrackedState(state, systemOneClassification = false) {
   let usage = null;
   let model = null;
 
@@ -48,7 +49,7 @@ function extractUsageFromTrackedState(state) {
     }
   } else if (!state.overflow && state.chunks.length > 0) {
     const body = Buffer.concat(state.chunks);
-    const result = extractUsageFromJson(body);
+    const result = extractUsageFromJson(body, systemOneClassification);
     usage = result.usage;
     model = result.model;
     const normalizedSingleUsage = normalizeUsage(usage);

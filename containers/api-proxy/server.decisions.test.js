@@ -460,7 +460,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
     expect(record).not.toHaveProperty('ai_credits_this_response');
   });
 
-  test('charges System One once in the agent credit budget and enforces the exact cap', async () => {
+  test.each([false, true])('charges System One once and enforces the shared cap (precise usage: %s)', async precise => {
     process.env.AWF_MAX_AI_CREDITS = '0.0495';
     const tokenLog = path.join(tokenLogDir, 'token-usage.jsonl');
     const startByte = fs.existsSync(tokenLog) ? fs.statSync(tokenLog).size : 0;
@@ -474,7 +474,13 @@ describe('OpenAI Decisions HTTP conformance', () => {
       const classifier = req.url === '/v1/systemone';
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
         model: classifier ? 'microsoft-decision-1.1' : agentModel,
-        usage: { input_tokens: classifier ? 10_000 : 100, output_tokens: classifier ? 4 : 0 },
+        usage: classifier
+          ? { input_tokens: 10_000, output_tokens: 4, input_tokens_details: { cache_write_tokens: 5_000 } }
+          : { input_tokens: 100, output_tokens: 0 },
+        ...(classifier && precise ? { copilot_usage: { token_details: [
+          { token_type: 'input', token_count: 5_000 },
+          { token_type: 'cache_write', token_count: 5_000 },
+        ] } } : {}),
       }));
     };
 
@@ -494,7 +500,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
     expect(records[0]).toMatchObject({ model: agentModel, ai_credits_total: 0.0075 });
     expect(records[1]).toMatchObject({
       model: 'microsoft-decision-1-1', path: '/v1/systemone', purpose: 'routing_classification',
-      input_tokens: 10_000, output_tokens: 4,
+      input_tokens: precise ? 5_000 : 10_000, cache_write_tokens: 5_000, output_tokens: 4,
       ai_credits_this_response: 0.042, ai_credits_total: 0.0495,
       ai_credits_pricing_source: 'endpoint_reference_estimate',
       ai_credits_pricing_estimate: { basis: 'endpoint_reference' },

@@ -24,7 +24,7 @@ function setupTokenTracking(proxyRes, body, {
   trackTokenUsage(proxyRes, {
     requestId, provider, path: sanitizeForLog(preferDispatchedModel ? upstreamPath || req.url : req.url),
     res, startTime, metrics, billingInfo, initiatorSent, requestModel, preferDispatchedModel, purpose, steering,
-    trackSystemOneRejection: preferDispatchedModel && endpoint === 'systemone',
+    systemOneClassification: preferDispatchedModel && endpoint === 'systemone',
     caller: req.awfCaller || null,
     ...(requestedEndpoint ? { requestedEndpoint, upstreamEndpoint } : {}),
     ...(req.awfModelFallback ? { modelFallback: req.awfModelFallback } : {}),
@@ -38,7 +38,7 @@ function setupTokenTracking(proxyRes, body, {
       otel.setTokenAttributes(span, { provider, model, normalizedUsage, streaming: isStreaming });
       const budgetResult = computeTokenBudgetUsage({
         logRequest, requestId, provider, purpose, catalogue: req.awfCatalogue,
-        runtimeCatalog: req.awfRuntimePricing, endpoint, requestPath: req.url,
+        runtimeCatalog: req.awfRuntimePricing, endpoint, upstreamPath,
         githubCopilotBackend,
       }, normalizedUsage, model);
       otel.setBudgetAttributes(span, budgetResult);
