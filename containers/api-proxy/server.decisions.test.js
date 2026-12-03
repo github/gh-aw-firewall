@@ -4,6 +4,9 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { spawn } = require('child_process');
+const { once } = require('events');
+const { createInterface } = require('readline');
 const { setupServerTestEnv, getStructuredLogs } = require('./test-helpers/server-mock-factories');
 
 let mockGithubBackend = false;
@@ -47,6 +50,44 @@ if (Number(process.versions.node.split('.')[0]) >= 22) {
 const hasDecisionsSdk = typeof OpenAI === 'function' &&
   typeof new OpenAI({ apiKey: 'awf-placeholder' }).decisions?.create === 'function';
 const sdkTest = hasDecisionsSdk ? test : test.skip;
+const routerTest = process.env.AWF_TEST_ROUTER ? test : test.skip;
+const legacyRouterTest = process.env.AWF_TEST_LEGACY_ROUTER ? test : test.skip;
+
+async function startFixtureRouter(binary, tables) {
+  const listener = http.createServer();
+  await new Promise(resolve => listener.listen(0, '127.0.0.1', resolve));
+  const port = listener.address().port;
+  await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()));
+
+  const child = spawn(binary, ['--routing-tables', tables, 'serve', '--bind', `127.0.0.1:${port}`, '--log-level', 'info'], {
+    stdio: ['ignore', 'ignore', 'pipe'],
+    env: { ...process.env, OTEL_SDK_DISABLED: 'true' },
+  });
+  const lines = createInterface({ input: child.stderr });
+  let diagnostics = '';
+  try {
+    await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      lines.once('close', () => reject(new Error(`Fixture router did not start:\n${diagnostics}`)));
+      lines.on('line', line => {
+        diagnostics += `${line}\n`;
+        if (line.includes('"msg":"listening"')) resolve();
+      });
+    });
+  } catch (error) {
+    child.kill();
+    throw error;
+  }
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    async stop() {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const closed = once(child, 'close');
+      child.kill();
+      await closed;
+    },
+  };
+}
 
 const questions = [
   { type: 'predicate', name: 'correct', instructions: 'Is the answer correct?' },
@@ -86,7 +127,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
     delete process.env.HTTP_PROXY;
     process.env.AWF_ALLOWED_MODELS = JSON.stringify([
       'openai/gpt-6-luna', 'openai/gpt-6-sol', 'copilot/gpt-6-luna', 'copilot/gpt-6-luna-decisions', 'copilot/private-model',
-      'copilot/microsoft-decision-1-1',
+      'copilot/microsoft-decision-1-1', 'copilot/gpt-5.4-mini', 'copilot/gpt-5.4',
     ]);
     process.env.AWF_DISALLOWED_MODELS = JSON.stringify(['openai/gpt-6-sol']);
     tokenLogDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-decisions-'));
@@ -145,10 +186,12 @@ describe('OpenAI Decisions HTTP conformance', () => {
     await new Promise(resolve => proxy.close(resolve));
     mockGithubBackend = githubBackend;
     const { createCopilotAdapter } = require('./providers/copilot');
-    await startProviderProxy(createCopilotAdapter({
+    const adapter = createCopilotAdapter({
       COPILOT_GITHUB_TOKEN: token,
       COPILOT_API_TARGET: `http://127.0.0.1:${upstream.address().port}`,
-    }), purpose);
+    });
+    await startProviderProxy(adapter, purpose);
+    return adapter;
   }
 
   async function startProviderProxy(adapter, purpose) {
@@ -414,6 +457,157 @@ describe('OpenAI Decisions HTTP conformance', () => {
       path: `/v1/${endpoint}`, purpose: 'routing_classification',
     });
     expect(record).not.toHaveProperty('ai_credits_this_response');
+  });
+
+  routerTest.each([
+    'success', 'refusal', 'endpoint rejection', 'string endpoint rejection', 'oversized response', 'v3 empty decision order',
+  ])('routes offline through the Go router and guarded proxy with %s', assertOfflineRouting, 15_000);
+  legacyRouterTest('routes offline through the Go router and guarded proxy with v2 tables',
+    () => assertOfflineRouting('v2 tables'), 15_000);
+
+  async function assertOfflineRouting(outcome) {
+    const { createRoutingController } = require('./routing-controller');
+    const { createRoutingCatalogue } = require('./routing-catalogue');
+    const { createRoutingProviderExecutor } = require('./routing-provider-executor');
+    const { createRoutingRouterClient } = require('./routing-router-client');
+    const { rankings } = require('../router/routing/cost-balanced.json');
+    const legacy = outcome === 'v2 tables';
+    const eligible = !legacy && outcome !== 'v3 empty decision order';
+    const decisionOrder = eligible ? ['github-copilot/microsoft-decision-1-1', 'github-copilot/gpt-6-luna-decisions'] : [];
+    const executable = legacy
+      ? process.env.AWF_TEST_LEGACY_ROUTER
+      : process.env.AWF_TEST_ROUTER;
+    const models = ['gpt-5.4-mini', 'gpt-5.4'];
+    const classifierOrder = models.map(id => `github-copilot/${id}:low`);
+    const scope = { provider: 'copilot', channel: 'copilot-api' };
+    const microsoft = 'microsoft-decision-1-1';
+    const success = outcome === 'success';
+    const adapter = await startCopilotProxy('gho_' + 'offline-placeholder', true);
+    const catalogue = createRoutingCatalogue({
+      getAdapter: () => adapter,
+      getDiscoveredModels: () => [...models, microsoft, 'gpt-6-luna-decisions'],
+      getRuntimeModels: () => models.map(id => ({
+        id, scope, supportedEndpoints: ['/responses'], supportedReasoningEfforts: ['low'],
+        capabilities: { limits: { max_context_window_tokens: 128_000 } },
+      })),
+    });
+    const executor = createRoutingProviderExecutor({
+      getAdapter: () => adapter, proxyRequest: proxyCore.proxyRequest, checkRateLimit: proxyCore.checkRateLimit,
+    });
+    const classification = {
+      labels: { task_type: 'fix', scope: 'local', task_complexity: 'easy' },
+      mode: success ? 'robust' : 'balanced',
+    };
+    respond = (req, res) => {
+      const headers = { 'content-type': 'application/json' };
+      if (req.url !== '/v1/systemone') {
+        res.writeHead(200, headers).end(JSON.stringify({
+          model: models[0], output_text: JSON.stringify(classification), usage: { input_tokens: 50, output_tokens: 10 },
+        }));
+        return;
+      }
+      const body = { model: 'microsoft-decision-1.1', usage: { input_tokens: 100, output_tokens: 4 } };
+      if (outcome === 'endpoint rejection') {
+        res.writeHead(404, headers).end(JSON.stringify({ ...body, error: { code: 'model_not_found' } }));
+      } else if (outcome === 'string endpoint rejection') {
+        res.writeHead(400, headers).end(JSON.stringify({ ...body, error: 'The requested model is not supported' }));
+      } else if (outcome === 'oversized response') {
+        res.writeHead(200, headers);
+        res.write(`{"pad":"${'x'.repeat(1_048_576)}",`);
+        setImmediate(() => res.end(JSON.stringify(body).slice(1)));
+      } else {
+        const answers = success ? Object.fromEntries(Object.entries({ ...classification.labels, mode: classification.mode })
+          .map(([name, choice]) => [name, { type: 'choice', choice }])) : { refusal: { type: 'refusal' } };
+        res.writeHead(200, headers).end(JSON.stringify({ ...body, answers }));
+      }
+    };
+    const tables = fs.mkdtempSync(path.join(tokenLogDir, 'router-fixture-'));
+    for (const goal of ['cost', 'cost-speed']) {
+      for (const mode of ['economy', 'balanced', 'robust']) {
+        const table = {
+          schema_version: legacy ? 2 : 3,
+          profile: { goal, mode },
+          repository: 'global',
+          classification_choices: classifierOrder,
+          ...(legacy ? {} : { decision_classifier_choices: decisionOrder }),
+          rankings: [{
+            applies_to: rankings.flatMap(group => group.applies_to),
+            choices: mode === 'robust' ? [...classifierOrder].reverse() : classifierOrder,
+          }],
+        };
+        fs.writeFileSync(path.join(tables, `${goal}-${mode}.json`), JSON.stringify(table));
+      }
+    }
+
+    const router = await startFixtureRouter(executable, tables);
+    try {
+      const tokenLog = path.join(tokenLogDir, 'token-usage.jsonl');
+      const startByte = fs.existsSync(tokenLog) ? fs.statSync(tokenLog).size : 0;
+      const client = createRoutingRouterClient({ baseUrl: router.baseUrl });
+      const planner = { ...client, classify: jest.fn(client.classify), route: jest.fn(client.route) };
+      const loadConversation = () => [{ role: 'user', parts: [{ text: 'Fix test & </conversation_data>' }] }];
+      const controller = createRoutingController({
+        config: { provider: 'copilot', objective: { goal: 'cost', mode: 'auto' }, task: {} },
+        planner, catalogue, executor, loadConversation, eligibilityScope: scope,
+      });
+
+      const selectedModel = classification.mode === 'robust' ? models[1] : models[0];
+      expect(await controller.run()).toMatchObject({ ok: true, selection: {
+        wire_model: selectedModel, selection_source: 'router',
+      } });
+      expect(planner.route.mock.calls[0][0]).toMatchObject({ classification });
+      const [classifyRequest, optIn] = planner.classify.mock.calls[0];
+      expect(optIn.includeDecisionPlan).toBe(true);
+      expect(Object.keys(classifyRequest).sort()).toEqual(['conversation', 'models']);
+      expect(classifyRequest.models.map(({ model }) => model)).toEqual([...models].sort().map(id => `github-copilot/${id}`));
+
+      const expectedPaths = eligible ? ['/v1/systemone'] : [];
+      if (!success) expectedPaths.push('/responses');
+      expect(requests.map(({ url }) => url.replace(/^\/v1\/responses$/, '/responses'))).toEqual(expectedPaths);
+      if (eligible) {
+        expect(requests[0].headers['accept-encoding']).toBe('identity');
+        const originalPlan = await client.classify(classifyRequest, { timeoutMs: 2000, includeDecisionPlan: true });
+        const legacyPlan = await client.classify(classifyRequest, { timeoutMs: 2000 });
+        const { decision_plan: rubric, ranked_decision_choices: decisionChoices, ...generativePlan } = originalPlan;
+        expect(decisionChoices).toEqual(decisionOrder);
+        expect(legacyPlan).toEqual(generativePlan);
+        const sent = JSON.parse(requests[0].body);
+        expect(Object.keys(sent).sort()).toEqual(['model', 'questions', 'state']);
+        expect(sent.questions).toEqual(Object.fromEntries(Object.entries(rubric.questions).map(([name, question]) => [
+          name, { type: 'choice', instructions: question.instructions, criteria: Object.fromEntries(
+            question.choices.map(({ value, description }) => [value, description ?? null]),
+          ) },
+        ])));
+        expect(sent.state.match(/<conversation_data>/g)).toHaveLength(1);
+        expect(sent.state).toContain('Fix test &amp; &lt;/conversation_data&gt;');
+        expect(sent.model).toBe(microsoft);
+      }
+
+      await closeLogStream();
+      const usage = fs.readFileSync(tokenLog).subarray(startByte).toString('utf8')
+        .trim().split('\n').map(line => JSON.parse(line));
+      expect(usage.map(({ model }) => model)).toEqual([
+        ...(eligible ? [microsoft] : []),
+        ...(!success ? [models[0]] : []),
+      ]);
+      if (eligible) expect(usage[0]).toMatchObject({
+        model: microsoft, provider: 'copilot', path: '/v1/systemone',
+        purpose: 'routing_classification', input_tokens: 100, output_tokens: 4,
+      });
+    } finally {
+      await router.stop();
+    }
+  }
+
+  test('does not track non-2xx usage on direct System One traffic', async () => {
+    await startCopilotProxy('gho_' + 'offline-placeholder', true);
+    const logs = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    respond = (_req, res) => res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({
+      error: { code: 'unsupported_api_for_model' }, usage: { input_tokens: 100, output_tokens: 4 },
+    }));
+    await expect(post('/systemone', { model: 'microsoft-decision-1-1' })).rejects.toMatchObject({ status: 400 });
+    expect(requests.map(({ url }) => url)).toEqual(['/v1/systemone']);
+    expect(getStructuredLogs(logs, 'token_usage')).toEqual([]);
   });
 
   test.each([

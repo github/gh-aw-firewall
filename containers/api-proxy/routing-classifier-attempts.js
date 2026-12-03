@@ -2,6 +2,7 @@
 
 const { getModelReasoning } = require('./model-reasoning');
 const { extractClassifierOutput, preflightClassifierRequest } = require('./routing-classifier');
+const { decodeSystemOne, logDecisionOutcome } = require('./routing-decision-classifier');
 const { validateClassifierOutput } = require('./routing-contract');
 const { createRoutingError, RoutingError } = require('./routing-errors');
 const { recordClassifierAttempt } = require('./routing-observation-records');
@@ -31,7 +32,7 @@ function classifierTimeoutError() {
 }
 
 async function runClassifierAttempts({
-  classifierPlan, pool, executor, observer, eligibilityRequest,
+  classifierPlan, decisionCandidate, pool, executor, observer, eligibilityRequest,
   signal, deadline, clock, attemptTimeoutMs, maxAttempts, purpose, onAttempt,
 }) {
   let classification = null;
@@ -39,41 +40,56 @@ async function runClassifierAttempts({
   let degradedReason = null;
   let actualAttempts = 0;
   let capacityExclusions = 0;
-  for (const choice of classifierPlan.ranked_choices) {
+  const candidates = classifierPlan.ranked_choices.map(({ id }) => ({ mapping: pool.byId[id] }));
+  if (decisionCandidate) candidates.unshift(decisionCandidate);
+  for (const candidate of candidates) {
     if (actualAttempts >= maxAttempts) break;
-    const mapping = pool.byId[choice.id];
-    if (!Number.isInteger(mapping.contextWindow) || mapping.contextWindow <= 0) {
-      capacityExclusions++;
-      continue;
-    }
-    const preflight = preflightClassifierRequest(mapping, classifierPlan);
-    if (!preflight.eligible) {
-      capacityExclusions++;
-      continue;
+    const { mapping } = candidate;
+    const isDecision = candidate === decisionCandidate;
+    let request = candidate.request;
+    if (!isDecision) {
+      if (!Number.isInteger(mapping.contextWindow) || mapping.contextWindow <= 0) {
+        capacityExclusions++;
+        continue;
+      }
+      const preflight = preflightClassifierRequest(mapping, classifierPlan);
+      if (!preflight.eligible) {
+        capacityExclusions++;
+        continue;
+      }
+      request = preflight.request;
     }
 
-    actualAttempts++;
-    onAttempt?.(actualAttempts);
-    recordClassifierAttempt(observer, { purpose, attempt: actualAttempts, mapping });
     let result;
     try {
       result = await runBoundedOperation(
-        ({ signal: phaseSignal, timeoutMs }) => executor.execute({
-          path: preflight.request.path,
-          body: preflight.request.body,
-          purpose,
-          provider: mapping.provider,
-          awfEligibility: eligibilityRequest.awfEligibility,
-          awfEligibilityScope: eligibilityRequest.awfEligibilityScope,
-          awfReasoning: getModelReasoning(mapping, mapping.provider),
-        }, { signal: phaseSignal, timeoutMs }),
+        ({ signal: phaseSignal, timeoutMs }) => {
+          actualAttempts++;
+          onAttempt?.(actualAttempts);
+          recordClassifierAttempt(observer, { purpose, attempt: actualAttempts, mapping });
+          return executor.execute({
+            path: request.path,
+            body: request.body,
+            purpose,
+            provider: mapping.provider,
+            awfEligibility: eligibilityRequest.awfEligibility,
+            awfEligibilityScope: eligibilityRequest.awfEligibilityScope,
+            ...(isDecision ? {} : { awfReasoning: getModelReasoning(mapping, mapping.provider) }),
+          }, { signal: phaseSignal, timeoutMs });
+        },
         {
           signal, deadline, clock, timeoutMs: attemptTimeoutMs, timeoutError: classifierTimeoutError,
         },
       );
     } catch (error) {
+      if (error?.code === 'ETIMEDOUT' || error?.code === 'routing_timeout') {
+        if (isDecision) {
+          degradedReason = 'routing_timeout';
+          logDecisionOutcome(mapping.choice.model, 'fallback', degradedReason);
+        }
+        if (error.code === 'ETIMEDOUT') continue;
+      }
       if (error instanceof RoutingError) throw error;
-      if (error?.code === 'ETIMEDOUT') continue;
       throw createRoutingError('provider_unavailable', 'Classifier execution was rejected by the provider path');
     }
 
@@ -83,17 +99,35 @@ async function runClassifierAttempts({
         result.terminal.detail || 'Classifier execution was rejected by a native guard',
       );
     }
-    if (isClassifierAvailabilityFailure(result)) continue;
+    if (isDecision ? result?.availabilityFailure === true : isClassifierAvailabilityFailure(result)) {
+      if (isDecision) {
+        degradedReason = 'decision_classifier_unavailable';
+        logDecisionOutcome(mapping.choice.model, 'fallback', degradedReason);
+      }
+      continue;
+    }
     if (!Number.isInteger(result?.statusCode) || result.statusCode < 200 || result.statusCode >= 300) {
       throw createRoutingError('provider_unavailable', 'Classifier execution failed in the provider path');
     }
 
-    const rawOutput = extractClassifierOutput(mapping.protocol, result.body);
-    classification = rawOutput === null ? null : validateClassifierOutput(rawOutput);
+    if (isDecision) {
+      const decoded = result.responseTooLarge
+        ? { reason: 'classifier_response_too_large' }
+        : decodeSystemOne(result.body, classifierPlan.decision_plan.questions);
+      if (!decoded.classification) {
+        degradedReason = decoded.reason;
+        logDecisionOutcome(mapping.choice.model, 'fallback', degradedReason);
+        continue;
+      }
+      classification = decoded.classification;
+    } else {
+      const rawOutput = extractClassifierOutput(mapping.protocol, result.body);
+      classification = rawOutput === null ? null : validateClassifierOutput(rawOutput);
+    }
     if (classification !== null) {
       successfulClassifier = { model: mapping.choice.model, effort: mapping.effort ?? null };
     }
-    if (classification === null) degradedReason = 'invalid_classifier_output';
+    degradedReason = classification === null ? 'invalid_classifier_output' : null;
     break;
   }
 

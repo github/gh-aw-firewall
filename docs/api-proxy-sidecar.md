@@ -1764,6 +1764,32 @@ unchanged, and only an unrecovered failure publishes the terminal private result
 and primary `stage: "failure"` record. Independent nonzero harness exits remain
 nonzero.
 
+### Task classification
+
+When routing is configured for GitHub Copilot and a v3 router table lists
+decision classifiers, the proxy can try Copilot's System One endpoint
+(`/v1/systemone`) before the existing generative classifier order. It sends the
+four rubric questions and one escaped conversation
+in a single request, without reasoning effort, and asks for an uncompressed JSON
+reply. Decision models are never selected to run the agent. Other configured
+providers, older routers, and tables without a decision order keep the
+generative path.
+
+The proxy skips entries it cannot use with the configured provider, model policy,
+context limit, or credit budget. In particular, with an active AI-credit cap it
+skips System One until an endpoint-specific rate is available. Skips do not
+consume attempts. A refusal, unusable answer, or recognized endpoint rejection
+uses one of the two attempts; the remaining attempt goes to the generative list,
+not another decision model. Usage in uncompressed JSON within the existing
+accounting limits is recorded under the dispatched model and endpoint before
+fallback. Authentication, quota, budget, policy, and cancellation failures
+do not trigger another classifier call.
+
+Each attempt has at most 30 seconds within the 90-second bootstrap (or shorter
+job deadline). The proxy leaves time for `/route` if classification runs out of
+time or has no usable candidate. In automatic mode, routing without a
+classification uses balanced mode.
+
 ### Model-routing audit log
 
 When task-level routing is active, the sidecar always writes

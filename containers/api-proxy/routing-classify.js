@@ -2,6 +2,7 @@
 
 const { runClassifierAttempts } = require('./routing-classifier-attempts');
 const { assertPlanningRequestSize, validateClassifyResponse } = require('./routing-contract');
+const { selectDecisionClassifier } = require('./routing-decision-classifier');
 const { deepFreezeJson, mapPlannerFailure } = require('./routing-stages');
 
 function sanitizeConversationString(value) {
@@ -32,23 +33,28 @@ function sanitizeConversationPayload(value) {
 
 async function classifyRouting({
   conversation, pool, planner, executor, observer, eligibilityRequest,
-  callPlanner, signal, deadline, clock, attemptTimeoutMs, maxAttempts, purpose, onAttempt,
+  callPlanner, policy, signal, deadline, clock, attemptTimeoutMs, maxAttempts, purpose, onAttempt,
 }) {
   const sanitizedConversation = sanitizeConversationPayload(conversation);
   const classifyRequest = deepFreezeJson({ conversation: sanitizedConversation, models: pool.choices });
   assertPlanningRequestSize(classifyRequest);
 
+  const includeDecisionPlan = pool.snapshot.provider === 'copilot';
   let classifierPlan;
   try {
     const rawPlan = await callPlanner(({ signal: phaseSignal, timeoutMs }) =>
-      planner.classify(classifyRequest, { signal: phaseSignal, timeoutMs }));
+      planner.classify(classifyRequest, { signal: phaseSignal, timeoutMs, includeDecisionPlan }));
     classifierPlan = validateClassifyResponse(rawPlan, pool.choices);
   } catch (error) {
+    if (error?.statusCode === 422 && error.body?.code === 'no_route') {
+      return { classification: null, successfulClassifier: null, degradedReason: 'no_route', actualAttempts: 0 };
+    }
     mapPlannerFailure(error, 'classify');
   }
 
+  const decisionCandidate = selectDecisionClassifier(classifierPlan, { snapshot: pool.snapshot, eligibilityRequest, policy });
   return runClassifierAttempts({
-    classifierPlan, pool, executor, observer, eligibilityRequest,
+    classifierPlan, decisionCandidate, pool, executor, observer, eligibilityRequest,
     signal, deadline, clock, attemptTimeoutMs, maxAttempts, purpose, onAttempt,
   });
 }

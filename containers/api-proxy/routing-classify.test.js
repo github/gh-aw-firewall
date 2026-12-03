@@ -14,9 +14,10 @@ function harness(overrides = {}) {
   const models = ['a-test', 'b-test', 'c-test'].map(id => ({
     id, efforts: ['low'], protocols: ['responses'], contextWindow: 128_000,
   }));
-  const pool = buildRoutingCandidates({ catalogue: {
+  const snapshot = {
     provider: 'copilot', configured: true, discovery: 'complete', models: overrides.models || models,
-  } });
+  };
+  const pool = { ...buildRoutingCandidates({ catalogue: snapshot }), snapshot };
   const options = {
     conversation: [{ role: 'user', parts: [{ text: 'private task' }] }],
     planner: { classify: jest.fn(async request => ({

@@ -24,6 +24,7 @@ function setupTokenTracking(proxyRes, body, {
   trackTokenUsage(proxyRes, {
     requestId, provider, path: sanitizeForLog(preferDispatchedModel ? upstreamPath || req.url : req.url),
     res, startTime, metrics, billingInfo, initiatorSent, requestModel, preferDispatchedModel, purpose, steering,
+    trackSystemOneRejection: preferDispatchedModel && endpoint === 'systemone',
     caller: req.awfCaller || null,
     ...(requestedEndpoint ? { requestedEndpoint, upstreamEndpoint } : {}),
     ...(req.awfModelFallback ? { modelFallback: req.awfModelFallback } : {}),
