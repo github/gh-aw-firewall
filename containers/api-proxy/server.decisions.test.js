@@ -527,23 +527,21 @@ describe('OpenAI Decisions HTTP conformance', () => {
     const executable = legacy
       ? process.env.AWF_TEST_LEGACY_ROUTER
       : process.env.AWF_TEST_ROUTER;
-    const models = [native ? 'gpt-6-luna' : 'gpt-5.4-mini', 'gpt-5.4'];
-    const classifierOrder = models.map(id => `${canonical}/${id}:low`);
+    const models = native ? [wireModel] : ['gpt-5.4-mini', 'gpt-5.4'];
+    const efforts = native ? ['low', 'medium'] : ['low'];
+    const classifierOrder = models.flatMap(id => efforts.map(effort => `${canonical}/${id}:${effort}`));
     const scope = { provider, channel: native ? 'native-api' : 'copilot-api' };
     const success = outcome === 'success' || outcome === 'Copilot Luna';
     if (outcome === 'success') process.env.AWF_MAX_AI_CREDITS = '1';
-    if (native) jest.replaceProperty(process, 'env', {
-      ...process.env, AWF_ALLOWED_MODELS: JSON.stringify(models.map(id => `openai/${id}`)),
-    });
     const adapter = native
       ? createOpenAIAdapter({ OPENAI_API_KEY: 'native-offline-placeholder' })
       : await startCopilotProxy('gho_' + 'offline-placeholder', true);
     const catalogue = createRoutingCatalogue({
       getAdapter: name => name === provider ? adapter : null,
-      getDiscoveredModels: () => [...new Set([...models, wireModel, 'gpt-6-luna-decisions'])],
+      getDiscoveredModels: () => native ? models : [...models, 'microsoft-decision-1-1', 'gpt-6-luna-decisions'],
       getRuntimeModels: () => [...models.map(id => ({
         id, scope, ...(native && id === wireModel ? {} : { supportedEndpoints: ['/responses'] }),
-        supportedReasoningEfforts: ['low'],
+        supportedReasoningEfforts: efforts,
         capabilities: { limits: { max_context_window_tokens: 128_000 } },
       })), ...(luna && !native ? [{
         id: wireModel, scope, supportedEndpoints: ['/v1/decisions'],
@@ -629,7 +627,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
       const [classifyRequest, optIn] = planner.classify.mock.calls[0];
       expect(optIn.includeDecisionPlan).toBe(true);
       expect(Object.keys(classifyRequest).sort()).toEqual(['conversation', 'models']);
-      expect(classifyRequest.models.map(({ model }) => model)).toEqual([...models].sort().map(id => `${canonical}/${id}`));
+      expect(classifyRequest.models.map(({ model, effort }) => `${model}:${effort}`)).toEqual([...classifierOrder].sort());
 
       const expectedPaths = eligible ? [decisionPath] : [];
       if (!success) expectedPaths.push('/responses');
