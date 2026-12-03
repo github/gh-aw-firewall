@@ -1,0 +1,106 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import { contains, MountIdentity, parseSocketMountInfo } from '../../private-host-socket-mount-info';
+
+function coordinate(candidate: string, mounts: MountIdentity[]): { device: string; root: string } | undefined {
+  const covering = mounts.filter(mount => contains(mount.mountPoint, candidate))
+    .sort((left, right) => right.mountPoint.length - left.mountPoint.length)[0];
+  if (covering && mounts.filter(mount => mount.mountPoint === covering.mountPoint).length !== 1) {
+    throw new Error(`Cannot safely protect host executables through stacked mounts: ${candidate}`);
+  }
+  return covering && {
+    device: covering.device,
+    root: path.join(covering.root, path.relative(covering.mountPoint, candidate)),
+  };
+}
+
+function* files(
+  root: string,
+  excluded: string[] = [],
+  ancestors = new Set<string>(),
+): Generator<[string, fs.Stats]> {
+  if (excluded.some(protectedRoot => root === protectedRoot ||
+    root.startsWith(protectedRoot === '/' ? '/' : `${protectedRoot}/`))) return;
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(root);
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return;
+    throw error;
+  }
+  if (stat.isFile()) yield [root, stat];
+  if (stat.isDirectory()) {
+    const identity = `${stat.dev}:${stat.ino}`;
+    if (ancestors.has(identity)) {
+      throw new Error(`Cannot safely protect host executables through recursive mount: ${root}`);
+    }
+    ancestors.add(identity);
+    try {
+      for (const entry of fs.readdirSync(root)) {
+        yield* files(path.join(root, entry), excluded, ancestors);
+      }
+    } finally {
+      ancestors.delete(identity);
+    }
+  }
+}
+
+/** Find aliases which realpath cannot identify, including mounts nested inside a share. */
+export function executableAliases(
+  sources: string[],
+  roots: string[],
+  mounts = process.platform === 'linux'
+    ? parseSocketMountInfo(fs.readFileSync('/proc/self/mountinfo', 'utf8')) : [],
+): string[] {
+  const aliases = new Set<string>();
+  const identities = roots.flatMap(root =>
+    [root, ...mounts.filter(mount => contains(root, mount.mountPoint)).map(mount => mount.mountPoint)]
+      .flatMap(scope => {
+        const identity = coordinate(scope, mounts);
+        return identity ? [identity] : [];
+      }));
+  for (const source of sources) {
+    const scopes = [source, ...mounts.filter(mount => contains(source, mount.mountPoint))
+      .map(mount => mount.mountPoint)];
+    for (const scope of scopes) {
+      const identity = coordinate(scope, mounts);
+      if (!identity) continue;
+      for (const root of identities) {
+        if (root.device !== identity.device) continue;
+        if (contains(root.root, identity.root)) aliases.add(scope);
+        else if (contains(identity.root, root.root)) {
+          aliases.add(path.join(scope, path.relative(identity.root, root.root)));
+        }
+      }
+    }
+  }
+
+  // Only inspect protected trees for hardlinks when writable shares contain
+  // multiply-linked files. Ordinary files cannot be inode aliases.
+  const candidates = new Map<string, string[]>();
+  const excluded = [...new Set([...roots, ...aliases])].sort((left, right) => left.length - right.length)
+    .filter((root, index, all) => !all.slice(0, index).some(parent => contains(parent, root)));
+  for (const source of sources.filter((source, index) =>
+    !sources.some((other, otherIndex) => otherIndex !== index &&
+      contains(other, source) && (other !== source || otherIndex < index)))) {
+    for (const [file, stat] of files(source, excluded)) {
+      if (stat.nlink < 2) continue;
+      const key = `${stat.dev}:${stat.ino}`;
+      candidates.set(key, [...(candidates.get(key) ?? []), file]);
+    }
+  }
+  if (candidates.size) {
+    const visited = new Set<string>();
+    for (const root of roots) {
+      if (visited.has(root)) continue;
+      visited.add(root);
+      for (const [, stat] of files(root)) {
+        const key = `${stat.dev}:${stat.ino}`;
+        for (const alias of candidates.get(key) ?? []) aliases.add(alias);
+        candidates.delete(key);
+        if (!candidates.size) return [...aliases];
+      }
+    }
+  }
+  return [...aliases];
+}

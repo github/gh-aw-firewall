@@ -176,6 +176,8 @@ For static keys, `AWF_ANTHROPIC_AUTH_SCHEME=Bearer` selects `Authorization: ****
 
 ### GitHub OAuth Token (Standard)
 
+The table shows the scheme AWF uses for classic PATs and OAuth tokens. See the override below for other GitHub token types.
+
 | Instance | Env var | Header | Target |
 |----------|---------|--------|--------|
 | github.com | `COPILOT_GITHUB_TOKEN` | `Authorization: Bearer <token>` | `api.githubcopilot.com` |
@@ -186,7 +188,7 @@ For static keys, `AWF_ANTHROPIC_AUTH_SCHEME=Bearer` selects `Authorization: ****
 :::note[Implementation vs. provider documentation]
 GitHub's [REST API authentication docs](https://docs.github.com/en/rest/authentication/authenticating-to-the-rest-api) state that both Bearer-prefixed and token-prefixed Authorization headers are generally accepted for PATs/OAuth tokens (only JWTs strictly require Bearer). The `token` prefix requirement documented here is **AWF-implementation-specific defensive behavior** for Copilot API requests, not a general GitHub REST API rule: the enterprise target (`api.enterprise.githubcopilot.com`) and the business target (`api.business.githubcopilot.com`) return `400 Bad Request: Authorization header is badly formatted` when sent the wrong prefix. AWF detects this via `copilotTargetRequiresGitHubTokenPrefix()` in `copilot-auth.js`, which matches on the specific target hostname or GHES-detection heuristics (`AWF_PLATFORM_TYPE=ghes`, or a `GITHUB_SERVER_URL` that isn't `github.com`/`*.ghe.com`). GHEC data-residency targets (`copilot-api.<subdomain>.ghe.com`) use the standard `Bearer` prefix. BYOK keys always use the `Bearer` prefix regardless of target.
 
-**Fine-grained PAT override:** As of [PR #8038](https://github.com/github/gh-aw-firewall/pull/8038), `COPILOT_GITHUB_TOKEN` values that start with `github_pat_` (fine-grained PATs) always use the `Bearer` prefix, on every Copilot target including GHEC/GHES/Business — they never fall back to `token <value>`, even where classic PATs and OAuth tokens on those targets require it. This override lives in `getGitHubTokenAuthPrefix()` in `copilot-auth.js` and is covered by `copilot-adapter-enterprise.test.js` and `copilot-auth.test.js`.
+**Token type override:** Fine-grained PATs (`github_pat_`) and GitHub App installation tokens (`ghs_`), including Actions job tokens, always use the `Bearer` scheme on every Copilot target. Business and Enterprise reject `token <value>` for these credentials. The rule applies to inference and `/models`.
 :::
 
 Copilot API host requests also include `Copilot-Integration-Id`. The default is `agentic-workflows`; set `COPILOT_INTEGRATION_ID` to override it, or set `GITHUB_COPILOT_INTEGRATION_ID` as a fallback (checked only when `COPILOT_INTEGRATION_ID` is unset) — added in [PR #8038](https://github.com/github/gh-aw-firewall/pull/8038).
@@ -844,10 +846,11 @@ GITHUB_SERVER_URL → deriveCopilotApiTarget():
 | `api.enterprise.githubcopilot.com` | GitHub token (classic PAT/OAuth) | `token <value>` |
 | `api.business.githubcopilot.com` | GitHub token (classic PAT/OAuth) | `token <value>` |
 | Any target | GitHub token (fine-grained PAT, `github_pat_*`) | `Bearer <value>` (always, since [PR #8038](https://github.com/github/gh-aw-firewall/pull/8038)) |
+| Any target | GitHub App installation token (`ghs_*`), including the Actions job token | `Bearer <value>` (always) |
 | Any target | BYOK key | `Bearer <key>` (always) |
 | Any target | OIDC token | `Bearer <token>` (always) |
 
-The `token` prefix is used for classic PAT/OAuth GitHub tokens on the enterprise and business Copilot targets, or when GHES is otherwise detected (see `copilotTargetRequiresGitHubTokenPrefix()` in `copilot-auth.js`). GHEC data-residency targets use the standard `Bearer` prefix. BYOK and OIDC always use the standard prefix. As noted above, this is AWF-implementation-specific behavior driven by observed `400` errors from those targets — not a general GitHub REST API requirement. Fine-grained PATs (`github_pat_*`) are detected via `getGitHubTokenAuthPrefix()` and always use `Bearer`, overriding the target-based rule above.
+AWF uses the `token` prefix for classic PATs and OAuth tokens on the Enterprise and Business Copilot targets or when GHES is otherwise detected. GHEC data-residency targets use the standard `Bearer` prefix. Fine-grained PATs and GitHub App installation tokens always use `Bearer`, overriding the target-based rule. BYOK and OIDC also always use `Bearer`.
 
 ---
 
