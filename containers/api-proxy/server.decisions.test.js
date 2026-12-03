@@ -532,6 +532,9 @@ describe('OpenAI Decisions HTTP conformance', () => {
     const scope = { provider, channel: native ? 'native-api' : 'copilot-api' };
     const success = outcome === 'success' || outcome === 'Copilot Luna';
     if (outcome === 'success') process.env.AWF_MAX_AI_CREDITS = '1';
+    if (native) jest.replaceProperty(process, 'env', {
+      ...process.env, AWF_ALLOWED_MODELS: JSON.stringify(models.map(id => `openai/${id}`)),
+    });
     const adapter = native
       ? createOpenAIAdapter({ OPENAI_API_KEY: 'native-offline-placeholder' })
       : await startCopilotProxy('gho_' + 'offline-placeholder', true);

@@ -42,7 +42,7 @@ function answersFor(overrides = {}) {
 const response = body => ({ statusCode: 200, body: Buffer.from(JSON.stringify(body)) });
 const generativeSuccess = () => ({ statusCode: 200, body: classifierBody(JSON.stringify(VALID_CLASSIFICATION)) });
 
-describe('System One classifier', () => {
+describe('Decision classifiers', () => {
   beforeEach(() => {
     const env = { ...process.env };
     for (const key of ['AWF_MAX_AI_CREDITS', 'AWF_DEFAULT_AI_CREDITS_PRICING', 'AWF_ALLOWED_MODELS', 'AWF_DISALLOWED_MODELS']) {
@@ -186,58 +186,51 @@ describe('System One classifier', () => {
     expect(decodeDecisionResponse('systemone', { answers }, questions)).toEqual({
       classification: { labels: { task_type: 'unknown', scope: 'unknown', task_complexity: 'unknown' }, mode: 'unknown' },
     });
+  });
 
-    describe('Luna Decisions classifier', () => {
-      afterEach(() => jest.restoreAllMocks());
-
-      it.each([
-        ['copilot', 'github-copilot', COPILOT_LUNA, 'copilot-api', 'live endpoint mismatch'],
-        ['copilot', 'github-copilot', COPILOT_LUNA, 'copilot-api', 'no Decisions tariff'],
-        ['openai', 'openai', NATIVE_LUNA, 'native-api', 'no Decisions tariff'],
-      ])('skips %s Decisions without spending an attempt: %s/%s (%s, %s)',
-        async (provider, canonical, id, channel, reason) => {
-          const { AWF_MAX_AI_CREDITS: _cap, ...env } = process.env;
-          jest.replaceProperty(process, 'env', {
-            ...env,
-            ...(reason === 'no Decisions tariff' ? { AWF_MAX_AI_CREDITS: '1' } : {}),
-            AWF_DEFAULT_AI_CREDITS_PRICING: '{"input":1,"cachedInput":1,"cacheWrite":1,"output":1}',
-          });
-          const models = [
-            { id: 'gpt-5.4', supportedEndpoints: ['/responses'], supportedReasoningEfforts: ['low'] },
-            { id, supportedEndpoints: [reason === 'live endpoint mismatch' ? '/responses' : '/v1/decisions'] },
-          ].map(model => ({ ...model, capabilities: { limits: { max_context_window_tokens: 128_000 } } }));
-          const discovered = buildNormalizedCatalogueSnapshot({
-            provider, scope: { provider, channel }, discoveredModels: models.map(model => model.id), runtimeModels: models,
-          });
-          const { controller, calls } = createHarness({
-            provider,
-            dependencies: { catalogue: { getSnapshot: async () => discovered } },
-            classifyResponse: req => ({ ...plan(req.models), ranked_decision_choices: [`${canonical}/${id}`] }),
-          });
-          await expect(controller.run()).resolves.toMatchObject({ ok: true, degradedClassification: false });
-          expect(calls.execute.map(req => [req.path, req.body.model])).toEqual([['/responses', 'gpt-5.4']]);
-        });
-
-      it('uses the rubric order to break probability ties and rejects ambiguous named answers', () => {
-        const answers = Object.entries(answersFor({ scope: 'unknown' })).map(([name, answer]) => ({ name, ...answer }));
-        const scope = answers.find(({ name }) => name === 'scope');
-        scope.probabilities = [
-          { value: 'cross_system', probability: 0.1 },
-          { value: 'subsystem', probability: 0.3 },
-          { value: 'multi_file', probability: 0.3 },
-          { value: 'local', probability: 0.1 },
-        ];
-        expect(decodeDecisionResponse('decisions', { answers }, questions)).toEqual({
-          classification: { ...VALID_CLASSIFICATION, labels: { ...VALID_CLASSIFICATION.labels, scope: 'multi_file' } },
-        });
-        const duplicate = [...answers.slice(0, -1), answers[0]];
-        expect(decodeDecisionResponse('decisions', { answers: duplicate }, questions))
-          .toEqual({ reason: 'invalid_classifier_output' });
-        scope.probabilities.push({ value: 'multi_file', probability: 0.1 });
-        expect(decodeDecisionResponse('decisions', { answers }, questions))
-          .toEqual({ reason: 'invalid_classifier_output' });
-      });
+  it.each([
+    ['copilot', 'live endpoint mismatch', 'github-copilot', COPILOT_LUNA, 'copilot-api'],
+    ['copilot', 'no Decisions tariff', 'github-copilot', COPILOT_LUNA, 'copilot-api'],
+    ['openai', 'no Decisions tariff', 'openai', NATIVE_LUNA, 'native-api'],
+  ])('skips %s Luna Decisions when there is %s', async (provider, reason, canonical, id, channel) => {
+    if (reason === 'no Decisions tariff') {
+      process.env.AWF_MAX_AI_CREDITS = '1';
+      process.env.AWF_DEFAULT_AI_CREDITS_PRICING = '{"input":1,"cachedInput":1,"cacheWrite":1,"output":1}';
+    }
+    const models = [
+      { id: 'gpt-5.4', supportedEndpoints: ['/responses'], supportedReasoningEfforts: ['low'] },
+      { id, supportedEndpoints: [reason === 'live endpoint mismatch' ? '/responses' : '/v1/decisions'] },
+    ].map(model => ({ ...model, capabilities: { limits: { max_context_window_tokens: 128_000 } } }));
+    const discovered = buildNormalizedCatalogueSnapshot({
+      provider, scope: { provider, channel }, discoveredModels: models.map(model => model.id), runtimeModels: models,
     });
+    const { controller, calls } = createHarness({
+      provider,
+      dependencies: { catalogue: { getSnapshot: async () => discovered } },
+      classifyResponse: req => ({ ...plan(req.models), ranked_decision_choices: [`${canonical}/${id}`] }),
+    });
+    await expect(controller.run()).resolves.toMatchObject({ ok: true, degradedClassification: false });
+    expect(calls.execute.map(req => [req.path, req.body.model])).toEqual([['/responses', 'gpt-5.4']]);
+  });
+
+  it('uses the rubric order to break probability ties and rejects ambiguous named answers', () => {
+    const answers = Object.entries(answersFor({ scope: 'unknown' })).map(([name, answer]) => ({ name, ...answer }));
+    const scope = answers.find(({ name }) => name === 'scope');
+    scope.probabilities = [
+      { value: 'cross_system', probability: 0.1 },
+      { value: 'subsystem', probability: 0.3 },
+      { value: 'multi_file', probability: 0.3 },
+      { value: 'local', probability: 0.1 },
+    ];
+    expect(decodeDecisionResponse('decisions', { answers }, questions)).toEqual({
+      classification: { ...VALID_CLASSIFICATION, labels: { ...VALID_CLASSIFICATION.labels, scope: 'multi_file' } },
+    });
+    const duplicate = [...answers.slice(0, -1), answers[0]];
+    expect(decodeDecisionResponse('decisions', { answers: duplicate }, questions))
+      .toEqual({ reason: 'invalid_classifier_output' });
+    scope.probabilities.push({ value: 'multi_file', probability: 0.1 });
+    expect(decodeDecisionResponse('decisions', { answers }, questions))
+      .toEqual({ reason: 'invalid_classifier_output' });
   });
 
   it.each([['planner', 20_000, 10_000], ['inference', 50_000, 40_000]])(
