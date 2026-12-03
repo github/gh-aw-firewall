@@ -462,6 +462,8 @@ describe('OpenAI Decisions HTTP conformance', () => {
 
   test('charges System One once in the agent credit budget and enforces the exact cap', async () => {
     process.env.AWF_MAX_AI_CREDITS = '0.0495';
+    const tokenLog = path.join(tokenLogDir, 'token-usage.jsonl');
+    const startByte = fs.existsSync(tokenLog) ? fs.statSync(tokenLog).size : 0;
     const adapter = await startCopilotProxy('gho_' + 'offline-placeholder', true);
     const { createRoutingProviderExecutor } = require('./routing-provider-executor');
     const executor = createRoutingProviderExecutor({
@@ -486,7 +488,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
     });
     expect(requests).toHaveLength(2);
     await closeLogStream();
-    const records = fs.readFileSync(path.join(tokenLogDir, 'token-usage.jsonl'), 'utf8')
+    const records = fs.readFileSync(tokenLog).subarray(startByte).toString('utf8')
       .trim().split('\n').map(line => JSON.parse(line));
     expect(records).toHaveLength(2);
     expect(records[0]).toMatchObject({ model: agentModel, ai_credits_total: 0.0075 });
