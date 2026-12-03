@@ -117,14 +117,14 @@ describe('apiProxy.hostedWeb.claude config loading', () => {
     )).toThrow('Invalid AWF config at stdin');
   });
 
-  it('maps an absent policy to undefined (pass-through compatibility)', () => {
+  it('leaves an absent policy unspecified until normalization', () => {
     expect(mapAwfFileConfigToCliOptions({}).claudeHostedWeb).toBeUndefined();
   });
 });
 
 describe('normalizeClaudeHostedWebPolicy', () => {
-  it('returns undefined when no policy is configured', () => {
-    expect(normalizeClaudeHostedWebPolicy(undefined)).toBeUndefined();
+  it('disables hosted web when no policy is configured', () => {
+    expect(normalizeClaudeHostedWebPolicy(undefined)).toEqual({ enabled: false, mode: null, domains: [] });
   });
 
   it('normalizes an allowlist policy', () => {
@@ -162,8 +162,9 @@ describe('AWF_CLAUDE_HOSTED_WEB_POLICY sidecar environment', () => {
     return testHelpers.buildModelPolicyEnv(config as WrapperConfig);
   }
 
-  it('is absent when no policy is configured', () => {
-    expect(env({}).AWF_CLAUDE_HOSTED_WEB_POLICY).toBeUndefined();
+  it('serializes a disabled policy when none is configured', () => {
+    expect(JSON.parse(env({}).AWF_CLAUDE_HOSTED_WEB_POLICY))
+      .toEqual({ enabled: false, mode: null, domains: [] });
   });
 
   it('serializes one normalized policy object', () => {

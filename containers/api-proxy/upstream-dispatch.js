@@ -2,7 +2,7 @@
 
 const { rebuildBodyFramingHeaders, getRequestCancellation } = require('./upstream-request-utils');
 const { createAttemptRecovery } = require('./upstream-attempt-recovery');
-const { rejectInvalidModelRequest, rejectEnclaveBudgetAttempt } = require('./upstream-dispatch-guards');
+const { rejectInvalidModelRequest, rejectAttemptError, enforceCodexAttempt, rejectEnclaveBudgetAttempt } = require('./upstream-dispatch-guards');
 const { signOutboundRequest, buildUpstreamRequestOptions } = require('./upstream-dispatch-transport');
 const { handleDispatchUpstreamResponse } = require('./upstream-dispatch-response');
 const { MODEL_NOT_SUPPORTED_RETRY_DELAYS_MS } = require('./upstream-dispatch-retry');
@@ -114,6 +114,17 @@ function createDispatchUpstreamRequest({
       return;
     }
 
+    try {
+      const enforcedBody = enforceCodexAttempt(body, provider, upstreamPath, req, getProviderAdapter);
+      if (enforcedBody !== body) {
+        body = enforcedBody;
+        requestHeaders = rebuildBodyFramingHeaders(requestHeaders, body.length);
+        requestBytes = body.length;
+      }
+    } catch (err) {
+      rejectAttemptError(err, { provider, req, res, requestId, startTime, span }, { metrics, otel, logRequest });
+      return;
+    }
     if (rejectInvalidModelRequest({
       body, provider, upstreamPath, req, res, targetHost, targetScheme, requestId, startTime, span,
     }, { metrics, otel, logRequest })) return;

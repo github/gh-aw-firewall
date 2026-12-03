@@ -110,7 +110,9 @@ describe('Codex hosted-web normalization and sidecar environment', () => {
     expect(value).not.toContain('secret.internal.example');
   });
 
-  it('keeps omission as pass-through compatibility', () => {
-    expect(env({}).AWF_CODEX_HOSTED_WEB_POLICY).toBeUndefined();
+  it('disables hosted web when policy is omitted', () => {
+    expect(normalizeCodexHostedWebPolicy(undefined)).toEqual({ enabled: false, mode: null, domains: [] });
+    expect(JSON.parse(env({}).AWF_CODEX_HOSTED_WEB_POLICY))
+      .toEqual({ enabled: false, mode: null, domains: [] });
   });
 });

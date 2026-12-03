@@ -135,7 +135,7 @@ export interface ApiProxyDiagnosticsOptions {
    * Set via:
    * - Config file: `apiProxy.hostedWeb.claude`
    *
-   * @default undefined (no enforcement — hosted web tools pass through)
+   * @default undefined (hosted web tools are disabled)
    */
   claudeHostedWeb?: ClaudeHostedWebConfig;
 
@@ -143,7 +143,14 @@ export interface ApiProxyDiagnosticsOptions {
    * Codex/OpenAI hosted web policy for Responses web-search tools and the
    * standalone `/v1/alpha/search` route. Config-only.
    *
-   * @default undefined (no enforcement — Codex hosted web passes through)
+   * @default undefined (hosted web tools are disabled)
    */
   codexHostedWeb?: import('../codex-hosted-web-policy').CodexHostedWebConfig;
+
+  /**
+   * Gemini/Vertex hosted retrieval policy. Config-only.
+   *
+   * @default undefined (hosted web tools are disabled)
+   */
+  geminiHostedWeb?: import('../gemini-hosted-web-policy').GeminiHostedWebConfig;
 }

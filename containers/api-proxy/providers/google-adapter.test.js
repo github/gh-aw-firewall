@@ -65,6 +65,38 @@ describe('createGoogleProviderAdapter', () => {
     expect(vertex.transformRequestUrl).toBeUndefined();
   });
 
+  it('selects Claude policy only for Vertex Anthropic raw prediction routes', () => {
+    const policy = JSON.stringify({ enabled: true, mode: 'allow', domains: ['docs.github.com'], maxUses: 2 });
+    const adapter = createGoogleProviderAdapter('vertex', {
+      GOOGLE_API_KEY: 'key', AWF_CLAUDE_HOSTED_WEB_POLICY: policy,
+    });
+    const transform = adapter.getBodyTransform();
+    const body = Buffer.from(JSON.stringify({ tools: [{ type: 'web_fetch_20250910', name: 'web_fetch' }] }));
+    for (const method of ['rawPredict', 'streamRawPredict']) {
+      const req = { url: `/v1/projects/p/locations/us/publishers/anthropic/models/claude%3A${method}/?x=1` };
+      expect(JSON.parse(transform(body, req)).tools[0]).toMatchObject({
+        allowed_domains: ['docs.github.com'], max_uses: 2,
+      });
+    }
+    expect(JSON.parse(transform(body, {
+      url: '/claude:rawPredict',
+      awfUpstreamPath: '/v1/projects/p/locations/us/publishers/anthropic/models/claude:rawPredict',
+    })).tools[0]).toMatchObject({ allowed_domains: ['docs.github.com'] });
+    expect(() => transform(body, {
+      url: '/v1/projects/p/locations/us/publishers/google/models/gemini:rawPredict',
+    })).toThrow(expect.objectContaining({ code: 'gemini_hosted_web_disabled' }));
+    expect(() => transform(body, {
+      url: '/v1/projects/p/locations/us/publishers/anthropic/models/claude:rawPredict',
+      awfUpstreamPath: '/v1/projects/p/locations/us/publishers/google/models/gemini:rawPredict',
+    })).toThrow(expect.objectContaining({ code: 'gemini_hosted_web_disabled' }));
+  });
+
+  it('validates Vertex Claude policy on construction without coupling native Gemini to it', () => {
+    const env = { AWF_CLAUDE_HOSTED_WEB_POLICY: '{"enabled":true}' };
+    expect(() => createGoogleProviderAdapter('vertex', env)).toThrow(/AWF_CLAUDE_HOSTED_WEB_POLICY/);
+    expect(() => createGoogleProviderAdapter('gemini', env)).not.toThrow();
+  });
+
   describe('Vertex GCP OIDC routing', () => {
     const env = {
       AWF_AUTH_TYPE: 'github-oidc',

@@ -3,6 +3,7 @@
 const { createFoundryAdapter } = require('./foundry');
 const { buildUpstreamPath } = require('../proxy-utils');
 const { buildRequestHeaders } = require('../request-headers');
+const { createProxyHandler, createWebSocketUpgradeHandler } = require('../server-factory');
 
 describe('Foundry adapter', () => {
   const target = 'resource.services.ai.azure.com';
@@ -35,7 +36,7 @@ describe('Foundry adapter', () => {
     expect(adapter.getTargetScheme()).toBe('https');
     expect(adapter.getAuthHeaders()).toEqual({ 'api-key': 'test-key' });
     expect(adapter.getBasePath()).toBe('');
-    expect(adapter.getBodyTransform()).toBeNull();
+    expect(adapter.getBodyTransform()(Buffer.from('{}'), { url: '/providers/microsoft/v1/systemone' })).toBeNull();
     expect(buildUpstreamPath('/providers/microsoft/v1/systemone', target, adapter.getBasePath()))
       .toBe('/providers/microsoft/v1/systemone');
     expect(adapter.getValidationProbe()).toEqual(expect.objectContaining({ skip: true }));
@@ -115,5 +116,56 @@ describe('Foundry adapter', () => {
   it.each(['GET', 'DELETE', 'PUT', 'PATCH', 'HEAD', 'OPTIONS'])('rejects %s inference requests', method => {
     const adapter = createFoundryAdapter({ FOUNDRY_API_TARGET: target, FOUNDRY_API_KEY: 'test-key' });
     expect(adapter.isRequestAllowed({ method, url: '/responses', headers: {} })).toBe(false);
+  });
+
+  it.each([
+    ['/openai/v1/chat/completions', { model: 'gpt-4o-search-preview', messages: [] }],
+    ['/openai/v1/chat/completions', { model: 'model', web_search_options: {} }],
+    ['/openai/v1/responses', { model: 'model', tools: [{ type: 'web_search' }] }],
+  ])('rejects OpenAI hosted retrieval by default at %s: %j', (url, body) => {
+    const adapter = createFoundryAdapter({ FOUNDRY_API_TARGET: target, FOUNDRY_API_KEY: 'test-key' });
+    expect(() => adapter.getBodyTransform()(Buffer.from(JSON.stringify(body)), { url }))
+      .toThrow(expect.objectContaining({ code: 'codex_hosted_web_disabled' }));
+  });
+
+  it('fails closed for enabled policy because Foundry deployments may not enforce OpenAI filters', () => {
+    const adapter = createFoundryAdapter({
+      FOUNDRY_API_TARGET: target, FOUNDRY_API_KEY: 'test-key',
+      AWF_CODEX_HOSTED_WEB_POLICY: JSON.stringify({ enabled: true, mode: 'allow', domains: ['docs.example.com'] }),
+    });
+    expect(() => adapter.getBodyTransform()(Buffer.from('{"tools":[{"type":"web_search"}]}'), { url: '/responses' }))
+      .toThrow(expect.objectContaining({ code: 'codex_hosted_web_policy_unsupported' }));
+  });
+
+  it('does not apply OpenAI body semantics to native SystemOne decisions', () => {
+    const adapter = createFoundryAdapter({
+      FOUNDRY_API_TARGET: target, FOUNDRY_API_KEY: 'test-key',
+      FOUNDRY_API_BASE_PATH: '/providers/microsoft/v1',
+    });
+    const body = Buffer.from('{"model":"search-preview","web_search_options":{}}');
+    expect(adapter.getBodyTransform()(body, { url: '/systemone' })).toBeNull();
+    const req = {
+      method: 'POST', url: '/responses', awfUpstreamPath: '/providers/microsoft/v1/systemone',
+    };
+    expect(adapter._enforceHostedWeb(body, req)).toBeNull();
+    expect(req.awfHostedWebAttemptTransform).toBe(adapter._enforceHostedWeb);
+  });
+
+  it('rejects compressed requests and upgrades before authentication or dispatch', () => {
+    const adapter = createFoundryAdapter({ FOUNDRY_API_TARGET: target, FOUNDRY_API_KEY: 'test-key' });
+    const auth = jest.spyOn(adapter, 'getAuthHeaders');
+    const dispatch = jest.fn();
+    const res = { writeHead: jest.fn(), end: jest.fn() };
+    createProxyHandler(adapter, () => false, dispatch)(
+      { method: 'POST', url: '/responses', headers: { 'content-encoding': 'gzip' } }, res,
+    );
+    expect(JSON.parse(res.end.mock.calls[0][0]).error.code).toBe('hosted_web_transport_unsupported');
+    const socket = { write: jest.fn(), destroy: jest.fn() };
+    createWebSocketUpgradeHandler(adapter, dispatch)(
+      { method: 'GET', url: '/responses', headers: { upgrade: 'websocket' } }, socket, Buffer.alloc(0),
+    );
+    expect(socket.write).toHaveBeenCalledWith(expect.stringContaining('403 Forbidden'));
+    expect(auth).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
   });
 });

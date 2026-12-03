@@ -122,6 +122,9 @@ exports[`buildConfig preserves the complete configured config 1`] = `
   "geminiApiBasePath": undefined,
   "geminiApiKey": undefined,
   "geminiApiTarget": undefined,
+  "geminiHostedWeb": {
+    "enabled": false,
+  },
   "githubToken": undefined,
   "googleApiKey": undefined,
   "homeDir": undefined,
@@ -290,6 +293,7 @@ exports[`buildConfig preserves the complete minimal config 1`] = `
   "geminiApiBasePath": undefined,
   "geminiApiKey": undefined,
   "geminiApiTarget": undefined,
+  "geminiHostedWeb": undefined,
   "githubToken": undefined,
   "googleApiKey": undefined,
   "homeDir": undefined,

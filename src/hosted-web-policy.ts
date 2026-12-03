@@ -54,11 +54,11 @@ function normalizeDomains(values: unknown, field: string, configPath: string, so
 
 export function normalizeHostedWebPolicy(
   config: HostedWebConfig | undefined,
-  provider: 'claude' | 'codex',
+  provider: 'claude' | 'codex' | 'gemini',
   source = 'config',
-): NormalizedHostedWebPolicy | undefined {
+): NormalizedHostedWebPolicy {
   const configPath = `apiProxy.hostedWeb.${provider}`;
-  if (config === undefined || config === null) return undefined;
+  if (config === undefined || config === null) return { enabled: false, mode: null, domains: [] };
   if (typeof config !== 'object' || Array.isArray(config)) {
     throw new Error(`${source}: ${configPath} must be an object`);
   }

@@ -7,6 +7,7 @@ import { NetworkConfig } from './squid-service';
 import { buildNoProxyEnv } from './no-proxy-utils';
 import { normalizeClaudeHostedWebPolicy } from '../claude-hosted-web-policy';
 import { normalizeCodexHostedWebPolicy } from '../codex-hosted-web-policy';
+import { normalizeGeminiHostedWebPolicy } from '../gemini-hosted-web-policy';
 import { resolveCopilotBrokerRuntime } from '../copilot-token-broker';
 import { resolveDatabricksOidcHost, validateApiAuthScheme } from '../api-proxy-config-validation';
 import { readEnvFile } from '../github-env';
@@ -234,6 +235,7 @@ function buildModelPolicyEnv(config: WrapperConfig): Record<string, string> {
   // container starts rather than surfacing on the first Anthropic request.
   const claudeHostedWebPolicy = normalizeClaudeHostedWebPolicy(config.claudeHostedWeb);
   const codexHostedWebPolicy = normalizeCodexHostedWebPolicy(config.codexHostedWeb);
+  const geminiHostedWebPolicy = normalizeGeminiHostedWebPolicy(config.geminiHostedWeb);
 
   return {
     // Model alias configuration
@@ -255,12 +257,9 @@ function buildModelPolicyEnv(config: WrapperConfig): Record<string, string> {
     }),
     // Claude hosted web search/fetch policy (validated on the host; the sidecar
     // re-parses it at startup and fails closed if it is not a valid policy).
-    ...(claudeHostedWebPolicy && {
-      AWF_CLAUDE_HOSTED_WEB_POLICY: JSON.stringify(claudeHostedWebPolicy),
-    }),
-    ...(codexHostedWebPolicy && {
-      AWF_CODEX_HOSTED_WEB_POLICY: JSON.stringify(codexHostedWebPolicy),
-    }),
+    AWF_CLAUDE_HOSTED_WEB_POLICY: JSON.stringify(claudeHostedWebPolicy),
+    AWF_CODEX_HOSTED_WEB_POLICY: JSON.stringify(codexHostedWebPolicy),
+    AWF_GEMINI_HOSTED_WEB_POLICY: JSON.stringify(geminiHostedWebPolicy),
     // Anthropic prompt-cache optimizations
     ...(config.anthropicAutoCache && {
       AWF_ANTHROPIC_AUTO_CACHE: '1',

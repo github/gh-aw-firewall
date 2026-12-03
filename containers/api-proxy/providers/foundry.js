@@ -3,6 +3,9 @@
 const { createBaseAdapterConfig, createAdapterMethods, buildProviderAdapter } = require('../adapter-factory');
 const { FOUNDRY_ENV } = require('../provider-env-constants');
 const { providerKeyHeaders } = require('./auth-headers');
+const { composeBodyTransforms, buildUpstreamPath } = require('../proxy-utils');
+const { parseCodexHostedWebPolicy } = require('../codex-hosted-web');
+const { makeCompatibleHostedWebTransform } = require('./copilot-byok');
 
 function createFoundryAdapter(env, deps = {}) {
   const { apiKey, rawTarget, basePath } = createBaseAdapterConfig(env, {
@@ -12,6 +15,14 @@ function createFoundryAdapter(env, deps = {}) {
     defaultTarget: '',
   });
   const configured = !!rawTarget && !!apiKey;
+  const hostedWebPolicy = parseCodexHostedWebPolicy(env.AWF_CODEX_HOSTED_WEB_POLICY);
+  const hostedWebTransform = makeCompatibleHostedWebTransform(hostedWebPolicy, basePath);
+  const enforceHostedWeb = (body, req) => {
+    const path = (req?.awfUpstreamPath || buildUpstreamPath(req?.url || '/', 'localhost', basePath)).split('?')[0];
+    const result = path === '/providers/microsoft/v1/systemone' ? null : hostedWebTransform(body, req);
+    if (req) req.awfHostedWebAttemptTransform = enforceHostedWeb;
+    return result;
+  };
   const inferencePath = '(?:chat/completions|completions|embeddings|responses)';
   const prefixes = new Set(['', '/v1', '/openai', '/openai/v1', basePath === '/' ? '' : basePath]);
   const allowedRequestPaths = [
@@ -28,7 +39,8 @@ function createFoundryAdapter(env, deps = {}) {
     alwaysBind: false,
     isEnabled: () => configured,
     getAuthHeaders: () => configured ? providerKeyHeaders('api-key', apiKey) : {},
-    bodyTransform: deps.bodyTransform || null,
+    bodyTransform: composeBodyTransforms(deps.bodyTransform || null, enforceHostedWeb),
+    extra: { _hostedWebPolicy: hostedWebPolicy, _enforceHostedWeb: enforceHostedWeb },
     adapterMethods: createAdapterMethods({
       provider: 'foundry',
       port: 10005,

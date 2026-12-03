@@ -169,7 +169,7 @@
         "hostedWeb": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Policy for provider-hosted web tools that execute outside the AWF network boundary. Squid cannot observe these destinations because the provider performs the search/fetch on its own infrastructure and returns the content inside an already-allowed API response, so the policy is enforced by the trusted api-proxy sidecar before the request is dispatched upstream. Config-only (no CLI flag or environment alias). Omitting this object preserves the current pass-through behaviour: WARNING, omission does NOT constrain provider-hosted egress.",
+          "description": "Policy for provider-hosted web tools that execute outside the AWF network boundary. Squid cannot observe these destinations, so the trusted api-proxy sidecar enforces policy before upstream dispatch. Config-only (no CLI flag or environment alias). An omitted provider policy disables hosted retrieval on that provider route, regardless of agent engine or BYOK credentials. Hosted-web domains must be explicit and are never copied from network.allowDomains or network.sensitiveAllowDomains.",
           "properties": {
             "claude": {
               "type": "object",
@@ -181,7 +181,7 @@
               "properties": {
                 "enabled": {
                   "type": "boolean",
-                  "description": "Required. When false, every matching Claude hosted web_search_*/web_fetch_* tool causes the request to be rejected before upstream dispatch. When true, exactly one of allowedDomains or blockedDomains must be present and non-empty — there is deliberately no implicit unrestricted mode, so a success-shaped config can never forward unrestricted hosted web access."
+                  "description": "Required when the policy object is present. When false, every matching hosted retrieval tool causes the request to be rejected before upstream dispatch. Omitting the provider policy has the same disabled behavior. When true, exactly one of allowedDomains or blockedDomains must be present and non-empty; there is no unrestricted mode. Provider surfaces that cannot enforce the configured bound are rejected."
                 },
                 "allowedDomains": {
                   "type": "array",
@@ -268,7 +268,11 @@
             },
             "codex": {
               "$ref": "#/properties/apiProxy/properties/hostedWeb/properties/claude",
-              "description": "Codex/OpenAI hosted web policy. Uses the same closed config contract, normalization, source precedence, and immutable-upper-bound rule as claude. Applies to Responses API hosted web-search tools and the standalone /v1/alpha/search route, including request filters, every per-query domains scope, and literal URL operations. enabled:false rejects any hosted-search intent, including external_web_access. Request filters may only narrow policy: same-mode allowlists intersect and blocklists union; cross-mode filters are combined because OpenAI can represent both simultaneously. Every retrieval is governed by the most restrictive applicable request, query, and URL scope. maxUses is enforced as max_uses on Responses tools; /v1/alpha/search has no equivalent cap and is rejected when maxUses is configured rather than silently ignoring it. Unknown hosted-search shapes fail closed. Requests without a hosted-web surface are unchanged. Omission preserves pass-through behavior and does NOT constrain Codex-hosted egress. JSON/YAML files and JSON/YAML via --config - behave identically; stdin errors identify stdin before containers start. Hosted-web domains are explicit and are never copied from network.allowDomains or network.sensitiveAllowDomains."
+              "description": "Codex/OpenAI hosted web policy. Uses the same closed config contract, normalization, source precedence, and immutable-upper-bound rule as claude. Applies to Responses API hosted web-search tools and the standalone /v1/alpha/search route, including request filters, every per-query domains scope, and literal URL operations. enabled:false or omission rejects hosted-search intent. Request filters may only narrow policy: same-mode allowlists intersect and blocklists union; cross-mode filters are combined because OpenAI can represent both simultaneously. maxUses is enforced as max_uses on Responses tools; standalone search rejects a configured maxUses because it cannot enforce the cap. Chat hosted search, opaque file-backed batches, and unknown hosted-search shapes fail closed. Requests without a hosted-web surface are unchanged. JSON/YAML files and JSON/YAML via --config - behave identically; stdin errors identify stdin before containers start. Hosted-web domains are explicit and are never copied from network.allowDomains or network.sensitiveAllowDomains."
+            },
+            "gemini": {
+              "$ref": "#/properties/apiProxy/properties/hostedWeb/properties/claude",
+              "description": "Gemini and Vertex AI hosted retrieval policy. Uses the same closed config shape as claude. Omission or enabled:false disables recognized and candidate hosted retrieval tools, including url_context, google_search, google_search_retrieval and their camelCase aliases. These tools currently have no supported provider-enforced domain bound in AWF, so enabled allow/block policies also reject retrieval rather than ignoring their restrictions or maxUses. In particular, Gemini Developer API Google Search does not support excludeDomains. Interactions retrieval, opaque cached-content references and batch submissions, and unknown tool shapes fail closed. Function declarations and ordinary requests without hosted retrieval remain unchanged. No network allowlist fallback or unrestricted mode."
             }
           }
         },

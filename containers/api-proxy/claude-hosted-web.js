@@ -90,7 +90,7 @@ function isHostedWebToolCandidate(type) {
  * discovering an unusable policy on the first request.
  *
  * @param {string|undefined|null} raw
- * @returns {{ enabled: boolean, mode: 'allow'|'block'|null, domains: string[], maxUses?: number }|null}
+ * @returns {{ enabled: boolean, mode: 'allow'|'block'|null, domains: string[], maxUses?: number }}
  */
 function parseClaudeHostedWebPolicy(raw) {
   return parseHostedWebPolicy(raw, 'AWF_CLAUDE_HOSTED_WEB_POLICY');
@@ -241,10 +241,19 @@ function enforceToolPolicy(tool, policy) {
  * @returns {object|null} New body, or null when nothing matched
  */
 function applyClaudeHostedWebPolicy(body, policy) {
-  if (!body || !Array.isArray(body.tools)) return null;
-
+  if (!body || typeof body !== 'object') return null;
   let matched = false;
-  const tools = body.tools.map((tool) => {
+  let requests;
+  if (Array.isArray(body.requests)) {
+    requests = body.requests.map(entry => {
+      const params = applyClaudeHostedWebPolicy(entry?.params, policy);
+      if (params === null) return entry;
+      matched = true;
+      return { ...entry, params };
+    });
+  }
+
+  const tools = Array.isArray(body.tools) ? body.tools.map((tool) => {
     const type = tool && typeof tool === 'object' ? tool.type : undefined;
     if (!isHostedWebToolCandidate(type)) return tool;
 
@@ -264,23 +273,22 @@ function applyClaudeHostedWebPolicy(body, policy) {
       );
     }
     return enforceToolPolicy(tool, policy);
-  });
+  }) : undefined;
 
   if (!matched) return null;
-  return { ...body, tools };
+  return { ...body, ...(requests ? { requests } : {}), ...(tools ? { tools } : {}) };
 }
 
 /**
  * Build the hosted-web body transform for the Anthropic adapter.
  *
- * Returns `null` when no policy is configured (fast path: no-op), preserving
- * the pre-existing pass-through behaviour.
+ * Hosted web tools are disabled when no policy is configured.
  *
  * @param {object|null} policy - Normalized policy from {@link parseClaudeHostedWebPolicy}
- * @returns {((body: Buffer) => Buffer|null)|null}
+ * @returns {(body: Buffer) => Buffer|null}
  */
 function makeClaudeHostedWebTransform(policy) {
-  if (!policy) return null;
+  policy = policy || { enabled: false };
 
   return (bodyBuffer) => {
     let parsed;

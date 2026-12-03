@@ -76,10 +76,52 @@ describe('Claude hosted-web policy through the Anthropic adapter', () => {
     })).toThrow(/AWF_CLAUDE_HOSTED_WEB_POLICY/);
   });
 
-  it('installs no transform when no policy is configured', () => {
+  it.each(['web_search_20250305', 'web_fetch_20250910', 'web_search_future', 'web_fetch'])(
+    'rejects %s when no policy is configured', async type => {
     const adapter = createAnthropicAdapter({ ANTHROPIC_API_KEY: 'sk-ant-test' });
-    expect(adapter.getReflectionInfo).toBeDefined();
-    expect(adapter.getBodyTransform()).toBeNull();
+    const { res, upstreamBody } = await dispatch(
+      adapter.getBodyTransform(), messagesBody([{ type }]),
+    );
+    expect(upstreamBody).toBeNull();
+    expect(https.request).not.toHaveBeenCalled();
+    expect(res.writeHead).toHaveBeenCalledWith(403, expect.any(Object));
+    expect(JSON.parse(res.end.mock.calls[0][0]).error.code).toBe('claude_hosted_web_disabled');
+  });
+
+  it('forwards ordinary requests when no policy is configured, including BYOK targets', async () => {
+    const adapter = createAnthropicAdapter({
+      ANTHROPIC_API_KEY: 'sk-ant-test', ANTHROPIC_API_TARGET: 'byok.example',
+    });
+    const body = messagesBody([{ name: 'local_search', input_schema: { type: 'object' } }]);
+    expect((await dispatch(adapter.getBodyTransform(), body)).upstreamBody).toEqual(body);
+  });
+
+  it('rejects hosted tools nested in batch entries when policy is omitted', async () => {
+    const adapter = createAnthropicAdapter({ ANTHROPIC_API_KEY: 'sk-ant-test' });
+    const { res } = await dispatch(adapter.getBodyTransform(), {
+      requests: [
+        { custom_id: 'ordinary', params: messagesBody() },
+        { custom_id: 'hosted', params: messagesBody([{ type: 'web_search_20250305' }]) },
+      ],
+    });
+    expect(https.request).not.toHaveBeenCalled();
+    expect(JSON.parse(res.end.mock.calls[0][0]).error.code).toBe('claude_hosted_web_disabled');
+  });
+
+  it('enforces explicit policy on every batch entry', async () => {
+    const adapter = createAnthropicAdapter({
+      ANTHROPIC_API_KEY: 'sk-ant-test', AWF_CLAUDE_HOSTED_WEB_POLICY: ALLOW_POLICY_ENV,
+    });
+    const ordinary = { custom_id: 'ordinary', params: messagesBody() };
+    const { upstreamBody } = await dispatch(adapter.getBodyTransform(), {
+      requests: [ordinary, {
+        custom_id: 'hosted', params: messagesBody([{ type: 'web_fetch_20250910' }]),
+      }],
+    });
+    expect(upstreamBody.requests[0]).toEqual(ordinary);
+    expect(upstreamBody.requests[1].params.tools[0]).toEqual({
+      type: 'web_fetch_20250910', allowed_domains: ['docs.github.com'], max_uses: 5,
+    });
   });
 
   it('injects the configured allowlist into the upstream request body', async () => {

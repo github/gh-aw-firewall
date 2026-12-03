@@ -222,6 +222,7 @@ async function buildCrossProviderRequest({
   const transformReq = {
     method: req.method,
     url: endpoint,
+    awfUpstreamPath: buildUpstreamPath(endpoint, targetHost, adapter.getBasePath(req) || ''),
     headers: req.headers,
     awfRequestContext: req.awfRequestContext,
     awfEligibility: req.awfEligibility,
@@ -261,6 +262,12 @@ async function buildCrossProviderRequest({
     }
   }
 
+  if (transformReq.awfHostedWebAttemptTransform) {
+    req.awfHostedWebAttemptTransforms = {
+      ...req.awfHostedWebAttemptTransforms,
+      [targetProvider]: transformReq.awfHostedWebAttemptTransform,
+    };
+  }
   const upstreamPath = buildUpstreamPath(upstreamEndpoint, targetHost, adapter.getBasePath(req) || '');
   if (adapter.isRequestAllowed && !adapter.isRequestAllowed({ ...req, url: upstreamEndpoint, method: req.method, headers: req.headers })) {
     throw new Error('Fallback provider request route not allowed');

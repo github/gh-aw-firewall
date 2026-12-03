@@ -38,6 +38,21 @@ function expectRejection(fn, code, statusCode) {
   throw new Error(`Expected rejection with code ${code}`);
 }
 
+describe('batch and top-level tools', () => {
+  const tool = { type: 'web_search_20250305', name: 'web_search' };
+  it('rejects hosted tools at either level when disabled', () => {
+    expectRejection(() => applyClaudeHostedWebPolicy({ tools: [tool], requests: [] }, DISABLED_POLICY),
+      'claude_hosted_web_disabled', 403);
+    expectRejection(() => applyClaudeHostedWebPolicy({ requests: [{ params: { tools: [tool] } }] }, DISABLED_POLICY),
+      'claude_hosted_web_disabled', 403);
+  });
+  it('applies domain bounds at both levels', () => {
+    const result = applyClaudeHostedWebPolicy({ tools: [tool], requests: [{ params: { tools: [tool] } }] }, ALLOW_POLICY);
+    expect(result.tools[0].allowed_domains).toEqual(ALLOW_POLICY.domains);
+    expect(result.requests[0].params.tools[0].allowed_domains).toEqual(ALLOW_POLICY.domains);
+  });
+});
+
 describe('hosted web tool matcher', () => {
   it.each([
     'web_search_20250305',
@@ -78,10 +93,8 @@ describe('hosted web tool matcher', () => {
 });
 
 describe('parseClaudeHostedWebPolicy', () => {
-  it('returns null when unset or blank', () => {
-    expect(parseClaudeHostedWebPolicy(undefined)).toBeNull();
-    expect(parseClaudeHostedWebPolicy(null)).toBeNull();
-    expect(parseClaudeHostedWebPolicy('  ')).toBeNull();
+  it.each([undefined, null, '', '  '])('defaults to disabled when unset or blank (%p)', raw => {
+    expect(parseClaudeHostedWebPolicy(raw)).toEqual(DISABLED_POLICY);
   });
 
   it('parses an allowlist policy', () => {
@@ -283,8 +296,11 @@ describe('applyClaudeHostedWebPolicy', () => {
 });
 
 describe('makeClaudeHostedWebTransform', () => {
-  it('returns null (no-op) when no policy is configured', () => {
-    expect(makeClaudeHostedWebTransform(null)).toBeNull();
+  it.each([undefined, null])('rejects hosted tools when no policy is configured (%p)', policy => {
+    const transform = makeClaudeHostedWebTransform(policy);
+    expect(() => transform(Buffer.from(JSON.stringify(messages([{ type: 'web_search_20250305' }])))))
+      .toThrow(expect.objectContaining({ code: 'claude_hosted_web_disabled' }));
+    expect(transform(Buffer.from(JSON.stringify(messages(undefined))))).toBeNull();
   });
 
   it('serializes the enforced policy into the upstream body', () => {

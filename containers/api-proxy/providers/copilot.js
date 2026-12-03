@@ -28,7 +28,9 @@ const { createOidcAwareProviderAdapter } = require('../adapter-factory');
 const { sanitizeNullToolCallTypes } = require('../body-transform');
 const {
   resolveCopilotByokConfig,
+  makeCompatibleHostedWebTransform,
 } = require('./copilot-byok');
+const { parseCodexHostedWebPolicy } = require('../codex-hosted-web');
 const {
   resolveCopilotCredentials,
   deriveCopilotApiTarget,
@@ -105,6 +107,11 @@ function createCopilotAdapter(env, deps = {}) {
   } = resolveCopilotCredentials(env, rawTarget);
   const authToken = staticAuthToken;
   const { byokExtraHeaders, byokBodyFieldTransform } = resolveCopilotByokConfig(env, apiKey);
+  const isByok = !isGithubCopilotCatalogTarget(rawTarget);
+  const hostedWebPolicy = isByok ? parseCodexHostedWebPolicy(env.AWF_CODEX_HOSTED_WEB_POLICY) : null;
+  const supportsOpenAIFilters = rawTarget === 'api.openai.com' || rawTarget === 'https://api.openai.com';
+  const hostedWebTransform = isByok
+    ? makeCompatibleHostedWebTransform(hostedWebPolicy, basePath, supportsOpenAIFilters) : null;
 
   const sanitizedBodyTransform = composeBodyTransforms(
     deps.bodyTransform || null,
@@ -117,9 +124,13 @@ function createCopilotAdapter(env, deps = {}) {
   // to the request pipeline (yielding `Content-Length: undefined` and an empty
   // upstream body). It is applied separately, with its compatibility metadata
   // threaded through the request/retry context, in body-handler.js.
-  const bodyTransform = composeBodyTransforms(
+  const baseBodyTransform = composeBodyTransforms(
     composeBodyTransforms(sanitizedBodyTransform, byokBodyFieldTransform),
     (body, req) => omitUnsupportedAutoModel(body, req, rawTarget)
+  );
+  const bodyTransform = composeBodyTransforms(
+    baseBodyTransform,
+    hostedWebTransform,
   );
   // Pre-computed models path used by getModelsFetchConfig and getReflectionInfo.
   // For BYOK/custom providers the base path prefix is included (e.g. /api/v1/models
@@ -229,6 +240,7 @@ function createCopilotAdapter(env, deps = {}) {
         _integrationIdSource: integrationIdSource,
         _rawTarget: rawTarget,
         _basePath: basePath,
+        ...(hostedWebPolicy ? { _hostedWebPolicy: hostedWebPolicy, _enforceHostedWeb: hostedWebTransform } : {}),
         _oidcProvider: oidcProvider,
         _awsOidcProvider: awsOidcProvider,
       },

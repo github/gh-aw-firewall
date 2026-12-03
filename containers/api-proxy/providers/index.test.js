@@ -32,17 +32,23 @@ describe('createAllAdapters', () => {
       { name: 'foundry', port: 10005 },
     ]);
     expect(adapters.map(adapter => adapter.getBodyTransform())).toEqual([
-      transforms.openaiBodyTransform,
-      transforms.anthropicBodyTransform,
       expect.any(Function),
-      transforms.geminiBodyTransform,
-      transforms.vertexBodyTransform,
-      transforms.foundryBodyTransform,
+      expect.any(Function),
+      expect.any(Function),
+      expect.any(Function),
+      expect.any(Function),
+      expect.any(Function),
     ]);
 
     const copilotBody = Buffer.from('{}');
     transforms.copilotBodyTransform.mockReturnValue(null);
     adapters[2].getBodyTransform()(copilotBody);
     expect(transforms.copilotBodyTransform).toHaveBeenCalledWith(copilotBody);
+
+    const foundryBody = Buffer.from('{}');
+    const foundryReq = { url: '/responses' };
+    transforms.foundryBodyTransform.mockReturnValue(null);
+    adapters[5].getBodyTransform()(foundryBody, foundryReq);
+    expect(transforms.foundryBodyTransform).toHaveBeenCalledWith(foundryBody, foundryReq);
   });
 });

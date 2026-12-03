@@ -8,6 +8,18 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+jest.mock('../../src/capability-filter', () => {
+  const actual = jest.requireActual<typeof import('../../src/capability-filter')>(
+    '../../src/capability-filter',
+  );
+  return {
+    ...actual,
+    // Keep capability filtering without probing a real Docker daemon for filesystem fixtures.
+    filterComposeCapDrop: (compose: Parameters<typeof actual.filterComposeCapDrop>[0]) =>
+      actual.filterComposeCapDrop(compose, null),
+  };
+});
+
 function isWithin(parent: string, child: string): boolean {
   const relative = path.posix.relative(parent, child);
   return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.posix.sep}`) &&
