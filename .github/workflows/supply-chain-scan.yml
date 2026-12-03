@@ -250,12 +250,14 @@ jobs:
         # High/Critical finding here fails the job.
         env:
           GRYPE_DB: ${{ runner.temp }}/grype-db
+          GRYPE_CONFIG: ${{ runner.temp }}/grype-pr.yaml
           PR_IMAGES: ${{ toJSON(matrix.images) }}
         run: |
           python3 - <<'PYEOF'
           import datetime, hashlib, json, os, subprocess, sys
           cwd = os.getcwd()
           db_cache = os.environ['GRYPE_DB']
+          grype_config = os.environ['GRYPE_CONFIG']
           # Never import yesterday's package layers: refresh apt/apk security
           # upgrades at least daily, while reusing all stages within the UTC day.
           cache_day = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d')
@@ -335,6 +337,9 @@ jobs:
                       retained_base = tag
                   try:
                       subprocess.run(['docker', 'save', '-o', tar, tag], check=True)
+                      subprocess.run([
+                          'python3', 'scripts/ci/generate-grype-config.py', '.grype.yaml', grype_config,
+                      ], check=True)
                       print(f'::group::grype {name} (PR build)', flush=True)
                       r = subprocess.run([
                           'docker', 'run', '--rm',
@@ -343,9 +348,9 @@ jobs:
                           '-e', 'GRYPE_DB_CACHE_DIR=/cache',
                           '-e', 'GRYPE_DB_AUTO_UPDATE=false',
                           '-e', 'GRYPE_CHECK_FOR_APP_UPDATE=false',
-                          '-v', f'{cwd}/.grype.yaml:/root/.grype.yaml:ro',
+                          '-v', f'{grype_config}:/root/.grype.yaml:ro',
                           'ghcr.io/anchore/grype@sha256:fd4ab4d1042b522c896e73bdf09ab8bf384fa417df99d6dd0d6e1008c7e7c821',
-                          f'docker-archive:{tar}', '--fail-on', 'high',
+                          f'docker-archive:{tar}', '--fail-on', 'high', '--show-suppressed',
                           '--config', '/root/.grype.yaml',
                       ])
                       print('::endgroup::', flush=True)
