@@ -260,7 +260,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | RT-004 | runtime | Cloud Hypervisor enclave transcript writer fails session-log preflight | fixed | [`findings/runtime/RT-004.json`](./findings/runtime/RT-004.json) |
 | RT-005 | runtime | JVM HTTPS fails after the chroot CA overlay hides Adoptium or Debian JDK cacerts targets | fixed | [`findings/runtime/RT-005.json`](./findings/runtime/RT-005.json) |
 | RT-006 | runtime | ARC DinD agent startup aborts on an inherited NODE_EXTRA_CA_CERTS path absent from the chroot | fixed | [`findings/runtime/RT-006.json`](./findings/runtime/RT-006.json) |
-| RT-007 | runtime | Copilot session state falls outside the handoff with EACCES after a host TMPDIR is discarded | workaround | [`findings/runtime/RT-007.json`](./findings/runtime/RT-007.json) |
+| RT-007 | runtime | Host TMPDIR is filtered when forwarding the environment into the sandbox | workaround | [`findings/runtime/RT-007.json`](./findings/runtime/RT-007.json) |
 | NET-001 | network | Squid denies a request because the domain is not in the allowlist | workaround | [`findings/network/NET-001.json`](./findings/network/NET-001.json) |
 | NET-002 | network | DNS resolution fails because the resolver is not in the trusted DNS server list | workaround | [`findings/network/NET-002.json`](./findings/network/NET-002.json) |
 | NET-003 | network | Custom provider upstream port is lost or rejected by Squid | fixed | [`findings/network/NET-003.json`](./findings/network/NET-003.json) |
@@ -331,7 +331,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | JDK cacerts symlink target is missing inside the agent chroot | RT-005 | runtime | fixed |
 | AWF trust policy: missing CA input | RT-006 | runtime | fixed |
 | [entrypoint][WARN] NODE_EXTRA_CA_CERTS=<path> is not visible in the agent chroot | RT-006 | runtime | fixed |
-| EACCES while the Copilot agent writes session state | RT-007 | runtime | workaround |
+| EACCES while a tool writes temporary or session state | RT-007 | runtime | workaround |
 | Host TMPDIR is not forwarded by --env-all | RT-007 | runtime | workaround |
 | the sandbox uses private temporary storage | RT-007 | runtime | workaround |
 | TCP_DENIED | NET-001 | network | workaround |

@@ -2,28 +2,28 @@
   "$schema": "../../schema.json",
   "id": "RT-007",
   "boundary": "runtime",
-  "title": "Copilot session state falls outside the handoff with EACCES after a host TMPDIR is discarded",
+  "title": "Host TMPDIR is filtered when forwarding the environment into the sandbox",
   "symptoms": [
-    "EACCES while the Copilot agent writes session state",
+    "EACCES while a tool writes temporary or session state",
     "Host TMPDIR is not forwarded by --env-all",
     "the sandbox uses private temporary storage"
   ],
   "conditions": [
-    "The workflow forwards the host environment with the environment-forwarding flag (--env-all) on an ARC or DinD runner whose host TMPDIR is a non-default private path",
-    "The host TMPDIR is not /tmp, is not set explicitly by --env, --env-file or a sandbox override, and is not excluded with --exclude-env TMPDIR",
-    "Distinguish from a permission problem on the writable /tmp/gh-aw handoff: the failing path is under the discarded host TMPDIR rather than under /tmp/gh-aw"
+    "The host TMPDIR is non-empty and not /tmp, --env-all is enabled, and TMPDIR is neither explicitly set in the sandbox nor excluded with --exclude-env TMPDIR",
+    "The warning indicates normal filtering, not an EACCES failure",
+    "For an actual EACCES, identify the failing path and how the tool derived it before attributing the error to an inaccessible host-derived path; distinguish permission problems under the /tmp/gh-aw handoff"
   ],
   "affects": { "runner": "arc-dind", "runtime": "chroot", "provider": "any", "authMode": "any" },
   "versions": { "introduced": "unknown", "fixed": "unknown" },
   "status": "workaround",
-  "rootCause": "AWF deliberately does not forward an inherited host TMPDIR, because the sandbox uses private tmpfs storage that the host path may not exist or be writable inside. The agent then defaults TMPDIR to /tmp. Earlier releases discarded the value silently, so a tool that still resolved a host-only TMPDIR, such as Copilot session-state derivation, produced EACCES with no diagnostic. The #12227 change keeps the same behavior and adds a warning that names the discarded condition without logging the value.",
+  "rootCause": "AWF deliberately filters an inherited host TMPDIR because that path may not exist or be writable in the sandbox's private filesystem. The agent defaults TMPDIR to /tmp unless explicitly overridden. The #12227 change adds a warning about this existing behavior without logging the value; the warning alone does not establish that a tool used the host path or that any EACCES occurred.",
   "probe": {
-    "command": "docker exec awf-agent sh -c 'printf \"%s\\n\" \"${TMPDIR:-unset}\"; test -w \"${TMPDIR:-/tmp}\" && echo writable || echo not-writable'",
-    "expect": "The effective agent TMPDIR should be the sandbox default /tmp (or an explicit sandbox-writable override) and writable. If the warning 'Host TMPDIR is not forwarded' was printed by the awf CLI for this run, the EACCES path is under the discarded host value. The probe does not show the host value, which AWF intentionally does not forward.",
+    "command": "sh -c 'if [ \"${TMPDIR:-/tmp}\" = /tmp ]; then echo TMPDIR-default; else echo TMPDIR-override; fi; if [ -d \"${TMPDIR:-/tmp}\" ] && [ -w \"${TMPDIR:-/tmp}\" ]; then echo writable; else echo not-writable; fi'",
+    "expect": "Run this command inside AWF in place of the affected command, with the same configuration, workdir and agent identity; do not run it via docker exec. The effective TMPDIR should be /tmp or an explicit sandbox-writable override. This read-only check does not prove a later write will succeed or identify a tool's failing path. Compare the observed EACCES path and derivation separately; the warning alone is not evidence of its cause.",
     "readOnly": true,
     "secretSafe": true
   },
-  "action": "Keep the sandbox default private /tmp, or set an explicit sandbox-writable TMPDIR with --env TMPDIR=<sandbox-writable-path> or an env file. Do not restore the host TMPDIR by forwarding the whole host environment, and do not mount the host /tmp to satisfy the tool. Verify that the reported session-state path lies under /tmp/gh-aw before asserting the cause.",
+  "action": "No action is needed for the filtering warning alone. For a confirmed temporary-path failure, inspect the reported path and its derivation, and verify permissions on that path in the agent context. Keep the sandbox default private /tmp, or set an explicit sandbox-writable TMPDIR with --env TMPDIR=<sandbox-writable-path> or an env file. Do not forward the host TMPDIR or mount the host /tmp to satisfy the tool.",
   "references": [
     { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/12227", "title": "Warn when --env-all discards host TMPDIR" },
     { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/12210", "title": "Cover ARC/DinD Copilot path isolation with private TMPDIR" },
