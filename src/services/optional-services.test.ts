@@ -168,26 +168,23 @@ describe('optional-services helpers', () => {
       ]);
     });
 
-    it('fails closed when allowWrite makes an explicit ARC/DinD home read-only', () => {
+    it.each(['', '/', '///'])('keeps credential masks with a policy-narrowed home (target suffix=%s)', (suffix) => {
       const home = '/home/runner/_work/_temp/gh-aw/home';
       const config: WrapperConfig = {
         ...baseConfig,
         workDir: '/tmp/awf-work',
         filesystemAllowWrite: ['/workspace'],
-        volumeMounts: [`${home}:${home}:rw`],
+        volumeMounts: [`${home}:${home}${suffix}:rw`],
       };
 
-      expect(() => testHelpers.filterAgentVolumesForSysroot(
-        [
-          `${home}:/host${home}:ro`,
-          `/dev/null:/host${home}/.npmrc:ro`,
-        ],
-        config,
-        home,
-      )).toThrow('filesystem.allowWrite cannot safely protect');
+      const volumes = [
+        `${home}:/host${home}${suffix}:ro`,
+        `/dev/null:/host${home}/.npmrc:ro`,
+      ];
+      expect(testHelpers.filterAgentVolumesForSysroot(volumes, config, home)).toEqual(volumes);
     });
 
-    it('fails closed for an explicit ARC/DinD home subdirectory exposure', () => {
+    it('keeps credential masks backed by an explicit ARC/DinD home subdirectory', () => {
       const home = '/home/runner';
       const config: WrapperConfig = {
         ...baseConfig,
@@ -196,14 +193,27 @@ describe('optional-services helpers', () => {
         volumeMounts: [`${home}/.aws:${home}/.aws:ro`],
       };
 
-      expect(() => testHelpers.filterAgentVolumesForSysroot(
-        [
-          `${home}/.aws:/host${home}/.aws:ro`,
-          `/dev/null:/host${home}/.aws/credentials:ro`,
-        ],
-        config,
-        home,
-      )).toThrow('filesystem.allowWrite cannot safely protect');
+      const volumes = [
+        `${home}/.aws:/host${home}/.aws:ro`,
+        `/dev/null:/host${home}/.aws/credentials:ro`,
+      ];
+      expect(testHelpers.filterAgentVolumesForSysroot(volumes, config, home)).toEqual(volumes);
+    });
+
+    it('fails closed when an exposed home subdirectory leaves a credential mask unbacked', () => {
+      const home = '/home/runner';
+      const config: WrapperConfig = {
+        ...baseConfig,
+        workDir: '/tmp/awf-work',
+        filesystemAllowWrite: ['/workspace'],
+        volumeMounts: [`${home}/.aws:${home}/.aws:ro`],
+      };
+
+      expect(() => testHelpers.filterAgentVolumesForSysroot([
+        `${home}/.aws:/host${home}/.aws:ro`,
+        `/dev/null:/host${home}/.aws/credentials:ro`,
+        `/dev/null:/host${home}/.npmrc:ro`,
+      ], config, home)).toThrow('filesystem.allowWrite cannot safely protect');
     });
 
     it('keeps credential overlays backed by a writable home ancestor mount', () => {
@@ -222,23 +232,20 @@ describe('optional-services helpers', () => {
       expect(testHelpers.filterAgentVolumesForSysroot(volumes, config, home)).toEqual(volumes);
     });
 
-    it('fails closed for a read-only home ancestor mount', () => {
+    it.each(['', '/', '///'])('keeps credential masks backed by a read-only home ancestor (suffix=%s)', (suffix) => {
       const home = '/home/runner';
       const config: WrapperConfig = {
         ...baseConfig,
         workDir: '/tmp/awf-work',
         filesystemAllowWrite: ['/workspace'],
-        volumeMounts: ['/shared:/home:rw'],
+        volumeMounts: [`/shared:/home${suffix}:rw`],
       };
 
-      expect(() => testHelpers.filterAgentVolumesForSysroot(
-        [
-          '/shared:/host/home:ro',
-          `/dev/null:/host${home}/.npmrc:ro`,
-        ],
-        config,
-        home,
-      )).toThrow('filesystem.allowWrite cannot safely protect');
+      const volumes = [
+        `/shared:/host/home${suffix}:ro`,
+        `/dev/null:/host${home}/.npmrc:ro`,
+      ];
+      expect(testHelpers.filterAgentVolumesForSysroot(volumes, config, home)).toEqual(volumes);
     });
 
     // Regression test for gh-aw-firewall#7994: `buildAgentVolumes` applies
