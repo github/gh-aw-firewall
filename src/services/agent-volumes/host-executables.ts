@@ -1,77 +1,138 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { getAgentHostPath, TRUSTED_HOST_PATH } from '../../host-path';
 import { readGitHubPathEntries } from '../../github-env';
 import { LocalSourceResolver, parseMount } from './mount-topology';
+import { logger } from '../../logger';
+import { executableAliases } from './executable-aliases';
 
 function within(root: string, candidate: string): boolean {
-  const relative = path.relative(root, candidate);
-  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(relative));
+  return root === candidate || candidate.startsWith(root.endsWith(path.sep) ? root : `${root}${path.sep}`);
 }
 
-function realPath(candidate: string, optional = false): string {
-  try {
-    return fs.realpathSync(candidate);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (optional && code === 'EACCES') return candidate;
-    if (code === 'ENOENT' || code === 'ENOTDIR') {
-      try {
-        if (fs.lstatSync(candidate).isSymbolicLink()) {
-          return realPath(path.resolve(path.dirname(candidate), fs.readlinkSync(candidate)), optional);
-        }
-      } catch (linkError) {
-        if (!['ENOENT', 'ENOTDIR'].includes((linkError as NodeJS.ErrnoException).code ?? '')) throw linkError;
+function realPath(candidate: string, optional = false, links?: Set<string>): string {
+  let followed = 0;
+  const resolve = (input: string): string => {
+    const absolute = path.isAbsolute(input) ? input : `${process.cwd()}${path.sep}${input}`;
+    const components = absolute.slice(path.parse(absolute).root.length).split(path.sep).filter(Boolean);
+    let current = path.parse(absolute).root;
+    for (let index = 0; index < components.length; index++) {
+      if (components[index] === '.') continue;
+      if (components[index] === '..') {
+        current = path.dirname(current);
+        continue;
       }
-      const parent = path.dirname(candidate);
-      return parent === candidate ? candidate : path.join(realPath(parent, optional), path.basename(candidate));
+      const next = path.join(current, components[index]);
+      try {
+        if (fs.lstatSync(next).isSymbolicLink()) {
+          if (++followed > 40) throw Object.assign(new Error(`Symlink loop resolving ${candidate}`), { code: 'ELOOP' });
+          links?.add(next);
+          // Relative link targets are relative to the resolved parent, not its lexical alias.
+          const link = fs.readlinkSync(next);
+          const target = path.isAbsolute(link) ? link : `${current}${path.sep}${link}`;
+          links?.add(target);
+          current = resolve(target);
+        } else {
+          current = next;
+        }
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT' || code === 'ENOTDIR' || (optional && code === 'EACCES')) {
+          return path.join(current, ...components.slice(index));
+        }
+        throw error;
+      }
     }
-    throw error;
-  }
+    return current;
+  };
+  return resolve(candidate);
 }
 
 export function hostExecutableRoots(homes: string[], projectRoot: string): string[] {
   const agentPath = getAgentHostPath();
   const entrypoint = process.argv[1] ? path.resolve(process.argv[1]) : undefined;
-  const canonicalEntrypoint = entrypoint ? realPath(entrypoint) : undefined;
-  const roots = [
-    ...(path.basename(projectRoot) === 'awf' || fs.existsSync(path.join(projectRoot, 'package.json'))
-      ? [projectRoot] : []),
-    process.execPath,
-    '/usr', '/bin', '/sbin', '/lib', '/lib64', '/opt', '/etc',
-    ...(entrypoint ? [entrypoint, path.dirname(entrypoint)] : []),
-    ...(canonicalEntrypoint ? [canonicalEntrypoint, path.dirname(canonicalEntrypoint)] : []),
-    ...homes.flatMap(home => [
-      path.join(home, '.local/bin'), path.join(home, '.local/lib/awf'),
-      path.join(home, '.docker/cli-plugins'),
-    ]),
-    ...(process.env.DOCKER_CONFIG ? [path.resolve(process.env.DOCKER_CONFIG, 'cli-plugins')] : []),
-    ...[
-      ...TRUSTED_HOST_PATH.split(path.delimiter),
-      ...(agentPath === undefined ? [] : agentPath.split(path.delimiter)),
-      ...readGitHubPathEntries(),
-    ].map(entry => path.resolve(entry)),
+  const runtimeRoots = fs.existsSync(path.join(projectRoot, 'package.json'))
+    ? ['dist', 'node_modules', 'package.json', 'containers'].map(child => path.join(projectRoot, child))
+    : path.basename(projectRoot) === 'awf' ? [projectRoot] : [];
+  const executableDirectories = [
+    ...TRUSTED_HOST_PATH.split(path.delimiter),
+    ...(agentPath === undefined ? [] : agentPath.split(path.delimiter)),
+    ...readGitHubPathEntries(),
+    ...homes.map(home => path.join(home, '.local/bin')),
+  ].map(entry => path.resolve(entry));
+  const dockerConfigs = [
+    ...[...new Set([...homes, process.env.HOME || os.homedir()])]
+      .map(home => path.join(home, '.docker')),
+    ...(process.env.DOCKER_CONFIG ? [path.resolve(process.env.DOCKER_CONFIG)] : []),
   ];
+  const pluginDirectories = [
+    ...dockerConfigs.map(directory => path.join(directory, 'cli-plugins')),
+    '/usr/local/lib/docker/cli-plugins',
+    '/usr/local/libexec/docker/cli-plugins',
+    '/usr/lib/docker/cli-plugins',
+    '/usr/libexec/docker/cli-plugins',
+  ];
+  const roots = [
+    ...runtimeRoots,
+    process.execPath,
+    '/var/lib/awf/enclave-storage-helper.py',
+    '/bin', '/sbin', '/lib', '/lib64', '/usr/lib', '/usr/lib64', '/etc',
+    ...(entrypoint ? [entrypoint] : []),
+    ...(process.env.AWF_LAUNCHER_PATH ? [path.resolve(process.env.AWF_LAUNCHER_PATH)] : []),
+    ...homes.map(home => path.join(home, '.local/lib/awf')),
+    ...executableDirectories,
+  ];
+  for (const directory of dockerConfigs) {
+    const config = path.join(directory, 'config.json');
+    roots.push(config);
+    try {
+      const parsed = JSON.parse(fs.readFileSync(config, 'utf8')) as { cliPluginsExtraDirs?: unknown };
+      if (Array.isArray(parsed.cliPluginsExtraDirs)) {
+        pluginDirectories.push(...parsed.cliPluginsExtraDirs
+          .filter((entry): entry is string => typeof entry === 'string').map(entry => path.resolve(entry)));
+      }
+    } catch (error) {
+      if (!(error instanceof SyntaxError) &&
+        !['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+    }
+  }
+  roots.push(...pluginDirectories);
   // Rootless wrapper/bundle layouts may live outside HOME.
   for (const root of [...roots]) {
     if (path.basename(root) === 'awf' && path.basename(path.dirname(root)) === 'lib') {
       roots.push(path.resolve(root, '../../bin'));
     }
   }
-  // A system helper may itself be a symlink into a writable tool installation.
-  for (const directory of TRUSTED_HOST_PATH.split(path.delimiter)) {
+  const links = new Set<string>();
+  const visited = new Set<string>();
+  const flatVisited = new Set<string>();
+  const canonicalRoots = [...new Set(roots)].map(root => realPath(root, true, links));
+  const scan = (directory: string, recursive: boolean, resolvedDirectory?: string): void => {
+    const canonical = resolvedDirectory ?? realPath(directory, true, links);
+    const scanned = recursive ? visited : flatVisited;
+    if (scanned.has(canonical)) return;
+    scanned.add(canonical);
     try {
       for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-        if (!entry.isSymbolicLink()) continue;
-        const target = realPath(path.join(directory, entry.name));
-        if (!roots.some(root => within(root, target))) roots.push(target);
+        const child = path.join(directory, entry.name);
+        if (entry.isSymbolicLink()) {
+          const target = realPath(child, true, links);
+          roots.push(target);
+          if (recursive) scan(target, true, target);
+        } else if (recursive && entry.isDirectory()) {
+          scan(child, true, path.join(canonical, entry.name));
+        }
       }
     } catch (error) {
-      if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      if (!['ENOENT', 'ENOTDIR', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
     }
+  };
+  for (const directory of [...executableDirectories, ...pluginDirectories]) scan(directory, false);
+  for (const directory of runtimeRoots) {
+    if (path.basename(directory) !== 'package.json') scan(directory, true);
   }
-  return [...new Set(roots)];
+  return [...new Set([...roots, ...canonicalRoots, ...links])];
 }
 
 /**
@@ -84,11 +145,25 @@ export function protectHostExecutables(
   protectedRoots: string[],
   resolveSource: LocalSourceResolver,
 ): string[] {
-  const roots = [...new Set(protectedRoots.flatMap(root => {
+  const resolvedRoots = [...new Set(protectedRoots.flatMap(root => {
     const lexical = path.resolve(root);
     return [lexical, realPath(lexical, true)];
-  }))];
+  }))].sort((left, right) => left.length - right.length);
+  const roots: string[] = [];
+  for (const root of resolvedRoots) {
+    if (!roots.some(parent => within(parent, root))) roots.push(root);
+  }
+  const sources = volumes.flatMap(spec => {
+    const mount = parseMount(spec);
+    if (!mount || !path.isAbsolute(mount.source) || mount.source === '/dev/null' ||
+      mount.mode.split(',').includes('ro')) return [];
+    const local = resolveSource(mount.source);
+    if (!local) throw new Error(`Cannot safely protect host executables through bind source: ${mount.source}`);
+    return [realPath(path.resolve(local))];
+  });
+  roots.push(...executableAliases(sources, roots));
   const overlays = new Map<string, string>();
+  const existingTargets = new Set(volumes.map(spec => parseMount(spec)?.target));
   const protectedVolumes = volumes.map(spec => {
     const mount = parseMount(spec);
     if (!mount || !path.isAbsolute(mount.source) || mount.source === '/dev/null' ||
@@ -98,29 +173,37 @@ export function protectHostExecutables(
       throw new Error(`Cannot safely protect host executables through bind source: ${mount.source}`);
     }
     const source = realPath(path.resolve(localSource));
-    const children = new Set<string>();
+    const children = new Map<string, string>();
     for (const root of roots) {
       if (within(root, source)) return `${mount.source}:${mount.target}:ro`;
-      if (within(source, root)) children.add(path.relative(source, root).split(path.sep)[0]);
+      if (within(source, root)) children.set(path.relative(source, root).split(path.sep)[0], root);
     }
-    for (const child of children) {
+    for (const [child, root] of children) {
       const localChild = path.join(localSource, child);
       let stat: fs.Stats;
       try {
         stat = fs.lstatSync(localChild);
       } catch (error) {
         if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+        logger.warn(`Protecting host executable path ${root} makes bind ${mount.source}:${mount.target} read-only; sibling tool data may no longer be writable.`);
         return `${mount.source}:${mount.target}:ro`;
       }
-      if (stat.isSymbolicLink()) return `${mount.source}:${mount.target}:ro`;
+      if (stat.isSymbolicLink()) {
+        logger.warn(`Protecting host executable path ${root} makes bind ${mount.source}:${mount.target} read-only; sibling tool data may no longer be writable.`);
+        return `${mount.source}:${mount.target}:ro`;
+      }
       const target = path.posix.join(mount.target, child);
+      // An existing nested bind already pins and shadows this directory entry.
+      // Protect its source independently; never replace a confidentiality mask.
+      // Deeper masks remain safe because runc applies parents before children.
+      if (existingTargets.has(target)) continue;
       overlays.set(target, `${path.join(mount.source, child)}:${target}:ro`);
     }
     return spec;
   });
   // These restrictions take precedence over custom mounts and allowWrite.
   return [
-    ...protectedVolumes.filter(spec => !overlays.has(parseMount(spec)?.target ?? '')),
+    ...protectedVolumes,
     ...overlays.values(),
   ];
 }

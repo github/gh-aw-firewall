@@ -3,6 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { hostExecutableRoots, protectHostExecutables } from './host-executables';
 import { identityLocalSourceResolver } from './mount-topology';
+import { logger } from '../../logger';
 
 describe('host executable mount protection', () => {
   let root: string;
@@ -66,6 +67,50 @@ describe('host executable mount protection', () => {
       `${root}/.local/lib/awf/awf-bundle.js:/libraries/awf/awf-bundle.js:ro`,
     );
     expect(result.filter(spec => spec.split(':')[1] === '/libraries/awf')).toHaveLength(1);
+  });
+
+  it('preserves session-state masks nested at a protective overlay target', () => {
+    const sessions = `${root}/.copilot/session-state`;
+    const isolated = `${root}/per-run`;
+    fs.mkdirSync(`${sessions}/bin`, { recursive: true });
+    fs.mkdirSync(isolated);
+    const result = protect([
+      `${root}/.copilot:/host/home/runner/.copilot:rw`,
+      `${isolated}:/host/home/runner/.copilot/session-state:rw`,
+    ], [`${sessions}/bin`]);
+    expect(result).toContain(`${isolated}:/host/home/runner/.copilot/session-state:rw`);
+    expect(result).not.toContain(`${sessions}:/host/home/runner/.copilot/session-state:ro`);
+  });
+
+  it('retains deeper credential masks beneath a new read-only parent overlay', () => {
+    fs.mkdirSync(`${root}/.config/tool/bin`, { recursive: true });
+    const mask = '/dev/null:/alias/.config/tool/credentials.json:ro';
+    const result = protect([`${root}:/alias:rw`, mask], [`${root}/.config/tool/bin`]);
+    expect(result).toContain(mask);
+    expect(result).toContain(`${root}/.config:/alias/.config:ro`);
+  });
+
+  it('protects hardlinked bundles in writable caches', () => {
+    const bundle = `${root}/.local/lib/awf/awf-bundle.js`;
+    const alias = `${root}/.cache/alias.js`;
+    fs.linkSync(bundle, alias);
+    expect(protect([`${root}/.cache:/cache:rw`, `${alias}:/direct:rw`], [bundle])).toEqual([
+      `${root}/.cache:/cache:rw`,
+      `${alias}:/direct:ro`,
+      `${alias}:/cache/alias.js:ro`,
+    ]);
+  });
+
+  it('warns when an absent executable directory makes sibling tool data read-only', () => {
+    const warn = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      protect([`${root}/.cache:/cache:rw`], [`${root}/.cache/missing/bin`]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${root}/.cache/missing/bin`));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${root}/.cache:/cache`));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('sibling tool data'));
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('prevents planting absent install or PATH children and replacing symlink launchers', () => {

@@ -506,7 +506,7 @@ describe('generateDockerCompose: sysroot-stage service (runner.topology = arc-di
     expect(fs.readdirSync(homeSource)).toEqual(['.npmrc']);
   });
 
-  it('keeps a GitHub credential mask from an explicit home mount after filtering the automatic .config mount', () => {
+  it.each(['', '/', '///'])('keeps a GitHub credential mask behind a read-only home after filtering (target suffix=%s)', (suffix) => {
     const effectiveHome = path.join(mockConfig.workDir, 'effective-home');
     const homeSource = path.join(mockConfig.workDir, 'home-source');
     fs.mkdirSync(path.join(homeSource, '.config/gh'), { recursive: true });
@@ -517,12 +517,14 @@ describe('generateDockerCompose: sysroot-stage service (runner.topology = arc-di
       workDir: '/tmp/awf-12345',
       runnerTopology: 'arc-dind' as const,
       dockerHostPathPrefix: '/host',
-      volumeMounts: [`${homeSource}/:/host${effectiveHome}:rw`],
+      filesystemAllowWrite: [],
+      volumeMounts: [`${homeSource}/:/host${effectiveHome}${suffix}:rw`],
     };
 
     const result = generateDockerCompose(config, mockNetworkConfig, undefined, undefined, { effectiveHome });
     const volumes = result.services.agent.volumes as string[];
 
+    expect(volumes).toContain(`/host${homeSource}/:/host${effectiveHome}${suffix}:ro`);
     expect(volumes).toContain(`/dev/null:/host${effectiveHome}/.config/gh/hosts.yml:ro`);
   });
 

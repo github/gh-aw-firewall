@@ -49,17 +49,26 @@ Home tool shares are not unrestricted write grants. After custom mounts and
 `filesystem.allowWrite` are applied, Compose makes exposed AWF install paths,
 system executable/runtime trees, Docker CLI plugin paths, and inherited PATH
 directories read-only. This includes `~/.local/bin`, `~/.local/lib/awf`, the
-running wrapper/bundle and runtime, and installations outside HOME. Both the
+running wrapper/bundle and runtime artifacts, and installations outside HOME. A
+source checkout remains editable outside those runtime artifacts, as do
+unrelated workspaces under `/opt`. Both the
 runner home and any `--home` selection are covered. Source aliases, symlink
-targets, and nested mounts cannot restore writes to those host files.
+targets and intermediate hops, bind-mount aliases, hardlinks, and nested mounts
+cannot restore writes to those host files. Docker client configuration and its
+`cliPluginsExtraDirs` are included. Custom shell launchers outside PATH must
+export their absolute `AWF_LAUNCHER_PATH` before execing AWF.
 
 When a writable bind contains a protected path, its first child on that path is
 overlaid read-only so an agent cannot rename an intermediate install parent.
 If that child is missing or a symlink, the containing bind becomes read-only
 instead; this also prevents planting a missing executable search directory.
-Unresolvable writable bind sources fail closed. Unrelated caches and tool data
-remain writable; tools in protected directories must be installed by trusted
-host setup. Actual rows depend on the installation and inherited PATH.
+AWF warns with the protected path and downgraded bind: sibling tool data can lose
+writes too, including Python user-site directories beside an absent
+`~/.local/lib/awf`. Existing nested masks are preserved, not replaced with the
+host data they hide. Unresolvable writable bind sources fail closed. Unrelated
+caches and tool data remain writable outside the affected subtree; tools in
+protected directories must be installed by trusted host setup. Actual rows
+depend on the installation and inherited PATH.
 
 Host helpers use a fixed system PATH, while guest tool discovery retains the
 original PATH. See [host executable integrity](security.md#host-executable-integrity)

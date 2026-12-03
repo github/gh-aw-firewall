@@ -9,18 +9,31 @@ its wrapper/bundle, or host executable search directories. AWF reserves
 `~/.local/bin` and `~/.local/lib/awf` in both the runner and selected agent home,
 protects the running installation/runtime (including non-default prefixes), and
 protects inherited PATH directories against planting interpreters or launchers.
-These restrictions also apply to custom source aliases and symlinks, after
-`filesystem.allowWrite` processing. Existing tool caches remain writable outside
-the protected subtrees. Installing or updating tools in protected locations must
-be done in a trusted host step, not by the agent.
+These restrictions also apply to custom source aliases, symlink hops, bind-mount
+aliases, and hardlinked executable files, after `filesystem.allowWrite`
+processing. In a source checkout, AWF protects `dist`, `node_modules`,
+`package.json`, and container runtime assets rather than the entire editable
+workspace; unrelated workspaces under `/opt` remain writable.
+Existing tool caches remain writable outside the protected subtrees. Reserving
+an absent executable path can make its containing share read-only, including
+sibling tool data (for example Python user-site directories beside an absent
+`~/.local/lib/awf`); AWF warns when this downgrade is necessary.
+Installing or updating tools in protected locations must be done in a trusted
+host step, not by the agent.
 
 Before any CLI helper runs, AWF replaces the **host process** PATH with
 `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`. Docker, OpenSSL,
 cleanup helpers, and their child processes cannot select a helper planted in
 home or workspace directories. Install host helpers in those system locations;
 AWF does not fall back to inherited PATH. The original PATH is retained only for
-agent toolchain discovery inside the sandbox. System executable symlink targets
-and exposed Docker CLI plugin locations are protected as well.
+agent toolchain discovery inside the sandbox. System executable symlink targets,
+Docker CLI plugin locations (including `cliPluginsExtraDirs`), and Docker client
+configuration that redirects plugin discovery are protected as well.
+
+Custom shell launchers outside PATH must export `AWF_LAUNCHER_PATH` with their
+absolute path before execing Node/AWF. Node reports the bundle path, not the
+shell wrapper that launched it; this explicit contract lets AWF protect both.
+The shipped installer installs the bundle directly, without a shell wrapper.
 
 This prevents a sandbox from modifying AWF or planting a host helper for a later
 AWF CLI launch on the same runner, including launches without `--home`. It does

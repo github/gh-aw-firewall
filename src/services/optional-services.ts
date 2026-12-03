@@ -221,7 +221,8 @@ function dropUnbackedHostHomeOverlays(
     // remain visible through it still need masks, unlike unbacked placeholders.
     return volumes.some(candidate => {
       const [source, target] = candidate.split(':');
-      return source !== '/dev/null' && target && containsPath(target, parts[1]);
+      return source !== '/dev/null' && target &&
+        containsPath(target.replace(/\/+$/, '') || '/', parts[1].replace(/\/+$/, '') || '/');
     });
   });
 
