@@ -329,10 +329,12 @@ function loadCaptures(directory, trustedManifestSha256) {
 }
 
 function indexCaptures(directory) {
+  const cards = [];
   for (const capture of loadCaptures(directory)) {
     const files = ['txt', 'raw'].map(extension => {
       const file = `${capture.id}.${extension}`;
       const bytes = fs.readFileSync(path.join(directory, file));
+      const sha256 = hash(bytes);
       const locators = [];
       let offset = 0;
       const markers = {
@@ -354,10 +356,70 @@ function indexCaptures(directory) {
         offset += Array.from(line).length + 1;
       }
       locators.sort((a, b) => a.offset - b.offset);
-      return { file, sha256: hash(bytes), locators };
+      const characters = Array.from(bytes.toString('utf8'));
+      for (const locator of locators) {
+        cards.push(JSON.stringify({
+          source: capture.id, file, sha256, ...locator,
+          snippet: characters.slice(locator.offset, locator.offset + 300).join(''),
+        }));
+      }
+      return { file, sha256, locators };
     });
     writeCapture(directory, `${capture.id}.index.json`, json({ schemaVersion: 1, files }));
   }
+  writeCapture(directory, 'fact-cards.jsonl', cards.length ? `${cards.join('\n')}\n` : '');
+}
+
+function buildContext(directory, cwd = root) {
+  const context = path.join(directory, 'context');
+  fs.mkdirSync(context, { recursive: true, mode: 0o700 });
+  const info = fs.lstatSync(context);
+  if (!info.isDirectory() || (process.getuid && info.uid !== process.getuid())) {
+    throw new Error('Context directory must be an owned directory, not a symlink');
+  }
+  const adr = 'docs/adr/0004-model-information-management.md';
+  const sections = [
+    ['ownership', adr, '#### Phase 3 source and projection ownership'],
+    ['maintenance', adr, '## Maintenance workflow'],
+    ['coding-tiers', adr, '### Coding tier and release date'],
+    ['reasoning', adr, '### Reasoning'],
+    ['protocols', adr, '### Protocol and feature compatibility'],
+    ['credentials', 'docs/auth-matrix.md', '### `/v1/decisions` (evals)'],
+  ];
+  for (const [name, source, heading] of sections) {
+    const bytes = fs.readFileSync(path.join(cwd, source));
+    const lines = bytes.toString('utf8').split('\n');
+    const start = lines.findIndex(line => line.trimEnd() === heading);
+    if (start < 0) throw new Error(`Missing context section ${heading} in ${source}`);
+    const level = heading.match(/^#+/)[0].length;
+    let end = start + 1;
+    while (end < lines.length) {
+      const next = lines[end].match(/^(#{1,6}) /);
+      if (next && next[1].length <= level) break;
+      end++;
+    }
+    if (name === 'credentials') {
+      const table = lines.findIndex((line, index) => index > start && index < end && line.startsWith('| Credential |'));
+      if (table < 0) throw new Error(`Missing credential table in ${source}`);
+      end = table + 1;
+      while (end < lines.length && lines[end].startsWith('|')) end++;
+    }
+    const characters = Array.from(lines.slice(start, end).join('\n'));
+    const excerpt = characters.slice(0, 8000).join('');
+    writeCapture(context, `${name}.json`, json({
+      source, sha256: hash(bytes), heading, startLine: start + 1,
+      endLine: start + excerpt.split('\n').length,
+      truncated: characters.length > 8000, excerpt,
+    }));
+  }
+  const source = 'shared/model-information/sources';
+  const files = fs.readdirSync(path.join(cwd, source), { withFileTypes: true })
+    .filter(entry => entry.isFile() && entry.name.endsWith('.json'))
+    .map(entry => ({
+      file: `${source}/${entry.name}`,
+      sha256: hash(fs.readFileSync(path.join(cwd, source, entry.name))),
+    })).sort((a, b) => a.file.localeCompare(b.file));
+  writeCapture(context, 'sources.json', json({ source, files }));
 }
 
 function refreshImport(cwd, directory) {
@@ -916,6 +978,8 @@ async function main() {
     if (captures.some(item => item.status !== 'ok')) throw new Error('Source retrieval failed; see captures.json for affected sources');
   } else if (command === 'index-captures') {
     indexCaptures(directory);
+  } else if (command === 'build-context') {
+    buildContext(directory, targetRoot);
   } else if (command === 'refresh-import') {
     console.log(refreshImport(targetRoot, directory) ? 'Import source changed; regenerate before review' : 'Import facts unchanged');
   } else if (command === 'refresh-copilot-pricing') {
@@ -944,7 +1008,7 @@ async function main() {
 
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
 module.exports = {
-  captureSources, loadCaptures, indexCaptures, refreshImport, proposeCopilotPricing, buildReport, selectPullRequest, checkPendingTierFacts,
+  captureSources, loadCaptures, indexCaptures, buildContext, refreshImport, proposeCopilotPricing, buildReport, selectPullRequest, checkPendingTierFacts,
   refreshCopilotPricing: proposeCopilotPricing,
   facts, differences, reviewReasons, inspectCatalogue, documentText, hash, json, allowed, projections,
   catalogueFacts, runtimeResolutionFacts, runtimeConsumerEffects, verifyCommittedTree, maintenanceTitle,

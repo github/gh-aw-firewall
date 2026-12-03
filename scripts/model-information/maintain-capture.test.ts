@@ -5,7 +5,7 @@ import {
 } from './maintain.test-helpers';
 
 const {
-  captureSources, loadCaptures, indexCaptures, refreshImport, buildReport, documentText, hash, json,
+  captureSources, loadCaptures, indexCaptures, buildContext, refreshImport, buildReport, documentText, hash, json,
 } = require('./maintain.cjs');
 const sources = require('./maintenance-sources.json');
 
@@ -109,12 +109,91 @@ describe('offline scheduled source maintenance: capture', () => {
       expect(locators[locators.length - 1]?.offset).toBeGreaterThan(4000);
     }
     expect(textIndex.locators.every((locator: { line: number }) => locator.line === 1)).toBe(true);
+    const cardsFile = path.join(evidence, 'fact-cards.jsonl');
+    const cardsBytes = fs.readFileSync(cardsFile, 'utf8');
+    const cards = cardsBytes.trim().split('\n').map(line => JSON.parse(line));
+    expect(new Set(cards.map(card => card.kind))).toEqual(new Set(['heading', 'model', 'price', 'date']));
+    expect(cards.filter(card => card.source === 'openai-models')).toHaveLength(
+      textIndex.locators.length + rawIndex.locators.length,
+    );
+    for (const card of cards) {
+      const bytes = fs.readFileSync(path.join(evidence, card.file));
+      const characters = Array.from(bytes.toString('utf8'));
+      expect(card.sha256).toBe(hash(bytes));
+      expect(card.file).toMatch(new RegExp(`^${card.source}\\.(txt|raw)$`));
+      expect(card.line).toBe(characters.slice(0, card.offset).filter(character => character === '\n').length + 1);
+      expect(card.snippet).toBe(characters.slice(card.offset, card.offset + 300).join(''));
+      expect(Array.from(card.snippet).length).toBeLessThanOrEqual(300);
+    }
+    expect(cards.some(card => card.file === 'openai-models.raw' && card.line === 3 &&
+      card.snippet.startsWith('gpt-6.1-sol costs $1.25'))).toBe(true);
+    indexCaptures(evidence);
+    expect(fs.readFileSync(cardsFile, 'utf8')).toBe(cardsBytes);
   });
 
   it('does not index tampered or incomplete evidence as successful captures', () => {
     fs.appendFileSync(path.join(evidence, 'openai-models.raw'), 'tampered');
     expect(() => indexCaptures(evidence)).toThrow('hash mismatch');
     expect(fs.readdirSync(evidence).some(file => file.endsWith('.index.json'))).toBe(false);
+    expect(fs.existsSync(path.join(evidence, 'fact-cards.jsonl'))).toBe(false);
+  });
+
+  it('builds bounded, source-hashed section digests and a sorted source listing without modifying sources', () => {
+    const adr = 'docs/adr/0004-model-information-management.md';
+    const auth = 'docs/auth-matrix.md';
+    fs.mkdirSync(path.join(cwd, 'docs/adr'), { recursive: true });
+    const sections = [
+      '#### Phase 3 source and projection ownership',
+      '## Maintenance workflow',
+      '### Coding tier and release date',
+      '### Reasoning',
+      '### Protocol and feature compatibility',
+    ];
+    const document = sections.map(heading =>
+      `${heading}\n${'🚀 bounded policy '.repeat(600)}\n## Unselected section\nDo not include this.\n`).join('\n');
+    fs.writeFileSync(path.join(cwd, adr), document);
+    fs.writeFileSync(path.join(cwd, auth),
+      '## Other credentials\nNot selected.\n### `/v1/decisions` (evals)\n| Credential | Decisions support |\n' +
+      '| Classic PAT | Not verified. |\n| Actions job token | Context-limited. |\n### Other endpoint\nNot selected.\n');
+    const originals = new Map([adr, auth].map(file => [file, fs.readFileSync(path.join(cwd, file))]));
+    buildContext(evidence, cwd);
+    const context = path.join(evidence, 'context');
+    expect(fs.readdirSync(context).sort()).toEqual([
+      'coding-tiers.json', 'credentials.json', 'maintenance.json', 'ownership.json',
+      'protocols.json', 'reasoning.json', 'sources.json',
+    ]);
+    for (const name of fs.readdirSync(context).filter(file => file !== 'sources.json')) {
+      const digest = JSON.parse(fs.readFileSync(path.join(context, name), 'utf8'));
+      const bytes = originals.get(digest.source)!;
+      const text = bytes.toString('utf8');
+      expect(digest.sha256).toBe(hash(bytes));
+      expect(digest.excerpt.startsWith(digest.heading)).toBe(true);
+      expect(digest.excerpt).not.toContain('Not selected.');
+      expect(digest.excerpt).not.toContain('Do not include this.');
+      expect(Array.from(digest.excerpt).length).toBeLessThanOrEqual(8000);
+      expect(digest.truncated).toBe(digest.source === adr);
+      expect(text.split('\n').slice(digest.startLine - 1, digest.endLine).join('\n'))
+        .toContain(digest.excerpt);
+    }
+    const listing = JSON.parse(fs.readFileSync(path.join(context, 'sources.json'), 'utf8'));
+    expect(listing.source).toBe('shared/model-information/sources');
+    expect(listing.files.map((file: { file: string }) => file.file)).toEqual(
+      fs.readdirSync(path.join(cwd, listing.source)).sort().map(file => `${listing.source}/${file}`),
+    );
+    for (const file of listing.files) expect(file.sha256).toBe(hash(fs.readFileSync(path.join(cwd, file.file))));
+    for (const [file, bytes] of originals) expect(fs.readFileSync(path.join(cwd, file))).toEqual(bytes);
+    const first = fs.readdirSync(context).map(file => fs.readFileSync(path.join(context, file), 'utf8'));
+    buildContext(evidence, cwd);
+    expect(fs.readdirSync(context).map(file => fs.readFileSync(path.join(context, file), 'utf8'))).toEqual(first);
+  });
+
+  it('fails visibly for missing digest sections and rejects a symlinked context directory', () => {
+    fs.mkdirSync(path.join(cwd, 'docs/adr'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, 'docs/adr/0004-model-information-management.md'), '# No selected sections');
+    expect(() => buildContext(evidence, cwd)).toThrow('Missing context section');
+    fs.rmdirSync(path.join(evidence, 'context'));
+    fs.symlinkSync(cwd, path.join(evidence, 'context'), 'dir');
+    expect(() => buildContext(evidence, cwd)).toThrow('not a symlink');
   });
 
   it('requires a well-formed trusted capture manifest', () => {
