@@ -11,7 +11,7 @@ jest.mock('execa', () => require('../test-helpers/mock-execa.test-utils').execaM
 const { getConfig } = useAgentVolumesTestConfig();
 
 const entrypointSource = fs.readFileSync(
-  path.resolve(__dirname, '../../containers/agent/entrypoint.sh'),
+  path.resolve(__dirname, '../../containers/agent/lib/identity-dns-ssl.sh'),
   'utf8',
 );
 

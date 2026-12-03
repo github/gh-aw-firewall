@@ -1,7 +1,9 @@
 #!/bin/bash
 set -e
 
-ENTRYPOINT="$(dirname "$0")/../containers/agent/entrypoint.sh"
+AGENT_DIR="$(cd -- "$(dirname -- "$0")/../containers/agent" && pwd)"
+ENTRYPOINT="${AGENT_DIR}/entrypoint.sh"
+ENTRYPOINT_SOURCES=("${ENTRYPOINT}" "${AGENT_DIR}"/lib/*.sh)
 
 if [ ! -f "${ENTRYPOINT}" ]; then
   echo "❌ Cannot find entrypoint.sh at ${ENTRYPOINT}"
@@ -16,14 +18,16 @@ fail() { echo "❌ FAIL: $1"; FAIL=$((FAIL + 1)); }
 
 write_entrypoint_fixture() {
   local fixture_entrypoint="$1"
-  awk '
-    $0 == "if [[ \"${BASH_SOURCE[0]}\" == \"$0\" ]]; then" { skip=1; next }
-    skip && $0 == "fi" { skip=0; next }
-    !skip { print }
-  ' "${ENTRYPOINT}" | sed 's#/host#${AWF_TEST_HOST_ROOT}#g; s#/opt/awf/trust#${AWF_TEST_TRUST_POLICY}#g' > "${fixture_entrypoint}"
+  # Concatenate definitions only: translated fixtures need neither imports nor main.
+  {
+    printf 'set -e\n'
+    cat "${AGENT_DIR}"/lib/*.sh
+  } | sed 's#/host#${AWF_TEST_HOST_ROOT}#g; s#/opt/awf/trust#${AWF_TEST_TRUST_POLICY}#g' > "${fixture_entrypoint}"
 }
 
 required_functions=(
+  configure_output_routing
+  run_command_with_stdout
   print_banner
   setup_user_identity
   configure_dns
@@ -35,6 +39,8 @@ required_functions=(
   warn_codex_auto_model
   log_environment_details
   determine_capabilities_to_drop
+  unset_sensitive_tokens
+  run_agent_with_token_protection
   log_execution_context
   mount_host_procfs
   mount_host_cgroupfs
@@ -52,6 +58,8 @@ required_functions=(
   check_chroot_prereqs
   setup_chroot_etc
   build_path_script
+  check_runtime_ipc_paths
+  check_host_runtime_ipc
   run_chroot_command
   run_non_chroot_command
   relax_gh_aw_shared_permissions
@@ -60,18 +68,20 @@ required_functions=(
 )
 
 for fn in "${required_functions[@]}"; do
-  if grep -Eq "^${fn}\(\) \{" "${ENTRYPOINT}"; then
+  if bash -c 'source "$1"; declare -F "$2" >/dev/null' _ "${ENTRYPOINT}" "${fn}"; then
     pass "${fn}() is defined"
   else
     fail "${fn}() is not defined"
   fi
 done
 
-if bash -n "${ENTRYPOINT}"; then
-  pass "entrypoint.sh passes bash syntax check"
-else
-  fail "entrypoint.sh failed bash syntax check"
-fi
+for source_file in "${ENTRYPOINT_SOURCES[@]}"; do
+  if bash -n "${source_file}"; then
+    pass "${source_file##*/} passes bash syntax check"
+  else
+    fail "${source_file##*/} failed bash syntax check"
+  fi
+done
 
 MAIN_BLOCK="$(awk '
   /^main\(\) \{/ { in_main=1; next }
@@ -80,6 +90,7 @@ MAIN_BLOCK="$(awk '
 ' "${ENTRYPOINT}")"
 
 required_calls=(
+  'configure_output_routing'
   'print_banner'
   'setup_user_identity'
   'configure_dns'
@@ -121,13 +132,13 @@ CHROOT_BLOCK="$(awk '
   /^[[:space:]]*run_chroot_command\(\)[[:space:]]*\{[[:space:]]*$/ { in_fn=1; next }
   in_fn && /^[[:space:]]*}[[:space:]]*$/ { in_fn=0; exit }
   in_fn { print }
-' "${ENTRYPOINT}")"
+' "${AGENT_DIR}/lib/execution.sh")"
 
 COPY_SYSTEM_CA_BUNDLE_BLOCK="$(awk '
   /^[[:space:]]*copy_system_ca_bundle\(\)[[:space:]]*\{[[:space:]]*$/ { in_fn=1; next }
   in_fn && /^}[[:space:]]*$/ { in_fn=0; exit }
   in_fn { print }
-' "${ENTRYPOINT}")"
+' "${AGENT_DIR}/lib/chroot-staging.sh")"
 
 chroot_helpers=(
   'mount_host_procfs'
@@ -159,8 +170,8 @@ for helper in "${chroot_helpers[@]}"; do
   pass "run_chroot_command() calls ${helper} in order"
 done
 
-if grep -Fq 'umount /host/sys/fs/cgroup' "${ENTRYPOINT}" && \
-   grep -Fq 'Could not remove writable cgroup mount; refusing to start sandbox command' "${ENTRYPOINT}"; then
+if grep -Fq 'umount /host/sys/fs/cgroup' "${ENTRYPOINT_SOURCES[@]}" && \
+   grep -Fq 'Could not remove writable cgroup mount; refusing to start sandbox command' "${ENTRYPOINT_SOURCES[@]}"; then
   pass "mount_host_cgroupfs() removes a mount that cannot be made read-only"
 else
   fail "mount_host_cgroupfs() may leave a writable cgroup mount behind"
@@ -357,7 +368,7 @@ for mode in missing raw-only visible relative relative-parent relative-fallback 
   fi
 done
 
-if grep -Eq '\[ -n "\$\{SYSTEM_CA_CHROOT\}" \]' "${ENTRYPOINT}"; then
+if grep -Eq '\[ -n "\$\{SYSTEM_CA_CHROOT\}" \]' "${ENTRYPOINT_SOURCES[@]}"; then
   pass "run_chroot_command() cleans up copied system CA bundles"
 else
   fail "run_chroot_command() does not clean up copied system CA bundles"
@@ -461,18 +472,80 @@ else
   fail "copy_browser_libs() does not stage Chromium/Playwright runtime libraries correctly"
 fi
 
-if grep -Eq '\[ -n "\$\{BROWSER_LD_LIBRARY_PATH\}" \]' "${ENTRYPOINT}"; then
+if grep -Eq '\[ -n "\$\{BROWSER_LD_LIBRARY_PATH\}" \]' "${ENTRYPOINT_SOURCES[@]}"; then
   pass "run_chroot_command() cleans up staged browser runtime libraries"
 else
   fail "run_chroot_command() does not clean up staged browser runtime libraries"
 fi
 
-if grep -Fq 'LD_LIBRARY_PATH_CMD' "${ENTRYPOINT}" && \
-   grep -Fq 'export LD_LIBRARY_PATH=${BROWSER_LD_LIBRARY_PATH}' "${ENTRYPOINT}"; then
+if grep -Fq 'LD_LIBRARY_PATH_CMD' "${ENTRYPOINT_SOURCES[@]}" && \
+   grep -Fq 'export LD_LIBRARY_PATH=${BROWSER_LD_LIBRARY_PATH}' "${ENTRYPOINT_SOURCES[@]}"; then
   pass "run_chroot_command() exports LD_LIBRARY_PATH from BROWSER_LD_LIBRARY_PATH before exec"
 else
   fail "run_chroot_command() does not export LD_LIBRARY_PATH from BROWSER_LD_LIBRARY_PATH"
 fi
+
+run_claude_config_fixture() {
+  local mode="$1" chroot_enabled="$2" tmp_dir result=0
+  tmp_dir="$(mktemp -d)"
+  local home="${tmp_dir}/agent home" host_root="${tmp_dir}/host-root"
+  if [ "${chroot_enabled}" = "true" ]; then
+    home="/home/agent home"
+  fi
+  local fake_home="${home}"
+  if [ "${chroot_enabled}" = "true" ]; then
+    fake_home="${host_root}${home}"
+  fi
+  mkdir -p "${fake_home}"
+  if [ "${mode}" != "fresh" ]; then
+    mkdir "${fake_home}/.claude"
+    chmod 777 "${fake_home}/.claude"
+    case "${mode}" in
+      match) printf '%s\n' '{"apiKeyHelper":"helper","other":true}' ;;
+      stale|fallback) printf '%s\n' '{"apiKeyHelper":"old","other":true}' ;;
+      missing) printf '%s\n' '{"other":true}' ;;
+    esac > "${fake_home}/.claude.json"
+    cp "${fake_home}/.claude.json" "${fake_home}/.claude/settings.json"
+    chmod 666 "${fake_home}/.claude.json" "${fake_home}/.claude/settings.json"
+  fi
+  write_entrypoint_fixture "${tmp_dir}/entrypoint.sh"
+  : > "${tmp_dir}/chown-calls"
+  HOME="${home}" AWF_CHROOT_ENABLED="${chroot_enabled}" AWF_TEST_HOST_ROOT="${host_root}" \
+    AWF_USER_UID=1111 AWF_USER_GID=2222 AWF_CHROOT_IDENTITY_UID=3333 AWF_CHROOT_IDENTITY_GID=4444 \
+    AWF_TEST_CHOWN_CALLS="${tmp_dir}/chown-calls" CLAUDE_CODE_API_KEY_HELPER=helper \
+    bash -ec '
+      . "$1"
+      id() { case "$1" in -u) echo 5555 ;; -g) echo 6666 ;; esac; }
+      chown() { printf "%s\n" "$*" >> "${AWF_TEST_CHOWN_CALLS}"; }
+      if [ "$3" = fallback ]; then node() { return 1; }; fi
+      umask 000
+      configure_claude_api_key > /dev/null
+      expected_owner=5555:6666
+      [ "$4" != true ] || expected_owner=3333:4444
+      [ "$(stat -c %a "$2/.claude")" = 700 ]
+      grep -Fxq "$expected_owner $2/.claude" "${AWF_TEST_CHOWN_CALLS}"
+      for file in "$2/.claude.json" "$2/.claude/settings.json"; do
+        [ "$(stat -c %a "$file")" = 600 ]
+        grep -Fxq "$expected_owner $file" "${AWF_TEST_CHOWN_CALLS}"
+        grep -q "\"apiKeyHelper\":\"helper\"" "$file"
+        if [ "$3" != fresh ] && [ "$3" != fallback ]; then
+          grep -q "\"other\":true" "$file"
+        fi
+      done
+    ' _ "${tmp_dir}/entrypoint.sh" "${fake_home}" "${mode}" "${chroot_enabled}" || result=$?
+  rm -rf "${tmp_dir}"
+  return "${result}"
+}
+
+for chroot_enabled in false true; do
+  for claude_mode in fresh match stale missing fallback; do
+    if run_claude_config_fixture "${claude_mode}" "${chroot_enabled}"; then
+      pass "configure_claude_api_key() secures ${claude_mode} config (chroot=${chroot_enabled})"
+    else
+      fail "configure_claude_api_key() failed to secure ${claude_mode} config (chroot=${chroot_enabled})"
+    fi
+  done
+done
 
 run_configure_jvm_proxy_gradle_fixture() {
   local mode="$1" chroot_enabled="$2" tmp_dir result=0

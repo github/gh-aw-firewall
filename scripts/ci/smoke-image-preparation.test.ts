@@ -12,6 +12,7 @@ import { buildRouterService } from '../../src/services/router-service';
 import { parseImageTag } from '../../src/image-tag';
 import { cleanupRoutingState, stageRoutingConversation } from '../../src/routing/bootstrap';
 import { validateSkipPullWithBuildLocal } from '../../src/option-parsers';
+import { applySecurityMode } from '../../src/commands/validators/security-mode';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock('execa', () => require('../../src/test-helpers/mock-execa.test-utils').execaMockFactory());
@@ -151,17 +152,21 @@ ${command}
       const command = browser.jobs.verify_playwright.steps.find(step => step.name === 'Build trusted AWF smoke images')!.run!;
       const { result, calls } = runPreparation('', command);
       expect(result.status).toBe(0);
-      const compose = generateDockerCompose({
+      const config = {
         ...baseConfig, workDir: directory, imageRegistry: 'awf-smoke',
         imageTag: 'run-12345-2', skipPull: true,
-      }, mockNetworkConfig);
+      };
+      applySecurityMode(config);
+      const compose = generateDockerCompose(config, {
+        ...mockNetworkConfig, proxyIp: '172.30.0.30',
+      });
       for (const service of Object.values(compose.services)) {
         expect(service.build).toBeUndefined();
         expect(calls).toContainEqual(['image', 'inspect', service.image!]);
       }
       expect(calls.filter(call => call[0] === 'build').map(call => call[call.length - 1]))
-        .toEqual(['containers/squid', 'containers/agent']);
-      expect(calls).toHaveLength(4);
+        .toEqual(['containers/squid', 'containers/agent', 'containers/api-proxy']);
+      expect(calls).toHaveLength(6);
     });
 
     it('rejects unknown image selections before building or publishing a tag', () => {

@@ -298,15 +298,17 @@ not `noop` or a successful refresh. Retain all existing facts on failure.
 
 Use each `{source-id}.index.json` to locate model IDs, price rows, dates and
 headings before reading captures. Its `files` entries name the unchanged `.txt`
-and `.raw` files and their SHA-256 hashes; each heuristic locator has a `kind`,
-`match`, one-based `line` and zero-based Unicode character `offset` into that file.
-Query locators with `jq`, limiting each result to 4,000 characters. The index is
-an untrusted locator, not evidence, a substitute for verbatim quotes, or proof
-that an unindexed fact is absent.
+and `.raw` files and their SHA-256 hashes. Each heuristic locator contains only
+`kind`, one-based `line`, and zero-based Unicode code-point `offset` into the
+named file, not any captured text. Query locators with `jq`, limiting each
+result to 4,000 characters. The index is an untrusted locator,
+not evidence, a substitute for verbatim quotes, or proof that an unindexed fact is absent.
 
-Read captures only with `view` ranges of at most 150 lines and at most 4,000
-characters, or `jq -Rrs '.[START:END]'` slices of at most 4,000 characters.
-Use character slices for long/minified lines; never dump captures with `cat`.
+Read original captures only with `view` ranges of
+at most 150 lines and at most 4,000 characters, or
+`jq -Rrs '.[START:END]'` slices of at most 4,000 characters.
+Use the locator's `offset` to choose character slices for long/minified lines;
+never dump captures with `cat`.
 Never re-read a window already in context; request non-overlapping windows.
 Keep receipt quotes verifiable against the unchanged captures.
 
