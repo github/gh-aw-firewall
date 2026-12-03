@@ -2,7 +2,9 @@
 
 const { createRoutingError } = require('./routing-errors');
 const { isNativeMaintainedEndpointScope, lookupExactModelEndpoints, lookupModelRoutingMetadata } = require('./model-api-mapping');
-const { createModelReasoningIndex, resolveModelReasoning, pinModelReasoning, NATIVE_PROVIDER_HOSTS } = require('./model-reasoning');
+const {
+  createModelReasoningIndex, getReasoningScope, resolveModelReasoning, pinModelReasoning, NATIVE_PROVIDER_HOSTS,
+} = require('./model-reasoning');
 const { getAutomaticModelEligibilityBlock } = require('./automatic-model-eligibility');
 const { buildUpstreamPath, getDecisionProtocol, SYSTEM_ONE_PATH } = require('./proxy-utils');
 
