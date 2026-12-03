@@ -146,6 +146,7 @@ describe('routing catalogue', () => {
       provider,
       configured: true,
       discovery: 'complete',
+      ...(provider === 'openai' ? { decisionsUpstreamPath: '/v1/decisions' } : {}),
       models: [{
         id: model,
         efforts,

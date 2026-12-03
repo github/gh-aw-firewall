@@ -1780,8 +1780,9 @@ before the existing generative order. Decisions uses `gpt-6-luna-decisions` on
 GitHub Copilot and `gpt-6-luna` on native OpenAI, with the configured provider's
 credentials and exact support for the canonical `/v1/decisions` path. Both
 protocols send the same four rubric questions and one escaped conversation,
-without reasoning effort, and ask for an uncompressed JSON reply. Decisions matches choices by answer name,
-not array order. Copilot's dedicated decision models are not agent candidates.
+without reasoning effort, and ask for an uncompressed JSON reply. Decisions
+matches choices by answer name, not array order. Copilot's dedicated decision
+models are not agent candidates.
 A Decisions call does not remove native Luna from the generative order. Other
 providers, older routers, and tables without a decision order keep the
 generative path.
@@ -1796,9 +1797,10 @@ exactly `/v1/systemone` on first-party GitHub Copilot qualifies at
 Token usage is still recorded, and an exhausted cap still blocks requests.
 Skips do not consume attempts. A refusal, unusable answer, or recognized endpoint rejection
 uses one of the two attempts; the remaining attempt goes to the generative list,
-not another decision model. Usage in uncompressed JSON within the existing
-accounting limits is recorded under the dispatched model and endpoint before
-fallback. Authentication, quota, budget, policy, and cancellation failures
+not another decision model. Usage reported in uncompressed JSON within the
+existing accounting limits, including on a recognized rejection, is recorded
+under the dispatched model and endpoint before fallback. Authentication,
+quota, budget, policy, and cancellation failures
 do not trigger another classifier call.
 
 Each attempt has at most 30 seconds within the 90-second bootstrap (or shorter
