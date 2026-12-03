@@ -6,7 +6,7 @@ const {
   createModelReasoningIndex, getReasoningScope, resolveModelReasoning, pinModelReasoning, NATIVE_PROVIDER_HOSTS,
 } = require('./model-reasoning');
 const { getAutomaticModelEligibilityBlock } = require('./automatic-model-eligibility');
-const { buildUpstreamPath, getDecisionProtocol, SYSTEM_ONE_PATH } = require('./proxy-utils');
+const { buildUpstreamPath, DECISIONS_PATH, getDecisionProtocol, SYSTEM_ONE_PATH } = require('./proxy-utils');
 
 function isNativeAdapter(adapter, provider) {
   if (
@@ -138,7 +138,7 @@ function normalizeModel(id, metadata, provider, scope, records, reasoningOptions
   return normalized;
 }
 
-function buildNormalizedCatalogueSnapshot({ provider, discoveredModels, runtimeModels = [], scope, systemOneUpstreamPath }) {
+function buildNormalizedCatalogueSnapshot({ provider, discoveredModels, runtimeModels = [], scope, systemOneUpstreamPath, decisionsUpstreamPath }) {
   const records = Array.isArray(runtimeModels) ? runtimeModels : [];
   const metadataById = new Map(
     records
@@ -154,6 +154,7 @@ function buildNormalizedCatalogueSnapshot({ provider, discoveredModels, runtimeM
     configured: true,
     discovery: 'complete',
     ...(systemOneUpstreamPath ? { systemOneUpstreamPath } : {}),
+    ...(decisionsUpstreamPath ? { decisionsUpstreamPath } : {}),
     models: Object.freeze(models),
   });
 }
@@ -188,17 +189,17 @@ function createRoutingCatalogue({ getAdapter, getCopilotAdapter, getDiscoveredMo
         });
       }
 
-      const targetHost = provider === 'copilot' ? adapter.getTargetHost?.() : null;
-      const systemOneUpstreamPath = targetHost &&
-        getReasoningScope(provider, targetHost, adapter.getTargetScheme?.()).deployment === undefined
-        ? buildUpstreamPath(SYSTEM_ONE_PATH, targetHost, adapter.getBasePath())
-        : undefined;
+      const targetHost = (provider === 'copilot' || provider === 'openai') ? adapter.getTargetHost?.() : null;
+      const nativeTarget = targetHost &&
+        getReasoningScope(provider, targetHost, adapter.getTargetScheme?.()).deployment === undefined;
+      const basePath = nativeTarget ? adapter.getBasePath?.() || '' : '';
       return buildNormalizedCatalogueSnapshot({
         provider,
         discoveredModels: discovered,
         runtimeModels: getRuntimeModels(provider) || [],
         scope,
-        systemOneUpstreamPath,
+        systemOneUpstreamPath: nativeTarget && provider === 'copilot' ? buildUpstreamPath(SYSTEM_ONE_PATH, targetHost, basePath) : undefined,
+        decisionsUpstreamPath: nativeTarget ? buildUpstreamPath(DECISIONS_PATH, targetHost, basePath) : undefined,
       });
     },
   });

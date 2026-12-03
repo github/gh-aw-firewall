@@ -1778,9 +1778,9 @@ When a v3 router table lists decision classifiers, the proxy can try Copilot's
 System One endpoint (`/v1/systemone`) or the Decisions endpoint (`/v1/decisions`)
 before the existing generative order. Decisions uses `gpt-6-luna-decisions` on
 GitHub Copilot and `gpt-6-luna` on native OpenAI, with the configured provider's
-credentials and exact endpoint support. Both protocols send the same four
-rubric questions and one escaped conversation, without reasoning effort, and
-ask for an uncompressed JSON reply. Decisions matches choices by answer name,
+credentials and exact support for the canonical `/v1/decisions` path. Both
+protocols send the same four rubric questions and one escaped conversation,
+without reasoning effort, and ask for an uncompressed JSON reply. Decisions matches choices by answer name,
 not array order. Copilot's dedicated decision models are not agent candidates.
 A Decisions call does not remove native Luna from the generative order. Other
 providers, older routers, and tables without a decision order keep the

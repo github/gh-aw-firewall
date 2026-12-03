@@ -106,7 +106,7 @@ test.each([
   const requestModel = 'microsoft-decision-1-1';
   const opts = makeOpts({
     provider: 'copilot', path: '/v1/systemone', purpose: 'routing_classification',
-    requestModel, preferDispatchedModel: true, trackSystemOneRejection: true,
+    requestModel, automaticDecision: true,
   });
   finalizeHttpTracking(makeState({
     streaming: false,
@@ -130,7 +130,7 @@ test.each([
       error: { code: 'permission_denied', message: 'Model is not supported' },
       usage: { input_tokens: 10, output_tokens: 5 },
     }))],
-  }, { statusCode: 400 }, { trackSystemOneRejection: true }, 'skip_status', true],
+  }, { statusCode: 400 }, { automaticDecision: true }, 'skip_status', true],
   ['System One rejection with tracking disabled', {
     streaming: false,
     chunks: [Buffer.from(JSON.stringify({
@@ -140,7 +140,7 @@ test.each([
   ['System One rejection without usage', {
     streaming: false,
     chunks: [Buffer.from(JSON.stringify({ error: { code: 'model_not_found' } }))],
-  }, { statusCode: 404 }, { path: '/v1/systemone', trackSystemOneRejection: true }, 'no_usage', false],
+  }, { statusCode: 404 }, { path: '/v1/systemone', automaticDecision: true }, 'no_usage', false],
   ['missing usage', {}, { statusCode: 200 }, {}, 'no_usage', false],
   ['buffer overflow', { streaming: false, overflow: true }, { statusCode: 200 }, {}, 'no_usage', false],
   ['Cursor native usage', {}, { statusCode: 200 }, { path: '/agent.v1.AgentService/RunSSE?test=1' }, 'unsupported_accounting', true],

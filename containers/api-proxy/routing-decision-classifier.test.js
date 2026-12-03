@@ -1,7 +1,7 @@
 'use strict';
 
 const { decodeDecisionResponse } = require('./routing-decision-classifier');
-const { buildNormalizedCatalogueSnapshot } = require('./routing-catalogue');
+const { createRoutingCatalogue } = require('./routing-catalogue');
 const { createHarness, VALID_CLASSIFICATION, classifierBody, snapshot } = require('./routing-controller.helpers');
 const { createSystemClock } = require('./routing-planner');
 
@@ -192,6 +192,7 @@ describe('Decision classifiers', () => {
     ['copilot', 'live endpoint mismatch', 'github-copilot', COPILOT_LUNA, 'copilot-api'],
     ['copilot', 'no Decisions tariff', 'github-copilot', COPILOT_LUNA, 'copilot-api'],
     ['openai', 'no Decisions tariff', 'openai', NATIVE_LUNA, 'native-api'],
+    ['openai', 'a noncanonical upstream path', 'openai', NATIVE_LUNA, 'native-api'],
   ])('skips %s Luna Decisions when there is %s', async (provider, reason, canonical, id, channel) => {
     if (reason === 'no Decisions tariff') {
       process.env.AWF_MAX_AI_CREDITS = '1';
@@ -201,12 +202,18 @@ describe('Decision classifiers', () => {
       { id: 'gpt-5.4', supportedEndpoints: ['/responses'], supportedReasoningEfforts: ['low'] },
       { id, supportedEndpoints: [reason === 'live endpoint mismatch' ? '/responses' : '/v1/decisions'] },
     ].map(model => ({ ...model, capabilities: { limits: { max_context_window_tokens: 128_000 } } }));
-    const discovered = buildNormalizedCatalogueSnapshot({
-      provider, scope: { provider, channel }, discoveredModels: models.map(model => model.id), runtimeModels: models,
+    const catalogue = createRoutingCatalogue({
+      getAdapter: name => ({
+        name, isEnabled: () => true, getRoutingProviderIdentity: () => canonical,
+        getTargetHost: () => provider === 'copilot' ? 'api.githubcopilot.com' : 'api.openai.com',
+        getBasePath: () => reason === 'a noncanonical upstream path' ? '/custom' : '/v1',
+      }),
+      getDiscoveredModels: () => models.map(model => model.id),
+      getRuntimeModels: () => models,
     });
     const { controller, calls } = createHarness({
       provider,
-      dependencies: { catalogue: { getSnapshot: async () => discovered } },
+      dependencies: { catalogue, eligibilityScope: { provider, channel } },
       classifyResponse: req => ({ ...plan(req.models), ranked_decision_choices: [`${canonical}/${id}`] }),
     });
     await expect(controller.run()).resolves.toMatchObject({ ok: true, degradedClassification: false });

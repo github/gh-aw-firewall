@@ -92,7 +92,8 @@ function selectDecisionClassifier(plan, { snapshot, eligibilityRequest, policy }
     }
     const model = models.find(({ id }) =>
       `${canonical}/${stripRedundantProviderPrefix(id, canonical)}`.toLowerCase() === identity.toLowerCase());
-    const protocol = protocols.find(value => model?.protocols?.includes(value));
+    const protocol = protocols.find(value => model?.protocols?.includes(value) &&
+      (value !== 'decisions' || snapshot.decisionsUpstreamPath === DECISIONS_PATH));
     if (!protocol) {
       logDecisionOutcome(identity, 'skipped', 'decision_endpoint_unavailable');
       continue;

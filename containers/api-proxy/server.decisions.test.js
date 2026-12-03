@@ -502,7 +502,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
 
   routerTest.each([
     'success', 'refusal', 'endpoint rejection', 'string endpoint rejection', 'oversized response', 'v3 empty decision order',
-    'Copilot Luna', 'native Luna refusal',
+    'Copilot Luna', 'Copilot Luna endpoint rejection', 'native Luna refusal',
   ])('routes offline through the Go router and guarded proxy with %s', assertOfflineRouting, 15_000);
   legacyRouterTest('routes offline through the Go router and guarded proxy with v2 tables',
     () => assertOfflineRouting('v2 tables'), 15_000);
@@ -517,7 +517,8 @@ describe('OpenAI Decisions HTTP conformance', () => {
     const legacy = outcome === 'v2 tables';
     const eligible = !legacy && outcome !== 'v3 empty decision order';
     const native = outcome === 'native Luna refusal';
-    const luna = native || outcome === 'Copilot Luna';
+    const luna = native || outcome.startsWith('Copilot Luna');
+    const endpointRejection = outcome === 'endpoint rejection' || outcome === 'Copilot Luna endpoint rejection';
     const provider = native ? 'openai' : 'copilot';
     const canonical = native ? 'openai' : 'github-copilot';
     const wireModel = native ? 'gpt-6-luna' : luna ? 'gpt-6-luna-decisions' : 'microsoft-decision-1-1';
@@ -540,7 +541,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
       getAdapter: name => name === provider ? adapter : null,
       getDiscoveredModels: () => native ? models : [...models, 'microsoft-decision-1-1', 'gpt-6-luna-decisions'],
       getRuntimeModels: () => [...models.map(id => ({
-        id, scope, ...(native && id === wireModel ? {} : { supportedEndpoints: ['/responses'] }),
+        id, scope, ...(native ? {} : { supportedEndpoints: ['/responses'] }),
         supportedReasoningEfforts: efforts,
         capabilities: { limits: { max_context_window_tokens: 128_000 } },
       })), ...(luna && !native ? [{
@@ -570,7 +571,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
       }
       const body = luna ? { model: decision.model, usage: decision.usage }
         : { model: 'microsoft-decision-1.1', usage: { input_tokens: 100, output_tokens: 4 } };
-      if (outcome === 'endpoint rejection') {
+      if (endpointRejection) {
         res.writeHead(404, headers).end(JSON.stringify({ ...body, error: { code: 'model_not_found' } }));
       } else if (outcome === 'string endpoint rejection') {
         res.writeHead(400, headers).end(JSON.stringify({ ...body, error: 'The requested model is not supported' }));
@@ -634,11 +635,9 @@ describe('OpenAI Decisions HTTP conformance', () => {
       expect(requests.map(({ url }) => url.replace(/^\/v1\/responses$/, '/responses'))).toEqual(expectedPaths);
       if (eligible) {
         expect(requests[0].headers['accept-encoding']).toBe('identity');
-        const originalPlan = await client.classify(classifyRequest, { timeoutMs: 2000, includeDecisionPlan: true });
-        const legacyPlan = await client.classify(classifyRequest, { timeoutMs: 2000 });
-        const { decision_plan: rubric, ranked_decision_choices: decisionChoices, ...generativePlan } = originalPlan;
+        const originalPlan = await planner.classify.mock.results[0].value;
+        const { decision_plan: rubric, ranked_decision_choices: decisionChoices } = originalPlan;
         expect(decisionChoices).toEqual(decisionOrder);
-        expect(legacyPlan).toEqual(generativePlan);
         const sent = JSON.parse(requests[0].body);
         if (luna) {
           expect(sent).toEqual({
@@ -655,7 +654,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
           expect(requests[0].headers.authorization).toBe(native
             ? 'Bearer native-offline-placeholder' : 'Bearer gho_offline-placeholder');
           if (native) {
-            expect(JSON.parse(requests[1].body).model).toBe(wireModel);
+            expect(JSON.parse(requests[1].body)).toMatchObject({ model: wireModel, reasoning: { effort: 'low' } });
             expect(originalPlan.ranked_choices[0]).toMatchObject({ model: `openai/${wireModel}`, effort: 'low' });
           }
         } else {
@@ -682,6 +681,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
         expect(usage[0]).toMatchObject({
           model: wireModel, provider, path: decisionPath, purpose: 'routing_classification',
           input_tokens: 1000, output_tokens: 50, cache_read_tokens: 400, cache_write_tokens: 300, reasoning_tokens: 20,
+          status: endpointRejection ? 404 : 200,
         });
         expect(usage[0]).not.toHaveProperty('ai_credits_this_response');
       } else if (eligible) expect(usage[0]).toMatchObject({

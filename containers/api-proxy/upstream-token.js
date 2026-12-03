@@ -18,14 +18,13 @@ function setupTokenTracking(proxyRes, body, {
   const githubCopilotBackend = provider === 'copilot' && targetHost
     ? getReasoningScope(provider, targetHost, targetScheme).deployment === undefined
     : undefined;
-  const preferDispatchedModel = purpose === 'routing_classification' &&
+  const automaticDecision = purpose === 'routing_classification' &&
     ((provider === 'copilot' && githubCopilotBackend && endpoint !== undefined) ||
       (provider === 'openai' && endpoint === 'decisions'));
   const requestModel = extractRequestModel(body);
   trackTokenUsage(proxyRes, {
-    requestId, provider, path: sanitizeForLog(preferDispatchedModel ? upstreamPath || req.url : req.url),
-    res, startTime, metrics, billingInfo, initiatorSent, requestModel, preferDispatchedModel, purpose, steering,
-    trackSystemOneRejection: preferDispatchedModel && endpoint === 'systemone',
+    requestId, provider, path: sanitizeForLog(automaticDecision ? upstreamPath || req.url : req.url),
+    res, startTime, metrics, billingInfo, initiatorSent, requestModel, automaticDecision, purpose, steering,
     caller: req.awfCaller || null,
     ...(requestedEndpoint ? { requestedEndpoint, upstreamEndpoint } : {}),
     ...(req.awfModelFallback ? { modelFallback: req.awfModelFallback } : {}),
