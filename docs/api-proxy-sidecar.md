@@ -1776,8 +1776,14 @@ providers, older routers, and tables without a decision order keep the
 generative path.
 
 The proxy skips entries it cannot use with the configured provider, model policy,
-context limit, or credit budget. In particular, with an active AI-credit cap it
-skips System One until an endpoint-specific rate is available. Skips do not
+context limit, or credit budget. Under an active AI-credit cap, a decision
+classifier needs a supported endpoint-specific rate. For automatic Copilot
+`microsoft-decision-1-1` calls on `/v1/systemone`, AWF can use the
+[Foundry Global Standard reference rate](model-catalogue-publication.md#copilot-system-one-budget-estimate).
+For example, 10,000 input tokens add an estimated 0.042 AI credits to the same
+budget as agent requests. Output tokens are recorded, but do not add credits at
+this rate. The usage record identifies the estimate and its public source, not a
+verified Copilot charge. Direct calls do not use the estimate. Skips do not
 consume attempts. A refusal, unusable answer, or recognized endpoint rejection
 uses one of the two attempts; the remaining attempt goes to the generative list,
 not another decision model. Usage in uncompressed JSON within the existing

@@ -111,12 +111,13 @@ function resolveCentralTariff(capture, fact) {
  * Each reached source is read once. Matching remains adapter-owned.
  */
 function resolvePricing(capture) {
-  // Existing sources do not carry endpoint-scoped Copilot decision tariffs.
+  const { sources, inputTokens, endpointPricing } = capture;
+  // Model-level sources cannot establish a Copilot decision tariff.
   if (capture.scope?.provider === 'copilot' && ['decisions', 'systemone'].includes(capture.endpoint) &&
       capture.githubCopilotBackend !== false) {
-    return outcome(capture, null, undefined, true);
+    const result = selectPricingFact(endpointPricing?.verified ?? endpointPricing?.reference ?? null, inputTokens);
+    return outcome(capture, result, undefined, !result);
   }
-  const { sources, inputTokens } = capture;
   let result = selectPricingFact(reached(sources, 'operator'), inputTokens);
   if (!result) result = selectPricingFact(reached(sources, 'configured'), inputTokens);
   let componentSources;

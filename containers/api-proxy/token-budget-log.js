@@ -23,6 +23,7 @@ function computeTokenBudgetUsage(context, normalizedUsage, model) {
   if (context.endpoint) options.endpoint = context.endpoint;
   if (context.githubCopilotBackend !== undefined) options.githubCopilotBackend = context.githubCopilotBackend;
   if (purpose) options.purpose = purpose;
+  if (context.requestPath) options.requestPath = context.requestPath;
   const aiCreditsUsage = applyAiCreditsUsage(normalizedUsage, model, provider, options);
   if (purpose !== 'routing_classification') applyMaxCacheMissesUsage(normalizedUsage);
   if (aiCreditsUsage) {

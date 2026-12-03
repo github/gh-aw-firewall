@@ -71,7 +71,9 @@ function selectDecisionClassifier(plan, { snapshot, eligibilityRequest, policy }
     }
     const admission = evaluateModelAdmission(model.id, PROVIDER, {
       mode: ADMISSION_MODES.STATIC, policy, eligibilityRequest,
-      pricingOptions: { endpoint: 'systemone', githubCopilotBackend: true },
+      pricingOptions: {
+        endpoint: 'systemone', requestPath: request.path, purpose: 'routing_classification', githubCopilotBackend: true,
+      },
     });
     if (!admission.admitted) {
       logDecisionOutcome(identity, 'skipped', admission.code);

@@ -102,13 +102,17 @@ function isVerifiedTariffResolution(resolution) {
  * @returns {boolean}
  */
 function hasVerifiedFallbackPricing(wireModel, provider, pricingOptions = {}) {
+  return hasAcceptedBudgetPricing(wireModel, provider, pricingOptions, isVerifiedTariffResolution);
+}
+
+function hasAcceptedBudgetPricing(wireModel, provider, pricingOptions, accepts) {
   if (!wireModel) return true;
   const opts = { ...pricingOptions, quiet: true, allowMedianEstimate: false };
   try {
     const defaultTier = resolveModelPricing(wireModel, undefined, provider, 0, opts);
-    if (!isVerifiedTariffResolution(defaultTier)) return false;
+    if (!accepts(defaultTier)) return false;
     const highestTier = resolveModelPricing(wireModel, undefined, provider, Number.MAX_SAFE_INTEGER, opts);
-    return isVerifiedTariffResolution(highestTier);
+    return accepts(highestTier);
   } catch (error) {
     if (error?.code !== 'pricing_resolution_error') throw error;
     return false;
@@ -165,7 +169,9 @@ function checkModelMultiplierCap(wireModel, provider, ctx) {
 
 function hasBudgetPricing(wireModel, provider, pricingOptions, allowConfiguredDefault) {
   if (!allowConfiguredDefault) {
-    return hasVerifiedFallbackPricing(wireModel, provider, pricingOptions);
+    return hasAcceptedBudgetPricing(wireModel, provider, pricingOptions, resolution =>
+      isVerifiedTariffResolution(resolution) ||
+      (pricingOptions.purpose === 'routing_classification' && resolution?.source === 'endpoint_reference_estimate'));
   }
   try {
     return isModelPriceable(wireModel, provider, { ...pricingOptions, allowMedianEstimate: false });

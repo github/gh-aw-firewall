@@ -52,7 +52,8 @@ describe('System One classifier', () => {
     jest.useRealTimers();
   });
 
-  it('uses a decision-only plan even when no generative classifier matched', async () => {
+  it('uses a priced decision-only plan under a cap even when no generative classifier matched', async () => {
+    process.env.AWF_MAX_AI_CREDITS = '1';
     const { controller, calls, records } = createHarness({
       config: { candidateModels: ['a-test'], endpoints: ['/responses'], supportedEfforts: ['low'], allowNoEffort: false },
       models: [...generativeModels, decisionModel(MICROSOFT)],
@@ -125,7 +126,8 @@ describe('System One classifier', () => {
       }
       const { controller, calls } = createHarness({
         models: [...generativeModels, {
-          ...decisionModel(MICROSOFT), ...(reason === 'unsupported endpoint' ? { protocols: ['responses'] } : {}),
+          ...decisionModel(reason === 'missing tariff' ? SECOND_DECISION : MICROSOFT),
+          ...(reason === 'unsupported endpoint' ? { protocols: ['responses'] } : {}),
         }],
         dependencies: { policy: reason === 'policy exclusion' ? { disallowedModels: [`copilot/${MICROSOFT}`] } : {} },
         classifyResponse: req => plan(req.models, reason === 'oversized' ? '&quot;\\'.repeat(6_000) : undefined),

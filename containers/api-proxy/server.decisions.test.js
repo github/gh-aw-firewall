@@ -431,11 +431,11 @@ describe('OpenAI Decisions HTTP conformance', () => {
   });
 
   test.each([
-    ['decisions', 'gpt-6-luna-decisions', 'gpt-6-luna', 50],
-    ['systemone', 'microsoft-decision-1-1', 'microsoft-decision-1.1', 4],
-  ])('records internal %s usage under the dispatched model without charging a model-level price', async (endpoint, model, echo, output) => {
+    ['decisions', 'gpt-6-luna-decisions', 'gpt-6-luna', 50, 'routing_classification'],
+    ['systemone', 'microsoft-decision-1-1', 'microsoft-decision-1-1', 4, undefined],
+  ])('records unpriced %s usage without charging a model-level price', async (endpoint, model, echo, output, purpose) => {
     process.env.AWF_DEFAULT_AI_CREDITS_PRICING = JSON.stringify({ input: 2, cachedInput: 0, cacheWrite: 0, output: 4 });
-    await startCopilotProxy('gho_' + 'sidecar-placeholder', true, 'routing_classification');
+    await startCopilotProxy('gho_' + 'sidecar-placeholder', true, purpose);
     const logs = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
     respond = (_req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -454,9 +454,50 @@ describe('OpenAI Decisions HTTP conformance', () => {
     const record = records.at(-1);
     expect(record).toMatchObject({
       provider: 'copilot', model, input_tokens: 100, output_tokens: output,
-      path: `/v1/${endpoint}`, purpose: 'routing_classification',
+      path: `/v1/${endpoint}`,
     });
+    expect(record.purpose).toBe(purpose);
     expect(record).not.toHaveProperty('ai_credits_this_response');
+  });
+
+  test('charges System One once in the agent credit budget and enforces the exact cap', async () => {
+    process.env.AWF_MAX_AI_CREDITS = '0.0495';
+    const adapter = await startCopilotProxy('gho_' + 'offline-placeholder', true);
+    const { createRoutingProviderExecutor } = require('./routing-provider-executor');
+    const executor = createRoutingProviderExecutor({
+      getAdapter: () => adapter, proxyRequest: proxyCore.proxyRequest, checkRateLimit: proxyCore.checkRateLimit,
+    });
+    const agentModel = 'gpt-5.4-mini';
+    respond = (req, res) => {
+      const classifier = req.url === '/v1/systemone';
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+        model: classifier ? 'microsoft-decision-1.1' : agentModel,
+        usage: { input_tokens: classifier ? 10_000 : 100, output_tokens: classifier ? 4 : 0 },
+      }));
+    };
+
+    await post('/responses', { model: agentModel });
+    await expect(executor.execute({
+      path: '/v1/systemone', body: { model: 'microsoft-decision-1-1' },
+      provider: 'copilot', purpose: 'routing_classification',
+    })).resolves.toMatchObject({ statusCode: 200 });
+    await expect(post('/responses', { model: agentModel })).rejects.toMatchObject({
+      status: 403, error: { type: 'ai_credits_limit_exceeded', total_ai_credits: 0.0495 },
+    });
+    expect(requests).toHaveLength(2);
+    await closeLogStream();
+    const records = fs.readFileSync(path.join(tokenLogDir, 'token-usage.jsonl'), 'utf8')
+      .trim().split('\n').map(line => JSON.parse(line));
+    expect(records).toHaveLength(2);
+    expect(records[0]).toMatchObject({ model: agentModel, ai_credits_total: 0.0075 });
+    expect(records[1]).toMatchObject({
+      model: 'microsoft-decision-1-1', path: '/v1/systemone', purpose: 'routing_classification',
+      input_tokens: 10_000, output_tokens: 4,
+      ai_credits_this_response: 0.042, ai_credits_total: 0.0495,
+      ai_credits_pricing_source: 'endpoint_reference_estimate',
+      ai_credits_pricing_estimate: { basis: 'endpoint_reference' },
+      ai_credits_pricing_catalog_id: 'https://commandline.microsoft.com/microsoft-decision-model-ga/#pricing',
+    });
   });
 
   routerTest.each([

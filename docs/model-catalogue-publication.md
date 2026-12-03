@@ -77,13 +77,6 @@ is excluded from AI-credit totals, so budget enforcement can undercount spending
 This exclusion applies to GitHub Copilot backends, not custom backends using the
 Copilot adapter, whose configured pricing remains eligible.
 
-GitHub Copilot System One is unresolved for the same reason: no verified
-endpoint tariff. For internal routing classification on either decision API,
-AWF records the dispatched model ID even if the response echoes a different
-name. For example, `gpt-6-luna-decisions` remains the usage identity when
-Copilot returns `gpt-6-luna`. Explicit calls and agent inference retain their
-existing response-model attribution.
-
 Ordinary `copilot/gpt-6-luna` tariffs, including estimated legacy components,
 do not establish Decisions pricing. The [native OpenAI Decisions guide](https://developers.openai.com/api/docs/guides/decisions)
 is separate provider/endpoint evidence, not a Copilot tariff, and is not copied
@@ -93,6 +86,22 @@ identity; existing v1 model-level rates must not be reinterpreted.
 See [AWF #12330](https://github.com/github/gh-aw-firewall/issues/12330) for the pricing
 blocker and [gh-aw #82243](https://github.com/github/gh-aw/issues/82243) for the separate
 catalogue-wiring gap. This change does not resolve that downstream wiring issue.
+
+### Copilot System One budget estimate
+
+GitHub Copilot System One has no verified endpoint tariff. AWF uses the
+[Microsoft Foundry Global Standard rate](https://commandline.microsoft.com/microsoft-decision-model-ga/#pricing)
+only as a local budget estimate for automatic `microsoft-decision-1-1` routing
+classification on `/v1/systemone`. AWF estimates $0.042 per million input tokens
+without a cache discount, and no output charge. This is not a Copilot bill or a
+published Copilot catalogue tariff. A verified, scoped Copilot tariff would
+take precedence. Direct GitHub Copilot System One requests remain unpriced.
+
+For internal routing classification on either decision API, AWF records the
+dispatched model ID even if the response echoes a different name. For example,
+`gpt-6-luna-decisions` remains the usage identity when Copilot returns
+`gpt-6-luna`. Explicit calls and agent inference retain their existing
+response-model attribution.
 
 ### Reporting missing or incorrect pricing
 

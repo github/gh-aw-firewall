@@ -3,15 +3,15 @@ import { ModelScope } from './resolution';
 
 export type PricingSource = 'operator' | 'shared_catalog' | 'provider' | 'central_feed' |
   'curated' | 'models.dev' | 'dynamic_selector_fallback' | 'configured_default' | 'builtin_fallback' |
-  'median_estimate';
-export interface PricingEstimate {
+  'median_estimate' | 'endpoint_reference_estimate';
+export type PricingEstimate = { basis: 'endpoint_reference' } | {
   basis: 'family' | 'backend';
   family?: string;
   donorCount: number;
   componentDonors: Record<string, number>;
   sources: PricingSource[];
   tariffFingerprint?: string;
-}
+};
 export interface TokenPrices {
   input?: number;
   cachedInput?: number;
@@ -84,6 +84,8 @@ export interface PricingCapture {
   readonly endpoint?: string;
   /** Whether the trusted serving backend is GitHub Copilot; unknown is conservative. */
   readonly githubCopilotBackend?: boolean;
+  /** Facts already matched to the exact decision request by the source adapter. */
+  readonly endpointPricing?: Readonly<{ verified?: PricingFact; reference?: PricingFact }>;
   readonly inputTokens: number;
   /** null means the authoritative loader capture was absent/not reached. */
   readonly time: number | null;

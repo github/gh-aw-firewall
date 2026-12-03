@@ -19,6 +19,10 @@ const { clearRuntimeModels, replaceRuntimeModels, captureRuntimePricing,
 
 const at = '2026-11-01T00:00:00Z';
 const rates = { input: 2, cachedInput: 0, cacheWrite: null, output: 4 };
+const microsoft = 'microsoft-decision-1-1';
+const systemOneClassifier = {
+  endpoint: 'systemone', requestPath: '/v1/systemone', purpose: 'routing_classification', githubCopilotBackend: true,
+};
 let logs;
 let originalEnv;
 
@@ -243,6 +247,42 @@ test.each(['gpt-6-luna', 'gpt-6-luna-decisions'])(
     expect(logs.lines.some(line => line.event === 'estimated_model_ai_credits_pricing')).toBe(false);
   },
 );
+
+test.each([
+  ['different model', 'other-systemone', {}],
+  ['model spelling variant', 'microsoft-decision-1.1', {}],
+  ['different decision endpoint', microsoft, { endpoint: 'decisions', requestPath: '/v1/decisions' }],
+  ['noncanonical endpoint path', microsoft, { requestPath: '/other/systemone' }],
+  ['direct request', microsoft, { purpose: undefined }],
+  ['unknown backend', microsoft, { githubCopilotBackend: undefined }],
+])('does not apply the System One reference estimate for %s', (_case, model, options) => {
+  process.env.AWF_DEFAULT_AI_CREDITS_PRICING = JSON.stringify(rates);
+  expect(charge(model, { ...systemOneClassifier, ...options })).toBeNull();
+});
+
+test('preserves ordinary pricing outside the GitHub Copilot backend', () => {
+  process.env.AWF_DEFAULT_AI_CREDITS_PRICING = JSON.stringify(rates);
+  expect(charge(microsoft, { ...systemOneClassifier, githubCopilotBackend: false })).toMatchObject({
+    pricingSource: 'configured_default', aiCreditsThisResponse: 200,
+  });
+  expect(charge(microsoft, systemOneClassifier, 'openai')).toMatchObject({
+    pricingSource: 'configured_default', aiCreditsThisResponse: 200,
+  });
+});
+
+test('prefers a verified endpoint tariff over the maintained System One reference estimate', () => {
+  resolvePricing.mockImplementation(capture => actualResolver({
+    ...capture,
+    endpointPricing: {
+      ...capture.endpointPricing,
+      verified: { source: 'curated', default: { ...rates, input: '0.1', output: 0 } },
+    },
+  }));
+  const usage = charge(microsoft, systemOneClassifier, 'copilot', 10_000);
+  expect(usage).toMatchObject({ pricingSource: 'curated', aiCreditsThisResponse: 0.1 });
+  expect(usage).not.toHaveProperty('pricingEstimate');
+  expect(resolvePricing.mock.calls[0][0].endpointPricing.reference.source).toBe('endpoint_reference_estimate');
+});
 
 test('custom Copilot backend retains operator prices for Decisions despite GitHub exclusion', () => {
   process.env.AWF_API_PROXY_PROVIDERS = JSON.stringify({ copilot: { models: {

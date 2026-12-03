@@ -16,6 +16,31 @@ const { getConfiguredPricingFact, getConfiguredPricingModelIds } = require('./mo
 const { getRuntimePricingFact, captureRuntimePricing, getRuntimePricingCaptureTime } =
   require('./runtime-model-catalog');
 
+// Bundled and immutable so admission and settlement share the same rates.
+const SYSTEM_ONE_CLASSIFIER_PRICING = Object.freeze({
+  reference: Object.freeze({
+    source: 'endpoint_reference_estimate',
+    tier: 'global_standard',
+    default: Object.freeze({ input: '0.042', cachedInput: '0.042', cacheWrite: '0.042', output: 0 }),
+    metadata: Object.freeze({
+      pricingCatalogId: 'https://commandline.microsoft.com/microsoft-decision-model-ga/#pricing',
+      pricingCatalogVersion: 'foundry-systemone-global-standard-2026-11-17',
+      estimate: Object.freeze({ basis: 'endpoint_reference' }),
+      accountingPolicy: 'endpoint_reference_estimate',
+      usedFallbackPricing: true,
+    }),
+  }),
+});
+
+function getDecisionEndpointPricing(provider, model, options) {
+  if (provider === 'copilot' && model === 'microsoft-decision-1-1' &&
+      options.githubCopilotBackend === true && options.endpoint === 'systemone' &&
+      options.requestPath === '/v1/systemone' && options.purpose === 'routing_classification') {
+    return SYSTEM_ONE_CLASSIFIER_PRICING;
+  }
+  return undefined;
+}
+
 function indexPrices(providers) {
   return new Map(Object.entries(providers).map(([provider, records]) => [provider, {
     records,
@@ -358,6 +383,6 @@ function getMedianPricingFact(provider, model, inputTokens, options = {}) {
 
 module.exports = {
   getCentralPricingFact, resolveCentralPricing, validateTariffs, fresh,
-  getMaintainedPricingFact, getImportedPricingFact,
+  getMaintainedPricingFact, getImportedPricingFact, getDecisionEndpointPricing,
   getMedianPricingFact,
 };

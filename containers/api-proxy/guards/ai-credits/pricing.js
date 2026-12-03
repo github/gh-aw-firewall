@@ -5,7 +5,7 @@ const pricingByModel = require('../../model-information.pricing.generated.json')
 const { getRuntimePricingFact } = require('../../runtime-model-catalog');
 const { getCatalogueLoader } = require('../../catalogue-loader');
 const { getCentralPricingFact, getMaintainedPricingFact, getImportedPricingFact,
-  getMedianPricingFact } = require('../../catalogue-pricing');
+  getMedianPricingFact, getDecisionEndpointPricing } = require('../../catalogue-pricing');
 const { resolveApiKey, deriveCopilotApiTarget, isGithubCopilotCatalogTarget } = require('../../providers/copilot-auth');
 const { getProviderPricingFact } = require('../../provider-pricing-overlays');
 const { getConfiguredPricingFact } = require('../../model-pricing-catalog');
@@ -154,6 +154,7 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
       capture.endpoint = getPricingEndpoint(pricingModel, provider, options, capture.identity);
       capture.githubCopilotBackend = options.githubCopilotBackend ??
         isGithubCopilotCatalogTarget(deriveCopilotApiTarget(process.env));
+      capture.endpointPricing = getDecisionEndpointPricing(provider, model, options);
       resolution = resolvePricing(capture);
     } catch {
       if (!options.quiet) state.pricingFailure = true;
@@ -244,14 +245,16 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
   function checkModelPricing(model, provider = undefined, options = {}) {
     if (getState().pricingFailure) return buildPricingResolutionError();
     const cache = model && options.pricingCache instanceof Map ? options.pricingCache : null;
-    const cacheKey = cache ? `${provider || ''}\u0000${model}\u0000${options.endpoint || ''}\u0000${options.githubCopilotBackend ?? ''}` : null;
+    const cacheKey = cache ? [provider, model, options.endpoint, options.githubCopilotBackend,
+      options.requestPath, options.purpose].join('\u0000') : null;
     if (cache && cache.has(cacheKey)) return cache.get(cacheKey);
     try {
       getAiCreditsConfig();
       if (model) {
         const selected = resolveModelPricing(model, getState(), provider, 0, { ...options, quiet: true });
-        if (selected?.estimate) warnSelectedModelPricing(model, provider, selected);
-        else if (!selected || !isModelPriceable(model, provider, options)) {
+        if (selected?.estimate) {
+          if (selected.source !== 'endpoint_reference_estimate') warnSelectedModelPricing(model, provider, selected);
+        } else if (!selected || !isModelPriceable(model, provider, options)) {
           const endpoint = getPricingEndpoint(model, provider, options);
           if (provider === PROVIDER_COPILOT && getDecisionProtocol(endpoint) &&
               (options.githubCopilotBackend ?? isGithubCopilotCatalogTarget(deriveCopilotApiTarget(process.env)))) {

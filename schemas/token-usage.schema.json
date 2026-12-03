@@ -506,12 +506,12 @@
     },
     "ai_credits_pricing_estimate": {
       "type": "object",
-      "description": "Provenance of an estimated price (median of same-family or same-backend donor models) used when the model had no exact or configured pricing. Present when the price was estimated.",
+      "description": "Provenance of an estimated price, such as a donor-model median or a published endpoint reference rate. Present when the price was estimated.",
       "properties": {
         "basis": {
           "type": "string",
-          "enum": ["family", "backend"],
-          "description": "Whether the estimate was derived from same-family or same-backend donor models."
+          "enum": ["family", "backend", "endpoint_reference"],
+          "description": "Whether the estimate uses same-family donors, same-backend donors, or a published endpoint reference rate."
         },
         "family": {
           "type": "string",
