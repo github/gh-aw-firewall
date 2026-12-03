@@ -316,9 +316,14 @@ describe('sibling-effort probe recovery', () => {
     expect(receipt.selected).toBe(incumbentPair);
   });
 
-  it('keeps sibling efforts blocked without probing when probe_due is false', () => {
-    const summary = makeSummary([incumbentEntry(), suspendedEntry('github-copilot/model-a@low', false)]);
-    const rank = ['github-copilot/model-a@high', incumbentPair];
+  it('blocks sibling efforts but counts them as one base toward the hold', () => {
+    const summary = makeSummary([
+      incumbentEntry(),
+      suspendedEntry('github-copilot/model-a@low', false),
+      suspendedEntry('github-copilot/model-a@medium', false),
+      suspendedEntry('github-copilot/model-c@high', false),
+    ]);
+    const rank = ['github-copilot/model-a@high', 'github-copilot/model-c@high', incumbentPair];
 
     const receipt = selectAdaptive({ summary, rank, job, price });
     expect(receipt).toMatchObject({
