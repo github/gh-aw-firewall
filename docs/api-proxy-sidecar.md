@@ -1442,11 +1442,12 @@ The `/health` endpoint returns a JSON object that includes a `models_fetch_compl
   "providers": { "openai": true, "anthropic": false, "gemini": false, "copilot": false },
   "key_validation": { "complete": true, "results": { "openai": "valid" } },
   "models_fetch_complete": true,
-  "model_fallback": { "enabled": true, "excludeEngines": [] },
   "metrics_summary": { "total_requests": 0, "success_rate": 100, "avg_latency_ms": 0 },
   "rate_limits": {}
 }
 ```
+
+`status` is `healthy` (HTTP 200) unless the Copilot token broker (`AWF_COPILOT_TOKEN_BROKER=true`, with `renewableAuth`) has no ready token. That case reports `status: "unavailable"` with HTTP 503 and `providers.copilot: false`. Static and cloud OIDC providers do not affect `status`. Model fallback settings are not part of `/health`; they appear in `/reflect` as `model_fallback`.
 
 Use `models_fetch_complete` as a readiness gate before submitting the first inference request, ensuring model lists are warm. See the [Readiness polling](#readiness-polling) recipe below.
 
