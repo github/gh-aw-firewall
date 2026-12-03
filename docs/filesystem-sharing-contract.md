@@ -43,6 +43,38 @@ child grants writes through the child only. A target beginning `/host` becomes
 the path without that prefix after the agent entrypoint chroots to `/host`.
 Direct-path binds may also exist before chroot; treat each row separately.
 
+### Host executable protection (Compose)
+
+Home tool shares are not unrestricted write grants. After custom mounts and
+`filesystem.allowWrite` are applied, Compose makes exposed AWF install paths,
+system executable/runtime trees, Docker CLI plugin paths, and inherited PATH
+directories read-only. This includes `~/.local/bin`, `~/.local/lib/awf`, the
+running wrapper/bundle and runtime artifacts, and installations outside HOME. A
+source checkout remains editable outside those runtime artifacts, as do
+unrelated workspaces under `/opt`. Both the
+runner home and any `--home` selection are covered. Source aliases, symlink
+targets and intermediate hops, bind-mount aliases, hardlinks, and nested mounts
+cannot restore writes to those host files. Docker client configuration and its
+`cliPluginsExtraDirs` are included. Custom shell launchers outside PATH must
+export their absolute `AWF_LAUNCHER_PATH` before execing AWF.
+
+When a writable bind contains a protected path, its first child on that path is
+overlaid read-only so an agent cannot rename an intermediate install parent.
+If that child is missing or a symlink, the containing bind becomes read-only
+instead; this also prevents planting a missing executable search directory.
+AWF warns with the protected path and downgraded bind: sibling tool data can lose
+writes too, including Python user-site directories beside an absent
+`~/.local/lib/awf`. Existing nested masks are preserved, not replaced with the
+host data they hide. Unresolvable writable bind sources fail closed. Unrelated
+caches and tool data remain writable outside the affected subtree; tools in
+protected directories must be installed by trusted host setup. Actual rows
+depend on the installation and inherited PATH.
+
+Host helpers use a fixed system PATH, while guest tool discovery retains the
+original PATH. See [host executable integrity](security.md#host-executable-integrity)
+for the boundary and limitations; the generated inventory does not imply the
+same protection for sbx, Cloud Hypervisor, or NVX.
+
 Compose `/tmp` and `/host/tmp` are private tmpfs mounts. Only narrow handoffs
 such as `/tmp/gh-aw` remain host shares. This protects against runner CoreCLR
 IPC created in host `/tmp`, including after startup; it does not prevent IPC
@@ -131,8 +163,8 @@ the mechanism; Compose rows are produced by `src/compose-generator.ts` and its
 | compose/default | &lt;FIXTURE&gt;/work/agent-logs | agent → /host&lt;HOME&gt;/.copilot/logs | AWF setup; see lifecycle table | rw | per-run cleanup / optional preservation | logs / state channel; Compose bind/volume |
 | compose/default | &lt;HOME&gt;/.cache | agent → /host&lt;HOME&gt;/.cache | existing DAC/modes preserved | rw | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
 | compose/default | &lt;HOME&gt;/.config | agent → /host&lt;HOME&gt;/.config | existing DAC/modes preserved | rw | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
-| compose/default | &lt;HOME&gt;/.local/bin | agent → /host&lt;HOME&gt;/.local/bin | existing DAC/modes preserved | rw | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
-| compose/default | &lt;HOME&gt;/.local/lib | agent → /host&lt;HOME&gt;/.local/lib | existing DAC/modes preserved | rw | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
+| compose/default | &lt;HOME&gt;/.local/bin | agent → /host&lt;HOME&gt;/.local/bin | existing DAC/modes preserved | ro | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
+| compose/default | &lt;HOME&gt;/.local/lib | agent → /host&lt;HOME&gt;/.local/lib | existing DAC/modes preserved | ro | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
 | compose/default | &lt;HOME&gt;/.local/lib64 | agent → /host&lt;HOME&gt;/.local/lib64 | existing DAC/modes preserved | rw | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
 | compose/default | &lt;HOME&gt;/.local/share | agent → /host&lt;HOME&gt;/.local/share | existing DAC/modes preserved | rw | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
 | compose/default | &lt;HOME&gt;/.local/pipx | agent → /host&lt;HOME&gt;/.local/pipx | existing DAC/modes preserved | rw | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
@@ -242,8 +274,8 @@ the mechanism; Compose rows are produced by `src/compose-generator.ts` and its
 | compose/api-proxy | &lt;FIXTURE&gt;/work/agent-logs | agent → /host&lt;HOME&gt;/.copilot/logs | AWF setup; see lifecycle table | rw | per-run cleanup / optional preservation | logs / state channel; Compose bind/volume |
 | compose/api-proxy | &lt;HOME&gt;/.cache | agent → /host&lt;HOME&gt;/.cache | existing DAC/modes preserved | rw | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
 | compose/api-proxy | &lt;HOME&gt;/.config | agent → /host&lt;HOME&gt;/.config | existing DAC/modes preserved | rw | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
-| compose/api-proxy | &lt;HOME&gt;/.local/bin | agent → /host&lt;HOME&gt;/.local/bin | existing DAC/modes preserved | rw | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
-| compose/api-proxy | &lt;HOME&gt;/.local/lib | agent → /host&lt;HOME&gt;/.local/lib | existing DAC/modes preserved | rw | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
+| compose/api-proxy | &lt;HOME&gt;/.local/bin | agent → /host&lt;HOME&gt;/.local/bin | existing DAC/modes preserved | ro | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
+| compose/api-proxy | &lt;HOME&gt;/.local/lib | agent → /host&lt;HOME&gt;/.local/lib | existing DAC/modes preserved | ro | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
 | compose/api-proxy | &lt;HOME&gt;/.local/lib64 | agent → /host&lt;HOME&gt;/.local/lib64 | existing DAC/modes preserved | rw | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
 | compose/api-proxy | &lt;HOME&gt;/.local/share | agent → /host&lt;HOME&gt;/.local/share | existing DAC/modes preserved | rw | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
 | compose/api-proxy | &lt;HOME&gt;/.local/pipx | agent → /host&lt;HOME&gt;/.local/pipx | existing DAC/modes preserved | rw | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
@@ -462,8 +494,8 @@ the mechanism; Compose rows are produced by `src/compose-generator.ts` and its
 | compose/enclaves-enabled | &lt;FIXTURE&gt;/work/agent-logs | agent → /host&lt;HOME&gt;/.copilot/logs | AWF setup; see lifecycle table | rw | per-run cleanup / optional preservation | logs / state channel; Compose bind/volume |
 | compose/enclaves-enabled | &lt;HOME&gt;/.cache | agent → /host&lt;HOME&gt;/.cache | existing DAC/modes preserved | rw | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
 | compose/enclaves-enabled | &lt;HOME&gt;/.config | agent → /host&lt;HOME&gt;/.config | existing DAC/modes preserved | rw | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
-| compose/enclaves-enabled | &lt;HOME&gt;/.local/bin | agent → /host&lt;HOME&gt;/.local/bin | existing DAC/modes preserved | rw | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
-| compose/enclaves-enabled | &lt;HOME&gt;/.local/lib | agent → /host&lt;HOME&gt;/.local/lib | existing DAC/modes preserved | rw | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
+| compose/enclaves-enabled | &lt;HOME&gt;/.local/bin | agent → /host&lt;HOME&gt;/.local/bin | existing DAC/modes preserved | ro | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
+| compose/enclaves-enabled | &lt;HOME&gt;/.local/lib | agent → /host&lt;HOME&gt;/.local/lib | existing DAC/modes preserved | ro | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
 | compose/enclaves-enabled | &lt;HOME&gt;/.local/lib64 | agent → /host&lt;HOME&gt;/.local/lib64 | existing DAC/modes preserved | rw | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
 | compose/enclaves-enabled | &lt;HOME&gt;/.local/share | agent → /host&lt;HOME&gt;/.local/share | existing DAC/modes preserved | rw | host-owned / not removed | component runtime input / tool state; Compose bind/volume |
 | compose/enclaves-enabled | &lt;HOME&gt;/.local/pipx | agent → /host&lt;HOME&gt;/.local/pipx | existing DAC/modes preserved | rw | host-owned / not removed | component runtime input / tool state; Compose bind/volume |

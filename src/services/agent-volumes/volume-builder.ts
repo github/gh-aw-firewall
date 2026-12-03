@@ -5,7 +5,7 @@ import { logger } from '../../logger';
 import { WrapperConfig } from '../../types';
 import { FOUNDRY_ENV } from '../../api-proxy-env-constants';
 import { readEnvFile } from '../../github-env';
-import { applyHostPathPrefixToVolumes } from '../host-path-prefix';
+import { applyHostPathPrefixToVolumes, isSharedDockerHostPathPrefix } from '../host-path-prefix';
 import { buildCredentialHidingOverlays, pruneUnmountableCredentialOverlays } from './credential-hiding';
 import { buildExposedHomeSecretOverlays } from './exposed-home-secrets';
 import { createLocalSourceResolver, parseMount } from './mount-topology';
@@ -20,6 +20,7 @@ import { buildCustomVolumeMounts, buildTemporaryHandoffMounts, buildWorkspaceMou
 import { applyFilesystemWritePolicy, resolveComposeFilesystemAllowWrite } from './filesystem-write-policy';
 import type { LocalSourceResolver } from './mount-topology';
 import type { NestedMountpointOptions } from './nested-mountpoints';
+import { hostExecutableRoots, protectHostExecutables } from './host-executables';
 
 interface AgentVolumesParams {
   config: WrapperConfig;
@@ -102,12 +103,21 @@ export function buildAgentVolumes(params: AgentVolumesParams): string[] {
   logger.debug('Using selective mounting for security (credential files hidden)');
 
   const localCustomMounts = buildCustomVolumeMounts(config.volumeMounts, undefined, { quiet: true });
+  const sharedPrefix = isSharedDockerHostPathPrefix(config.dockerHostPathPrefix);
   const localSourceRoots = new Map([
     ...buildTemporaryHandoffMounts(config.dockerHostPathPrefix)
       .map((spec): [string, string] => [spec, '/tmp/gh-aw']),
     ...customMounts.map((spec, index): [string, string] =>
-      [spec, localCustomMounts[index]?.split(':')[0] ?? '']),
+      [spec, (sharedPrefix ? spec : localCustomMounts[index])?.split(':')[0] ?? '']),
   ]);
+  if (sharedPrefix) {
+    // Shared /tmp sources name the same bytes on both sides. A translated
+    // /runner/path is therefore visible locally at /tmp/runner/path, not /runner/path.
+    for (const spec of agentVolumes) {
+      const translated = parseMount(applyHostPathPrefixToVolumes([spec], config.dockerHostPathPrefix)[0]);
+      if (translated) localSourceRoots.set(spec, translated.source);
+    }
+  }
   // The same provenance is needed by credential masking and topology passes,
   // not just write policy: automatic handoffs are already daemon-translated too.
   const runnerSourceRoots = new Map(
@@ -144,7 +154,26 @@ export function buildAgentVolumes(params: AgentVolumesParams): string[] {
   const topologyVolumes = filterBeforePruning
     ? volumeFilter(applyHostPathPrefixToVolumes(policyVolumes, config.dockerHostPathPrefix))
     : policyVolumes;
-  const prunedVolumes = pruneUnmountableCredentialOverlays(topologyVolumes, localSourceResolver);
+  const topologySourceRoots = new Map(
+    policyVolumes.flatMap(spec => {
+      const mount = parseMount(spec);
+      const translated = parseMount(applyHostPathPrefixToVolumes([spec], config.dockerHostPathPrefix)[0]);
+      return mount && translated
+        ? [[translated.source, localSourceResolver(mount.source)] as const]
+        : [];
+    }),
+  );
+  const topologySourceResolver: LocalSourceResolver = filterBeforePruning
+    ? createLocalSourceResolver(new Map(
+      [...topologySourceRoots].map(([source, local]) => [source, local ?? '']),
+    ), config.dockerHostPathPrefix)
+    : localSourceResolver;
+  const protectedVolumes = protectHostExecutables(
+    topologyVolumes,
+    hostExecutableRoots([effectiveHome, runnerHome], projectRoot),
+    topologySourceResolver,
+  );
+  const prunedVolumes = pruneUnmountableCredentialOverlays(protectedVolumes, topologySourceResolver);
 
   // A read-only bind cannot host a mountpoint runc still has to create, so any
   // internal mount nested inside one must exist up front. Derived from the final
@@ -153,7 +182,7 @@ export function buildAgentVolumes(params: AgentVolumesParams): string[] {
     prunedVolumes,
     parseInt(getSafeHostUid(), 10),
     parseInt(getSafeHostGid(), 10),
-    localSourceResolver,
+    topologySourceResolver,
     params.nestedMountpointOptions,
   );
 

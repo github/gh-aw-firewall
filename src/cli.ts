@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import './host-path-setup';
 import './tls-trust-policy';
 
 import { program } from './cli-options';

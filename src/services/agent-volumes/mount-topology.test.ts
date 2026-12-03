@@ -92,6 +92,33 @@ describe('createLocalSourceResolver', () => {
   });
 
   describe('custom mounts', () => {
+    it('normalizes trailing slashes on provenance roots and queried sources', () => {
+      const resolve = createLocalSourceResolver(new Map([['/host/data///', '/data/']]), '/host');
+
+      expect(resolve('/host/data')).toBe('/data');
+      expect(resolve('/host/data/')).toBe('/data');
+      expect(resolve('/host/data/inner')).toBe('/data/inner');
+      expect(resolve('/host/database')).toBeUndefined();
+    });
+
+    it.each([false, true])('uses the deepest mapping regardless of insertion order (reverse=%s)', (reverse) => {
+      const entries: [string, string][] = [
+        ['/host/data', '/data'],
+        ['/host/data/nested', '/other'],
+        ['/host/data/nested/private', ''],
+      ];
+      const resolve = createLocalSourceResolver(new Map(reverse ? entries.reverse() : entries), '/host');
+
+      expect(resolve('/host/data/nested/file')).toBe('/other/file');
+      expect(resolve('/host/data/nested/private/file')).toBeUndefined();
+      expect(resolve('/host/data/sibling')).toBe('/data/sibling');
+    });
+
+    it('joins root mappings without losing or doubling separators', () => {
+      expect(createLocalSourceResolver(new Map([['/', '/runner/']]))('/data')).toBe('/runner/data');
+      expect(createLocalSourceResolver(new Map([['/host/', '/']]))('/host/data')).toBe('/data');
+    });
+
     it('maps a daemon-side custom source back to its runner path', () => {
       const resolve = createLocalSourceResolver(new Map([['/host/data', '/data']]), '/host');
 
