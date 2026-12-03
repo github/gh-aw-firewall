@@ -86,13 +86,21 @@ export function createLocalSourceResolver(
   const daemonOnlyPrefix = !isNoOpPrefix && !isSharedDockerHostPathPrefix(normalizedPrefix)
     ? normalizedPrefix
     : '';
+  const normalizeRoot = (root: string): string => root.replace(/\/+$/, '') || '/';
+  const sourceRoots = [...customSourceRoots]
+    .map(([daemonRoot, localRoot]) => [
+      normalizeRoot(daemonRoot), localRoot ? normalizeRoot(localRoot) : '',
+    ] as const)
+    .sort(([left], [right]) => right.length - left.length);
 
   return (source: string): string | undefined => {
-    for (const [daemonRoot, localRoot] of customSourceRoots) {
+    source = normalizeRoot(source);
+    for (const [daemonRoot, localRoot] of sourceRoots) {
       if (source !== daemonRoot && !isPathPrefix(daemonRoot, source)) continue;
       // A custom mount we cannot map back to a runner path: fail closed.
       if (!localRoot) return undefined;
-      return `${localRoot}${source.slice(daemonRoot.length)}`;
+      const relative = source.slice(daemonRoot === '/' ? 1 : daemonRoot.length).replace(/^\/+/, '');
+      return relative ? `${localRoot === '/' ? '' : localRoot}/${relative}` : localRoot;
     }
 
     // Not a custom mount. Every other source is still runner-local here because
