@@ -39,6 +39,41 @@ const originalPatterns: Record<string, string> = {
   'test-container-ops': '(compose-environment|container-workdir|environment-variables|error-handling|exit-code-propagation|filesystem-allowwrite|log-commands)',
   'test-api-proxy': '(api-proxy|volume-mounts)',
 };
+const newChecks = {
+  'test-domain-patterns': 'Domain Pattern Tests',
+  'test-network-local': 'Local Network Tests',
+  'test-token-protocol': 'Token & Protocol Tests',
+  'test-container-environment': 'Container Environment Tests',
+  'test-host-services': 'Host Service Tests',
+};
+const shardPairs: Record<string, string[]> = {
+  'test-domain': ['test-domain-core', 'test-domain-patterns'],
+  'test-network': ['test-network-core', 'test-network-local'],
+  'test-protocol-security': ['test-protocol-security-core', 'test-token-protocol'],
+  'test-container-ops': ['test-container-ops-core', 'test-container-environment'],
+  'test-api-proxy': ['test-api-proxy-core', 'test-host-services'],
+};
+const testJobs = [
+  ...Object.keys(originalPatterns).map(job => `${job}-core`), ...Object.keys(newChecks),
+];
+
+// Per-file seconds from main run 47036559046's jest-timings-* artifacts.
+const timings: Record<string, number> = {
+  'api-proxy': 299.257, 'volume-mounts': 342.932,
+  'api-proxy-observability': 190.879, 'api-proxy-rate-limit': 150.859,
+  'host-tcp-services': 172.790, 'blocked-domains': 303.651,
+  'sudo-secure-path': 50.033, 'dns-servers': 174.021,
+  'wildcard-patterns': 215.023, 'git-operations': 156.448,
+  'no-docker': 77.918, 'skip-pull': 21.399,
+  'credential-hiding': 435.206, 'one-shot-tokens': 271.955,
+  'token-unset': 90.837, 'protocol-support': 218.714,
+  'gitlab-credential-hiding': 2.376, 'network-security': 387.106,
+  ipv6: 263.346, 'localhost-access': 194.815, 'empty-domains': 146.090,
+  'environment-variables': 285.535, 'log-commands': 54.550,
+  'error-handling': 218.693, 'exit-code-propagation': 296.281,
+  'filesystem-allowwrite': 76.605, 'container-workdir': 118.014,
+  'topology-compose': 23.434, 'compose-environment': 1.523,
+};
 
 function step(job: string, name: string): Step {
   const found = workflow.jobs[job].steps.find(entry => entry.name === name);
@@ -54,29 +89,61 @@ describe('integration suite workflow', () => {
       workflow_dispatch: null,
     });
     expect(workflow.permissions).toEqual({ contents: 'read' });
-    expect(Object.keys(workflow.jobs)).toEqual(['build-images', ...Object.keys(originalPatterns)]);
+    expect(Object.keys(workflow.jobs)).toEqual([
+      'build-images', ...Object.keys(originalPatterns), ...testJobs,
+    ]);
     expect(Object.keys(originalPatterns).map(job => workflow.jobs[job].name)).toEqual([
       'Domain Tests', 'Network Tests', 'Protocol & Security Tests',
       'Container & Ops Tests', 'API Proxy Tests',
     ]);
+    for (const [id, name] of Object.entries(newChecks)) {
+      expect(workflow.jobs[id].name).toBe(name);
+    }
+    expect(new Set(Object.values(workflow.jobs).map(job => job.name)).size)
+      .toBe(Object.keys(workflow.jobs).length);
     expect(workflow.jobs['build-images'].name).toBe('Build integration images');
     expect(workflow.jobs['build-images'].needs).toBeUndefined();
     for (const [id, job] of Object.entries(workflow.jobs)) {
       if (id !== 'build-images') {
-        expect(job.needs).toBe('build-images');
         expect(job.if).toBe(
           "always() && (github.event_name != 'pull_request' || github.event.label.name == 'ready-for-aw')",
         );
-        const failure = step(id, 'Fail if integration images were not built');
-        expect(failure.if).toBe("always() && needs.build-images.result != 'success'");
-        expect(failure.run).toContain('exit 1');
-        expect(job.steps.indexOf(failure)).toBe(0);
+        if (shardPairs[id]) {
+          expect(job.needs).toEqual(shardPairs[id]);
+          expect(job.steps).toEqual(workflow.jobs['test-domain'].steps);
+          expect(job.steps).toHaveLength(1);
+          expect(job.steps[0].env?.SHARD_RESULTS).toBe("${{ join(needs.*.result, ',') }}");
+        } else {
+          expect(job.needs).toBe('build-images');
+          const failure = step(id, 'Fail if integration images were not built');
+          expect(failure.if).toBe("always() && needs.build-images.result != 'success'");
+          expect(failure.run).toContain('exit 1');
+          expect(job.steps.indexOf(failure)).toBe(0);
+        }
       } else {
         expect(job.if).toBe("github.event_name != 'pull_request' || github.event.label.name == 'ready-for-aw'");
       }
       expect(job['runs-on']).toBe('ubuntu-latest');
       expect(job['timeout-minutes']).toBe(45);
     }
+  });
+
+  it.each([
+    ['success,success', 0],
+    ['failure,success', 1],
+    ['success,failure', 1],
+    ['cancelled,success', 1],
+    ['success,skipped', 1],
+    ['skipped,skipped', 1],
+    ['', 1],
+  ])('keeps existing required checks fail-closed for shard results %s', (results, status) => {
+    const gate = step('test-domain', 'Verify both integration shards succeeded');
+    const result = spawnSync('bash', ['-e', '-o', 'pipefail'], {
+      input: gate.run, encoding: 'utf8',
+      env: { ...process.env, SHARD_RESULTS: String(results) },
+    });
+    expect(result.status).toBe(status);
+    expect(Object.values(shardPairs).flat().sort()).toEqual([...testJobs].sort());
   });
 
   it('configures authenticated Buildx once and only exports cache on main pushes', () => {
@@ -124,7 +191,7 @@ describe('integration suite workflow', () => {
     });
   });
 
-  it.each(Object.keys(originalPatterns))('%s loads shared images and retains cleanup, logs, and timings', job => {
+  it.each(testJobs)('%s loads shared images and retains cleanup, logs, and timings', job => {
     const steps = workflow.jobs[job].steps;
     expect(steps.some(entry => entry.name === 'Set up Docker Buildx')).toBe(false);
     expect(steps.some(entry => entry.name === 'Expose GitHub Actions cache runtime for Buildx CLI')).toBe(false);
@@ -146,13 +213,14 @@ describe('integration suite workflow', () => {
     const test = steps.find(entry => entry.run?.includes('--testPathPatterns'))!;
     const timings = step(job, 'Upload Jest timings');
     const summary = step(job, 'Summarize Jest timings');
-    const output = `/tmp/awf-jest-${job.replace(/^test-/, '')}.json`;
+    const suite = job.replace(/^test-/, '').replace(/-core$/, '');
+    const output = `/tmp/awf-jest-${suite}.json`;
     expect(test.run).toContain(`--json --outputFile=${output}`);
     expect(test.env?.JEST_TIMEOUT).toBe(180000);
     expect(timings.if).toBe('always()');
     expect(timings.uses).toBe('actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9');
     expect(timings.with).toEqual({
-      name: `jest-timings-${job.replace(/^test-/, '')}`, path: output, 'retention-days': 7,
+      name: `jest-timings-${suite}`, path: output, 'retention-days': 7,
     });
     expect(summary.if).toBe('always()');
     expect(summary.env?.JEST_RESULTS).toBe(output);
@@ -168,7 +236,7 @@ describe('integration suite workflow', () => {
   it('builds the project only through the integration test command in each test job', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
     expect(pkg.scripts['test:integration']).toMatch(/^npm run build && jest\b/);
-    for (const job of Object.keys(originalPatterns)) {
+    for (const job of testJobs) {
       const steps = workflow.jobs[job].steps;
       const test = steps.find(entry => entry.run?.includes('--testPathPatterns'))!;
       expect(step(job, 'Install dependencies').run).toBe('npm ci');
@@ -186,7 +254,7 @@ describe('integration suite workflow', () => {
     const original = files.filter(file =>
       Object.values(originalPatterns).some(pattern => new RegExp(pattern).test(file)));
     const selected: string[] = [];
-    for (const job of Object.keys(originalPatterns)) {
+    for (const job of testJobs) {
       const run = workflow.jobs[job].steps.find(entry => entry.run?.includes('--testPathPatterns'))?.run;
       const pattern = run?.match(/--testPathPatterns="([^"]+)"/)?.[1];
       expect(pattern).toBeDefined();
@@ -196,26 +264,34 @@ describe('integration suite workflow', () => {
     expect(new Set(selected).size).toBe(selected.length);
   });
 
-  it('only moves the measured Network and Domain files to lighter jobs', () => {
+  it('balances all selected files by measured timings while keeping each runner serial', () => {
     const files = fs.readdirSync(path.join(root, 'tests/integration'))
       .filter(file => file.endsWith('.test.ts'));
-    for (const job of Object.keys(originalPatterns)) {
+    const measured = Object.keys(timings).map(file => `${file}.test.ts`);
+    const original = files.filter(file =>
+      Object.values(originalPatterns).some(pattern => new RegExp(pattern).test(file)));
+    expect(measured.sort()).toEqual(original.sort());
+    for (const job of testJobs) {
       const run = workflow.jobs[job].steps.find(entry => entry.run?.includes('--testPathPatterns'))!.run!;
       const pattern = run.match(/--testPathPatterns="([^"]+)"/)![1];
-      const expected = files.filter(file => new RegExp(originalPatterns[job]).test(file));
-      // Main runs 45683472007, 45689264631, 45689349458: empty-domains averages 159s.
-      if (job === 'test-domain') expected.splice(expected.indexOf('empty-domains.test.ts'), 1);
-      if (job === 'test-network') {
-        expected.splice(expected.indexOf('host-tcp-services.test.ts'), 1);
-        expected.splice(expected.indexOf('topology-compose.test.ts'), 1);
-        expected.push('empty-domains.test.ts');
-      }
-      if (job === 'test-api-proxy') expected.push('host-tcp-services.test.ts');
-      if (job === 'test-container-ops') expected.push('topology-compose.test.ts');
-      expect(files.filter(file => new RegExp(pattern).test(file)).sort()).toEqual(expected.sort());
+      const selected = files.filter(file => new RegExp(pattern).test(file));
+      expect(selected.length).toBeGreaterThan(0);
+      const seconds = selected.reduce((total, file) =>
+        total + timings[file.replace(/\.test\.ts$/, '')], 0);
+      expect(seconds).toBeLessThan(650);
     }
     const config = fs.readFileSync(path.join(root, 'tests/setup/jest.integration.config.js'), 'utf8');
     expect(config).toMatch(/^\s*maxWorkers:\s*1,/m);
+  });
+
+  it('preserves the explicit privileged private socket check even after a suite failure', () => {
+    const check = step('test-protocol-security-core', 'Run privileged private host socket isolation tests');
+    expect(check.if).toBe('success() || failure()');
+    expect(check.run).toContain('sudo env AWF_REQUIRE_PRIVATE_SOCKET_LIVE=1');
+    expect(check.run).toContain('--runInBand');
+    expect(check.run).toContain('--runTestsByPath "$PWD/tests/integration/private-host-sockets.test.ts"');
+    expect(testJobs.flatMap(job => workflow.jobs[job].steps)
+      .filter(entry => entry.run?.includes('private-host-sockets.test.ts'))).toEqual([check]);
   });
 
   it.each(['valid', 'missing', 'corrupt', 'invalid', 'empty'])('summarizes %s Jest reports without changing test outcomes', report => {
@@ -234,7 +310,7 @@ describe('integration suite workflow', () => {
         }));
       }
       fs.writeFileSync(summary, 'Existing summary\n');
-      const scripts = Object.keys(originalPatterns).map(job => step(job, 'Summarize Jest timings').run);
+      const scripts = testJobs.map(job => step(job, 'Summarize Jest timings').run);
       expect(new Set(scripts).size).toBe(1);
       const result = spawnSync('bash', ['-e', '-o', 'pipefail'], {
         encoding: 'utf8',
@@ -262,8 +338,8 @@ describe('integration suite workflow', () => {
     }
   });
 
-  it('uses the same image loading script in all five jobs', () => {
-    const scripts = Object.keys(originalPatterns).map(job => step(job, 'Load integration images').run);
+  it('uses the same image loading script in all test jobs', () => {
+    const scripts = testJobs.map(job => step(job, 'Load integration images').run);
     expect(new Set(scripts).size).toBe(1);
   });
 
@@ -371,6 +447,20 @@ describe('integration suite workflow', () => {
     { log: '#1 importing cache manifest\\n#1 ERROR: cache not found', warning: false },
     { log: '#2 WARNING: compiler warning', warning: false },
     {
+      log: '#13 [squid-builder 6/6] RUN CFLAGS="-Werror=format-security" ./configure --localstatedir=/var/cache && make\\n' +
+        '#13 1.0 checking for dlerror... (cached) yes\\n' +
+        '#13 525.2 libtool --mode=link g++ -Werror=format-security -export-dynamic -o squid CacheDigest.o\\n' +
+        '#22 exporting to GitHub Actions Cache\\n#22 preparing build cache for export\\n' +
+        '#22 sending cache export 23.5s done\\n#22 DONE 35.1s',
+      warning: false,
+    },
+    {
+      log: '#11 [stage-4 5/19] RUN echo "ERROR: expected npm" && export cache_dir=/tmp\\n' +
+        '#11 DONE 1.0s',
+      warning: false,
+    },
+    { log: '#3 exporting cache\\n#3 error: failed to upload', warning: true },
+    {
       log: Array.from({ length: 105 }, (_, index) => `#3 writing layer layer-${index} 12.34MB done`).join('\\n'),
       warning: false,
     },
@@ -444,7 +534,7 @@ describe('integration suite workflow', () => {
       if (save.status !== 0) return;
       expect(fs.statSync(path.join(dir, 'integration-images/images.tar.gz')).size).toBeGreaterThan(0);
       expect(fs.readFileSync(path.join(dir, 'summary'), 'utf8')).toContain('Compressed bytes:');
-      const load = run(step('test-domain', 'Load integration images').run!, scenario.inspectStatus);
+      const load = run(step('test-domain-core', 'Load integration images').run!, scenario.inspectStatus);
       expect(load.status).toBe(scenario.loadStatus || scenario.inspectStatus);
       expect(fs.readFileSync(path.join(dir, 'loaded'), 'utf8')).toBe('image archive fixture');
     } finally {
@@ -466,7 +556,7 @@ describe('integration suite workflow', () => {
           docker() {
             if [ "$1" = load ]; then cat > /dev/null; else touch "$RUNNER_TEMP/inspected"; fi
           }
-          ${step('test-domain', 'Load integration images').run}
+          ${step('test-domain-core', 'Load integration images').run}
         `,
       });
       expect(result.status).not.toBe(0);
