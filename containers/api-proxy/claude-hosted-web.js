@@ -241,20 +241,19 @@ function enforceToolPolicy(tool, policy) {
  * @returns {object|null} New body, or null when nothing matched
  */
 function applyClaudeHostedWebPolicy(body, policy) {
-  if (body && Array.isArray(body.requests)) {
-    let matched = false;
-    const requests = body.requests.map(entry => {
+  if (!body || typeof body !== 'object') return null;
+  let matched = false;
+  let requests;
+  if (Array.isArray(body.requests)) {
+    requests = body.requests.map(entry => {
       const params = applyClaudeHostedWebPolicy(entry?.params, policy);
       if (params === null) return entry;
       matched = true;
       return { ...entry, params };
     });
-    return matched ? { ...body, requests } : null;
   }
-  if (!body || !Array.isArray(body.tools)) return null;
 
-  let matched = false;
-  const tools = body.tools.map((tool) => {
+  const tools = Array.isArray(body.tools) ? body.tools.map((tool) => {
     const type = tool && typeof tool === 'object' ? tool.type : undefined;
     if (!isHostedWebToolCandidate(type)) return tool;
 
@@ -274,10 +273,10 @@ function applyClaudeHostedWebPolicy(body, policy) {
       );
     }
     return enforceToolPolicy(tool, policy);
-  });
+  }) : undefined;
 
   if (!matched) return null;
-  return { ...body, tools };
+  return { ...body, ...(requests ? { requests } : {}), ...(tools ? { tools } : {}) };
 }
 
 /**

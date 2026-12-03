@@ -42,16 +42,16 @@ describe('Gemini hosted retrieval policy', () => {
     }
   });
 
-  it.each(['google_search', 'url_context', 'google_search_retrieval', 'future_web_search'])(
+  it.each(retrievalFields)(
     'rejects Interactions retrieval type %s', type => {
       expect(() => applyGeminiHostedWebPolicy({ tools: [{ type }] }, disabled))
         .toThrow(expect.objectContaining({ code: 'gemini_hosted_web_disabled' }));
       expect(() => applyGeminiHostedWebPolicy({ tools: [{ type }] }, allow))
-        .toThrow(expect.objectContaining({ code: 'gemini_hosted_web_tool_unrecognized' }));
+        .toThrow(expect.objectContaining({ code: 'gemini_hosted_web_policy_unsupported', statusCode: 403 }));
     },
   );
 
-  it.each([{ futureWebRetrieval: {} }, { google_search_v2: {} }, null, []])(
+  it.each([{ futureWebRetrieval: {} }, { google_search_v2: {} }, { type: 'future_web_search' }, null, []])(
     'rejects unrecognized tool shapes %j', tool => {
       expect(() => applyGeminiHostedWebPolicy({ tools: [tool] }, allow))
         .toThrow(expect.objectContaining({ code: 'gemini_hosted_web_tool_unrecognized' }));
@@ -74,6 +74,35 @@ describe('Gemini hosted retrieval policy', () => {
     })).toThrow(expect.objectContaining({ code: 'gemini_hosted_web_policy_unsupported' }));
   });
 
+  it.each(['v1', 'v1beta1'])('rejects opaque Vertex batch job creation on %s', version => {
+    const transform = makeGeminiHostedWebTransform(disabled);
+    for (const suffix of ['', '/', '?alt=json']) {
+      expect(() => transform(Buffer.from('{}'), {
+        method: 'POST', url: `/${version}/projects/p/locations/us-central1/batchPredictionJobs${suffix}`,
+      })).toThrow(expect.objectContaining({ code: 'gemini_hosted_web_policy_unsupported', statusCode: 403 }));
+    }
+    expect(() => transform(Buffer.from('{}'), {
+      method: 'POST', url: `/${version}/projects/p/locations/us-central1/batchPrediction%4Aobs`,
+    })).toThrow(expect.objectContaining({ code: 'gemini_hosted_web_policy_unsupported' }));
+    for (const [method, suffix] of [['GET', ''], ['GET', '/123'], ['POST', '/123:cancel']]) {
+      expect(transform(Buffer.from('{}'), {
+        method, url: `/${version}/projects/p/locations/us-central1/batchPredictionJobs${suffix}`,
+      })).toBeNull();
+    }
+  });
+
+  it('uses the resolved upstream path for Vertex batch job creation', () => {
+    const transform = makeGeminiHostedWebTransform(disabled);
+    expect(() => transform(Buffer.from('{}'), {
+      method: 'POST', url: '/batchPredictionJobs',
+      awfUpstreamPath: '/proxy/v1/projects/p/locations/us/batchPredictionJobs',
+    })).toThrow(expect.objectContaining({ code: 'gemini_hosted_web_policy_unsupported' }));
+    expect(transform(Buffer.from('{}'), {
+      method: 'POST', url: '/v1/projects/p/locations/us/batchPredictionJobs',
+      awfUpstreamPath: '/other',
+    })).toBeNull();
+  });
+
   it('rejects agent-backed Interactions with implicit retrieval even without tools', () => {
     const body = { agent: 'deep-research-preview-04-2026', input: 'private query', background: true };
     expect(() => applyGeminiHostedWebPolicy(body, disabled))
@@ -88,7 +117,13 @@ describe('Gemini hosted retrieval policy', () => {
       { function_declarations: [{ name: 'url_context' }] },
       { type: 'function', name: 'google_search', parameters: { type: 'object' } },
       { type: 'function', function: { name: 'local_tool', parameters: { type: 'object' } } },
-      { type: 'code_execution' }, { type: 'computer_use' },
+      { type: 'function', name: 'local_tool', defer_loading: true, short_description: 'Local' },
+      { type: 'function', name: 'local_tool', deferLoading: true, shortDescription: 'Local' },
+      { type: 'code_execution' },
+      { type: 'computer_use', environment: 'browser', excluded_predefined_functions: ['click'],
+        enable_prompt_injection_detection: true, disabled_safety_policies: [] },
+      { type: 'computer_use', environment: 'desktop', excludedPredefinedFunctions: [],
+        enablePromptInjectionDetection: true, disabledSafetyPolicies: [] },
       { codeExecution: {} }, { computerUse: {} },
     ];
     for (const policy of [undefined, allow, block]) {
@@ -103,5 +138,21 @@ describe('Gemini hosted retrieval policy', () => {
     expect(() => applyGeminiHostedWebPolicy({
       tools: [{ type: 'function', name: 'local', googleSearch: {} }],
     }, disabled)).toThrow(expect.objectContaining({ code: 'gemini_hosted_web_disabled' }));
+  });
+
+  it.each([
+    { type: 'computer_use', environment: 'browser', google_search: {} },
+    { type: 'function', name: 'local', defer_loading: true, short_description: 'Local', urlContext: {} },
+  ])('does not allow local tool options to hide recognized retrieval: %j', tool => {
+    expect(() => applyGeminiHostedWebPolicy({ tools: [tool] }, allow))
+      .toThrow(expect.objectContaining({ code: 'gemini_hosted_web_policy_unsupported', statusCode: 403 }));
+  });
+
+  it.each([
+    { type: 'computer_use', environment: 'browser', future_tool: {} },
+    { type: 'code_execution', future_tool: {} },
+  ])('rejects unknown local tool siblings: %j', tool => {
+    expect(() => applyGeminiHostedWebPolicy({ tools: [tool] }, allow))
+      .toThrow(expect.objectContaining({ code: 'gemini_hosted_web_tool_unrecognized', statusCode: 400 }));
   });
 });

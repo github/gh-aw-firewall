@@ -9,7 +9,11 @@ const {
 
 const WEB_SEARCH_TOOL = /^web_search(?:_(\d{4})_(\d{2})_(\d{2}))?$/;
 const WEB_SEARCH_CANDIDATE = /^web_search(?:_|$)/;
-const SEARCH_PATHS = new Set(['/v1/alpha/search', '/alpha/search']);
+const SEARCH_PATH = /(?:^|\/)alpha\/search$/;
+const BATCH_PATH = /(?:^|\/)batches$/;
+const SESSION_PATH = /(?:^|\/)(?:agent_sessions|agents?\/sessions|sessions)(?:\/|$)/;
+const CHAT_PATH = /(?:^|\/)chat\/completions$/;
+const SEARCH_MODEL = /^(?:openai\/)?gpt-4o(?:-mini)?-search-preview(?:-[a-z0-9][a-z0-9._-]*)?$/i;
 const SEARCH_COMMANDS = new Set(['search_query', 'image_query', 'open', 'click', 'find', 'screenshot']);
 const URL_COMMANDS = new Set(['open', 'find', 'screenshot']);
 const FILTER_FIELDS = new Set(['allowed_domains', 'blocked_domains']);
@@ -146,9 +150,9 @@ function isRecognizedToolType(type) {
   return month >= 1 && month <= 12 && day >= 1 && day <= 31;
 }
 
-function enforceResponses(body, policy) {
+function enforceResponses(body, policy, pathname = '/chat/completions') {
   if (body && (hasField(body, 'web_search_options') ||
-      (typeof body.model === 'string' && /(?:^|[-_/])search(?:[-_/]|$)/i.test(body.model)))) {
+      (CHAT_PATH.test(pathname) && typeof body.model === 'string' && SEARCH_MODEL.test(body.model)))) {
     throw new CodexHostedWebPolicyError(
       policy.enabled ? 'codex_hosted_web_policy_unsupported' : 'codex_hosted_web_disabled',
       'OpenAI Chat hosted search has no supported provider-enforced domain filter.',
@@ -355,17 +359,24 @@ function enforceStandalone(body, policy) {
 function makeCodexHostedWebTransform(policy) {
   policy = policy || { enabled: false };
   return (bodyBuffer, req) => {
+    if (req) req.awfCodexHostedWebPolicy = policy;
     let pathname = '';
     try {
-      pathname = decodeURIComponent(new URL(req?.url || '/', 'http://localhost').pathname).replace(/\/+$/, '') || '/';
+      pathname = decodeURIComponent(new URL(req?.awfUpstreamPath || req?.url || '/', 'http://localhost').pathname).replace(/\/+$/, '') || '/';
     } catch {}
-    if (pathname === '/batches' || pathname === '/v1/batches') {
+    if (BATCH_PATH.test(pathname)) {
       throw new CodexHostedWebPolicyError(
         'codex_hosted_web_policy_unsupported',
         'OpenAI file-backed batches cannot be inspected for hosted retrieval tools.',
       );
     }
-    const standalone = SEARCH_PATHS.has(pathname);
+    if (SESSION_PATH.test(pathname)) {
+      throw new CodexHostedWebPolicyError(
+        'codex_hosted_web_policy_unsupported',
+        'OpenAI agent sessions cannot be inspected for hosted retrieval state.',
+      );
+    }
+    const standalone = SEARCH_PATH.test(pathname);
     let body;
     try {
       body = JSON.parse(bodyBuffer.toString('utf8'));
@@ -377,7 +388,15 @@ function makeCodexHostedWebTransform(policy) {
         400,
       );
     }
-    const updated = standalone ? enforceStandalone(body, policy) : enforceResponses(body, policy);
+    if (body && typeof body === 'object' && !Array.isArray(body) &&
+        (hasField(body, 'session_id') || hasField(body, 'session') ||
+         hasField(body, 'agent'))) {
+      throw new CodexHostedWebPolicyError(
+        'codex_hosted_web_policy_unsupported',
+        'OpenAI agent session state cannot be inspected for hosted retrieval tools.',
+      );
+    }
+    const updated = standalone ? enforceStandalone(body, policy) : enforceResponses(body, policy, pathname);
     if (updated === null) return null;
     const result = Buffer.from(JSON.stringify(updated), 'utf8');
     return result.equals(bodyBuffer) ? null : result;

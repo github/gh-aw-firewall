@@ -892,7 +892,17 @@ Ordinary OpenAI requests without a hosted-web surface remain unchanged.
 
 OpenAI Chat hosted search is rejected because that surface has no supported
 domain filters. Use a supported Responses or standalone search route with an
-explicit policy instead.
+explicit policy instead. Agent session endpoints and requests referencing agent
+or session state are also rejected: their stored tools cannot be inspected or
+bounded by the sidecar, even when hosted web is enabled.
+
+Copilot BYOK and Foundry OpenAI-compatible requests also fail closed on
+`session_id` or `session`: an unknown provider may use these fields to restore
+opaque server-side state, even if they are intended as tracking metadata.
+Consequently, BYOK `AWF_PROVIDER_SESSION_ID` or extra body fields containing
+`session_id` may cause those requests to be rejected. Hosted retrieval on
+arbitrary compatible providers is rejected even when enabled, because their
+enforcement of OpenAI domain filters cannot be assumed.
 
 This setting is config-only. `AWF_CODEX_HOSTED_WEB_POLICY` is an internal value
 generated from validated config, and invalid serialization fails sidecar

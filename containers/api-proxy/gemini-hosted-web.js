@@ -14,7 +14,15 @@ const RETRIEVAL_FIELDS = new Set([
   'retrieval', 'enterpriseWebSearch', 'enterprise_web_search',
   'googleMaps', 'google_maps', 'fileSearch', 'file_search',
 ]);
-const FUNCTION_FIELDS = new Set(['type', 'name', 'description', 'parameters', 'function', 'strict']);
+const FUNCTION_FIELDS = new Set([
+  'type', 'name', 'description', 'parameters', 'function', 'strict',
+  'defer_loading', 'short_description', 'deferLoading', 'shortDescription',
+]);
+const COMPUTER_USE_FIELDS = new Set([
+  'type', 'environment', 'excluded_predefined_functions', 'excludedPredefinedFunctions',
+  'enable_prompt_injection_detection', 'enablePromptInjectionDetection',
+  'disabled_safety_policies', 'disabledSafetyPolicies',
+]);
 
 class GeminiHostedWebPolicyError extends Error {
   constructor(code, message, statusCode = 403) {
@@ -52,35 +60,26 @@ function applyGeminiHostedWebPolicy(body, policy) {
         400,
       );
     }
-    if (typeof tool.type === 'string') {
-      if (tool.type === 'function' && Object.keys(tool).every(field => FUNCTION_FIELDS.has(field))) continue;
-      if (['code_execution', 'computer_use'].includes(tool.type) && Object.keys(tool).length === 1) continue;
+    const fields = Object.keys(tool);
+    const recognizedRetrieval = RETRIEVAL_FIELDS.has(tool.type) || fields.some(field => RETRIEVAL_FIELDS.has(field));
+    if (recognizedRetrieval) {
       throw new GeminiHostedWebPolicyError(
-        policy.enabled ? 'gemini_hosted_web_tool_unrecognized' : 'gemini_hosted_web_disabled',
-        'Gemini Interactions retrieval has no supported provider-enforced domain filter.',
-        policy.enabled ? 400 : 403,
+        policy.enabled ? 'gemini_hosted_web_policy_unsupported' : 'gemini_hosted_web_disabled',
+        policy.enabled
+          ? 'This Gemini retrieval tool has no supported provider-enforced domain filter.'
+          : 'Gemini hosted retrieval tools are disabled by AWF policy.',
       );
     }
-    for (const field of Object.keys(tool)) {
-      if (LOCAL_TOOL_FIELDS.has(field)) continue;
-      if (!policy.enabled) {
-        throw new GeminiHostedWebPolicyError(
-          'gemini_hosted_web_disabled',
-          'Gemini hosted retrieval tools are disabled by AWF policy.',
-        );
-      }
-      if (!RETRIEVAL_FIELDS.has(field)) {
-        throw new GeminiHostedWebPolicyError(
-          'gemini_hosted_web_tool_unrecognized',
-          'Unrecognized Gemini retrieval tool; AWF cannot prove the domain policy applies.',
-          400,
-        );
-      }
-      throw new GeminiHostedWebPolicyError(
-        'gemini_hosted_web_policy_unsupported',
-        'This Gemini retrieval tool has no supported provider-enforced domain filter.',
-      );
-    }
+    const localFields = tool.type === 'function' ? FUNCTION_FIELDS
+      : tool.type === 'computer_use' ? COMPUTER_USE_FIELDS
+        : tool.type === 'code_execution' ? new Set(['type']) : null;
+    if (localFields ? fields.every(field => localFields.has(field))
+      : !('type' in tool) && fields.every(field => LOCAL_TOOL_FIELDS.has(field))) continue;
+    throw new GeminiHostedWebPolicyError(
+      policy.enabled ? 'gemini_hosted_web_tool_unrecognized' : 'gemini_hosted_web_disabled',
+      'Unrecognized Gemini tool; AWF cannot prove the domain policy applies.',
+      policy.enabled ? 400 : 403,
+    );
   }
   return null;
 }
@@ -88,8 +87,10 @@ function applyGeminiHostedWebPolicy(body, policy) {
 function makeGeminiHostedWebTransform(policy) {
   policy = policy || { enabled: false };
   return (bodyBuffer, req) => {
-    const pathname = decodeURIComponent(new URL(req?.url || '/', 'http://localhost').pathname).replace(/\/+$/, '');
-    if (pathname.endsWith(':batchGenerateContent')) {
+    const pathname = decodeURIComponent(new URL(req?.awfUpstreamPath || req?.url || '/', 'http://localhost').pathname).replace(/\/+$/, '');
+    const vertexBatchCreate = /\/v1(?:beta1)?\/projects\/[^/]+\/locations\/[^/]+\/batchPredictionJobs$/.test(pathname)
+      && (!req?.method || req.method.toUpperCase() === 'POST');
+    if (pathname.endsWith(':batchGenerateContent') || vertexBatchCreate) {
       throw new GeminiHostedWebPolicyError(
         'gemini_hosted_web_policy_unsupported',
         'Gemini batch submissions cannot be inspected for hosted retrieval tools.',

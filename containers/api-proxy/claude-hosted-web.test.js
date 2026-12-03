@@ -38,6 +38,21 @@ function expectRejection(fn, code, statusCode) {
   throw new Error(`Expected rejection with code ${code}`);
 }
 
+describe('batch and top-level tools', () => {
+  const tool = { type: 'web_search_20250305', name: 'web_search' };
+  it('rejects hosted tools at either level when disabled', () => {
+    expectRejection(() => applyClaudeHostedWebPolicy({ tools: [tool], requests: [] }, DISABLED_POLICY),
+      'claude_hosted_web_disabled', 403);
+    expectRejection(() => applyClaudeHostedWebPolicy({ requests: [{ params: { tools: [tool] } }] }, DISABLED_POLICY),
+      'claude_hosted_web_disabled', 403);
+  });
+  it('applies domain bounds at both levels', () => {
+    const result = applyClaudeHostedWebPolicy({ tools: [tool], requests: [{ params: { tools: [tool] } }] }, ALLOW_POLICY);
+    expect(result.tools[0].allowed_domains).toEqual(ALLOW_POLICY.domains);
+    expect(result.requests[0].params.tools[0].allowed_domains).toEqual(ALLOW_POLICY.domains);
+  });
+});
+
 describe('hosted web tool matcher', () => {
   it.each([
     'web_search_20250305',

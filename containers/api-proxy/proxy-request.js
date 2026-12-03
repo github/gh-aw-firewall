@@ -246,6 +246,7 @@ function proxyRequest(req, res, targetHost, injectHeaders, provider, basePath = 
   if (!Object.hasOwn(req, 'awfCatalogue')) req.awfCatalogue = getCatalogueLoader().capture();
   if (!req.awfRuntimePricing) req.awfRuntimePricing = captureRuntimePricing();
   req.awfFallbackTarget = Object.freeze({ targetHost, targetScheme });
+  req.awfOriginProvider = provider;
   const clientRequestId = req.headers['x-request-id'];
   const requestId = req.awfRouting?.requestId
     || (isValidRequestId(clientRequestId) ? clientRequestId : generateRequestId());
@@ -291,6 +292,7 @@ function proxyRequest(req, res, targetHost, injectHeaders, provider, basePath = 
   }
 
   let upstreamPath = buildUpstreamPath(req.url, targetHost, basePath);
+  req.awfUpstreamPath = upstreamPath;
 
   // Step 1: collect body (enforces 10 MB limit; returns null if already rejected)
   collectRequestBody(req, provider, requestId, res, span, startTime, targetHost).then(async (rawBody) => {
@@ -344,6 +346,12 @@ function proxyRequest(req, res, targetHost, injectHeaders, provider, basePath = 
         },
       }));
       return;
+    }
+    if (req.awfHostedWebAttemptTransform) {
+      req.awfHostedWebAttemptTransforms = {
+        ...req.awfHostedWebAttemptTransforms,
+        [provider]: req.awfHostedWebAttemptTransform,
+      };
     }
     if (steering) req.awfSteering = steering;
     // The client may have disconnected while the body was being transformed,

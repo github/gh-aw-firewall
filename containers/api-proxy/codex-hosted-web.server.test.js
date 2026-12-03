@@ -5,6 +5,7 @@ const {
   makeReq,
   makeRes,
   makeProxyReq,
+  makeProxyRes,
   setupServerTestEnv,
   flushPromises,
 } = require('./test-helpers/server-mock-factories');
@@ -34,7 +35,7 @@ async function dispatch(adapter, path, body) {
     'api.openai.com',
     { Authorization: '******' },
     'openai',
-    '',
+    adapter.getBasePath(),
     adapter.getBodyTransform(),
   );
   req.emit('data', Buffer.from(JSON.stringify(body)));
@@ -193,5 +194,91 @@ describe('Codex hosted-web policy through the OpenAI adapter', () => {
       tools: [{ type: 'function', name: 'exec_command', parameters: { type: 'object' } }],
     };
     expect((await dispatch(adapter, '/v1/responses', body)).upstreamBody).toEqual(body);
+  });
+
+  it.each([
+    ['/v1/agent_sessions', { agent: { tools: [{ type: 'web_search' }] } }],
+    ['/v1/agents/sessions/session-123', { input: 'continue' }],
+    ['/v1/responses', { session_id: 'session-123', input: 'continue' }],
+    ['/v1/responses', { agent: { tools: [{ type: 'web_search' }] } }],
+    ['/v1/responses', { agent: { type: 'agent_reference', name: 'saved-agent' } }],
+  ])('rejects opaque agent sessions at %s even with an enabled policy', async (path, body) => {
+    const adapter = createOpenAIAdapter({ OPENAI_API_KEY: 'sk-test', AWF_CODEX_HOSTED_WEB_POLICY: POLICY });
+    const { res } = await dispatch(adapter, path, body);
+    expect(https.request).not.toHaveBeenCalled();
+    expect(JSON.parse(res.end.mock.calls[0][0]).error.code).toBe('codex_hosted_web_policy_unsupported');
+  });
+
+  it.each([
+    ['/gateway/v1/alpha/search', '', {}],
+    ['/alpha/search', '/gateway/v1', {}],
+    ['/gateway/v1/batches', '', {}],
+    ['/batches', '/gateway/v1', {}],
+    ['/gateway/v1/agent_sessions', '', {}],
+    ['/agent_sessions', '/gateway/v1', {}],
+  ])('classifies resolved upstream path %s with base %s', async (path, basePath, body) => {
+    const adapter = createOpenAIAdapter({
+      OPENAI_API_KEY: 'sk-test', OPENAI_API_TARGET: 'byok.example', OPENAI_API_BASE_PATH: basePath,
+    });
+    const { res } = await dispatch(adapter, path, body);
+    expect(https.request).not.toHaveBeenCalled();
+    expect(res.writeHead).toHaveBeenCalledWith(403, expect.any(Object));
+  });
+
+  it.each(['search-service', 'my-search-deployment', 'text-search-embedding'])(
+    'preserves ordinary BYOK model %s', async model => {
+      const adapter = createOpenAIAdapter({ OPENAI_API_KEY: 'sk-test', OPENAI_API_TARGET: 'byok.example' });
+      expect((await dispatch(adapter, '/v1/chat/completions', { model, messages: [] })).upstreamBody)
+        .toEqual({ model, messages: [] });
+    },
+  );
+
+  it('does not classify a search-preview model as implicit search on non-Chat endpoints', async () => {
+    const adapter = createOpenAIAdapter({ OPENAI_API_KEY: 'sk-test' });
+    const body = { model: 'gpt-4o-search-preview', input: 'ordinary' };
+    expect((await dispatch(adapter, '/v1/embeddings', body)).upstreamBody).toEqual(body);
+  });
+
+  it.each(['gpt-4o-search-preview', 'gpt-4o-mini-search-preview-2025-03-11', 'gpt-4o-search-preview-prod'])(
+    'rejects known Chat search model %s', async model => {
+      const adapter = createOpenAIAdapter({ OPENAI_API_KEY: 'sk-test' });
+      const { res } = await dispatch(adapter, '/v1/chat/completions', { model, messages: [] });
+      expect(https.request).not.toHaveBeenCalled();
+      expect(JSON.parse(res.end.mock.calls[0][0]).error.code).toBe('codex_hosted_web_disabled');
+    },
+  );
+
+  it.each([
+    [undefined, 'codex_hosted_web_disabled'],
+    [POLICY, 'codex_hosted_web_policy_unsupported'],
+  ])('revalidates a model-substitution fallback with policy %s', async (policy, code) => {
+    const previous = process.env.AWF_FALLBACK_MODELS;
+    process.env.AWF_FALLBACK_MODELS = 'openai/gpt-4o-search-preview';
+    try {
+      const adapter = createOpenAIAdapter({ OPENAI_API_KEY: 'sk-test', AWF_CODEX_HOSTED_WEB_POLICY: policy });
+      const calls = [];
+      jest.spyOn(https, 'request').mockImplementation((_options, callback) => {
+        const outgoing = makeProxyReq();
+        calls.push({ outgoing, callback });
+        return outgoing;
+      });
+      const req = makeReq('/v1/chat/completions');
+      const res = makeRes();
+      proxyRequest(req, res, 'api.openai.com', {}, 'openai', adapter.getBasePath(), adapter.getBodyTransform());
+      req.emit('data', Buffer.from(JSON.stringify({ model: 'ordinary', messages: [] })));
+      req.emit('end');
+      await flushPromises();
+      expect(calls).toHaveLength(1);
+      const response = makeProxyRes(503);
+      calls[0].callback(response);
+      response.emit('data', Buffer.from('{"error":{"code":"server_error"}}'));
+      response.emit('end');
+      await flushPromises();
+      expect(calls).toHaveLength(1);
+      expect(JSON.parse(res.end.mock.calls[0][0]).error.code).toBe(code);
+    } finally {
+      if (previous === undefined) delete process.env.AWF_FALLBACK_MODELS;
+      else process.env.AWF_FALLBACK_MODELS = previous;
+    }
   });
 });

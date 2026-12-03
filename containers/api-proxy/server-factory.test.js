@@ -174,6 +174,7 @@ describe('createProviderServer', () => {
   );
 
   test('rejects compressed bodies that would bypass hosted-web inspection', () => {
+    const log = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const { createOpenAIAdapter } = require('./providers/openai');
     const proxyRequest = jest.fn();
     const server = createProviderServer(createOpenAIAdapter({ OPENAI_API_KEY: 'test-key' }), {
@@ -183,12 +184,24 @@ describe('createProviderServer', () => {
     const req = new EventEmitter();
     Object.assign(req, {
       url: '/v1/responses', method: 'POST', headers: { 'content-encoding': 'gzip' },
+      awfRouting: { requestId: 'test-request' },
     });
     const res = { writeHead: jest.fn(), end: jest.fn() };
     server.emit('request', req, res);
+    const records = log.mock.calls.map(([line]) => JSON.parse(line));
+    log.mockRestore();
     expect(proxyRequest).not.toHaveBeenCalled();
     expect(res.writeHead).toHaveBeenCalledWith(403, expect.any(Object));
-    expect(JSON.parse(res.end.mock.calls[0][0]).error.code).toBe('hosted_web_transport_unsupported');
+    expect(JSON.parse(res.end.mock.calls[0][0]).error).toMatchObject({
+      code: 'hosted_web_transport_unsupported', type: 'invalid_request_error',
+    });
+    expect(req.awfRouting.localError).toEqual({
+      code: 'hosted_web_transport_unsupported', type: 'invalid_request_error',
+    });
+    expect(records).toContainEqual(expect.objectContaining({
+      event: 'request_validation_failed', request_id: 'test-request',
+      provider: 'openai', status: 403, error_code: 'hosted_web_transport_unsupported',
+    }));
   });
 
   test('shutdownConnections closes tracked upgraded sockets', async () => {

@@ -291,6 +291,7 @@ test.each([
 test('destroys a late upstream response after cancellation without processing it', () => {
   const h = setup();
   h.dispatch({}, h.context);
+  h.getProviderAdapter.mockClear();
   h.context.req.awfUpstreamCancellation.cancel();
   const proxyRes = { destroy: jest.fn() };
   h.https.request.mock.calls[0][1](proxyRes);
@@ -305,6 +306,7 @@ test('rejects trusted-service redirects before auth readiness and response forwa
   const h = setup();
   h.context.req.awfTrustedService = true;
   h.dispatch({}, h.context);
+  h.getProviderAdapter.mockClear();
   const proxyRes = Object.assign(new EventEmitter(), { statusCode: 302, destroy: jest.fn() });
   h.https.request.mock.calls[0][1](proxyRes);
   proxyRes.emit('error', new Error('redirect stream closed'));

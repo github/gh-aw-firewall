@@ -14,6 +14,7 @@ const { buildOidcUnavailableScaffold } = require('../oidc-adapter-utils');
 const { hasSelectedCloudOidcTarget } = require('./cloud-oidc-init');
 const { composeBodyTransforms } = require('../proxy-utils');
 const { parseGeminiHostedWebPolicy, makeGeminiHostedWebTransform } = require('../gemini-hosted-web');
+const { parseClaudeHostedWebPolicy, makeClaudeHostedWebTransform } = require('../claude-hosted-web');
 
 function isGcpOidcRequested(env) {
   return (env.AWF_AUTH_TYPE || '').trim().toLowerCase() === 'github-oidc'
@@ -62,6 +63,17 @@ function createGoogleAuthAdapter(env, deps = {}, opts) {
 
   const gcpOidcRequested = isGcpOidcRequested(env);
   const hostedWebPolicy = parseGeminiHostedWebPolicy(env.AWF_GEMINI_HOSTED_WEB_POLICY);
+  const geminiTransform = makeGeminiHostedWebTransform(hostedWebPolicy);
+  const claudeTransform = name === 'vertex'
+    ? makeClaudeHostedWebTransform(parseClaudeHostedWebPolicy(env.AWF_CLAUDE_HOSTED_WEB_POLICY))
+    : null;
+  const hostedWebTransform = (body, req) => {
+    const path = decodeURIComponent(new URL(req?.awfUpstreamPath || req?.url || '/', 'http://localhost').pathname).replace(/\/+$/, '');
+    if (claudeTransform && /\/publishers\/anthropic\/models\/[^/:]+:(?:rawPredict|streamRawPredict)$/.test(path)) {
+      return claudeTransform(body, req);
+    }
+    return geminiTransform(body, req);
+  };
 
   return createStandardProviderAdapter(env, deps, {
     envVars: {
@@ -74,7 +86,7 @@ function createGoogleAuthAdapter(env, deps = {}, opts) {
     defaultTarget,
     prepareConfig: (config) => ({
       ...config,
-      bodyTransform: composeBodyTransforms(config.bodyTransform, makeGeminiHostedWebTransform(hostedWebPolicy)),
+      bodyTransform: composeBodyTransforms(config.bodyTransform, hostedWebTransform),
     }),
     createOidcAuthOptions: () => ({ skipWhen: !gcpOidcRequested, allowCloudOidc: gcpOidcRequested }),
     createHeaderBuilders: ({ apiKey }) => ({

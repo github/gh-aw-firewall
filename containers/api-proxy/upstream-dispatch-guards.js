@@ -4,6 +4,7 @@ const { validateReasoningEffort } = require('./reasoning-effort-validation');
 const { sanitizeForLog } = require('./logging');
 const { parseBodyAsObject } = require('./body-utils');
 const { buildDecisionEndpointError } = require('./decision-model-endpoints');
+const { makeCodexHostedWebTransform } = require('./codex-hosted-web');
 
 function validateAttemptModel({ body, provider, upstreamPath, req, targetHost, targetScheme }) {
   const parsed = parseBodyAsObject(body);
@@ -27,6 +28,10 @@ function rejectInvalidModelRequest({
   body, provider, upstreamPath, req, res, targetHost, targetScheme, requestId, startTime, span,
 }, { metrics, otel, logRequest }) {
   const err = validateAttemptModel({ body, provider, upstreamPath, req, targetHost, targetScheme });
+  return rejectAttemptError(err, { provider, req, res, requestId, startTime, span }, { metrics, otel, logRequest });
+}
+
+function rejectAttemptError(err, { provider, req, res, requestId, startTime, span }, { metrics, otel, logRequest }) {
   if (!err) return false;
   if (res.headersSent) return true;
 
@@ -51,6 +56,22 @@ function rejectInvalidModelRequest({
   res.writeHead(statusCode, { 'Content-Type': 'application/json', 'X-Request-ID': requestId });
   res.end(JSON.stringify({ error: { message: err.message, type, code: err.code } }));
   return true;
+}
+
+function enforceCodexAttempt(body, provider, upstreamPath, req, getProviderAdapter) {
+  if (!['POST', 'PUT', 'PATCH'].includes(req.method)) return body;
+  let transform = req.awfHostedWebAttemptTransforms?.[provider] ||
+    getProviderAdapter?.(provider)?._enforceHostedWeb;
+  if (!transform && provider === 'openai') {
+    const policy = (req.awfOriginProvider === 'openai' && req.awfCodexHostedWebPolicy) ||
+      getProviderAdapter?.('openai')?._hostedWebPolicy;
+    if (policy) transform = makeCodexHostedWebTransform(policy);
+  }
+  if (!transform) return body;
+  const transformed = transform(body, {
+    method: req.method, headers: req.headers, url: req.url, awfUpstreamPath: upstreamPath,
+  });
+  return transformed || body;
 }
 
 function rejectEnclaveBudgetAttempt(budgetAttempt, {
@@ -116,4 +137,4 @@ function rejectEnclaveBudgetAttempt(budgetAttempt, {
   return true;
 }
 
-module.exports = { rejectInvalidModelRequest, rejectEnclaveBudgetAttempt };
+module.exports = { rejectInvalidModelRequest, rejectAttemptError, enforceCodexAttempt, rejectEnclaveBudgetAttempt };

@@ -55,9 +55,20 @@ function createProxyHandler(adapter, checkRateLimit, proxyRequest) {
 
     if (adapter._hostedWebPolicy && req.headers['content-encoding'] &&
         req.headers['content-encoding'].toLowerCase() !== 'identity') {
+      const code = 'hosted_web_transport_unsupported';
+      const type = 'invalid_request_error';
+      if (req.awfRouting) req.awfRouting.localError = { code, type };
+      logRequest('warn', 'request_validation_failed', {
+        request_id: req.awfRouting?.requestId,
+        provider: adapter.name,
+        method: req.method,
+        status: 403,
+        error_code: code,
+      });
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: {
-        code: 'hosted_web_transport_unsupported',
+        code,
+        type,
         message: 'Hosted-web policy requires an uncompressed request body.',
       } }));
       return;
