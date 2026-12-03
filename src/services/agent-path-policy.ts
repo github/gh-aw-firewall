@@ -8,11 +8,13 @@ import {
 import { logger } from '../logger';
 import { CREDENTIAL_ENTRIES, HOME_FORBIDDEN_SUBDIRS, HOME_TOOL_PATHS, systemDirectories } from '../config/mount-policy';
 import { WrapperConfig } from '../types';
+import { getAgentHostPath } from '../host-path';
 
 export function recoverHostPaths(environment: Record<string, string>): void {
-  if (process.env.PATH) {
+  const agentPath = getAgentHostPath();
+  if (agentPath) {
     const githubPathEntries = readGitHubPathEntries();
-    environment.AWF_HOST_PATH = mergeGitHubPathEntries(process.env.PATH, githubPathEntries);
+    environment.AWF_HOST_PATH = mergeGitHubPathEntries(agentPath, githubPathEntries);
     if (githubPathEntries.length > 0) {
       logger.debug(`Merged ${githubPathEntries.length} path(s) from $GITHUB_PATH into AWF_HOST_PATH`);
     }

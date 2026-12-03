@@ -1,0 +1,69 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { executableAliases } from './executable-aliases';
+import { parseSocketMountInfo } from '../../private-host-socket-mount-info';
+
+describe('host executable filesystem aliases', () => {
+  let directory: string;
+
+  beforeEach(() => {
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-executable-alias-'));
+  });
+
+  afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
+
+  it('finds bind aliases and nested mounts of protected directories', () => {
+    const mounts = parseSocketMountInfo([
+      '1 0 8:1 / / rw - ext4 /dev/root rw',
+      `2 1 8:1 /installed/awf ${directory}/alias rw - ext4 /dev/root rw`,
+      `3 1 8:1 /installed ${directory}/cache/nested rw - ext4 /dev/root rw`,
+    ].join('\n'));
+    expect(executableAliases([directory], ['/installed/awf'], mounts)).toEqual([
+      `${directory}/alias`, `${directory}/cache/nested/awf`,
+    ]);
+  });
+
+  it('includes filesystems mounted beneath a protected runtime', () => {
+    const mounts = parseSocketMountInfo([
+      '1 0 8:1 / / rw - ext4 /dev/root rw',
+      '2 1 8:2 /dependencies /installed/awf/node_modules rw - ext4 /dev/other rw',
+      `3 1 8:2 /dependencies ${directory}/cache rw - ext4 /dev/other rw`,
+    ].join('\n'));
+    expect(executableAliases([directory], ['/installed/awf'], mounts)).toEqual([`${directory}/cache`]);
+  });
+
+  it('fails closed when stacked mounts make filesystem identity ambiguous', () => {
+    const mounts = parseSocketMountInfo([
+      '1 0 8:1 / / rw - ext4 /dev/root rw',
+      `2 1 8:1 /installed ${directory} rw - ext4 /dev/root rw`,
+      `3 1 8:2 /cache ${directory} rw - ext4 /dev/other rw`,
+    ].join('\n'));
+    expect(() => executableAliases([directory], ['/installed/awf'], mounts))
+      .toThrow('Cannot safely protect host executables through stacked mounts');
+  });
+
+  it('fails closed if a nested mount reintroduces an ancestor directory', () => {
+    fs.mkdirSync(path.join(directory, 'loop'));
+    const stat = fs.lstatSync(directory);
+    const lstat = jest.spyOn(jest.requireActual<typeof fs>('fs'), 'lstatSync').mockReturnValue(stat);
+    try {
+      expect(() => executableAliases([directory], [], []))
+        .toThrow('Cannot safely protect host executables through recursive mount');
+    } finally {
+      lstat.mockRestore();
+    }
+  });
+
+  it('finds hardlinked bundle files but leaves unrelated hardlinks writable', () => {
+    const runtime = path.join(directory, 'runtime');
+    const cache = path.join(directory, 'cache');
+    fs.mkdirSync(runtime);
+    fs.mkdirSync(cache);
+    fs.writeFileSync(path.join(runtime, 'bundle.js'), 'bundle');
+    fs.linkSync(path.join(runtime, 'bundle.js'), path.join(cache, 'alias.js'));
+    fs.writeFileSync(path.join(cache, 'data'), 'data');
+    fs.linkSync(path.join(cache, 'data'), path.join(cache, 'other-data'));
+    expect(executableAliases([cache], [runtime], [])).toEqual([path.join(cache, 'alias.js')]);
+  });
+});
