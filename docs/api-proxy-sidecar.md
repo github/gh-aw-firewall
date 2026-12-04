@@ -333,6 +333,10 @@ or empty model) return HTTP 403 with `model_policy_violation` and reason
 model in the upstream URL, regardless of listener. Requests whose URL cannot
 be classified are also rejected while a model policy applies.
 Non-inference endpoints, including multipart file uploads, are otherwise unaffected.
+Unresolved Copilot `auto` selectors (including provider-qualified and parameterized
+forms) return HTTP 403 with reason `dynamic_model_unverifiable` under the default
+policy. Selectors resolved locally to a concrete model are checked normally;
+existing explicit allowlist opt-ins remain supported.
 
 For gh-aw workflows, `models.allowed` and `models.blocked` set this request
 policy. On AWF v0.28.33 or later,

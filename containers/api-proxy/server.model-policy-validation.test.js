@@ -100,6 +100,39 @@ describe('HTTP inference model policy validation', () => {
     }), 'model_unverifiable');
   });
 
+  it.each(['auto', 'copilot/auto', 'github-copilot/auto', 'GITHUB/AUTO', 'auto?effort=high'])(
+    'rejects unresolved Copilot selector %s before dispatch',
+    async model => {
+      load({});
+      expectBlocked(await send(JSON.stringify({ model, messages: [] }), {
+        provider: 'copilot',
+      }), 'dynamic_model_unverifiable');
+    },
+  );
+
+  it('allows a dynamic selector resolved to a supported model before the guard', async () => {
+    load({});
+    const resolved = Buffer.from('{"model":"gpt-5.3-codex","messages":[]}');
+    const { upstream, res } = await send('{"model":"auto","messages":[]}', {
+      provider: 'copilot',
+      bodyTransform: () => resolved,
+    });
+    expect(upstream.spy).toHaveBeenCalledTimes(1);
+    expect(res.end).not.toHaveBeenCalled();
+    expect(upstream.upstreamRequest.write).toHaveBeenCalledWith(resolved);
+  });
+
+  it('does not defer an unresolved default Copilot selector to fallback', async () => {
+    load({});
+    expectBlocked(await send('{"model":"auto"}', {
+      provider: 'copilot',
+      bodyTransform: (_body, req) => {
+        req.awfLocalFallbackState = { provider: 'copilot', model: 'auto' };
+        return null;
+      },
+    }), 'dynamic_model_unverifiable');
+  });
+
   it('does not defer an unverifiable default retired-model rejection to fallback', async () => {
     load({});
     expectBlocked(await send('{}', {
@@ -194,6 +227,31 @@ describe('HTTP inference model policy validation', () => {
     expectBlocked(await send('{"model":"blocked-model"}X', {
       path: '/responses', basePath: '/custom/v1',
     }), 'model_unverifiable');
+  });
+
+  it.each([
+    ['/messages', '{}'],
+    ['/messages', '{"model":null}'],
+    ['/messages', '{"model":"gpt-5-codex"}X'],
+    ['/%6dessages/?stream=true', '{}'],
+    ['/unused/../messages', '{}'],
+  ])(
+    'checks the incoming Copilot endpoint %s with a base-path prefix for %s',
+    async (path, body) => {
+      load({});
+      expectBlocked(await send(body, {
+        provider: 'copilot', path, basePath: '/api',
+      }), 'model_unverifiable');
+    },
+  );
+
+  it('preserves prefixed Copilot thread messages outside inference', async () => {
+    load({});
+    const { upstream, res } = await send('{"role":"user","content":"hello"}', {
+      provider: 'copilot', path: '/v1/threads/thread_123/messages', basePath: '/api',
+    });
+    expect(upstream.spy).toHaveBeenCalledTimes(1);
+    expect(res.end).not.toHaveBeenCalled();
   });
 
   it('allows a valid permitted model', async () => {
