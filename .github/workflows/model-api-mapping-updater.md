@@ -403,7 +403,7 @@ may need maintainer-enabled CI. No token/app/environment provisioning.
   Copilot/OpenAI/Anthropic captures for exact agent IDs, not display names/
   wildcards/OpenRouter. Tier/date proposals are independent;
   preview announcements count, capture/rollout dates do not.
-  Each changed fact needs receipt `lookupId`, `field` (`codingTier`/`releaseDate`),
+  Each changed fact needs receipt `lookupId`, `field` (`codingTier`/`releaseDate`/`vendor`),
   `after`, `source`, `url`, `quote`; URL/quote must also appear in the model entry.
   Preserve prior citations. Uncaptured links/undated facts remain incomplete.
 - **Native protocols/tools:** `shared/model-information/sources/native-protocols.json`

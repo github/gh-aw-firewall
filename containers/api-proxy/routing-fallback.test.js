@@ -10,7 +10,6 @@ const { createRoutingError } = require('./routing-errors');
 const {
   DEFAULT_TIER_ORDER,
   ROBUST_TIER_ORDER,
-  getVendorBucket,
   toLookupId,
 } = require('./routing-fallback-order');
 const { createRoutingProviderExecutor } = require('./routing-provider-executor');
@@ -86,7 +85,7 @@ const ELIGIBLE_FIXTURE = Object.freeze([
   { id: 'other-dated', efforts: ['medium'], protocols: ['responses'], contextWindow: 128_000, tier: 'none', releaseDate: '2026-11-10' },
   { id: 'unclass-dated', efforts: ['low', 'medium'], protocols: ['responses'], contextWindow: 128_000, tier: undefined, releaseDate: '2026-11-05' },
   { id: 'std-undated', efforts: ['medium'], protocols: ['responses'], contextWindow: 128_000, tier: 'standard', releaseDate: undefined },
-  { id: 'claude-effortless', efforts: [], protocols: ['chat-completions'], contextWindow: 200_000, tier: 'lightweight', releaseDate: '2025-10-15' },
+  { id: 'claude-effortless', efforts: [], protocols: ['chat-completions'], contextWindow: 200_000, tier: 'lightweight', vendor: 'anthropic', releaseDate: '2025-10-15' },
   { id: 'alpha-no-medium', efforts: ['low', 'high'], protocols: ['responses'], contextWindow: 128_000, tier: 'standard', releaseDate: '2026-10-01' },
 ]);
 
@@ -103,12 +102,13 @@ const INELIGIBLE_IDS = new Set(INELIGIBLE_FIXTURE.map(model => model.id));
 const FIXTURE_TIERS = Object.freeze(
   Object.fromEntries(
     ELIGIBLE_FIXTURE
-      .filter(model => model.tier !== undefined || model.releaseDate !== undefined)
+      .filter(model => model.tier !== undefined || model.releaseDate !== undefined || model.vendor !== undefined)
       .map(model => [
         toLookupId(model.id, 'copilot'),
         {
           ...(model.tier !== undefined ? { tier: model.tier } : {}),
           ...(model.releaseDate !== undefined ? { releaseDate: model.releaseDate } : {}),
+          ...(model.vendor !== undefined ? { vendor: model.vendor } : {}),
         },
       ]),
   ),
@@ -129,11 +129,14 @@ function expectedFallbackSequence(subset, mode) {
       return ladder.indexOf(b) - ladder.indexOf(a);
     })[0];
   };
+  const bucketForVendor = vendor => (
+    vendor === 'openai' || vendor === 'anthropic' ? 0 : vendor === 'google' ? 1 : 2
+  );
   return [...subset]
     .map(model => ({
       id: model.id,
       tier: model.tier ?? 'unclassified',
-      vendorBucket: getVendorBucket(model.id, 'copilot'),
+      vendorBucket: bucketForVendor(model.vendor),
       releaseDate: model.releaseDate ?? null,
       effort: pickEffort(model.efforts),
     }))
@@ -373,10 +376,10 @@ describe('routing controller fallback guarantee', () => {
     const models = ['gemini-4-neon', 'mai-code-2', 'claude-sonnet-5.5', 'gpt-6.2-sol']
       .map(id => ({ id, efforts: ['medium'], protocols: ['responses'], contextWindow: 128_000 }));
     const codingTiers = {
-      'claude-sonnet-5-5': { tier: 'standard', releaseDate: '2026-10-20' },
-      'gemini-4-neon': { tier: 'standard', releaseDate: '2026-11-18' },
-      'gpt-6-2-sol': { tier: 'standard', releaseDate: '2026-11-17' },
-      'mai-code-2': { tier: 'standard', releaseDate: '2026-11-17' },
+      'claude-sonnet-5-5': { tier: 'standard', releaseDate: '2026-10-20', vendor: 'anthropic' },
+      'gemini-4-neon': { tier: 'standard', releaseDate: '2026-11-18', vendor: 'google' },
+      'gpt-6-2-sol': { tier: 'standard', releaseDate: '2026-11-17', vendor: 'openai' },
+      'mai-code-2': { tier: 'standard', releaseDate: '2026-11-17', vendor: 'microsoft' },
     };
     const tried = [];
     const controller = createRoutingController({

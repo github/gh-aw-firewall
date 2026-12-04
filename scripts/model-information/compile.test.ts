@@ -598,9 +598,38 @@ describe('maintained model compilation', () => {
   type TierSource = { provenance: Record<string, unknown>; entries: TierEntry[] };
   const codex = (source: TierSource) =>
     source.entries.find(entry => entry.lookupId === 'gpt-5-3-codex') as TierEntry;
+  const checkCodingTiersFixture = (mutate: (source: TierSource) => void) => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-coding-tiers-'));
+    try {
+      fs.cpSync(path.join(root, 'shared/model-information/sources'), temp, { recursive: true });
+      const source = {
+        schemaVersion: 1,
+        provenance: {
+          authority: 'maintained',
+          source: 'offline test fixture',
+          at: '2026-11-23T00:00:00Z',
+          confidence: 'verified',
+        },
+        entries: [{
+          lookupId: 'gpt-5-3-codex',
+          codingTier: 'standard',
+          releaseDate: '2026-11-01',
+          vendor: 'openai',
+          evidence: [{ url: 'https://github.blog/changelog/', quote: 'Reviewed announcement in an offline compiler fixture.' }],
+        }],
+      };
+      mutate(source);
+      fs.writeFileSync(path.join(temp, 'coding-tiers.json'), JSON.stringify(source));
+      run('--check', `--source-dir=${temp}`);
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  };
   it.each([
     { name: 'an unknown tier', mutate: (source: TierSource) => { codex(source).codingTier = 'Standard'; },
       diagnostic: /gpt-5-3-codex coding tier must be one of standard, premium, lightweight, none/ },
+    { name: 'an invalid vendor', mutate: (source: TierSource) => { codex(source).vendor = 'OpenAI'; },
+      diagnostic: /gpt-5-3-codex vendor must be a lowercase provider name such as openai/ },
     { name: 'an impossible date', mutate: (source: TierSource) => { codex(source).releaseDate = '2026-02-30'; },
       diagnostic: /gpt-5-3-codex release date must be a calendar date/ },
     { name: 'a date after the review', mutate: (source: TierSource) => { codex(source).releaseDate = '2027-01-01'; },
@@ -618,23 +647,17 @@ describe('maintained model compilation', () => {
       codex(source).evidence = [{ url: 'https://github.blog/changelog/', quote: 'too short' }];
     }, diagnostic: /gpt-5-3-codex needs evidence with an https url/ },
     { name: 'a free-text field', mutate: (source: TierSource) => { codex(source).productLine = 'Codex'; },
-      diagnostic: /expected only lookupId, codingTier, releaseDate and evidence/ },
+      diagnostic: /expected only lookupId, codingTier, releaseDate, vendor and evidence/ },
   ])('rejects coding tiers with $name', ({ mutate, diagnostic }) => {
-    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-coding-tiers-'));
-    try {
-      fs.cpSync(path.join(root, 'shared/model-information/sources'), temp, { recursive: true });
-      const file = path.join(temp, 'coding-tiers.json');
-      const source = { schemaVersion: 1, provenance: { authority: 'maintained', source: 'offline test fixture',
-        at: '2026-11-23T00:00:00Z', confidence: 'verified' }, entries: [{
-        lookupId: 'gpt-5-3-codex', codingTier: 'standard', releaseDate: '2026-11-01',
-        evidence: [{ url: 'https://github.blog/changelog/', quote: 'Reviewed announcement in an offline compiler fixture.' }],
-      }] };
-      mutate(source);
-      fs.writeFileSync(file, JSON.stringify(source));
-      expect(() => run('--check', `--source-dir=${temp}`)).toThrow(diagnostic);
-    } finally {
-      fs.rmSync(temp, { recursive: true, force: true });
-    }
+    expect(() => checkCodingTiersFixture(mutate)).toThrow(diagnostic);
+  });
+
+  it('accepts a vendor-only coding-tiers entry without tier or releaseDate', () => {
+    // Passes validation and only fails later because the checked-in projection differs from the single-entry fixture.
+    expect(() => checkCodingTiersFixture(source => {
+      delete codex(source).codingTier;
+      delete codex(source).releaseDate;
+    })).toThrow(/model-information\.coding-tiers\.generated\.json: stale; run npm run models:generate/);
   });
 
   it.each([
@@ -884,11 +907,13 @@ describe('maintained model compilation', () => {
       lookupId: string;
       codingTier?: string;
       releaseDate?: string;
+      vendor?: string;
     }) => [
       entry.lookupId,
       {
         ...(entry.codingTier !== undefined ? { tier: entry.codingTier } : {}),
         ...(entry.releaseDate !== undefined ? { releaseDate: entry.releaseDate } : {}),
+        ...(entry.vendor !== undefined ? { vendor: entry.vendor } : {}),
       },
     ]));
     expect(projected).toEqual(expected);

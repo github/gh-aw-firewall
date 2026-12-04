@@ -27,7 +27,7 @@ const VALID_TIERS = new Set(['standard', 'premium', 'lightweight', 'none']);
 
 const VENDOR_PRIORITY_BUCKETS = Object.freeze([
   Object.freeze(['openai', 'anthropic']),
-  Object.freeze(['gemini']),
+  Object.freeze(['google']),
 ]);
 
 const EFFORT_LADDER = Object.freeze([
@@ -58,18 +58,8 @@ function toLookupId(wireModel, provider) {
   return normalizeId(stripped, { caseInsensitive: true, separators: true });
 }
 
-function inferModelVendor(wireModel, provider) {
-  if (provider === 'openai' || provider === 'anthropic' || provider === 'gemini') return provider;
-  const lookupId = toLookupId(wireModel, provider);
-  // Office-style o365 IDs are not OpenAI o-series models.
-  if (/^(?:gpt-|o(?!365(?:$|-))[1-9]\d*(?:$|-)|chatgpt-|codex-)/.test(lookupId)) return 'openai';
-  if (lookupId.startsWith('claude-')) return 'anthropic';
-  if (lookupId.startsWith('gemini-')) return 'gemini';
-  return 'other';
-}
-
-function getVendorBucket(wireModel, provider) {
-  const vendor = inferModelVendor(wireModel, provider);
+function getVendorBucket(vendor) {
+  if (typeof vendor !== 'string' || !vendor) return VENDOR_PRIORITY_BUCKETS.length;
   const bucket = VENDOR_PRIORITY_BUCKETS.findIndex(vendors => vendors.includes(vendor));
   return bucket === -1 ? VENDOR_PRIORITY_BUCKETS.length : bucket;
 }
@@ -86,7 +76,7 @@ function lookupTierInfo(wireModel, provider, codingTiers) {
   const releaseDate = typeof entry?.releaseDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(entry.releaseDate)
     ? entry.releaseDate
     : null;
-  return { tier, vendorBucket: getVendorBucket(wireModel, provider), releaseDate };
+  return { tier, vendorBucket: getVendorBucket(entry?.vendor), releaseDate };
 }
 
 function compareEffortPreference(left, right) {
@@ -160,13 +150,13 @@ function orderTierModels(models, options = {}) {
  *
  * Returns one choice per model (at medium effort, else nearest offered effort
  * with the higher effort breaking ties, else no effort), ordered by coding
- * tier, vendor bucket (OpenAI and Anthropic, then Gemini, then other vendors),
- * newest releaseDate first (undated after dated), and exact wire model ID.
- * Native-provider exact-ID protocol eligibility is already enforced when
- * building the candidate pool.
+ * tier, recorded-vendor bucket (OpenAI and Anthropic, then Google, then other
+ * or unrecorded vendors), newest releaseDate first (undated after dated), and
+ * exact wire model ID. Native-provider exact-ID protocol eligibility is already
+ * enforced when building the candidate pool.
  *
  * @param {{ choices: Array<object>, byId?: Record<string, object> }} pool
- * @param {{ codingTiers?: Record<string, { tier?: string, releaseDate?: string }>, objective?: string | { mode?: string } }} [options]
+ * @param {{ codingTiers?: Record<string, { tier?: string, releaseDate?: string, vendor?: string }>, objective?: string | { mode?: string } }} [options]
  * @returns {ReadonlyArray<{ choice: object, wireModel: string, tier: string, vendorBucket: number, releaseDate: string | null }>}
  */
 function orderFallbackChoices(pool, options = {}) {
@@ -211,8 +201,6 @@ module.exports = {
   ROBUST_TIER_ORDER,
   VENDOR_PRIORITY_BUCKETS,
   getTierOrder,
-  getVendorBucket,
-  inferModelVendor,
   lookupTierInfo,
   orderFallbackChoices,
   orderTierModels,

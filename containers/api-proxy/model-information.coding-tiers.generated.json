@@ -1,185 +1,232 @@
 {
   "claude-fable-5": {
     "tier": "premium",
-    "releaseDate": "2026-06-09"
+    "releaseDate": "2026-06-09",
+    "vendor": "anthropic"
   },
   "claude-fable-5-1": {
     "tier": "premium",
-    "releaseDate": "2026-09-01"
+    "releaseDate": "2026-09-01",
+    "vendor": "anthropic"
   },
   "claude-fable-5-2": {
     "tier": "premium",
-    "releaseDate": "2026-11-09"
+    "releaseDate": "2026-11-09",
+    "vendor": "anthropic"
   },
   "claude-haiku-4-5": {
     "tier": "lightweight",
-    "releaseDate": "2025-10-15"
+    "releaseDate": "2025-10-15",
+    "vendor": "anthropic"
   },
   "claude-haiku-4-5-20251001": {
     "tier": "lightweight",
-    "releaseDate": "2025-10-15"
+    "releaseDate": "2025-10-15",
+    "vendor": "anthropic"
   },
   "claude-haiku-5-5": {
     "tier": "lightweight",
-    "releaseDate": "2026-10-07"
+    "releaseDate": "2026-10-07",
+    "vendor": "anthropic"
   },
   "claude-mythos-5": {
     "tier": "premium",
-    "releaseDate": "2026-06-09"
+    "releaseDate": "2026-06-09",
+    "vendor": "anthropic"
   },
   "claude-mythos-5-1": {
     "tier": "premium",
-    "releaseDate": "2026-09-01"
+    "releaseDate": "2026-09-01",
+    "vendor": "anthropic"
   },
   "claude-mythos-preview": {
     "tier": "premium",
-    "releaseDate": "2026-04-07"
+    "releaseDate": "2026-04-07",
+    "vendor": "anthropic"
   },
   "claude-opus-4-6": {
-    "tier": "premium"
+    "tier": "premium",
+    "vendor": "anthropic"
   },
   "claude-opus-4-7": {
-    "tier": "premium"
+    "tier": "premium",
+    "vendor": "anthropic"
   },
   "claude-opus-4-8": {
     "tier": "premium",
-    "releaseDate": "2026-05-28"
+    "releaseDate": "2026-05-28",
+    "vendor": "anthropic"
   },
   "claude-opus-5": {
     "tier": "premium",
-    "releaseDate": "2026-07-24"
+    "releaseDate": "2026-07-24",
+    "vendor": "anthropic"
   },
   "claude-opus-5-5": {
     "tier": "premium",
-    "releaseDate": "2026-09-22"
+    "releaseDate": "2026-09-22",
+    "vendor": "anthropic"
   },
   "claude-sonnet-4-5": {
-    "tier": "standard"
+    "tier": "standard",
+    "vendor": "anthropic"
   },
   "claude-sonnet-4-6": {
     "tier": "standard",
-    "releaseDate": "2026-02-17"
+    "releaseDate": "2026-02-17",
+    "vendor": "anthropic"
   },
   "claude-sonnet-5": {
     "tier": "standard",
-    "releaseDate": "2026-06-30"
+    "releaseDate": "2026-06-30",
+    "vendor": "anthropic"
   },
   "claude-sonnet-5-5": {
     "tier": "standard",
-    "releaseDate": "2026-09-28"
+    "releaseDate": "2026-09-28",
+    "vendor": "anthropic"
   },
   "gemini-3-1-pro-preview": {
-    "tier": "premium"
+    "tier": "premium",
+    "vendor": "google"
   },
   "gemini-3-8-flash": {
     "tier": "lightweight",
-    "releaseDate": "2026-09-02"
+    "releaseDate": "2026-09-02",
+    "vendor": "google"
   },
   "gemini-4-argon": {
     "tier": "premium",
-    "releaseDate": "2026-10-01"
+    "releaseDate": "2026-10-01",
+    "vendor": "google"
   },
   "gemini-4-carbon": {
     "tier": "premium",
-    "releaseDate": "2026-10-28"
+    "releaseDate": "2026-10-28",
+    "vendor": "google"
   },
   "gemini-4-hydrogen": {
     "tier": "lightweight",
-    "releaseDate": "2026-11-12"
+    "releaseDate": "2026-11-12",
+    "vendor": "google"
   },
   "gemini-4-neon": {
     "tier": "standard",
-    "releaseDate": "2026-11-18"
+    "releaseDate": "2026-11-18",
+    "vendor": "google"
   },
   "gpt-5-3-codex": {
     "tier": "standard",
-    "releaseDate": "2026-02-05"
+    "releaseDate": "2026-02-05",
+    "vendor": "openai"
   },
   "gpt-5-4-mini": {
     "tier": "lightweight",
-    "releaseDate": "2026-03-17"
+    "releaseDate": "2026-03-17",
+    "vendor": "openai"
   },
   "gpt-5-4-mini-2026-03-17": {
     "tier": "lightweight",
-    "releaseDate": "2026-03-17"
+    "releaseDate": "2026-03-17",
+    "vendor": "openai"
   },
   "gpt-5-4-nano": {
     "tier": "lightweight",
-    "releaseDate": "2026-03-17"
+    "releaseDate": "2026-03-17",
+    "vendor": "openai"
   },
   "gpt-5-5": {
     "tier": "standard",
-    "releaseDate": "2026-04-23"
+    "releaseDate": "2026-04-23",
+    "vendor": "openai"
   },
   "gpt-5-6": {
     "tier": "standard",
-    "releaseDate": "2026-06-26"
+    "releaseDate": "2026-06-26",
+    "vendor": "openai"
   },
   "gpt-5-6-luna": {
     "tier": "lightweight",
-    "releaseDate": "2026-06-26"
+    "releaseDate": "2026-06-26",
+    "vendor": "openai"
   },
   "gpt-5-6-sol": {
     "tier": "standard",
-    "releaseDate": "2026-06-26"
+    "releaseDate": "2026-06-26",
+    "vendor": "openai"
   },
   "gpt-5-6-terra": {
     "tier": "standard",
-    "releaseDate": "2026-06-26"
+    "releaseDate": "2026-06-26",
+    "vendor": "openai"
   },
   "gpt-6-1-sol": {
     "tier": "standard",
-    "releaseDate": "2026-09-29"
+    "releaseDate": "2026-09-29",
+    "vendor": "openai"
   },
   "gpt-6-1-terra": {
     "tier": "standard",
-    "releaseDate": "2026-10-26"
+    "releaseDate": "2026-10-26",
+    "vendor": "openai"
   },
   "gpt-6-2-astra": {
     "tier": "premium",
-    "releaseDate": "2026-11-17"
+    "releaseDate": "2026-11-17",
+    "vendor": "openai"
   },
   "gpt-6-2-sol": {
     "tier": "standard",
-    "releaseDate": "2026-11-17"
+    "releaseDate": "2026-11-17",
+    "vendor": "openai"
   },
   "gpt-6-astra": {
     "tier": "premium",
-    "releaseDate": "2026-09-03"
+    "releaseDate": "2026-09-03",
+    "vendor": "openai"
   },
   "gpt-6-luna": {
     "tier": "lightweight",
-    "releaseDate": "2026-09-22"
+    "releaseDate": "2026-09-22",
+    "vendor": "openai"
   },
   "gpt-6-sol": {
     "tier": "standard",
-    "releaseDate": "2026-09-22"
+    "releaseDate": "2026-09-22",
+    "vendor": "openai"
   },
   "grok-4-5": {
     "tier": "standard",
-    "releaseDate": "2026-07-16"
+    "releaseDate": "2026-07-16",
+    "vendor": "xai"
   },
   "grok-4-6": {
     "tier": "standard",
-    "releaseDate": "2026-08-12"
+    "releaseDate": "2026-08-12",
+    "vendor": "xai"
   },
   "grok-4-7": {
     "tier": "standard",
-    "releaseDate": "2026-09-21"
+    "releaseDate": "2026-09-21",
+    "vendor": "xai"
   },
   "kimi-k3": {
-    "tier": "standard"
+    "tier": "standard",
+    "vendor": "moonshot-ai"
   },
   "mai-code-1-1-flash": {
     "tier": "lightweight",
-    "releaseDate": "2026-08-11"
+    "releaseDate": "2026-08-11",
+    "vendor": "microsoft"
   },
   "mai-code-2": {
     "tier": "standard",
-    "releaseDate": "2026-11-17"
+    "releaseDate": "2026-11-17",
+    "vendor": "microsoft"
   },
   "mai-code-2-flash": {
     "tier": "lightweight",
-    "releaseDate": "2026-11-17"
+    "releaseDate": "2026-11-17",
+    "vendor": "microsoft"
   }
 }

@@ -269,8 +269,8 @@ describe('offline scheduled source maintenance: proposal', () => {
       entry.evidence.push({ url, quote });
       write(cwd, tiers.file, json(current));
       const projection = 'containers/api-proxy/model-information.coding-tiers.generated.json';
-      const map = Object.fromEntries(current.entries.map((e: { lookupId: string; codingTier: string; releaseDate: string }) =>
-        [e.lookupId, { tier: e.codingTier, releaseDate: e.releaseDate }]));
+      const map = Object.fromEntries(current.entries.map((e: { lookupId: string; codingTier: string; releaseDate: string; vendor: string }) =>
+        [e.lookupId, { tier: e.codingTier, releaseDate: e.releaseDate, vendor: e.vendor }]));
       write(cwd, projection, json(map));
       write(evidence, 'proposal.json', json({ changes: [{ file: tiers.file, scope: entry.lookupId,
         summary: 'Updated product line positioning', beforeSha256: hash(before), afterSha256: hash(json(current)),
