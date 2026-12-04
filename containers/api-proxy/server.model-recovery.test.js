@@ -131,6 +131,32 @@ test('ranks automatic recovery candidates by coding tier (standard > premium > u
   expect(JSON.parse(sent()).model).toBe('claude-sonnet-4.6');
 });
 
+test('ranks Copilot automatic recovery candidates by recorded vendor priority within a coding tier', async () => {
+  catalog.replaceRuntimeModels('copilot', [
+    record('gemini-4-neon'),
+    record('mai-code-2'),
+    record('claude-sonnet-5.5'),
+  ]);
+  await start({ model: 'missing', messages: [] });
+  expect(JSON.parse(sent(0)).model).toBe('claude-sonnet-5.5');
+
+  catalog.replaceRuntimeModels('copilot', [
+    record('mai-code-2'),
+    record('gemini-4-neon'),
+  ]);
+  await start({ model: 'missing', messages: [] });
+  expect(JSON.parse(sent(1)).model).toBe('gemini-4-neon');
+
+  // Bundled gemini-4-hydrogen (2026-11-12) is older than mai-code-2-flash (2026-11-17),
+  // so Google only wins via vendor bucket priority.
+  catalog.replaceRuntimeModels('copilot', [
+    record('mai-code-2-flash'),
+    record('gemini-4-hydrogen'),
+  ]);
+  await start({ model: 'missing', messages: [] });
+  expect(JSON.parse(sent(2)).model).toBe('gemini-4-hydrogen');
+});
+
 test('skips an incompatible suggestion rather than stripping the requested effort', async () => {
   catalog.replaceRuntimeModels('copilot', [
     record('gpt-5.3-codex', { supportedReasoningEfforts: ['low'] }), record('compatible'),

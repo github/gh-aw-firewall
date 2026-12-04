@@ -1,7 +1,13 @@
 'use strict';
 
+const { createCopilotAdapter } = require('./providers/copilot');
 const { buildNormalizedCatalogueSnapshot } = require('./routing-catalogue');
 const { selectTierFallbackCandidates } = require('./tier-model-selector');
+const {
+  createTestServer,
+  makeManagementHandlers,
+  sendHttpRequest,
+} = require('./tier-model-selector.test-helpers');
 
 let makeModelBodyTransform;
 
@@ -92,6 +98,93 @@ describe('Copilot Responses auto routing', () => {
     expect(req.awfModelCandidateEntries.map(entry => entry.effort)).toEqual(
       selectorRanked.map(entry => entry.effort),
     );
+  });
+
+  it('orders mixed-vendor Responses auto candidates by recorded vendor priority and matches POST /select-model', async () => {
+    const efforts = ['low', 'medium', 'high'];
+    const makeRecord = id => ({
+      id,
+      supportedEndpoints: ['/responses', '/chat/completions'],
+      supportedReasoningEfforts: efforts,
+    });
+    const cases = [
+      {
+        ids: ['gemini-4-neon', 'mai-code-2', 'claude-sonnet-5.5', 'gpt-6.2-sol'],
+        expectedOrder: ['gpt-6.2-sol', 'claude-sonnet-5.5', 'gemini-4-neon', 'mai-code-2'],
+        expectedTier: 'standard',
+      },
+      {
+        // Bundled gemini-4-hydrogen (2026-11-12) beats newer mai-code-2-flash (2026-11-17) via vendor bucket.
+        ids: ['mai-code-2-flash', 'gemini-4-hydrogen'],
+        expectedOrder: ['gemini-4-hydrogen', 'mai-code-2-flash'],
+        expectedTier: 'lightweight',
+      },
+    ];
+
+    const copilotAdapter = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
+    for (const tc of cases) {
+      const richRecords = tc.ids.map(makeRecord);
+      const richModels = { copilot: tc.ids };
+      const transform = createTransform({ models: richModels, getRuntimeModels: () => richRecords });
+      const req = { method: 'POST', url: '/responses' };
+
+      const result = await transform(Buffer.from(JSON.stringify({ model: 'auto', input: 'Hello' })), req);
+      expect(JSON.parse(result.toString('utf8'))).toEqual({
+        model: tc.expectedOrder[0],
+        input: 'Hello',
+        reasoning: { effort: 'medium' },
+      });
+      expect(req.awfModelCandidates).toEqual(tc.expectedOrder);
+
+      const catalogue = buildNormalizedCatalogueSnapshot({
+        provider: 'copilot',
+        discoveredModels: richModels.copilot,
+        runtimeModels: richRecords,
+      });
+      const selectorRanked = selectTierFallbackCandidates({
+        catalogue,
+        endpoints: ['/responses'],
+        allowNoEffort: true,
+        objective: 'default',
+      });
+      expect(req.awfModelCandidates).toEqual(selectorRanked.map(entry => entry.wireModel));
+      expect(req.awfModelCandidateEntries.map(entry => entry.effort)).toEqual(
+        selectorRanked.map(entry => entry.effort),
+      );
+
+      const handlers = makeManagementHandlers({
+        adapters: [copilotAdapter],
+        cachedModels: richModels,
+        routingModelMetadata: { copilot: richRecords },
+        discoveryStates: { copilot: 'ready' },
+      });
+      const srv = await createTestServer(handlers);
+      try {
+        const resp = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'copilot',
+            endpoints: ['/responses'],
+            candidate_models: null,
+            supported_efforts: efforts,
+            allow_no_effort: true,
+            effort_override: null,
+            objective: 'default',
+          },
+        });
+        expect(resp.statusCode).toBe(200);
+        expect(resp.json).toEqual({
+          status: 'selected',
+          provider: 'copilot',
+          wire_model: tc.expectedOrder[0],
+          endpoint: '/responses',
+          effort: 'medium',
+          tier: tc.expectedTier,
+          selection_source: 'tier_fallback',
+        });
+      } finally {
+        await srv.close();
+      }
+    }
   });
 
   it.each(['auto?effort=high', 'copilot/auto?effort=high'])('supports parameterized %s on Responses and validates effort support', async model => {
