@@ -14,7 +14,7 @@
     "Public github.com release or attestation lookups return 401 and installation is refused"
   ],
   "affects": {
-    "runner": "ghe-com",
+    "runner": "any",
     "runtime": "any",
     "provider": "any",
     "authMode": "any"

@@ -89,6 +89,8 @@ describe('diagnosis registry', () => {
     ['EACCES writing Copilot session state', 'arc-dind', 'A31'],
     ['401 from api.github.com release or attestation lookups', 'ghe-com', 'C11'],
     ['Release provenance lookup failed: HTTP 401 on tenant.ghe.com', 'ghe-com', 'C11'],
+    ['Release provenance lookup failed: HTTP 401 on tenant.ghe.com', 'arc-dind', 'C11'],
+    ['Release provenance lookup failed: HTTP 401 on tenant.ghe.com', 'self-hosted', 'C11'],
   ])('routes %s on %s to %s', (text, runner, id) => {
     expect(searchFindings(loaded, { text, runner, boundary: 'runner' })[0].id).toBe(id);
     const finding = loaded.find((entry) => entry.finding.id === id)!.finding;
@@ -102,6 +104,10 @@ describe('diagnosis registry', () => {
     const finding = (id: string) => loaded.find((entry) => entry.finding.id === id)!.finding;
     expect(finding('A30').conditions).toContain('SSL-bump is not enabled');
     expect(finding('A30').action).toContain('Mandatory SSL-bump still fails closed');
+    expect(finding('A30').probe.command).toContain('AWF_DIAG_ORIGINAL_NODE_EXTRA_CA_CERTS');
+    expect(finding('A30').probe.command).toContain('extra-CA-unset');
+    expect(finding('A30').probe.command).not.toContain('NODE_EXTRA_CA_CERTS:-/dev/null');
+    expect(finding('A30').probe.expect).toContain('Before AWF startup');
     expect(finding('A31').action).toContain('--env TMPDIR=<sandbox-writable-path>');
     expect(finding('A31').action).toContain('--env-file');
     expect(finding('A31').action).toContain('/tmp/gh-aw');
@@ -110,6 +116,8 @@ describe('diagnosis registry', () => {
       "curl -q -sS -o /dev/null -w '%{http_code}\\n' https://api.github.com/repos/github/gh-aw-firewall/releases/latest"
     );
     expect(finding('C11').action).toContain('signer, issuer and checksum verification remain fail-closed');
+    expect(finding('C11').affects.runner).toBe('any');
+    expect(finding('C11').conditions.join(' ')).toContain('*.ghe.com');
   });
 
   it('keeps the new runner catalog rows intact and linked from the doctor playbook', () => {

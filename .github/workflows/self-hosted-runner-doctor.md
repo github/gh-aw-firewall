@@ -103,13 +103,21 @@ ls -l "${AWF_TOKEN_USAGE_LOG:-/dev/null}"
 
 Expect a set variable and an existing file when token usage was written. If `$GITHUB_ENV` was unavailable, use AWF's `Token usage log available at:` log line. Do not hardcode `/tmp/gh-aw/...` or print the file contents. Upgrade to AWF v0.28.31 or newer for github/gh-aw-firewall#9357; gh-aw's `parse_token_usage.cjs` must still consume the exported path.
 
-For an optional runner-only `NODE_EXTRA_CA_CERTS` path on ARC/DinD (A30), check visibility in the sandbox/chroot filesystem, not just on the runner:
+For an optional runner-only `NODE_EXTRA_CA_CERTS` path on ARC/DinD (A30), capture its original value before AWF starts and pass it to the agent under a separate name. This avoids checking the generated trust bundle that replaces `NODE_EXTRA_CA_CERTS` during startup:
 
 ```bash
-test -f "${NODE_EXTRA_CA_CERTS:-/dev/null}" && echo visible || echo not-visible
+original_node_extra_ca_certs="${NODE_EXTRA_CA_CERTS:-}"
+# Pass this captured value with --env AWF_DIAG_ORIGINAL_NODE_EXTRA_CA_CERTS="$original_node_extra_ca_certs"
+if [ -z "${AWF_DIAG_ORIGINAL_NODE_EXTRA_CA_CERTS:-}" ]; then
+  echo extra-CA-unset
+elif [ -f "$AWF_DIAG_ORIGINAL_NODE_EXTRA_CA_CERTS" ]; then
+  echo visible
+else
+  echo not-visible
+fi
 ```
 
-Expect `not-visible` when the path was not staged. Match A30 only when `AWF_CA_CHROOT` is unset and SSL-bump is disabled. Upgrade for github/gh-aw-firewall#12189; stage and mount the bundle if private CA trust is required. Mandatory SSL-bump still fails closed when the AWF CA is unstaged.
+Run the probe inside the agent. Expect `not-visible` when the original path was not staged. Match A30 only when `AWF_CA_CHROOT` is unset and SSL-bump is disabled. Upgrade for github/gh-aw-firewall#12189; stage and mount the bundle if private CA trust is required. Mandatory SSL-bump still fails closed when the AWF CA is unstaged.
 
 For Copilot session-state `EACCES` or the host TMPDIR warning with `--env-all` (A31), check inside the agent:
 

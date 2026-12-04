@@ -23,8 +23,8 @@
   "status": "fixed",
   "rootCause": "The raw-path fallback passed an inaccessible optional NODE_EXTRA_CA_CERTS input to the trust filter, which exits on missing CA input. The fixed staging code warns and skips the optional input instead.",
   "probe": {
-    "command": "test -f \"${NODE_EXTRA_CA_CERTS:-/dev/null}\" && echo visible || echo not-visible",
-    "expect": "In the sandbox/chroot filesystem, not-visible confirms that the inherited runner-only CA path was not staged; testing only on the runner does not establish chroot visibility.",
+    "command": "if [ -z \"${AWF_DIAG_ORIGINAL_NODE_EXTRA_CA_CERTS:-}\" ]; then echo extra-CA-unset; elif [ -f \"$AWF_DIAG_ORIGINAL_NODE_EXTRA_CA_CERTS\" ]; then echo visible; else echo not-visible; fi",
+    "expect": "Before AWF startup, capture the original runner NODE_EXTRA_CA_CERTS value and explicitly pass it to the agent as AWF_DIAG_ORIGINAL_NODE_EXTRA_CA_CERTS; run this probe inside the agent to test that original path in the sandbox/chroot, not AWF's generated NODE_EXTRA_CA_CERTS bundle. extra-CA-unset means the original path was not supplied.",
     "readOnly": true,
     "secretSafe": true
   },

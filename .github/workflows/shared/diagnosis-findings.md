@@ -188,7 +188,7 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 - **Symptoms:** AWF trust policy: missing CA input · Startup aborts before the agent runs
 - **Discriminating conditions:** runner.topology is arc-dind · Inherited NODE_EXTRA_CA_CERTS names a runner-only file that is not visible in the chroot · AWF_CA_CHROOT is unset · SSL-bump is not enabled
 - **Root cause:** The raw-path fallback passed an inaccessible optional NODE_EXTRA_CA_CERTS input to the trust filter, which exits on missing CA input. The fixed staging code warns and skips the optional input instead.
-- **Safe probe:** `test -f "${NODE_EXTRA_CA_CERTS:-/dev/null}" && echo visible || echo not-visible` → In the sandbox/chroot filesystem, not-visible confirms that the inherited runner-only CA path was not staged; testing only on the runner does not establish chroot visibility.
+- **Safe probe:** `if [ -z "${AWF_DIAG_ORIGINAL_NODE_EXTRA_CA_CERTS:-}" ]; then echo extra-CA-unset; elif [ -f "$AWF_DIAG_ORIGINAL_NODE_EXTRA_CA_CERTS" ]; then echo visible; else echo not-visible; fi` → Before AWF startup, capture the original runner NODE_EXTRA_CA_CERTS value and explicitly pass it to the agent as AWF_DIAG_ORIGINAL_NODE_EXTRA_CA_CERTS; run this probe inside the agent to test that original path in the sandbox/chroot, not AWF's generated NODE_EXTRA_CA_CERTS bundle. extra-CA-unset means the original path was not supplied.
 - **Action:** Upgrade to an AWF build containing github/gh-aw-firewall#12189. If private CA trust is required, stage and mount the bundle at a chroot-visible path. Mandatory SSL-bump still fails closed when the AWF CA is unstaged.
 - **Provenance:** issue: Closed: optional runner-only CA path aborts ARC/DinD startup (https://github.com/github/gh-aw-firewall/issues/12185) · pull-request: Skip optional CA input that is not staged in the chroot (https://github.com/github/gh-aw-firewall/pull/12189) · code: containers/agent/lib/chroot-staging.sh · code: containers/agent/trust/filter-ca-store.sh
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
@@ -249,7 +249,7 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 ### C11 — GHE.com installs fail with 401 when public github.com release and attestation lookups carry an enterprise token
 
 - **Boundary:** runner · **Status:** fixed
-- **Affects:** runner=ghe-com, runtime=any, provider=any, auth=any
+- **Affects:** runner=any, runtime=any, provider=any, auth=any
 - **Versions:** introduced=unknown, fixed=unknown
 - **Symptoms:** 401 from api.github.com release or attestation lookups · Release provenance lookup failed
 - **Discriminating conditions:** GITHUB_SERVER_URL is a *.ghe.com host · The installer or composite action is running · An enterprise-issued workflow token is present · Public github.com release or attestation lookups return 401 and installation is refused
