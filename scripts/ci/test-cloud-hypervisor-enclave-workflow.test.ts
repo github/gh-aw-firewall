@@ -88,6 +88,12 @@ describe('Cloud Hypervisor enclave conformance CI boundary', () => {
     for (const module of ['projections', 'safe-fs', 'redaction', 'publication', 'cli']) {
       expect(selectors).toContain(`scripts/ci/collect-enclave-smoke-debug/${module}.test.ts`);
     }
+    expect(workflow.on.pull_request.paths).toContain('scripts/ci/cloud-hypervisor-enclave-live-smoke/**');
+    for (const module of [
+      'startup-diagnostics', 'acceptance-harness', 'mcp-acceptance', 'crash-recovery', 'failure-reporting',
+    ]) {
+      expect(selectors).toContain(`scripts/ci/cloud-hypervisor-enclave-live-smoke/${module}.test.ts`);
+    }
     for (const selector of selectors) expect(fs.existsSync(path.join(root, selector))).toBe(true);
     expect(selectors).toEqual(expect.arrayContaining([
       'src/enclave/host-executor-broker.test.ts',
