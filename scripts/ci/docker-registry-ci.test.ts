@@ -6,7 +6,7 @@ import * as yaml from 'js-yaml';
 
 const root = path.resolve(__dirname, '../..');
 const script = path.join(root, 'scripts/ci/configure-docker-mirror.sh');
-const syft = 'anchore/syft:v1.55.0@sha256:4cc92b64ca74ffca4c94d4c8fcc01f217731375300be14d0b6eeb2e82eaa110a';
+const syft = 'anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a';
 const grype = 'ghcr.io/anchore/grype@sha256:fd4ab4d1042b522c896e73bdf09ab8bf384fa417df99d6dd0d6e1008c7e7c821';
 const grant = 'ghcr.io/anchore/grant@sha256:172463611795f43b77302cdfbd7b3f81295492a7330e0820cfe41c3674920237';
 
@@ -409,23 +409,23 @@ echo "$*" >> "$TRACE"
     expect(manifestSteps.find((step) => step.run?.includes(`'${grant}'`))?.run).toContain(grant);
   });
 
-  it('builds the reviewed prerelease compiler before scanning', () => {
+  it('builds the pinned compiler before scanning', () => {
     const steps = jobs('supply-chain-scan.yml').compile.steps;
     const install = steps.findIndex(
-      (step) => step.name === 'Build gh-aw v1.2.3 compiler',
+      (step) => step.name === 'Build gh-aw v1.4.5 compiler',
     );
     const compile = steps.findIndex((step) =>
       step.name === 'Compile + generate SBOMs (Syft)');
     expect(install).toBeGreaterThanOrEqual(0);
     expect(compile).toBeGreaterThan(install);
-    expect(steps[install - 2].name).toBe('Checkout gh-aw v1.2.3');
-    expect(steps[install - 2].with?.ref).toBe('5b6d021250c8a13b2b34fcc78724a2589a4c6772');
-    expect(steps[install].run).toContain('-ldflags="-X main.version=v1.2.3"');
+    expect(steps[install - 2].name).toBe('Checkout gh-aw v1.4.5');
+    expect(steps[install - 2].with?.ref).toBe('a88d510d2bbd5f76c5b61b8881f5263377aae49c');
+    expect(steps[install].run).toContain('-ldflags="-X main.version=v1.4.5"');
     expect(steps[install].run).toContain('gh aw version');
     expect(steps[install].env?.GH_TOKEN).toBe('${{ github.token }}');
     expect(steps[compile].run).toContain("find .github/workflows -maxdepth 1 -type f -name '*.md'");
     expect(steps[compile].run)
-      .toContain('gh aw compile --syft --action-mode action --action-tag v1.2.3 "${workflows[@]}"');
+      .toContain('gh aw compile --syft --action-mode action --action-tag v1.4.5 "${workflows[@]}"');
     for (const index of [install, compile]) {
       expect(steps[index].if).toBeUndefined();
       expect(steps[index]['continue-on-error']).toBeUndefined();

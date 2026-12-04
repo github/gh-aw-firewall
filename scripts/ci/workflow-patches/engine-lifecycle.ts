@@ -5,6 +5,38 @@ import {
 } from './engine-lifecycle-patterns';
 import { buildCopilotCliDaemonCopyStep } from '../workflow-step-builders';
 
+export function runCloudHypervisorSmokeChecks(
+  content: string, { workflowFile }: PatchContext,
+): TransformResult {
+  if (workflowFile !== 'smoke-cloud-hypervisor.lock.yml' ||
+      !content.includes('- name: Syntax-check Cloud Hypervisor smoke checks')) {
+    return { content, messages: [] };
+  }
+  const source = /^[ \t]+run: ("bash -n <<'SMOKE_CHECKS'[^\n]*")$/m.exec(content);
+  const stageStep: unknown = source && JSON.parse(source[1]);
+  const checksBody = typeof stageStep === 'string'
+    ? /^bash -n <<'SMOKE_CHECKS'\n([\s\S]+)\nSMOKE_CHECKS\n?$/.exec(stageStep)
+    : null;
+  if (!checksBody) throw new Error('Missing inline Cloud Hypervisor smoke checks');
+
+  const marker = ' AWF_CLOUD_HYPERVISOR_SMOKE_CHECKS=1 /bin/bash -c ';
+  if (content.includes(marker)) return { content, messages: [] };
+  const launcher = /^([ \t]+)(-- \/bin\/bash -c '[^\n]*?)( "\$GH_AW_NODE_EXEC" "\$\{RUNNER_TEMP\}\/gh-aw\/actions\/copilot_harness\.cjs"[^\n]*)$/gm;
+  if ([...content.matchAll(launcher)].length !== 1) {
+    throw new Error('Expected one Cloud Hypervisor Copilot guest launcher for smoke checks');
+  }
+  const quote = (value: string) => `'${value.replace(/'/g, `'"'"'`)}'`;
+  // Keep the executable script in the compiled launcher, not a PR-writable staged file.
+  const updated = content.replace(launcher, (_match, indent: string, prefix: string, command: string) => {
+    const checks = `${marker}${quote(quote(checksBody[1])).slice(1, -1)} || exit $?;`;
+    return indent + prefix + checks.split('\n').join(`\n${indent}`) + command;
+  });
+  return {
+    content: updated,
+    messages: updated === content ? [] : ['  Run smoke checks before Copilot inside the Cloud Hypervisor guest'],
+  };
+}
+
 export function preserveCopilotReleaseCooldown(content: string): TransformResult {
   const updated = content.replace(
     /(install_copilot_cli\.sh"[^\n]*--cooldown-days )0\b/g,
