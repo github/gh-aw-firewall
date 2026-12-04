@@ -1196,8 +1196,9 @@ test('unresolved strict alias with fallback: false still disables automatic runt
   expect(res.writeHead).toHaveBeenCalledWith(404, expect.any(Object));
 });
 
-test('Copilot Chat auto pass-through does not inherit fallback: false from an unused apiProxy.models.auto alias', async () => {
+test.each([false, true])('Copilot Chat auto honors policy without inheriting an unused alias fallback flag (opt-in=%s)', async allowAuto => {
   load({
+    ...(allowAuto ? { AWF_ALLOWED_MODELS: '["auto"]' } : {}),
     AWF_MODEL_ALIASES: JSON.stringify({
       models: { auto: { patterns: ['copilot/gpt-5.4'], fallback: false } },
     }),
@@ -1208,12 +1209,21 @@ test('Copilot Chat auto pass-through does not inherit fallback: false from an un
   const transform = require('./model-config').makeModelBodyTransform(
     'copilot', { copilot: ['gpt-5.4'] }, async () => {}, null, catalog.getRuntimeModels, true,
   );
-  const { req } = await start(
+  const { req, res } = await start(
     { model: 'auto', messages: [{ role: 'user', content: 'hi' }] },
     'copilot', '/chat/completions', { transform, host: 'custom.example.com' },
   );
   expect(req.awfModelRecoveryDisabled).toBeUndefined();
-  expect(JSON.parse(sent(0)).model).toBe('auto');
+  if (allowAuto) {
+    expect(requests).toHaveLength(1);
+    expect(JSON.parse(sent(0)).model).toBe('auto');
+  } else {
+    expect(requests).toHaveLength(0);
+    expect(res.writeHead).toHaveBeenCalledWith(403, expect.any(Object));
+    expect(JSON.parse(res.end.mock.calls[0][0]).error).toMatchObject({
+      type: 'model_policy_violation', reason: 'dynamic_model_unverifiable',
+    });
+  }
 });
 
 test('concurrent alias misses both await the in-flight refresh before cooldown activates', async () => {

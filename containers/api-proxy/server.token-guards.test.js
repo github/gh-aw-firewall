@@ -309,7 +309,7 @@ describe('proxyRequest max-ai-credits guard', () => {
     },
   );
 
-  it('allows Copilot auto and defers accounting to runtime usage tracking', async () => {
+  it('rejects unresolved Copilot auto before runtime usage accounting', async () => {
     const upstreamRequest = makeProxyReq();
     const httpsRequestSpy = jest.spyOn(https, 'request').mockImplementation(() => upstreamRequest);
 
@@ -319,8 +319,11 @@ describe('proxyRequest max-ai-credits guard', () => {
     req.emit('end');
     await flushPromises();
 
-    expect(httpsRequestSpy).toHaveBeenCalledTimes(1);
-    expect(res.writeHead).not.toHaveBeenCalledWith(400, expect.anything());
+    expect(httpsRequestSpy).not.toHaveBeenCalled();
+    expect(res.writeHead).toHaveBeenCalledWith(403, expect.any(Object));
+    expect(JSON.parse(res.end.mock.calls[0][0]).error).toMatchObject({
+      type: 'model_policy_violation', reason: 'dynamic_model_unverifiable',
+    });
   });
 
   it.each([undefined, '0.1'])(
