@@ -159,7 +159,7 @@ function buildNormalizedCatalogueSnapshot({ provider, discoveredModels, runtimeM
   });
 }
 
-function createRoutingCatalogue({ getAdapter, getCopilotAdapter, getDiscoveredModels, getRuntimeModels }) {
+function createRoutingCatalogue({ getAdapter, getCopilotAdapter, getDiscoveredModels, getRuntimeModels, getKeyValidationResult }) {
   if (typeof getAdapter !== 'function' && typeof getCopilotAdapter !== 'function') {
     throw createRoutingError('routing_configuration_error', 'The routing catalogue dependencies are incomplete');
   }
@@ -182,10 +182,13 @@ function createRoutingCatalogue({ getAdapter, getCopilotAdapter, getDiscoveredMo
       const configured = isNativeAdapter(adapter, provider);
       const discovered = getDiscoveredModels(provider);
       if (!configured || !Array.isArray(discovered) || discovered.length === 0) {
+        const validation = configured ? getKeyValidationResult?.(provider) : undefined;
         return Object.freeze({
           provider,
           configured,
           discovery: 'failed',
+          // Auth rejection messages are authored by key validation, not by the upstream.
+          ...(validation?.status === 'auth_rejected' ? { authRejection: validation.message } : {}),
         });
       }
 

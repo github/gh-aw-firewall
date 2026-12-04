@@ -10,9 +10,11 @@ jest.mock('./logging', () => ({ logRequest: jest.fn() }));
 const discovery = require('./model-discovery');
 const { logRequest } = require('./logging');
 const validation = require('./key-validation');
+const { createCopilotAdapter } = require('./providers/copilot');
 const { createCopilotTokenBrokerAdapter } = require('./providers/copilot-token-broker');
 const { getRuntimeModels } = require('./runtime-model-catalog');
 const { getRequestReasoning } = require('./model-reasoning');
+const { createProductionRoutingController } = require('./routing-runtime');
 
 function deferred() {
   let resolve, reject;
@@ -29,7 +31,7 @@ function renewableAdapter() {
   });
 }
 
-describe('renewable startup key validation', () => {
+describe('startup key validation', () => {
   const originalMode = process.env.AWF_VALIDATE_KEYS;
   let exit;
 
@@ -47,6 +49,37 @@ describe('renewable startup key validation', () => {
     exit.mockRestore();
     if (originalMode === undefined) delete process.env.AWF_VALIDATE_KEYS;
     else process.env.AWF_VALIDATE_KEYS = originalMode;
+  });
+
+  test.each([
+    [401, 'provider_auth_failed', expect.stringContaining('HTTP 401')],
+    [403, 'provider_auth_failed', expect.stringContaining('HTTP 403')],
+    [503, 'provider_unavailable', 'The selected provider model catalogue is unavailable'],
+  ])('reports catalogue startup failure with an HTTP %i validation result as %s', async (status, code, detail) => {
+    process.env.AWF_VALIDATE_KEYS = 'warn';
+    const adapter = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'private-test-credential' });
+    discovery.httpProbe.mockResolvedValue(status);
+    discovery.fetchJson.mockResolvedValue(null);
+    await Promise.all([validation.validateApiKeys([adapter]), validation.fetchStartupModels([adapter])]);
+
+    const observer = { record: jest.fn() };
+    const controller = createProductionRoutingController({
+      rawConfig: JSON.stringify({
+        objective: { goal: 'cost', mode: 'balanced' },
+        task: { conversationFile: '/run/awf-routing/input/conversation.json' },
+      }),
+      getAdapter: () => adapter,
+      observer,
+    });
+    const result = await controller.run();
+    expect(result).toMatchObject({
+      ok: false,
+      failure: { schema: 'awf-routing-failure/v1', code, detail, retryable: false },
+    });
+    expect(observer.record).toHaveBeenCalledWith(expect.objectContaining({
+      stage: 'failure', code, detail,
+    }));
+    expect(JSON.stringify([result, observer.record.mock.calls])).not.toContain('private-test-credential');
   });
 
   test.each([

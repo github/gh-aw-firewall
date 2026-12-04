@@ -1910,6 +1910,14 @@ Every record includes `_schema: "model-routing/v<AWF_VERSION>"`, an ISO 8601
 UTC `timestamp`, `event: "model_routing"`, and a `stage` of `classification`,
 `selection`, `failure`, or `request`.
 
+If startup cannot load a configured provider's model catalogue and key validation
+reports an authentication rejection, the CLI and the failure record report
+`provider_auth_failed`. For an HTTP 401 or 403, the detail includes the status
+but not the credential or response body. Check that the credential is valid and
+has access to the provider. A failed egress proxy connection does not count as
+provider rejection. Without evidence of rejection, a missing catalogue still
+reports `provider_unavailable`.
+
 Selection records describe the decision, not merely the winning model:
 
 | Field | Meaning |
