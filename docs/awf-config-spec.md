@@ -2362,10 +2362,12 @@ Automatic runtime recovery is controlled via `apiProxy.modelFallback`:
 When no explicit `apiProxy.fallbackModels` chain is configured and
 `apiProxy.modelFallback.enabled` is `true` for the provider, runtime recovery
 ranks compatible same-provider candidates using AWF's shared coding-tier order
-(`standard`, `premium`, `unclassified`, `lightweight`, `none`, newest
-`releaseDate` first, exact wire ID tie-breaker). Every candidate must satisfy
-model policy, automatic-selection eligibility, request protocol/feature
-compatibility, reasoning effort constraints, and budget guards.
+(`standard`, `premium`, `unclassified`, `lightweight`, `none`). Within a tier,
+OpenAI and Anthropic share the first bucket, followed by Gemini, then all
+other vendors. Within each bucket, the newest `releaseDate` comes first,
+undated models come last, and exact wire model ID breaks ties. Every candidate
+must satisfy model policy, automatic-selection eligibility, request
+protocol/feature compatibility, reasoning effort constraints, and budget guards.
 
 ### 12.3 Activation Conditions
 
@@ -2785,8 +2787,11 @@ fallback order:
    `lightweight`, `none`; or `premium`, `standard`, `unclassified`,
    `lightweight`, `none` when the objective mode is `robust` (configured
    explicitly or chosen by classification under `mode: auto`).
-2. Within a tier: newest `releaseDate` first, undated models after dated ones,
-   with ties broken by exact wire model ID.
+2. Within a tier: OpenAI and Anthropic first in a shared bucket, then Gemini,
+   then all other vendors. Within each bucket: newest `releaseDate` first,
+   undated models after dated ones, with ties broken by exact wire model ID.
+   Native OpenAI, Anthropic, and Gemini candidates each stay in their
+   provider's bucket, so their relative ordering is unchanged.
 3. Per model: `medium` effort, else the nearest offered effort (the higher
    effort on a tie), else no effort when the model takes none.
 

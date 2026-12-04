@@ -10,6 +10,7 @@ const { createRoutingError } = require('./routing-errors');
 const {
   DEFAULT_TIER_ORDER,
   ROBUST_TIER_ORDER,
+  getVendorBucket,
   toLookupId,
 } = require('./routing-fallback-order');
 const { createRoutingProviderExecutor } = require('./routing-provider-executor');
@@ -132,12 +133,15 @@ function expectedFallbackSequence(subset, mode) {
     .map(model => ({
       id: model.id,
       tier: model.tier ?? 'unclassified',
+      vendorBucket: getVendorBucket(model.id, 'copilot'),
       releaseDate: model.releaseDate ?? null,
       effort: pickEffort(model.efforts),
     }))
     .sort((left, right) => {
       const tierDiff = tierRank.get(left.tier) - tierRank.get(right.tier);
       if (tierDiff !== 0) return tierDiff;
+      const vendorDiff = left.vendorBucket - right.vendorBucket;
+      if (vendorDiff !== 0) return vendorDiff;
       if (left.releaseDate !== right.releaseDate) {
         if (left.releaseDate === null) return 1;
         if (right.releaseDate === null) return -1;
@@ -363,6 +367,51 @@ describe('routing controller fallback guarantee', () => {
         }
       }
     }
+  });
+
+  it('walks Copilot vendor buckets when higher-ranked models are vetoed', async () => {
+    const models = ['gemini-4-neon', 'mai-code-2', 'claude-sonnet-5.5', 'gpt-6.2-sol']
+      .map(id => ({ id, efforts: ['medium'], protocols: ['responses'], contextWindow: 128_000 }));
+    const codingTiers = {
+      'claude-sonnet-5-5': { tier: 'standard', releaseDate: '2026-10-20' },
+      'gemini-4-neon': { tier: 'standard', releaseDate: '2026-11-18' },
+      'gpt-6-2-sol': { tier: 'standard', releaseDate: '2026-11-17' },
+      'mai-code-2': { tier: 'standard', releaseDate: '2026-11-17' },
+    };
+    const tried = [];
+    const controller = createRoutingController({
+      config: {
+        provider: 'copilot',
+        objective: { goal: 'cost', mode: 'balanced' },
+        task: { conversationFile: '/tmp/conversation.json' },
+      },
+      planner: makePlanner('no_route'),
+      catalogue: {
+        getSnapshot: async () => ({ provider: 'copilot', configured: true, discovery: 'complete', models }),
+      },
+      loadConversation: async () => CONVERSATION,
+      executor: {
+        execute: async () => ({
+          statusCode: 200,
+          body: Buffer.from(JSON.stringify({ output_text: JSON.stringify(VALID_CLASSIFICATION) }), 'utf8'),
+        }),
+        checkBeforePrimary: async ({ selection }) => {
+          tried.push(selection.wire_model);
+          if (selection.wire_model !== 'mai-code-2') {
+            throw createRoutingError('model_multiplier_cap_exceeded', `capped: ${selection.wire_model}`);
+          }
+        },
+      },
+      observer: { record: () => {} },
+      codingTiers,
+    });
+
+    const result = await controller.run();
+    expect(result.ok).toBe(true);
+    expect(result.selection).toMatchObject({
+      wire_model: 'mai-code-2', selection_source: 'fallback', fallback_tier: 'standard',
+    });
+    expect(tried).toEqual(['gpt-6.2-sol', 'claude-sonnet-5.5', 'gemini-4-neon', 'mai-code-2']);
   });
 
   it('falls back to the remaining pool when every router-ranked choice is vetoed by a per-model guard', async () => {
@@ -1109,13 +1158,13 @@ describe('named fallback fixtures', () => {
   it('obeys supportedEfforts and allowNoEffort across classifier, router ranking, and deterministic fallback', async () => {
     const models = [
       { id: 'claude-haiku-4.5', efforts: [], protocols: ['chat-completions'], contextWindow: 200_000 },
-      { id: 'xhigh-only-newest', efforts: ['xhigh', 'max'], protocols: ['responses'], contextWindow: 200_000 },
+      { id: 'gpt-xhigh-only-newest', efforts: ['xhigh', 'max'], protocols: ['responses'], contextWindow: 200_000 },
       // minimal and xhigh are equidistant from medium (xhigh wins ties when unconstrained).
       { id: 'codex-limited', efforts: ['minimal', 'xhigh', 'max'], protocols: ['responses'], contextWindow: 200_000 },
     ];
     const tiers = {
       'claude-haiku-4-5': { tier: 'lightweight', releaseDate: '2025-10-15' },
-      'xhigh-only-newest': { tier: 'standard', releaseDate: '2026-11-20' },
+      'gpt-xhigh-only-newest': { tier: 'standard', releaseDate: '2026-11-20' },
       'codex-limited': { tier: 'standard', releaseDate: '2026-11-10' },
     };
 
@@ -1165,8 +1214,8 @@ describe('named fallback fixtures', () => {
     });
     expect(unconstrainedFallback.result.ok).toBe(true);
     expect(unconstrainedFallback.result.selection).toMatchObject({
-      wire_model: 'xhigh-only-newest',
-      choice: { model: 'github-copilot/xhigh-only-newest', effort: 'xhigh' },
+      wire_model: 'gpt-xhigh-only-newest',
+      choice: { model: 'github-copilot/gpt-xhigh-only-newest', effort: 'xhigh' },
       selection_source: 'fallback',
     });
   });
