@@ -179,6 +179,14 @@ describe('buildAgentEnvironment', () => {
   });
 
   describe('return value', () => {
+    it('strips host configuration even when already present in the environment', () => {
+      mockBuildCoreEnvironment.mockReturnValue({ AWF_CONFIG: '{"network":{}}', OTHER: 'kept' });
+
+      const result = buildAgentEnvironment(makeParams());
+      expect(result).toMatchObject({ OTHER: 'kept' });
+      expect(result).not.toHaveProperty('AWF_CONFIG');
+    });
+
     it('returns the environment object assembled by core builder', () => {
       const params = makeParams();
       mockBuildCoreEnvironment.mockReturnValue({ MY_VAR: 'hello' });

@@ -27,6 +27,8 @@ diagnostic identifying `AWF_CONFIG`, without echoing its contents.
 Use this variable for **non-secret configuration only**. Keep API keys,
 tokens, and other credentials in their existing dedicated environment
 variables or credential mechanisms, not inside `AWF_CONFIG`.
+`AWF_CONFIG` is host-only and is not forwarded to the agent, including through
+`--env-all`, `--env`, or `--env-file`.
 This is a host configuration source, distinct from `--env` and `--env-file`,
 which configure the agent's environment. When using `sudo`, ensure
 `AWF_CONFIG` is preserved, for example with `sudo --preserve-env=AWF_CONFIG awf`.
