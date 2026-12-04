@@ -88,14 +88,18 @@ describe('registerSubcommands', () => {
       expect(processExitSpy).not.toHaveBeenCalled();
     });
 
-    it('rejects invalid AWF_CONFIG before downloading images', async () => {
-      process.env.AWF_CONFIG = '{"network":{"allowDomains":false}}';
+    it.each(['private-config-marker', '{"private-config-marker":true}'])(
+      'reports invalid AWF_CONFIG before downloading images without echoing it: %p',
+      async content => {
+        process.env.AWF_CONFIG = content;
 
-      await makeProgram().parseAsync(['node', 'awf', 'predownload'], { from: 'node' });
+        await makeProgram().parseAsync(['node', 'awf', 'predownload'], { from: 'node' });
 
-      expect(predownloadCommand).not.toHaveBeenCalled();
-      expect(processExitSpy).toHaveBeenCalledWith(1);
-    });
+        expect(predownloadCommand).not.toHaveBeenCalled();
+        expect(processExitSpy).toHaveBeenCalledWith(1);
+        expect(mockedLogger.error).toHaveBeenCalledWith(expect.stringContaining('AWF_CONFIG environment variable'));
+        expect(mockedLogger.error.mock.calls.flat().join(' ')).not.toContain('private-config-marker');
+      });
 
     it('sets default image-registry to ghcr.io/github/gh-aw-firewall', async () => {
       const program = makeProgram();

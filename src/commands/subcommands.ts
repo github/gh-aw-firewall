@@ -25,7 +25,12 @@ async function loadConfiguredImageManifest(
   configPath?: string,
 ): Promise<ImageManifestConfig['images']> {
   const { loadAwfConfig } = await import('../config-file');
-  return loadAwfConfig(configPath)?.container?.images;
+  try {
+    return loadAwfConfig(configPath)?.container?.images;
+  } catch (error) {
+    logger.error(error instanceof Error ? error.message : String(error));
+    throw error;
+  }
 }
 
 /**
