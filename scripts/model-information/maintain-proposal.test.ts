@@ -209,7 +209,11 @@ describe('offline scheduled source maintenance: proposal', () => {
   });
 
   it('selects the trusted PR without loading import tooling or requiring installed dependencies', () => {
-    for (const file of ['maintain.cjs', 'copilot-pricing.cjs', 'coding-tier-maintenance.cjs', 'native-protocol-maintenance.cjs', 'native-reasoning-maintenance.cjs', 'maintenance-sources.json']) {
+    for (const file of [
+      'maintain.cjs', 'maintain-capture.cjs', 'maintain-facts.cjs', 'maintain-effects.cjs',
+      'maintain-report.cjs', 'maintain-shared.cjs', 'copilot-pricing.cjs', 'coding-tier-maintenance.cjs',
+      'native-protocol-maintenance.cjs', 'native-reasoning-maintenance.cjs', 'maintenance-sources.json',
+    ]) {
       write(cwd, `scripts/model-information/${file}`,
         fs.readFileSync(path.join(root, 'scripts/model-information', file)));
     }
