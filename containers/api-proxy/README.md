@@ -24,6 +24,20 @@ api.openai.com or api.anthropic.com
 - **Header Injection**: Automatically adds Authorization and x-api-key headers
 - **Health Checks**: /health endpoint on each provider port and the management port
 
+Native-session metadata in `proxy-events.jsonl` is capped at 16 MiB. A zero-byte
+`proxy-events.overflow` file in the same log directory indicates a dropped event
+or a persistence error;
+the log also reserves space for a `proxy_events_incomplete` JSONL record with
+reason `overflow` or `write_error`. The proxy emits the same event to stdout
+if durable persistence fails. Collectors must treat any of these signals as
+incomplete; their absence does not prove that persistence succeeded.
+HTTP token-usage records mark a caller-visible `path` with
+`path_source: "logical_request"`. Non-OpenAI automatic decisions retain their
+upstream path without this marker. OpenAI routing-classification Decisions
+requests instead use `/v1/decisions` with `path_source: "canonical_endpoint"`.
+Older OpenAI routing-classification records without a marker may contain a
+private upstream prefix and must not export it.
+
 ## Ports
 
 - **10000**: OpenAI API proxy (api.openai.com)

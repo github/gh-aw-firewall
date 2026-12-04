@@ -1577,6 +1577,13 @@ Fields:
 - `model_selector` — advertises the management-port tier-fallback selection endpoint (`{ endpoint: "/select-model", method: "POST", supported_providers: [...] }`), listing the native/Copilot providers supported on this proxy instance (`copilot`, native `openai` on `api.openai.com`, native `anthropic` on `api.anthropic.com`, and native `gemini` on `generativelanguage.googleapis.com` using a static API key)
 - `models_url` — URL to query for the live model list
 
+The startup `models.json` snapshot also records `models_fetch_complete` and a
+safe `providers.<provider>.routing_models` projection containing model IDs,
+supported endpoints, reasoning efforts, and context windows. Missing capability
+fields are unknown; an empty array is an explicit empty list. The session
+artifact uses this projection rather than inferring routing capabilities from
+the pricing-only `model_metadata`.
+
 ### Model selection endpoint (`POST /select-model`)
 
 The management port (10000) exposes a sandbox-local, read-only `POST /select-model` endpoint backed by the same static-admission, preflight, and deterministic coding-tier fallback core used by `apiProxy.routing` fallback. Non-routed callers can query it at startup to choose a model and endpoint, with or without negotiating a reasoning effort, without starting the router container.

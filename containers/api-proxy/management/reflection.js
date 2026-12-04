@@ -103,6 +103,20 @@ function buildRoutingModelMetadata(provider, modelIds, runtimeRecords, scope, ro
   });
 }
 
+function adapterReasoningScope(adapter) {
+  const rawScope = getReasoningScope(
+    adapter.name, adapter.getTargetHost?.(), adapter.getTargetScheme?.(),
+  );
+  return adapter.name === 'gemini' &&
+    rawScope.deployment === undefined &&
+    !isSupportedSelectorAdapter(adapter, 'gemini')
+    ? {
+      ...rawScope,
+      deployment: `${adapter.getTargetScheme?.() || 'https'}://${String(adapter.getTargetHost?.() || '').toLowerCase()}${adapter.getBasePath?.() || ''}${adapter.getOidcProvider?.() ? '#oidc' : ''}`,
+    }
+    : rawScope;
+}
+
 function createReflectEndpoints({
   getAdapters,
   getCachedModels,
@@ -140,19 +154,7 @@ function createReflectEndpoints({
     const reflection = {
       endpoints: adapters.map(adapter => {
         const info = adapter.getReflectionInfo();
-        const rawScope = getReasoningScope(
-          adapter.name,
-          adapter.getTargetHost?.(),
-          adapter.getTargetScheme?.(),
-        );
-        const scope = adapter.name === 'gemini' &&
-          rawScope.deployment === undefined &&
-          !isSupportedSelectorAdapter(adapter, 'gemini')
-          ? {
-            ...rawScope,
-            deployment: `${adapter.getTargetScheme?.() || 'https'}://${String(adapter.getTargetHost?.() || '').toLowerCase()}${adapter.getBasePath?.() || ''}${adapter.getOidcProvider?.() ? '#oidc' : ''}`,
-          }
-          : rawScope;
+        const scope = adapterReasoningScope(adapter);
         const providerModels = info.models_cache_key !== null
           ? (cachedModels[info.models_cache_key] || null)
           : null;
@@ -236,4 +238,4 @@ function createReflectEndpoints({
   };
 }
 
-module.exports = { buildRoutingModelMetadata, createReflectEndpoints };
+module.exports = { adapterReasoningScope, buildRoutingModelMetadata, createReflectEndpoints };

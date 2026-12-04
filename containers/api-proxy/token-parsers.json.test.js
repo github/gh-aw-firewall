@@ -10,6 +10,14 @@ const {
 // ── extractUsageFromJson ──────────────────────────────────────────────
 
 describe('extractUsageFromJson', () => {
+  test.each([true, false])('preserves explicit cache inclusion %s through extraction', flag => {
+    const result = extractUsageFromJson(Buffer.from(JSON.stringify({
+      usage: { prompt_tokens: 100, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 20 },
+        input_tokens_include_cache: flag },
+    })));
+    expect(normalizeUsage(result.usage).input_tokens_include_cache).toBe(flag);
+  });
+
   test('extracts Decisions usage with cache reads, cache writes, and reasoning', () => {
     const usage = {
       input_tokens: 1000,

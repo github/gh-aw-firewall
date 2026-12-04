@@ -420,3 +420,7 @@ describe('actual-environment harness observations', () => {
     expect(report().status).toBe(probeResult.exitCode === 0 ? 'observed' : 'unavailable');
   });
 });
+jest.mock('./session-artifact', () => ({
+  ...jest.requireActual('./session-artifact'),
+  beginSessionArtifact: jest.fn().mockReturnValue(true),
+}));

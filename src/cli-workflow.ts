@@ -7,6 +7,7 @@ import { createWorkflowContext, stageEnclaves } from './workflow-stages/enclave-
 import { setupHostNetwork } from './workflow-stages/host-network';
 import { startWorkflowContainers } from './workflow-stages/container-startup';
 import type { WorkflowDependencies, WorkflowOptions } from './workflow-stages/context';
+import { beginSessionArtifact } from './session-artifact';
 
 export type { WorkflowDependencies } from './workflow-stages/context';
 
@@ -29,6 +30,9 @@ export async function runMainWorkflow(
   logger.info('Generating configuration files...');
   updateEnclaveStartupProgress(config, { stage: 'compose-config' });
   await context.checks.check('compose-configuration', () => dependencies.writeConfigs(config));
+  if (!beginSessionArtifact(config)) {
+    throw new Error('Cannot safely collect session evidence: proxy log directory is already in use or unavailable');
+  }
   await startWorkflowContainers(context);
   const setupExited = (await releasePrivateHostSocketGate?.()) === 'setup-exited';
   if (!setupExited) {

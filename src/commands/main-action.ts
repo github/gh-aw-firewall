@@ -19,6 +19,7 @@ import {
   updateEnclaveStartupProgress,
 } from '../enclave/startup-progress';
 import { prepareProtectedCommandOutputCapture } from '../protected-command-output-capture';
+import { clearSessionArtifactDiscovery } from '../session-artifact';
 import {
   formatCloudHypervisorDockerFallbackWarning,
   isCloudHypervisorUnsupportedHostError,
@@ -50,6 +51,9 @@ type OptionSourceResolver = (optionName: string) => string | undefined;
  */
 export function createMainAction(getOptionValueSource: OptionSourceResolver) {
   return async function mainAction(args: string[], options: Record<string, unknown>): Promise<void> {
+    if (!clearSessionArtifactDiscovery()) {
+      logger.warn('Could not clear AWF_SESSION_ARTIFACT in GITHUB_ENV; do not use prior discovery.');
+    }
     const reflect = options.reflect === true;
     const agentCommand = assembleAgentCommand(args, reflect);
 

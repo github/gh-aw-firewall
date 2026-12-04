@@ -113,6 +113,39 @@ describe('validateTokenUsageRecord', () => {
 });
 
 describe('shared token usage helpers', () => {
+  test.each([true, false, undefined])('preserves cache inclusion when observed: %s', flag => {
+    const usage = { input_tokens: 10, output_tokens: 5, cache_read_tokens: 2, cache_write_tokens: 0 };
+    if (flag !== undefined) usage.input_tokens_include_cache = flag;
+    const record = buildTokenUsageRecord(usage, {
+      requestId: 'cache-flag', provider: 'openai', model: 'gpt', reqPath: '/responses',
+      status: 200, streaming: false, duration: 1, responseBytes: 1,
+    });
+    if (flag === undefined) expect(record).not.toHaveProperty('input_tokens_include_cache');
+    else expect(record.input_tokens_include_cache).toBe(flag);
+  });
+
+  test('uses the upstream endpoint classification for Decisions reasoning with a logical path', () => {
+    const record = buildTokenUsageRecord({
+      input_tokens: 10, output_tokens: 5, cache_read_tokens: 0, cache_write_tokens: 0, reasoning_tokens: 3,
+    }, {
+      requestId: 'decision-record', provider: 'openai', model: 'gpt', reqPath: '/responses',
+      status: 200, streaming: false, duration: 1, responseBytes: 1,
+      purpose: 'routing_classification', isDecisionEndpoint: true,
+    });
+    expect(record).toMatchObject({ path: '/responses', reasoning_tokens: 3 });
+  });
+
+  test('preserves canonical endpoint provenance for classification records', () => {
+    const record = buildTokenUsageRecord({
+      input_tokens: 10, output_tokens: 5, cache_read_tokens: 0, cache_write_tokens: 0,
+    }, {
+      requestId: 'decisions-record', provider: 'openai', model: 'gpt', reqPath: '/v1/decisions',
+      pathSource: 'canonical_endpoint', status: 200, streaming: false, duration: 1, responseBytes: 1,
+      purpose: 'routing_classification',
+    });
+    expect(record).toMatchObject({ path: '/v1/decisions', path_source: 'canonical_endpoint' });
+  });
+
   test('buildTokenUsageRecord returns schema-compatible record shape', () => {
     const record = buildTokenUsageRecord({
       input_tokens: 10,
@@ -509,6 +542,25 @@ describe('token-usage JSONL record schema field', () => {
       expect(parsed.request_id).toBe('schema-field-http');
       done();
     }, 20);
+  });
+
+  test('tracks Decisions usage with a logical path and observed cache inclusion', () => {
+    const proxyRes = new EventEmitter();
+    proxyRes.headers = { 'content-type': 'application/json' };
+    proxyRes.statusCode = 200;
+    trackTokenUsage(proxyRes, {
+      requestId: 'private-decisions', provider: 'openai', path: '/decisions', pathSource: 'logical_request',
+      purpose: 'routing_classification', automaticDecision: true, isDecisionEndpoint: true,
+      startTime: Date.now(), metrics: null,
+    });
+    proxyRes.emit('data', Buffer.from(JSON.stringify({
+      model: 'gpt', usage: { input_tokens: 10, output_tokens: 5,
+        input_tokens_details: { cached_tokens: 2 }, output_tokens_details: { reasoning_tokens: 3 } },
+    })));
+    proxyRes.emit('end');
+    expect(mockStream.writtenRecords.find(r => r.request_id === 'private-decisions')).toMatchObject({
+      path: '/decisions', path_source: 'logical_request', input_tokens_include_cache: true, reasoning_tokens: 3,
+    });
   });
 
   test('trackWebSocketTokenUsage path writes versioned _schema to the stream', (done) => {

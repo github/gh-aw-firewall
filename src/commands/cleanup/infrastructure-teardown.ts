@@ -8,6 +8,7 @@ import { publishFinalResolvedConfig } from '../../resolved-config-artifact';
 import { teardownEnclaves } from '../../enclave/manager';
 import type { WrapperConfig } from '../../types';
 import { getResolvedConfigSnapshot } from '../main-action-audit';
+import { hasSessionArtifactCollection, publishSessionArtifactPath, writeSessionArtifact } from '../../session-artifact';
 
 export async function teardownInfrastructure(
   config: WrapperConfig,
@@ -26,6 +27,9 @@ export async function teardownInfrastructure(
   if (getHostIptablesSetup() && !config.keepContainers) {
     await cleanupHostIptables();
   }
+
+  // Sidecars have flushed; do not collect when startup never established a baseline.
+  if (hasSessionArtifactCollection(config)) writeSessionArtifact(config);
 
   // Remove any probe container still labelled with this run and restore
   // write permissions on the immutable seeds. Must run before the generic
@@ -65,4 +69,5 @@ export async function teardownInfrastructure(
     logger.info(`Squid logs available at: ${config.workDir}/squid-logs/`);
     logger.info(`Host iptables rules preserved (--keep-containers enabled)`);
   }
+  publishSessionArtifactPath(config);
 }

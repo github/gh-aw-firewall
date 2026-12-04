@@ -22,6 +22,7 @@ const { URL } = require('url');
 const { sanitizeForLog, logRequest } = require('./logging');
 const { parseProviderModelMetadata } = require('./runtime-model-catalog');
 const { rememberInjectedCredentials, redactCredentialText, redactCredentialError } = require('./credential-protection');
+const { adapterReasoningScope, buildRoutingModelMetadata } = require('./management/reflection');
 
 // ── Shared proxy agent ────────────────────────────────────────────────────────
 const { proxyAgent } = require('./http-client');
@@ -327,24 +328,69 @@ function extractModelMetadata(provider, json, options = {}) {
  * @param {object|null} modelAliases - Parsed MODEL_ALIASES (or null)
  * @returns {object}
  */
-function buildModelsJson(adapters, cachedModels, modelAliases, runtimeModelMetadata = {}) {
+function buildModelsJson(adapters, cachedModels, modelAliases, runtimeModelMetadata = {}, options = {}) {
   const providers = {};
   for (const adapter of adapters) {
     const info = adapter.getReflectionInfo();
+    const models = info.models_cache_key !== null
+      ? (cachedModels[info.models_cache_key] !== undefined ? cachedModels[info.models_cache_key] : null)
+      : null;
     providers[adapter.name] = {
       configured: info.configured,
-      models: info.models_cache_key !== null
-        ? (cachedModels[info.models_cache_key] !== undefined ? cachedModels[info.models_cache_key] : null)
-        : null,
+      models,
       model_metadata: runtimeModelMetadata[adapter.name] || null,
       target: adapter.isEnabled() ? adapter.getTargetHost() : null,
     };
+    if (options.routingModelMetadata) {
+      const records = options.routingModelMetadata[adapter.name];
+      const routing = buildRoutingModelMetadata(
+        adapter.name, models, records,
+        adapterReasoningScope(adapter),
+        options.routingEndpointScope?.provider === adapter.name ? options.routingEndpointScope.endpoints : null,
+      );
+      const recordsById = new Map((Array.isArray(records) ? records : [])
+        .filter(record => typeof record?.id === 'string')
+        .map(record => [record.id.toLowerCase(), record]));
+      providers[adapter.name].routing_models = routing === null ? null : routing
+        .filter(model => safeIdentifier(model.model_id))
+        .map(model => projectRoutingModel(model, recordsById.get(model.model_id.toLowerCase())));
+    }
   }
   return {
     timestamp: new Date().toISOString(),
     providers,
     model_aliases: modelAliases ? modelAliases.models : null,
+    ...(typeof options.modelsFetchComplete === 'boolean'
+      ? { models_fetch_complete: options.modelsFetchComplete } : {}),
   };
+}
+
+function safeIdentifier(value) {
+  return typeof value === 'string' && value.length <= 256 &&
+    /^[A-Za-z0-9][A-Za-z0-9_.:/-]*$/.test(value) && !value.includes('://');
+}
+
+function safeEndpoint(value) {
+  return safeIdentifier(value) || typeof value === 'string' && value.length <= 512 &&
+    /^\/[A-Za-z0-9_./:-]*$/.test(value) && !value.startsWith('//');
+}
+
+function projectRoutingModel(model, runtime) {
+  const projected = { model_id: model.model_id };
+  if (Array.isArray(model.supported_endpoints) &&
+      (model.supported_endpoints.length > 0 || Array.isArray(runtime?.supportedEndpoints)) &&
+      model.supported_endpoints.every(safeEndpoint)) {
+    projected.supported_endpoints = [...model.supported_endpoints];
+  }
+  if (Array.isArray(model.supported_reasoning_efforts) &&
+      model.supported_reasoning_efforts.every(value =>
+        typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(value))) {
+    projected.supported_reasoning_efforts = [...model.supported_reasoning_efforts];
+  }
+  if (Number.isSafeInteger(model.context_window_tokens) && model.context_window_tokens > 0) {
+    projected.context_window_tokens = model.context_window_tokens;
+  }
+  return projected;
 }
 
 // ── writeModelsJson ───────────────────────────────────────────────────────────

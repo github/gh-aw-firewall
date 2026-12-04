@@ -298,7 +298,9 @@ describe('public and persisted metadata projections', () => {
 
   it('exposes sanitized runtime pricing, routing, and credit provenance in /reflect and models.json', () => {
     const records = parseProviderModelMetadata('copilot', {
-      data: [{ id: 'gpt-5.4', supported_endpoints: ['/responses'], billing: {
+      data: [{ id: 'gpt-5.4', supported_endpoints: ['/responses'],
+        capabilities: { supports: { reasoning_effort: ['low', 'high'] },
+          limits: { max_context_window_tokens: 123456 }, private: 'PRIVATE' }, billing: {
         token_prices: { batch_size: 1_000_000, default: {
           input_price: 100, output_price: 400, cache_read_price: 10, cache_write_price: 20,
         } },
@@ -348,7 +350,8 @@ describe('public and persisted metadata projections', () => {
     expect(reflection.ai_credits.by_model['gpt-5.4']).not.toHaveProperty('pricing_observed_at');
 
     const payload = buildModelsJson([adapter], { copilot: ['gpt-5.4'] },
-      { models: { primary: ['copilot/gpt-5.4'] } }, metadata);
+      { models: { primary: ['copilot/gpt-5.4'] } }, metadata,
+      { routingModelMetadata: { copilot: records }, modelsFetchComplete: true });
     const mkdir = jest.spyOn(fs, 'mkdirSync').mockImplementation(() => {});
     const write = jest.spyOn(fs, 'writeFileSync').mockImplementation(() => {});
     writeModelsJson([adapter], {}, null, path.join(__dirname, 'fixture-log'), payload);
@@ -358,10 +361,50 @@ describe('public and persisted metadata projections', () => {
       providers: { copilot: { configured: true, target: 'api.githubcopilot.com',
         models: ['gpt-5.4'], model_metadata: [{
           id: 'gpt-5.4', observed_at: '2026-10-15T12:00:00Z', api_version: 'v-test',
-        }] } },
+        }], routing_models: [{ model_id: 'gpt-5.4', supported_endpoints: ['/responses'],
+          supported_reasoning_efforts: ['low', 'high'], context_window_tokens: 123456 }] } },
       model_aliases: { primary: ['copilot/gpt-5.4'] },
+      models_fetch_complete: true,
     });
     expect(persisted.timestamp).toEqual(expect.any(String));
     expect(persisted).not.toHaveProperty('ai_credits');
+    expect(JSON.stringify(persisted)).not.toContain('PRIVATE');
+  });
+
+  it('distinguishes empty and unknown capabilities and excludes unsafe routing fields', () => {
+    const adapter = {
+      name: 'openai', getReflectionInfo: () => ({ configured: true, models_cache_key: 'openai' }),
+      isEnabled: () => true, getTargetHost: () => 'api.openai.com',
+    };
+    const snapshot = buildModelsJson([adapter], { openai: ['empty', 'unknown', 'unsafe'] }, null, {}, {
+      modelsFetchComplete: false,
+      routingModelMetadata: { openai: [
+        { id: 'empty', supportedEndpoints: [], supportedReasoningEfforts: [] },
+        { id: 'unsafe', supportedEndpoints: ['/responses?secret=PRIVATE'],
+          supportedReasoningEfforts: ['PRIVATE\nsecret'] },
+      ] },
+    });
+    expect(snapshot.models_fetch_complete).toBe(false);
+    expect(snapshot.providers.openai.routing_models).toEqual([
+      { model_id: 'empty', supported_endpoints: [], supported_reasoning_efforts: [] },
+      { model_id: 'unknown' },
+      { model_id: 'unsafe' },
+    ]);
+    expect(JSON.stringify(snapshot)).not.toContain('PRIVATE');
+  });
+
+  it('uses the same maintained routing facts as reflection when provider facts are absent', () => {
+    const adapter = {
+      name: 'openai', getReflectionInfo: () => ({ configured: true, models_cache_key: 'openai' }),
+      isEnabled: () => true, getTargetHost: () => 'api.openai.com',
+    };
+    const snapshot = buildModelsJson([adapter], { openai: ['gpt-5.5'] }, null, {}, {
+      routingModelMetadata: { openai: [] },
+    });
+    expect(snapshot.providers.openai.routing_models[0]).toMatchObject({
+      model_id: 'gpt-5.5',
+      supported_reasoning_efforts: ['none', 'low', 'medium', 'high', 'xhigh'],
+      context_window_tokens: 1_050_000,
+    });
   });
 });
