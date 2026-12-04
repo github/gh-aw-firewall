@@ -265,6 +265,7 @@ describe('budget steering and injectSteeringMessage', () => {
       { type: 'function_call_output', call_id: 'call-1', output: 'Research complete.' },
     ];
     const requestBody = {
+      model: 'gpt-5-mini',
       instructions: 'Keep working on the task.',
       input,
       stream: true,
@@ -274,17 +275,17 @@ describe('budget steering and injectSteeringMessage', () => {
 
     await sendRequest(
       'credit-crossing-80',
-      { input: 'Count usage.' },
+      { model: 'gpt-5-mini', input: 'Count usage.' },
       { input_tokens: 32_000_000, output_tokens: 0 },
     );
 
     const classifier = await sendRequest(
       'credit-classifier',
-      { input: 'Classify this request.' },
+      { model: 'gpt-5-mini', input: 'Classify this request.' },
       null,
       'routing_classification',
     );
-    expect(classifier).toEqual({ input: 'Classify this request.' });
+    expect(classifier).toEqual({ model: 'gpt-5-mini', input: 'Classify this request.' });
 
     // The crossing request alone cost 80% of the budget, so the "little left"
     // notice fires with the 80% threshold and, ranking just above it, is the
@@ -368,6 +369,7 @@ describe('budget steering and injectSteeringMessage', () => {
     firstReq.headers = { 'content-type': 'application/json' };
     const firstRes = { headersSent: false, setHeader: jest.fn(), writeHead: jest.fn(), end: jest.fn() };
     proxyRequest(firstReq, firstRes, 'api.githubcopilot.com', { Authorization: '******' }, 'copilot');
+    firstReq.emit('data', Buffer.from('{"model":"gpt-5-mini","messages":[]}'));
     firstReq.emit('end');
     await flushPromises();
     completeUpstreamResponse(responseHandler, {

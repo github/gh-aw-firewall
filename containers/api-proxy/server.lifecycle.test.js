@@ -417,7 +417,7 @@ describe('createProviderServer', () => {
     mockHttpsWithStatus(status);
     const adapter = makeCopilotAdapter({ targetHost, authHeaderValue });
     const port = await startAdapter(adapter);
-    await fetch(port, '/v1/chat/completions', { method: 'POST', body: '{}' });
+    await fetch(port, '/v1/chat/completions', { method: 'POST', body: '{"model":"gpt-4o","messages":[]}' });
     jest.restoreAllMocks();
     spy.mockRestore();
     return lines;

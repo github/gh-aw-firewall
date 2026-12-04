@@ -81,6 +81,7 @@ describe('proxyRequest X-Initiator injection', () => {
     const { getCaptured } = mockHttpsRequest();
     const req = makeReq();
     proxyRequest(req, makeRes(), 'api.githubcopilot.com', { 'Authorization': 'Bearer token' }, 'copilot');
+    req.emit('data', Buffer.from('{"model":"gpt-4o","messages":[]}'));
     req.emit('end');
     await flushPromises();
     expect(getCaptured().headers['x-initiator']).toBe('agent');
@@ -90,6 +91,7 @@ describe('proxyRequest X-Initiator injection', () => {
     const { getCaptured } = mockHttpsRequest();
     const req = makeReq();
     proxyRequest(req, makeRes(), 'api.enterprise.githubcopilot.com', { 'Authorization': 'Bearer token' }, 'copilot');
+    req.emit('data', Buffer.from('{"model":"gpt-4o","messages":[]}'));
     req.emit('end');
     await flushPromises();
     expect(getCaptured().headers['x-initiator']).toBe('agent');
@@ -99,6 +101,7 @@ describe('proxyRequest X-Initiator injection', () => {
     const { getCaptured } = mockHttpsRequest();
     const req = makeReq({ 'x-initiator': 'user' });
     proxyRequest(req, makeRes(), 'api.githubcopilot.com', { 'Authorization': 'Bearer token' }, 'copilot');
+    req.emit('data', Buffer.from('{"model":"gpt-4o","messages":[]}'));
     req.emit('end');
     await flushPromises();
     expect(getCaptured().headers['x-initiator']).toBe('user');

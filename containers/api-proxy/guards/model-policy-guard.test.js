@@ -118,6 +118,23 @@ describe('isModelPermittedByPolicy', () => {
 });
 
 describe('getModelPolicyBlockState', () => {
+  it.each(['auto', 'copilot/auto', 'github-copilot/auto', 'GITHUB/AUTO', 'auto?effort=high'])(
+    'rejects unresolved %s under the default Copilot policy',
+    model => {
+      const guard = loadGuard();
+      expect(guard.getModelPolicyBlockState(model, 'copilot')).toEqual({
+        model, reason: 'dynamic_model_unverifiable',
+      });
+      expect(guard.isModelPermittedByPolicy(model, null, null, 'copilot')).toBe(false);
+    },
+  );
+
+  it('preserves auto without a policy for other providers', () => {
+    const guard = loadGuard();
+    expect(guard.getModelPolicyBlockState('auto', 'openai')).toBeNull();
+    expect(guard.isModelPermittedByPolicy('auto', null, null, 'openai')).toBe(true);
+  });
+
   it.each(['auto', 'copilot/auto', 'github-copilot/auto', 'GITHUB/AUTO'])(
     'keeps %s fail-closed under a denylist',
     model => {
