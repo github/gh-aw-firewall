@@ -2,6 +2,45 @@ const { EventEmitter } = require('events');
 const { setupTokenTracking } = require('./upstream-token');
 
 describe('upstream-token', () => {
+  test('preserves the upstream path for non-OpenAI automatic decisions', () => {
+    const trackTokenUsage = jest.fn();
+    setupTokenTracking({}, Buffer.from('{}'), {
+      requestId: 'copilot-systemone', provider: 'copilot', targetHost: 'api.githubcopilot.com',
+      req: { url: '/systemone', awfRequestContext: { purpose: 'routing_classification' } },
+      upstreamPath: '/v1/systemone', startTime: 123,
+      trackTokenUsage, sanitizeForLog: value => value, metrics: {}, otel: {}, logRequest: jest.fn(),
+    });
+    expect(trackTokenUsage.mock.calls[0][1]).toEqual(expect.objectContaining({
+      path: '/v1/systemone', automaticDecision: true, pathSource: undefined,
+    }));
+  });
+
+  test('preserves the logical path for other OpenAI classification endpoints', () => {
+    const trackTokenUsage = jest.fn();
+    setupTokenTracking({}, Buffer.from('{}'), {
+      requestId: 'private-systemone', provider: 'openai',
+      req: { url: '/systemone', awfRequestContext: { purpose: 'routing_classification' } },
+      upstreamPath: '/private/tenant/v1/systemone', startTime: 123,
+      trackTokenUsage, sanitizeForLog: value => value, metrics: {}, otel: {}, logRequest: jest.fn(),
+    });
+    expect(trackTokenUsage.mock.calls[0][1]).toEqual(expect.objectContaining({
+      path: '/systemone', pathSource: 'logical_request',
+    }));
+  });
+
+  test('tracks the logical Decisions path without the private upstream base path', () => {
+    const trackTokenUsage = jest.fn();
+    setupTokenTracking({}, Buffer.from('{}'), {
+      requestId: 'private-base', provider: 'openai',
+      req: { url: '/decisions', awfRequestContext: { purpose: 'routing_classification' } },
+      upstreamPath: '/private/tenant/v1/decisions', startTime: 123,
+      trackTokenUsage, sanitizeForLog: value => value, metrics: {}, otel: {}, logRequest: jest.fn(),
+    });
+    expect(trackTokenUsage.mock.calls[0][1]).toEqual(expect.objectContaining({
+      path: '/v1/decisions', pathSource: 'canonical_endpoint', automaticDecision: true, isDecisionEndpoint: true,
+    }));
+  });
+
   test.each([
     '/v1/decisions',
     '/v1\\decisions',

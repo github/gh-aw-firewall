@@ -360,3 +360,7 @@ describe('Cloud Hypervisor primary-agent model routing (fixture)', () => {
     expect(deps.startInfrastructure).not.toHaveBeenCalled();
   });
 });
+jest.mock('../session-artifact', () => ({
+  ...jest.requireActual('../session-artifact'),
+  beginSessionArtifact: jest.fn().mockReturnValue(true),
+}));

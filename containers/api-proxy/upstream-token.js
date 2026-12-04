@@ -1,7 +1,7 @@
 'use strict';
 
 const { computeTokenBudgetUsage } = require('./token-budget-log');
-const { getPricingEndpoint } = require('./proxy-utils');
+const { getPricingEndpoint, DECISIONS_PATH } = require('./proxy-utils');
 const { getReasoningScope } = require('./model-reasoning');
 const { extractRequestModel } = require('./upstream-error-logging');
 
@@ -22,9 +22,13 @@ function setupTokenTracking(proxyRes, body, {
     ((provider === 'copilot' && githubCopilotBackend && endpoint !== undefined) ||
       (provider === 'openai' && endpoint === 'decisions'));
   const requestModel = extractRequestModel(body);
+  const canonicalDecision = provider === 'openai' && purpose === 'routing_classification' && endpoint === 'decisions';
+  const nonOpenAiUpstreamPath = provider !== 'openai' && automaticDecision && upstreamPath;
   trackTokenUsage(proxyRes, {
-    requestId, provider, path: sanitizeForLog(automaticDecision ? upstreamPath || req.url : req.url),
+    requestId, provider, path: canonicalDecision ? DECISIONS_PATH : sanitizeForLog(nonOpenAiUpstreamPath || req.url),
+    pathSource: canonicalDecision ? 'canonical_endpoint' : nonOpenAiUpstreamPath ? undefined : 'logical_request',
     res, startTime, metrics, billingInfo, initiatorSent, requestModel, automaticDecision, purpose, steering,
+    isDecisionEndpoint: endpoint === 'decisions',
     caller: req.awfCaller || null,
     ...(requestedEndpoint ? { requestedEndpoint, upstreamEndpoint } : {}),
     ...(req.awfModelFallback ? { modelFallback: req.awfModelFallback } : {}),

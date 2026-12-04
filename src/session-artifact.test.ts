@@ -4,6 +4,7 @@ jest.mock('./docker-manager', () => ({ stopContainers: jest.fn(), cleanup: jest.
 jest.mock('./host-iptables', () => ({ cleanupHostIptables: jest.fn() }));
 jest.mock('./enclave/manager', () => ({ teardownEnclaves: jest.fn() }));
 jest.mock('./commands/main-action-audit', () => ({ getResolvedConfigSnapshot: jest.fn() }));
+jest.mock('../containers/api-proxy/http-client', () => ({ proxyAgent: null }));
 
 import * as fs from 'fs';
 import * as os from 'os';
@@ -11,7 +12,10 @@ import * as path from 'path';
 import { execFileSync } from 'child_process';
 import Ajv from 'ajv';
 import schema from './fixtures/unified-session.schema.json';
-import { writeSessionArtifact, SESSION_ARTIFACT_NAME } from './session-artifact';
+import {
+  beginSessionArtifact, clearSessionArtifactDiscovery, publishSessionArtifactPath,
+  writeSessionArtifact, SESSION_ARTIFACT_NAME,
+} from './session-artifact';
 import { preserveCleanupArtifacts } from './artifact-preservation';
 import { preservedArtifactDirectory } from './log-paths';
 import { resolveEnclavePaths } from './enclave/paths';
@@ -19,6 +23,10 @@ import { teardownInfrastructure } from './commands/cleanup/infrastructure-teardo
 import { stopContainers, cleanup } from './docker-manager';
 import { teardownEnclaves } from './enclave/manager';
 import type { WrapperConfig } from './types';
+
+const validateFragment = new Ajv({ strict: false }).compile({
+  type: 'array', items: schema.items, definitions: schema.definitions,
+});
 
 describe('native AWF session artifact', () => {
   let root: string;
@@ -73,8 +81,10 @@ describe('native AWF session artifact', () => {
 
     const file = writeSessionArtifact({ workDir });
     const events = read(file);
-    const validate = new Ajv({ strict: false }).compile(schema);
-    expect({ valid: validate(events), errors: validate.errors }).toEqual({ valid: true, errors: null });
+    expect({ valid: validateFragment(events), errors: validateFragment.errors })
+      .toEqual({ valid: true, errors: null });
+    expect(validateFragment([{ ...events[1], data: { input_tokens: 1 } }])).toBe(false);
+    expect(validateFragment([{ type: events[1].type, data: events[1].data }])).toBe(false);
     expect(events.map(event => event.type)).toEqual(['firewall.http_access', 'firewall.token_usage']);
     expect(events[1].data.requestId).toBe('9007199254740993');
     expect(events[1].provenance).toEqual({
@@ -90,6 +100,41 @@ describe('native AWF session artifact', () => {
     extraCleanup.push(preserved, preservedArtifactDirectory(workDir, 'api-proxy-logs'));
     preserveCleanupArtifacts(workDir);
     expect(read(path.join(preserved, SESSION_ARTIFACT_NAME))).toEqual(events);
+  });
+
+  it('collects actual proxy routing inventory rather than the pricing-only snapshot', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const server = require('../containers/api-proxy/server');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const catalog = require('../containers/api-proxy/runtime-model-catalog');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const validation = require('../containers/api-proxy/key-validation');
+    const proxy = path.join(workDir, 'api-proxy-logs');
+    server.resetModelCacheState();
+    try {
+      server.cachedModels.copilot = ['fixture-model'];
+      catalog.replaceRuntimeModels('copilot', [{
+        id: 'fixture-model', supportedEndpoints: ['/responses'],
+        supportedReasoningEfforts: ['low', 'high'],
+        capabilities: { limits: { max_context_window_tokens: 123456 }, private: 'PRIVATE' },
+      }]);
+      validation.setModelFetchComplete(true);
+      server.writeModelsJson(proxy);
+      const events = read(writeSessionArtifact({ workDir }));
+      const inventory = events.find(event => event.type === 'model.inventory');
+      expect(inventory).toMatchObject({
+        provenance: { path: 'api-proxy-logs/models.json' },
+        data: { modelsFetchComplete: true, endpoints: expect.arrayContaining([expect.objectContaining({
+          provider: 'copilot', models: ['fixture-model'], routingModels: [{
+            modelId: 'fixture-model', supportedEndpoints: ['/responses'],
+            supportedReasoningEfforts: ['low', 'high'], contextWindowTokens: 123456,
+          }],
+        })]) },
+      });
+      expect(JSON.stringify(inventory)).not.toContain('PRIVATE');
+    } finally {
+      server.resetModelCacheState();
+    }
   });
 
   it('prefers structured Squid and dedicated routing/error files without duplicate events', () => {
@@ -113,13 +158,13 @@ describe('native AWF session artifact', () => {
     expect(JSON.stringify(events)).not.toContain('duplicate.example');
   });
 
-  it('uses the translated runner path and configured token subdirectory', () => {
-    const configured = `/var/tmp/${path.basename(root)}`;
-    const logs = path.join('/tmp', configured);
+  it('uses the runner path with a daemon-only prefix and configured token subdirectory', () => {
+    const logs = path.join(root, 'translated');
+    const configured = logs;
     extraCleanup.push(logs);
     write(path.join(logs, 'api-proxy-logs', 'custom'), 'token-usage.jsonl', usage());
     const file = writeSessionArtifact({
-      workDir, proxyLogsDir: configured, dockerHostPathPrefix: '/tmp',
+      workDir, proxyLogsDir: configured, dockerHostPathPrefix: root,
       tokenLogDir: '/var/log/api-proxy/custom',
     });
     expect(file).toBe(path.join(logs, SESSION_ARTIFACT_NAME));
@@ -181,8 +226,8 @@ describe('native AWF session artifact', () => {
       usage('regression', '2026-11-30T12:00:01.000Z'), usage('after', undefined),
     ];
     // Explicit deletion is needed because the helper's default clock is intentional.
-    delete tokens[0].timestamp;
-    delete tokens[3].timestamp;
+    tokens[0].timestamp = undefined as unknown as string;
+    tokens[3].timestamp = undefined as unknown as string;
     write(path.join(logs, 'api-proxy-logs'), 'token-usage.jsonl',
       tokens.map(value => JSON.stringify(value)).join('\n') + '\n');
     write(logs, 'audit.jsonl', {
@@ -216,7 +261,7 @@ describe('native AWF session artifact', () => {
     fs.mkdirSync(proxy);
     fs.linkSync(outside, path.join(proxy, 'token-usage.jsonl'));
     execFileSync('mkfifo', [path.join(proxy, 'models.json')]);
-    expect(read(writeSessionArtifact({ workDir, proxyLogsDir: logs }))).toEqual([]);
+    expect(writeSessionArtifact({ workDir, proxyLogsDir: logs })).toBeUndefined();
     fs.symlinkSync(logs, path.join(root, 'alias'));
     expect(writeSessionArtifact({ workDir, proxyLogsDir: path.join(root, 'alias') })).toBeUndefined();
     expect(fs.readFileSync(outside, 'utf8')).toContain('token_usage');
@@ -233,17 +278,292 @@ describe('native AWF session artifact', () => {
 
   it('emits an empty source fragment without fabricating a header or timestamps', () => {
     const file = writeSessionArtifact({ workDir });
-    expect(read(file)).toEqual([]);
+    const events = read(file);
+    expect(events).toEqual([]);
+    expect(validateFragment(events)).toBe(true);
     expect(fs.readFileSync(file!, 'utf8')).toBe('');
   });
 
-  it('skips oversized sources without allocating their advertised size', () => {
+  it('withholds the fragment for oversized sources without allocating their advertised size', () => {
     const logs = path.join(root, 'logs');
     const source = write(path.join(logs, 'api-proxy-logs'), 'token-usage.jsonl', '');
     const fd = fs.openSync(source, 'r+');
     try { fs.ftruncateSync(fd, 33 * 1024 * 1024); } finally { fs.closeSync(fd); }
-    expect(read(writeSessionArtifact({ workDir, proxyLogsDir: logs }))).toEqual([]);
+    expect(writeSessionArtifact({ workDir, proxyLogsDir: logs })).toBeUndefined();
   });
+
+  it('withholds the fragment for an oversized JSONL record', () => {
+    const logs = path.join(root, 'logs');
+    write(path.join(logs, 'api-proxy-logs'), 'token-usage.jsonl', `${'x'.repeat(1024 * 1024 + 1)}\n`);
+    expect(writeSessionArtifact({ workDir, proxyLogsDir: logs })).toBeUndefined();
+  });
+
+  it('withholds the fragment when a source is truncated during collection', () => {
+    const logs = path.join(root, 'logs');
+    write(path.join(logs, 'api-proxy-logs'), 'token-usage.jsonl', usage());
+    const readSpy = jest.spyOn(fs, 'readSync').mockReturnValueOnce(0);
+    try {
+      expect(writeSessionArtifact({ workDir, proxyLogsDir: logs })).toBeUndefined();
+    } finally { readSpy.mockRestore(); }
+  });
+
+  it('withholds the fragment when a source changes size after it is read', () => {
+    const logs = path.join(root, 'logs');
+    const file = write(path.join(logs, 'api-proxy-logs'), 'token-usage.jsonl', usage());
+    const inode = fs.statSync(file).ino;
+    const originalFstat = fs.fstatSync;
+    let observations = 0;
+    const statSpy = jest.spyOn(fs, 'fstatSync').mockImplementation(fd => {
+      const stat = originalFstat(fd);
+      if (stat.ino === inode && ++observations === 2) stat.size = 0;
+      return stat;
+    });
+    try {
+      expect(writeSessionArtifact({ workDir, proxyLogsDir: logs })).toBeUndefined();
+    } finally { statSpy.mockRestore(); }
+  });
+
+  it('falls back to access.log when audit contains no normalized events', () => {
+    const logs = path.join(root, 'logs');
+    write(logs, 'audit.jsonl', 'not-json\n');
+    write(logs, 'access.log', '1761074374.646 172.30.0.20:1 example.com:443 1.1.1.1:443 1.1 CONNECT 200 TCP_TUNNEL:HIER_DIRECT example.com:443 "-"\n');
+    expect(read(writeSessionArtifact({ workDir, proxyLogsDir: logs }))[0].provenance.path).toBe('access.log');
+  });
+
+  it('honors the execution component as the provenance phase', () => {
+    const logs = path.join(root, 'logs');
+    write(path.join(logs, 'api-proxy-logs'), 'token-usage.jsonl', usage());
+    const previous = process.env.GH_AW_AWF_EXECUTION_COMPONENT;
+    process.env.GH_AW_AWF_EXECUTION_COMPONENT = 'detection';
+    try {
+      expect(read(writeSessionArtifact({ workDir, proxyLogsDir: logs }))[0].provenance.phase).toBe('detection');
+    } finally {
+      if (previous === undefined) delete process.env.GH_AW_AWF_EXECUTION_COMPONENT;
+      else process.env.GH_AW_AWF_EXECUTION_COMPONENT = previous;
+    }
+  });
+
+  it('requires durable proxy metadata when the proxy is enabled', () => {
+    const logs = path.join(root, 'logs');
+    write(path.join(logs, 'api-proxy-logs'), 'proxy.log', { event: 'timeout_steering' });
+    expect(writeSessionArtifact({ workDir, proxyLogsDir: logs, enableApiProxy: true })).toBeUndefined();
+  });
+
+  it('withholds the fragment when the proxy reports metadata overflow', () => {
+    const logs = path.join(root, 'logs');
+    const proxy = path.join(logs, 'api-proxy-logs');
+    write(proxy, 'proxy-events.jsonl', { event: 'timeout_steering', trigger: 'little_left' });
+    write(proxy, 'proxy-events.overflow', '');
+    expect(writeSessionArtifact({ workDir, proxyLogsDir: logs, enableApiProxy: true })).toBeUndefined();
+  });
+
+  it('withholds the fragment for an in-band proxy metadata failure marker', () => {
+    const logs = path.join(root, 'logs');
+    write(path.join(logs, 'api-proxy-logs'), 'proxy-events.jsonl',
+      `${JSON.stringify({ event: 'proxy_events_incomplete', reason: 'write_error' })}\n`);
+    expect(writeSessionArtifact({ workDir, proxyLogsDir: logs, enableApiProxy: true })).toBeUndefined();
+  });
+
+  it('withholds the fragment for a stdout failure marker even when durable metadata exists', () => {
+    const logs = path.join(root, 'logs');
+    const proxy = path.join(logs, 'api-proxy-logs');
+    write(proxy, 'proxy-events.jsonl', { event: 'timeout_steering', trigger: 'little_left' });
+    write(proxy, 'proxy.log', { event: 'proxy_events_incomplete', reason: 'write_error' });
+    expect(writeSessionArtifact({ workDir, proxyLogsDir: logs, enableApiProxy: true })).toBeUndefined();
+  });
+
+  it.each(['token_log_error', 'token_log_init_error'])(
+    'withholds the fragment when the proxy reports %s', event => {
+      const logs = path.join(root, 'logs');
+      write(path.join(logs, 'api-proxy-logs'), 'proxy-events.jsonl', { event });
+      expect(writeSessionArtifact({ workDir, proxyLogsDir: logs, enableApiProxy: true })).toBeUndefined();
+    });
+
+  it('withholds collection for overlapping runs sharing a log directory', () => {
+    const logs = path.join(root, 'logs');
+    fs.mkdirSync(logs);
+    const first = { workDir, proxyLogsDir: logs };
+    const second = { workDir, proxyLogsDir: logs };
+    beginSessionArtifact(first);
+    beginSessionArtifact(second);
+    expect(writeSessionArtifact(second)).toBeUndefined();
+    expect(writeSessionArtifact(first)).toBeUndefined();
+  });
+
+  it('keeps the original baseline and lock when startup initialization is retried', () => {
+    const logs = path.join(root, 'logs');
+    const proxy = path.join(logs, 'api-proxy-logs');
+    const tokens = write(proxy, 'token-usage.jsonl', usage('old'));
+    const config = { workDir, proxyLogsDir: logs };
+    beginSessionArtifact(config);
+    fs.appendFileSync(tokens, `${JSON.stringify(usage('new'))}\n`);
+    beginSessionArtifact(config);
+    expect(read(writeSessionArtifact(config)).map(event => event.data.requestId)).toEqual(['new']);
+  });
+
+  it('publishes unique run-scoped fragments containing only newly appended evidence', () => {
+    const logs = path.join(root, 'logs');
+    const proxy = path.join(logs, 'api-proxy-logs');
+    const tokens = write(proxy, 'token-usage.jsonl', usage('old'));
+    const first = { workDir, proxyLogsDir: logs };
+    beginSessionArtifact(first);
+    fs.appendFileSync(tokens, `${JSON.stringify(usage('first'))}\n`);
+    const file1 = writeSessionArtifact(first);
+    expect(read(file1).map(event => event.data.requestId)).toEqual(['first']);
+    const second = { workDir, proxyLogsDir: logs };
+    beginSessionArtifact(second);
+    fs.appendFileSync(tokens, `${JSON.stringify(usage('second'))}\n`);
+    const file2 = writeSessionArtifact(second);
+    expect(file2).not.toBe(file1);
+    expect(read(file2).map(event => event.data.requestId)).toEqual(['second']);
+    expect(read(file1).map(event => event.data.requestId)).toEqual(['first']);
+  });
+
+  it('clears stale discovery and exports only the current run path', () => {
+    const logs = path.join(root, 'logs');
+    fs.mkdirSync(logs);
+    const envFile = write(root, 'github-env', '');
+    const previousEnv = process.env.GITHUB_ENV;
+    const previousArtifact = process.env.AWF_SESSION_ARTIFACT;
+    process.env.GITHUB_ENV = envFile;
+    process.env.AWF_SESSION_ARTIFACT = 'stale';
+    try {
+      const config = { workDir, proxyLogsDir: logs };
+      beginSessionArtifact(config);
+      expect(process.env.AWF_SESSION_ARTIFACT).toBeUndefined();
+      const file = writeSessionArtifact(config);
+      publishSessionArtifactPath(config);
+      expect(fs.readFileSync(envFile, 'utf8'))
+        .toBe(`AWF_SESSION_ARTIFACT=\nAWF_SESSION_ARTIFACT=${file}\n`);
+    } finally {
+      if (previousEnv === undefined) delete process.env.GITHUB_ENV;
+      else process.env.GITHUB_ENV = previousEnv;
+      if (previousArtifact === undefined) delete process.env.AWF_SESSION_ARTIFACT;
+      else process.env.AWF_SESSION_ARTIFACT = previousArtifact;
+    }
+  });
+
+  it('exports discovery only after successful preservation of the same file', () => {
+    const logs = path.join(workDir, 'squid-logs');
+    fs.mkdirSync(logs);
+    const envFile = write(root, 'github-env', '');
+    const previousEnv = process.env.GITHUB_ENV;
+    process.env.GITHUB_ENV = envFile;
+    const config = { workDir };
+    const preserved = preservedArtifactDirectory(workDir, 'squid-logs');
+    extraCleanup.push(preserved);
+    try {
+      beginSessionArtifact(config);
+      const file = writeSessionArtifact(config)!;
+      publishSessionArtifactPath(config);
+      expect(fs.readFileSync(envFile, 'utf8')).toBe('AWF_SESSION_ARTIFACT=\n');
+      fs.renameSync(logs, preserved);
+      publishSessionArtifactPath(config);
+      expect(fs.readFileSync(envFile, 'utf8'))
+        .toBe(`AWF_SESSION_ARTIFACT=\nAWF_SESSION_ARTIFACT=${path.join(preserved, path.basename(file))}\n`);
+    } finally {
+      if (previousEnv === undefined) delete process.env.GITHUB_ENV;
+      else process.env.GITHUB_ENV = previousEnv;
+    }
+  });
+
+  it('does not follow a symlink or hardlink supplied as GITHUB_ENV', () => {
+    const target = write(root, 'target-env', 'unchanged');
+    const symlink = path.join(root, 'env-symlink');
+    const hardlink = path.join(root, 'env-hardlink');
+    fs.symlinkSync(target, symlink);
+    fs.linkSync(target, hardlink);
+    const previousEnv = process.env.GITHUB_ENV;
+    const previousArtifact = process.env.AWF_SESSION_ARTIFACT;
+    try {
+      for (const file of [symlink, hardlink]) {
+        process.env.GITHUB_ENV = file;
+        process.env.AWF_SESSION_ARTIFACT = 'stale';
+        expect(clearSessionArtifactDiscovery()).toBe(false);
+        expect(process.env.AWF_SESSION_ARTIFACT).toBeUndefined();
+        expect(fs.readFileSync(target, 'utf8')).toBe('unchanged');
+      }
+    } finally {
+      if (previousEnv === undefined) delete process.env.GITHUB_ENV;
+      else process.env.GITHUB_ENV = previousEnv;
+      if (previousArtifact === undefined) delete process.env.AWF_SESSION_ARTIFACT;
+      else process.env.AWF_SESSION_ARTIFACT = previousArtifact;
+    }
+  });
+
+  it('does not remove a replacement lock file during failed collection', () => {
+    const logs = path.join(root, 'logs');
+    fs.mkdirSync(logs);
+    const config = { workDir, proxyLogsDir: logs };
+    beginSessionArtifact(config);
+    const lock = path.join(logs, '.awf-session-collection.lock');
+    fs.unlinkSync(lock);
+    fs.writeFileSync(lock, 'unrelated');
+    expect(writeSessionArtifact(config)).toBeUndefined();
+    expect(fs.readFileSync(lock, 'utf8')).toBe('unrelated');
+  });
+
+  it('withholds and releases the lock when lock verification fails', () => {
+    const logs = path.join(root, 'logs');
+    fs.mkdirSync(logs);
+    const config = { workDir, proxyLogsDir: logs };
+    beginSessionArtifact(config);
+    const readSpy = jest.spyOn(fs, 'readSync').mockImplementation(() => { throw new Error('read failed'); });
+    try {
+      expect(writeSessionArtifact(config)).toBeUndefined();
+      expect(fs.existsSync(path.join(logs, '.awf-session-collection.lock'))).toBe(false);
+    } finally { readSpy.mockRestore(); }
+  });
+
+  it('does not modify an unrelated hard-linked lock on initialization', () => {
+    const logs = path.join(root, 'logs');
+    fs.mkdirSync(logs);
+    const contents = '11111111-1111-4111-8111-111111111111';
+    const target = write(root, 'lock-target', contents);
+    const lock = path.join(logs, '.awf-session-collection.lock');
+    fs.linkSync(target, lock);
+    const config = { workDir, proxyLogsDir: logs };
+    beginSessionArtifact(config);
+    expect(writeSessionArtifact(config)).toBeUndefined();
+    expect(fs.readFileSync(target, 'utf8')).toBe(contents);
+    expect(fs.existsSync(lock)).toBe(true);
+  });
+
+  it('withholds collection when an existing log is replaced or truncated', () => {
+    const logs = path.join(root, 'logs');
+    const file = write(path.join(logs, 'api-proxy-logs'), 'token-usage.jsonl', usage('old'));
+    const config = { workDir, proxyLogsDir: logs };
+    beginSessionArtifact(config);
+    fs.writeFileSync(file, `${JSON.stringify(usage('new'))}\n`);
+    expect(writeSessionArtifact(config)).toBeUndefined();
+  });
+
+  it.each([
+    [true, true, 'api-proxy-logs/models.json', 'new-models'],
+    [false, true, 'awf-reflect.json', 'new-reflect'],
+    [false, false, undefined, undefined],
+  ])('prefers fresh model inventory or falls back to fresh reflection (models=%s, reflect=%s)',
+    (updateModels, updateReflect, expectedPath, expectedModel) => {
+      const logs = path.join(root, 'logs');
+      const proxy = path.join(logs, 'api-proxy-logs');
+      const inventory = (model: string) => ({ endpoints: [{ provider: 'openai', models: [model] }] });
+      write(proxy, 'models.json', inventory('old-models'));
+      write(logs, 'awf-reflect.json', inventory('old-reflect'));
+      const config = { workDir, proxyLogsDir: logs };
+      beginSessionArtifact(config);
+      if (updateModels) write(proxy, 'models.json', inventory('new-models'));
+      if (updateReflect) write(logs, 'awf-reflect.json', inventory('new-reflect'));
+      const events = read(writeSessionArtifact(config)).filter(event => event.type === 'model.inventory');
+      if (!expectedPath) {
+        expect(events).toEqual([]);
+      } else {
+        expect(events).toHaveLength(1);
+        expect(events[0]).toMatchObject({
+          provenance: { path: expectedPath },
+          data: { endpoints: [{ provider: 'openai', models: [expectedModel] }] },
+        });
+      }
+    });
 
   it('projects private routing completion without exporting the staged conversation', () => {
     const output = path.join(root, 'routing-output');
@@ -269,32 +589,35 @@ describe('native AWF session artifact', () => {
   it.each([
     ['runc', false], ['cloud-hypervisor', false], ['runc', true],
   ] as const)(
-    'captures %s and private enclave proxy evidence before teardown (keep=%s)',
+    'excludes private enclave proxy evidence during %s teardown (keep=%s)',
     async (containerRuntime, keepContainers) => {
       const logs = path.join(root, 'logs');
       fs.mkdirSync(logs);
       const privateLogs = resolveEnclavePaths(workDir).apiProxyLogsDir;
       extraCleanup.push(path.dirname(privateLogs));
+      const config = {
+        workDir, proxyLogsDir: logs, keepContainers, containerRuntime,
+      } as WrapperConfig;
+      beginSessionArtifact(config);
+      let sessionFile: string | undefined;
       jest.mocked(stopContainers).mockImplementation(async () => {
         write(path.join(logs, 'api-proxy-logs'), 'token-usage.jsonl', usage('primary'));
         write(privateLogs, 'token-usage.jsonl', usage('enclave'));
         write(privateLogs, 'enclave-proxy-events.jsonl', { schemaVersion: 1, origin: 'upstream', status: 503 });
       });
       jest.mocked(teardownEnclaves).mockImplementation(async () => {
-        const events = read(path.join(logs, SESSION_ARTIFACT_NAME));
-        expect(events.filter(event => event.type === 'firewall.token_usage')).toHaveLength(2);
-        expect(events.some(event => event.provenance.component === 'enclave-proxy')).toBe(true);
+        sessionFile = fs.readdirSync(logs).filter(name => /^awf-session-.*\.jsonl$/.test(name))
+          .map(name => path.join(logs, name))[0];
+        const events = read(sessionFile);
+        expect(events.filter(event => event.type === 'firewall.token_usage')).toHaveLength(1);
+        expect(events.some(event => event.provenance.component === 'enclave-proxy')).toBe(false);
         fs.rmSync(path.dirname(privateLogs), { recursive: true, force: true });
       });
-      const config = {
-        workDir, proxyLogsDir: logs, keepContainers, containerRuntime,
-      } as WrapperConfig;
       await teardownInfrastructure(config, true, () => false, false);
       expect(teardownEnclaves).toHaveBeenCalled();
       if (keepContainers) expect(cleanup).not.toHaveBeenCalled();
       else expect(cleanup).toHaveBeenCalled();
-      expect(read(path.join(logs, SESSION_ARTIFACT_NAME)).some(event => event.provenance.component === 'enclave-proxy'))
-        .toBe(true);
+      expect(read(sessionFile).some(event => event.provenance.component === 'enclave-proxy')).toBe(false);
     },
   );
 });

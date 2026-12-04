@@ -184,6 +184,52 @@ describe('bootPrimary routing lifecycle', () => {
     expect(callOrder.indexOf('fetchStartupModels')).toBeLessThan(callOrder.indexOf('routingStart'));
   });
 
+  test.each(['success', 'failure'])('rewrites the model snapshot after startup discovery %s', async outcome => {
+    const fs = require('fs');
+    const path = require('path');
+    const server = require('./server');
+    const validation = require('./key-validation');
+    const snapshots = [];
+    const mkdir = jest.spyOn(fs, 'mkdirSync').mockImplementation(() => {});
+    const write = jest.spyOn(fs, 'writeFileSync').mockImplementation((file, contents) => {
+      if (String(file).endsWith('models.json')) snapshots.push(JSON.parse(contents));
+    });
+    const logDir = path.join(__dirname, 'fixture-model-logs');
+    let finishDiscovery;
+    const gate = new Promise(resolve => { finishDiscovery = resolve; });
+    server.resetModelCacheState();
+    try {
+      server.writeModelsJson(logDir);
+      bootPrimary({
+        registeredAdapters: [{
+          name: 'copilot', port: 10002, alwaysBind: true, participatesInValidation: true,
+          isEnabled: () => true, getTargetHost: () => 'api.githubcopilot.com',
+        }],
+        createProviderServer: () => ({ listen: (_port, _host, callback) => callback() }),
+        validateApiKeys: async () => {},
+        fetchStartupModels: async () => {
+          await gate;
+          if (outcome === 'failure') throw new Error('test discovery failure');
+          await validation.fetchStartupModels([]);
+        },
+        writeModelsJson: () => server.writeModelsJson(logDir),
+        validateRequestedModel: jest.fn(),
+        setKeyValidationComplete: jest.fn(),
+        setModelFetchComplete: validation.setModelFetchComplete,
+        closeLogStream: jest.fn(), otelShutdown: jest.fn(), logRequest: jest.fn(),
+      });
+      await new Promise(resolve => setImmediate(resolve));
+      expect(snapshots.map(snapshot => snapshot.models_fetch_complete)).toEqual([false]);
+      finishDiscovery();
+      await new Promise(resolve => setImmediate(resolve));
+      expect(snapshots.map(snapshot => snapshot.models_fetch_complete)).toEqual([false, true]);
+    } finally {
+      server.resetModelCacheState();
+      mkdir.mockRestore();
+      write.mockRestore();
+    }
+  });
+
   test('drains routing before servers close and completes after telemetry shutdown', async () => {
     const callOrder = [];
     const routing = {

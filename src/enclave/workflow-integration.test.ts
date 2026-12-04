@@ -267,3 +267,7 @@ describe('unified enclave workflow integration', () => {
     expect(runAgentCommand).not.toHaveBeenCalled();
   });
 });
+jest.mock('../session-artifact', () => ({
+  ...jest.requireActual('../session-artifact'),
+  beginSessionArtifact: jest.fn().mockReturnValue(true),
+}));

@@ -7,7 +7,7 @@ export interface SessionEvent {
 }
 
 export type SessionEvidenceKind =
-  | 'http' | 'proxy' | 'usage' | 'routing' | 'inventory' | 'outcome' | 'enclave-response';
+  | 'http' | 'proxy' | 'usage' | 'routing' | 'inventory' | 'outcome';
 
 type Fields = Record<string, unknown>;
 type Projection = (value: unknown) => unknown;
@@ -108,6 +108,10 @@ function apiPath(value: unknown): string | undefined {
   return /^\/[A-Za-z0-9_./:-]*$/.test(value) ? value : undefined;
 }
 
+function usagePath(value: unknown): string | undefined {
+  return typeof value === 'string' ? apiPath(value.split(/[?#]/, 1)[0]) : undefined;
+}
+
 function errorIdentifier(value: unknown): string | undefined {
   return typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,64}$/.test(value) ? value : undefined;
 }
@@ -147,7 +151,7 @@ const USAGE_FIELDS: ReadonlyArray<readonly [string, string, Projection]> = [
   ['parent_tool_call_id', 'parentToolCallId', canonicalSessionIdentifier],
   ['agent_id', 'agentId', canonicalSessionIdentifier], ['step_index', 'stepIndex', count],
   ['request_id', 'requestId', canonicalSessionIdentifier], ['provider', 'provider', identifier],
-  ['model', 'model', identifier], ['path', 'path', apiPath], ['status', 'status', status],
+  ['model', 'model', identifier], ['path', 'path', usagePath], ['status', 'status', status],
   ['duration_ms', 'durationMs', finite],
   ['purpose', 'purpose', identifier],
   ['x_initiator', 'xInitiator', identifier],
@@ -226,11 +230,17 @@ const ROUTING_FIELDS: ReadonlyArray<readonly [string, string, Projection]> = [
 
 function usage(source: Fields): Fields {
   const result = fields(source, USAGE_FIELDS);
+  if (source.provider === 'openai' && source.purpose === 'routing_classification' &&
+      source.path_source !== 'logical_request' &&
+      !(source.path_source === 'canonical_endpoint' && result.path === '/v1/decisions')) {
+    delete result.path;
+  }
   const tokens = fields(source, [
     ['input_tokens', 'inputTokens', count], ['output_tokens', 'outputTokens', count],
     ['cache_read_tokens', 'cacheReadInputTokens', count],
     ['cache_write_tokens', 'cacheCreationInputTokens', count],
     ['reasoning_tokens', 'reasoningOutputTokens', count], ['total_tokens', 'totalTokens', count],
+    ['input_tokens_include_cache', 'inputTokensIncludeCache', boolean],
   ]);
   const canonical = record(source.usage);
   if (canonical) Object.assign(tokens, fields(canonical, [
@@ -470,11 +480,5 @@ export function normalizeSessionEvidence(kind: SessionEvidenceKind, value: unkno
       ['effort', 'effort', nullable(identifier)], ['applied_effort', 'appliedEffort', nullable(identifier)],
       ['failure_code', 'failureCode', errorIdentifier],
     ]), source);
-    case 'enclave-response': return source.schemaVersion === 1 &&
-      (source.origin === 'local' || source.origin === 'upstream') && status(source.status) !== undefined
-      ? [event('firewall.event', {
-        event: source.origin === 'local' ? 'enclave_proxy_local_response' : 'enclave_proxy_upstream_response',
-        status: source.status,
-      }, source)] : [];
   }
 }

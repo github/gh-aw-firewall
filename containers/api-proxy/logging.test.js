@@ -1,6 +1,8 @@
 'use strict';
 
-const { generateRequestId, sanitizeForLog, logRequest, logRequestShape } = require('./logging');
+const {
+  generateRequestId, sanitizeForLog, logRequest, logRequestShape, SESSION_EVENT_MAX_BYTES, SESSION_EVENT_MARKER_RESERVE,
+} = require('./logging');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -65,11 +67,102 @@ describe('logging', () => {
       expect(fs.readFileSync(outside, 'utf8')).toBe('DO NOT CHANGE');
     });
 
+    it('caps an existing log and leaves a persistent overflow marker on the first dropped event', () => {
+      logRequest('info', 'startup');
+      const file = path.join(directory, 'proxy-events.jsonl');
+      const recordLength = fs.statSync(file).size;
+      fs.truncateSync(file, SESSION_EVENT_MAX_BYTES - SESSION_EVENT_MARKER_RESERVE - recordLength);
+      logRequest('info', 'startup');
+      expect(fs.statSync(file).size).toBe(SESSION_EVENT_MAX_BYTES - SESSION_EVENT_MARKER_RESERVE);
+      expect(fs.existsSync(path.join(directory, 'proxy-events.overflow'))).toBe(false);
+      logRequest('info', 'startup');
+      logRequest('info', 'startup');
+      const marker = path.join(directory, 'proxy-events.overflow');
+      expect(fs.statSync(file).size).toBeLessThanOrEqual(SESSION_EVENT_MAX_BYTES);
+      expect(fs.statSync(marker).size).toBe(0);
+      expect(fs.statSync(marker).mode & 0o777).toBe(0o600);
+      expect(stdoutSpy).toHaveBeenCalledTimes(5);
+      expect(fs.readFileSync(file, 'utf8')).toContain('{"event":"proxy_events_incomplete","reason":"overflow"}');
+    });
+
+    it('records an in-band overflow sentinel if the sidecar cannot be created', () => {
+      const file = path.join(directory, 'proxy-events.jsonl');
+      fs.writeFileSync(file, '');
+      fs.truncateSync(file, SESSION_EVENT_MAX_BYTES - SESSION_EVENT_MARKER_RESERVE);
+      const open = fs.openSync;
+      const spy = jest.spyOn(fs, 'openSync').mockImplementation((name, ...args) => {
+        if (String(name).endsWith('proxy-events.overflow')) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+        return open(name, ...args);
+      });
+      try {
+        logRequest('info', 'startup');
+        expect(fs.readFileSync(file, 'utf8')).toContain('{"event":"proxy_events_incomplete","reason":"overflow"}');
+        expect(fs.existsSync(path.join(directory, 'proxy-events.overflow'))).toBe(false);
+        expect(stdoutSpy.mock.calls.map(([line]) => JSON.parse(line))).toContainEqual(
+          expect.objectContaining({ event: 'proxy_events_incomplete', reason: 'overflow' }));
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('reports a write error in-band and through the sidecar and stdout', () => {
+      const write = fs.writeFileSync;
+      let failed = false;
+      const spy = jest.spyOn(fs, 'writeFileSync').mockImplementation((fd, ...args) => {
+        if (typeof fd === 'number' && !failed) {
+          failed = true;
+          throw Object.assign(new Error('disk error'), { code: 'EIO' });
+        }
+        return write(fd, ...args);
+      });
+      try {
+        expect(() => logRequest('info', 'startup')).not.toThrow();
+        expect(fs.readFileSync(path.join(directory, 'proxy-events.jsonl'), 'utf8'))
+          .toContain('{"event":"proxy_events_incomplete","reason":"write_error"}');
+        expect(fs.existsSync(path.join(directory, 'proxy-events.overflow'))).toBe(true);
+        expect(stdoutSpy.mock.calls.map(([line]) => JSON.parse(line))).toContainEqual(
+          expect.objectContaining({ event: 'proxy_events_incomplete', reason: 'write_error' }));
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('reports on stdout when both durable error signals fail', () => {
+      const open = fs.openSync;
+      const openSpy = jest.spyOn(fs, 'openSync').mockImplementation((name, ...args) => {
+        if (String(name).endsWith('proxy-events.overflow')) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+        return open(name, ...args);
+      });
+      const writeSpy = jest.spyOn(fs, 'writeFileSync').mockImplementation(() => { throw new Error('disk error'); });
+      try {
+        expect(() => logRequest('info', 'startup')).not.toThrow();
+        expect(stdoutSpy.mock.calls.map(([line]) => JSON.parse(line))).toContainEqual(
+          expect.objectContaining({ event: 'proxy_events_incomplete', reason: 'write_error' }));
+        expect(fs.existsSync(path.join(directory, 'proxy-events.overflow'))).toBe(false);
+        expect(fs.existsSync(path.join(directory, 'proxy-events.jsonl'))).toBe(false);
+        logRequest('info', 'later_event');
+        expect(fs.existsSync(path.join(directory, 'proxy-events.jsonl'))).toBe(false);
+      } finally {
+        openSpy.mockRestore();
+        writeSpy.mockRestore();
+      }
+    });
+
+    it('does not follow a preexisting overflow marker symlink', () => {
+      const outside = path.join(directory, 'outside');
+      fs.writeFileSync(outside, 'DO NOT CHANGE');
+      fs.symlinkSync(outside, path.join(directory, 'proxy-events.overflow'));
+      fs.writeFileSync(path.join(directory, 'proxy-events.jsonl'), '');
+      fs.truncateSync(path.join(directory, 'proxy-events.jsonl'), SESSION_EVENT_MAX_BYTES);
+      expect(() => logRequest('info', 'startup')).not.toThrow();
+      expect(fs.readFileSync(outside, 'utf8')).toBe('DO NOT CHANGE');
+    });
+
     it('does not fail requests when evidence persistence is unavailable', () => {
       fs.writeFileSync(path.join(directory, 'not-a-directory'), '');
       process.env.AWF_TOKEN_LOG_DIR = path.join(directory, 'not-a-directory', 'events');
       expect(() => logRequest('info', 'request_start')).not.toThrow();
-      expect(stdoutSpy).toHaveBeenCalledTimes(1);
+      expect(stdoutSpy).toHaveBeenCalledTimes(2);
     });
   });
 

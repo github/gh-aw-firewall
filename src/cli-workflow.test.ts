@@ -1,4 +1,9 @@
 import { runMainWorkflow } from './cli-workflow';
+import { beginSessionArtifact } from './session-artifact';
+jest.mock('./session-artifact', () => ({
+  ...jest.requireActual('./session-artifact'),
+  beginSessionArtifact: jest.fn().mockReturnValue(true),
+}));
 import { WrapperConfig } from './types';
 import { HostAccessConfig } from './host-iptables';
 import { normalizeEnclavesConfig } from './parsers/enclave-parser';
@@ -130,6 +135,13 @@ const runWorkflowWithDefaults = async (
 };
 
 describe('runMainWorkflow', () => {
+  it('does not start containers when session collection cannot obtain its lock', async () => {
+    jest.mocked(beginSessionArtifact).mockReturnValueOnce(false);
+    const dependencies = createWorkflowDependencies();
+    await expect(runMainWorkflow(baseConfig, dependencies, createWorkflowOptions()))
+      .rejects.toThrow('proxy log directory is already in use or unavailable');
+    expect(dependencies.startContainers).not.toHaveBeenCalled();
+  });
   it('verifies private socket isolation after startup and before probing or releasing the harness', async () => {
     const order: string[] = [];
     const release = jest.fn(async () => { order.push('privateSocketVerification'); });

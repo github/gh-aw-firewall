@@ -13,6 +13,52 @@ const path = require('path');
 const { parseBodyAsObject } = require('./body-utils');
 const { redactTrustedServiceSecrets } = require('./trusted-service');
 
+// Keep below the host collector's source limit, including any existing records.
+const SESSION_EVENT_MAX_BYTES = 16 * 1024 * 1024;
+const SESSION_EVENT_OVERFLOW_FILE = 'proxy-events.overflow';
+const SESSION_EVENT_MARKER_RESERVE = Buffer.byteLength('\n{"event":"proxy_events_incomplete","reason":"write_error"}\n');
+let incompleteDirectory;
+
+function markSessionEventsIncomplete(directory, fd, reason) {
+  if (incompleteDirectory === directory) return;
+  let durable = false;
+  const marker = `\n${JSON.stringify({ event: 'proxy_events_incomplete', reason })}\n`;
+  try {
+    if (fd !== undefined && fs.fstatSync(fd).size + Buffer.byteLength(marker) <= SESSION_EVENT_MAX_BYTES) {
+      fs.writeFileSync(fd, marker);
+      durable = true;
+    }
+  } catch { /* The sidecar and stdout may still report the failure. */ }
+  try {
+    const markerFd = fs.openSync(path.join(directory, SESSION_EVENT_OVERFLOW_FILE),
+      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL |
+        fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, 0o600);
+    fs.closeSync(markerFd);
+    durable = true;
+  } catch (error) {
+    if (error.code === 'EEXIST') {
+      try {
+        const stat = fs.lstatSync(path.join(directory, SESSION_EVENT_OVERFLOW_FILE));
+        if (stat.isFile() && stat.nlink === 1) durable = true;
+      } catch { /* stdout remains available as a last resort. */ }
+    }
+  }
+  if (!durable && fd !== undefined) {
+    try {
+      const current = fs.fstatSync(fd);
+      const named = fs.lstatSync(path.join(directory, 'proxy-events.jsonl'));
+      if (current.isFile() && current.nlink === 1 && named.isFile() &&
+          current.dev === named.dev && current.ino === named.ino) {
+        fs.unlinkSync(path.join(directory, 'proxy-events.jsonl'));
+      }
+    } catch { /* stdout remains available when unlink also fails. */ }
+  }
+  try {
+    process.stdout.write(JSON.stringify({ level: 'warn', event: 'proxy_events_incomplete', reason }) + '\n');
+  } catch { /* No output channel is guaranteed when the environment fails. */ }
+  incompleteDirectory = directory;
+}
+
 // Only fixed protocol labels may reach shape logs, never caller-supplied types.
 const INPUT_ITEM_TYPES = new Set([
   'message', 'function_call', 'function_call_output', 'reasoning',
@@ -90,6 +136,7 @@ function sanitizeForLog(str, maxLen = 200) {
 /** Persist only metadata needed by the host's native-session normalizer. */
 function persistSessionEvent(line) {
   let fd;
+  const directory = process.env.AWF_TOKEN_LOG_DIR || '/var/log/api-proxy';
   try {
     const projected = {};
     if (typeof line.timestamp === 'string' &&
@@ -104,6 +151,7 @@ function persistSessionEvent(line) {
       }
     }
     if (!projected.event) return;
+    if (incompleteDirectory === directory) return;
     if (['debug', 'info', 'warn', 'error', 'trace'].includes(line.level)) projected.level = line.level;
     if (Number.isInteger(line.status) && line.status >= 100 && line.status <= 599) projected.status = line.status;
     if ([80, 90, 95, 99, null].includes(line.threshold)) projected.threshold = line.threshold;
@@ -115,17 +163,24 @@ function persistSessionEvent(line) {
     for (const key of ['error_code', 'error_type', 'error_param']) {
       if (typeof line[key] === 'string' && /^[A-Za-z0-9_.:-]{1,64}$/.test(line[key])) projected[key] = line[key];
     }
-    const directory = process.env.AWF_TOKEN_LOG_DIR || '/var/log/api-proxy';
     fs.mkdirSync(directory, { recursive: true });
     fd = fs.openSync(path.join(directory, 'proxy-events.jsonl'),
       fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT |
         fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, 0o600);
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.nlink !== 1) return;
+    if (!stat.isFile() || stat.nlink !== 1) {
+      markSessionEventsIncomplete(directory, undefined, 'write_error');
+      return;
+    }
     fs.fchmodSync(fd, 0o600);
-    fs.writeFileSync(fd, JSON.stringify(projected) + '\n');
+    const record = JSON.stringify(projected) + '\n';
+    if (stat.size + Buffer.byteLength(record) + SESSION_EVENT_MARKER_RESERVE > SESSION_EVENT_MAX_BYTES) {
+      markSessionEventsIncomplete(directory, fd, 'overflow');
+      return;
+    }
+    fs.writeFileSync(fd, record);
   } catch {
-    // Evidence persistence must never change proxy traffic or recursively log.
+    markSessionEventsIncomplete(directory, fd, 'write_error');
   } finally {
     if (fd !== undefined) {
       try { fs.closeSync(fd); } catch { /* Best-effort evidence only. */ }
@@ -164,4 +219,7 @@ function logRequest(level, event, fields = {}) {
   persistSessionEvent(line);
 }
 
-module.exports = { generateRequestId, sanitizeForLog, logRequest, logRequestShape };
+module.exports = {
+  generateRequestId, sanitizeForLog, logRequest, logRequestShape,
+  SESSION_EVENT_MAX_BYTES, SESSION_EVENT_MARKER_RESERVE,
+};

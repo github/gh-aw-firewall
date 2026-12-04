@@ -69,6 +69,7 @@ describe('normalizeSessionEvidence', () => {
       purpose: 'subagent', agent_name: 'reviewer/security', caller_source: 'caller_header',
       path: '/v1/chat/completions', x_initiator: 'agent', status: 200, duration_ms: 0,
       input_tokens: 100, output_tokens: 20, cache_read_tokens: 80, cache_write_tokens: 0,
+      input_tokens_include_cache: false,
       reasoning_tokens: 3, ai_credits_this_response: 0, ai_credits_total: 1.5, premium_requests: 0,
       steering: { type: 'token', threshold: 80, message: 'secret' }, steering_delivery: delivery,
       streaming: true, response_bytes: 200, requested_endpoint: '/responses', prompt: 'secret',
@@ -80,7 +81,7 @@ describe('normalizeSessionEvidence', () => {
       steering: { type: 'token', threshold: 80 }, steeringDelivery: delivery,
       usage: {
         inputTokens: 100, outputTokens: 20, cacheReadInputTokens: 80,
-        cacheCreationInputTokens: 0, reasoningOutputTokens: 3,
+        cacheCreationInputTokens: 0, reasoningOutputTokens: 3, inputTokensIncludeCache: false,
       },
     });
     expect(data('usage', { input_tokens: 1 })).toEqual({ usage: { inputTokens: 1 } });
@@ -124,14 +125,46 @@ describe('normalizeSessionEvidence', () => {
     expect(data('usage', { input_tokens: 1, steering_delivery })).not.toHaveProperty('steeringDelivery');
   });
 
-  it('omits unsafe counts, overlong caller names, and credential/query-bearing API paths', () => {
+  it('omits unsafe counts and caller names, and strips API path queries and fragments', () => {
     expect(data('usage', {
       request_id: Number.MAX_SAFE_INTEGER + 1, input_tokens: Number.MAX_SAFE_INTEGER + 1,
       output_tokens: -1, cache_read_tokens: 1.5, duration_ms: Infinity, ai_credits_this_response: NaN,
       agent_name: 'x'.repeat(120), caller_source: 'unknown',
       path: '/v1/chat/completions?access_token=secret', provider: 'copilot',
-    })).toEqual({ provider: 'copilot' });
+    })).toEqual({ provider: 'copilot', path: '/v1/chat/completions' });
+    expect(data('usage', { path: '/v1/responses#secret?private' })).toEqual({ path: '/v1/responses' });
+    expect(data('usage', { provider: 'copilot', path: '//private/path?secret' })).toEqual({ provider: 'copilot' });
     expect(data('usage', { agent_name: 'x'.repeat(119) })).toEqual({ agentName: 'x'.repeat(119) });
+  });
+
+  it('withholds legacy OpenAI routing paths unless marked as logical requests', () => {
+    expect(data('usage', {
+      provider: 'openai', purpose: 'routing_classification',
+      path: '/private/deployment/v1/decisions?secret=1',
+    })).toEqual({ provider: 'openai', purpose: 'routing_classification' });
+    expect(data('usage', {
+      provider: 'openai', purpose: 'routing_classification',
+      path: '/private/deployment/other', path_source: 'upstream',
+    })).toEqual({ provider: 'openai', purpose: 'routing_classification' });
+    expect(data('usage', {
+      provider: 'openai', purpose: 'routing_classification',
+      path: '/v1/decisions?secret=1', path_source: 'logical_request',
+    })).toEqual({ provider: 'openai', purpose: 'routing_classification', path: '/v1/decisions' });
+    expect(data('usage', {
+      provider: 'openai', purpose: 'routing_classification',
+      path: '/v1/decisions', path_source: 'canonical_endpoint',
+    })).toEqual({ provider: 'openai', purpose: 'routing_classification', path: '/v1/decisions' });
+    expect(data('usage', {
+      provider: 'openai', purpose: 'routing_classification',
+      path: '/v1/decisions?secret=1', path_source: 'canonical_endpoint',
+    })).toEqual({ provider: 'openai', purpose: 'routing_classification', path: '/v1/decisions' });
+    expect(data('usage', {
+      provider: 'openai', purpose: 'routing_classification',
+      path: '/private/systemone', path_source: 'canonical_endpoint',
+    })).toEqual({ provider: 'openai', purpose: 'routing_classification' });
+    expect(data('usage', { input_tokens_include_cache: true })).toEqual({
+      usage: { inputTokensIncludeCache: true },
+    });
   });
 
   it('projects the complete routing metadata table and only known nested fields', () => {
@@ -374,23 +407,13 @@ describe('normalizeSessionEvidence', () => {
     expect(data('outcome', { wireModel: 'gpt-5' })).toEqual({ wireModel: 'gpt-5' });
   });
 
-  it('encodes only the enclave response origin and HTTP status, with no synthetic timestamp', () => {
-    expect(normalizeSessionEvidence('enclave-response', {
-      schemaVersion: 1, origin: 'local', status: 403, response_body: 'secret',
-    })).toEqual([{ type: 'firewall.event', data: { event: 'enclave_proxy_local_response', status: 403 } }]);
-    expect(normalizeSessionEvidence('enclave-response', { schemaVersion: 1, origin: 'private', status: 403 })).toEqual([]);
-  });
-
   it.each([null, undefined, [], 42, 'private text'])('ignores malformed source %p', value => {
-    for (const kind of ['http', 'proxy', 'usage', 'routing', 'inventory', 'outcome', 'enclave-response'] as const) {
+    for (const kind of ['http', 'proxy', 'usage', 'routing', 'inventory', 'outcome'] as const) {
       expect(normalizeSessionEvidence(kind, value)).toEqual([]);
     }
   });
 
-  it('does not coerce malformed JSON event or origin metadata', () => {
+  it('does not coerce malformed JSON event metadata', () => {
     expect(normalizeSessionEvidence('proxy', { event: { toString: 'not callable' } })).toEqual([]);
-    expect(normalizeSessionEvidence('enclave-response', {
-      schemaVersion: 1, origin: { toString: 'not callable' }, status: 403,
-    })).toEqual([]);
   });
 });
