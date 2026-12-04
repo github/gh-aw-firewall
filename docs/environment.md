@@ -3,6 +3,46 @@
 For mount destinations, service identities, host modes and runtime-specific
 sharing, see the [Filesystem Sharing Contract](filesystem-sharing-contract.md).
 
+## Host configuration: `AWF_CONFIG`
+
+Set `AWF_CONFIG` in the host environment to a complete AWF configuration
+document as JSON text, without creating a file or consuming stdin:
+
+```bash
+AWF_CONFIG='{"network":{"allowDomains":["github.com"]}}' \
+  awf -- curl https://api.github.com
+```
+
+This source accepts JSON only, not YAML or base64. It uses the same schema,
+validation, and configuration mapping as `--config`. An unset, empty, or
+whitespace-only variable is ignored.
+
+Explicit `--config <path>` or `--config -` selects the file or stdin instead
+of `AWF_CONFIG`; the documents are not merged, and the environment document
+is not parsed in that case. Explicit CLI flags override values in the
+selected document, and AWF defaults supply any remaining values.
+Invalid JSON or invalid configuration aborts before agent startup with a
+diagnostic identifying `AWF_CONFIG`, without echoing its contents.
+
+Use this variable for **non-secret configuration only**. Keep API keys,
+tokens, and other credentials in their existing dedicated environment
+variables or credential mechanisms, not inside `AWF_CONFIG`.
+This is a host configuration source, distinct from `--env` and `--env-file`,
+which configure the agent's environment. When using `sudo`, ensure
+`AWF_CONFIG` is preserved, for example with `sudo --preserve-env=AWF_CONFIG awf`.
+
+### GitHub Actions example
+
+With AWF already installed:
+
+```yaml
+- name: Run with JSON configuration
+  env:
+    AWF_CONFIG: >-
+      {"network":{"allowDomains":["github.com"]},"logging":{"logLevel":"info"}}
+  run: sudo --preserve-env=AWF_CONFIG awf -- curl https://api.github.com
+```
+
 ## Usage
 
 ```bash

@@ -10,6 +10,7 @@ jest.mock('./logs-audit', () => ({ auditCommand: jest.fn().mockResolvedValue(und
 jest.mock('./predownload', () => ({ predownloadCommand: jest.fn().mockResolvedValue(undefined) }));
 
 import { logger } from '../logger';
+import { predownloadCommand } from './predownload';
 
 const mockedLogger = logger as jest.Mocked<typeof logger>;
 
@@ -26,14 +27,19 @@ function makeProgram(): Command {
 
 describe('registerSubcommands', () => {
   let processExitSpy: jest.SpyInstance;
+  let originalAwfConfig: string | undefined;
 
   beforeEach(() => {
     jest.clearAllMocks();
+    originalAwfConfig = process.env.AWF_CONFIG;
+    delete process.env.AWF_CONFIG;
     processExitSpy = jest.spyOn(process, 'exit').mockImplementation(() => undefined as never);
   });
 
   afterEach(() => {
     processExitSpy.mockRestore();
+    if (originalAwfConfig === undefined) delete process.env.AWF_CONFIG;
+    else process.env.AWF_CONFIG = originalAwfConfig;
   });
 
   describe('command registration', () => {
@@ -72,6 +78,25 @@ describe('registerSubcommands', () => {
   });
 
   describe('predownload defaults', () => {
+    it('uses the pinned image manifest from AWF_CONFIG', async () => {
+      const images = { squid: `registry.example.com/approved/squid:v1@sha256:${'a'.repeat(64)}` };
+      process.env.AWF_CONFIG = JSON.stringify({ container: { images } });
+
+      await makeProgram().parseAsync(['node', 'awf', 'predownload'], { from: 'node' });
+
+      expect(predownloadCommand).toHaveBeenCalledWith(expect.objectContaining({ images }));
+      expect(processExitSpy).not.toHaveBeenCalled();
+    });
+
+    it('rejects invalid AWF_CONFIG before downloading images', async () => {
+      process.env.AWF_CONFIG = '{"network":{"allowDomains":false}}';
+
+      await makeProgram().parseAsync(['node', 'awf', 'predownload'], { from: 'node' });
+
+      expect(predownloadCommand).not.toHaveBeenCalled();
+      expect(processExitSpy).toHaveBeenCalledWith(1);
+    });
+
     it('sets default image-registry to ghcr.io/github/gh-aw-firewall', async () => {
       const program = makeProgram();
       const predownload = program.commands.find((c) => c.name() === 'predownload')!;

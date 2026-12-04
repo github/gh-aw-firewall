@@ -73,7 +73,7 @@ use `awf --reflect`. It prints the `/reflect` JSON response to stdout.
 
 ## Feature highlights
 
-- **Declarative config support**: `--config <path>` with JSON/YAML + published JSON Schema
+- **Declarative config support**: `--config <path>` with JSON/YAML or [JSON via `AWF_CONFIG`](docs/environment.md#host-configuration-awf_config) + published JSON Schema
 - **Domain and URL controls**: allow/deny domain rules, SSL Bump (`--ssl-bump`), and URL patterns (`--allow-urls`, requires `--ssl-bump`)
 - **Data protection controls**: DLP scanning (`--enable-dlp`), DNS-over-HTTPS, and agent runtime limits (`--agent-timeout`)
 - **API proxy capabilities**: OpenAI, Anthropic, Copilot, Gemini, and Google Vertex AI targets with rate limits, token steering, Anthropic auto-cache, and `apiProxy.hostedWeb.{claude,codex}` domain policies

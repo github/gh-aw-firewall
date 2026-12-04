@@ -1,5 +1,5 @@
 import { logger } from '../logger';
-import { loadAwfFileConfig } from '../config-file';
+import { loadAwfConfig } from '../config-file';
 import { mapAwfFileConfigToCliOptions } from '../config-mapper';
 import { applyConfigOptionsInPlaceWithCliPrecedence } from '../config-precedence';
 import { validateDomainOrPattern } from '../domain-validation';
@@ -40,19 +40,19 @@ const CLI_OPTION_ALIASES: Record<string, string[]> = {
 };
 
 /**
- * Loads the AWF config file and applies its values to `options` in-place,
+ * Loads the AWF config file or AWF_CONFIG and applies its values to `options` in-place,
  * giving CLI flags precedence over config-file values.
  *
- * Does nothing when `options.config` is not set.
+ * Does nothing when neither `options.config` nor a non-empty AWF_CONFIG is set.
  * Calls `process.exit(1)` on parse errors so the caller need not handle them.
  */
 export function applyConfigFilePrecedence(
   options: Record<string, unknown>,
   getOptionValueSource: OptionSourceResolver
 ): void {
-  if (!options.config) return;
   try {
-    const fileConfig = loadAwfFileConfig(options.config as string);
+    const fileConfig = loadAwfConfig(options.config as string | undefined);
+    if (!fileConfig) return;
     const fileDerivedOptions = mapAwfFileConfigToCliOptions(fileConfig);
     applyConfigOptionsInPlaceWithCliPrecedence(
       options,
@@ -65,7 +65,8 @@ export function applyConfigFilePrecedence(
           .some(name => getOptionValueSource(name) === 'cli')
     );
   } catch (error) {
-    logger.error(`Error loading --config: ${error instanceof Error ? error.message : String(error)}`);
+    const source = options.config ? '--config' : 'AWF_CONFIG';
+    logger.error(`Error loading ${source}: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);
   }
 }

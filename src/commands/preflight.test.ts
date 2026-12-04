@@ -63,13 +63,14 @@ describe('applyConfigFilePrecedence', () => {
   it('does nothing when options.config is not set', () => {
     const options = {};
     applyConfigFilePrecedence(options, () => undefined);
-    expect(mockedConfigFile.loadAwfFileConfig).not.toHaveBeenCalled();
+    expect(mockedConfigFile.loadAwfConfig).toHaveBeenCalledWith(undefined);
+    expect(mockedConfigMapper.mapAwfFileConfigToCliOptions).not.toHaveBeenCalled();
   });
 
   it('loads config file and applies options with CLI precedence', () => {
     const fileConfig = { version: 1, allowDomains: 'example.com' };
     const fileDerivedOptions = { allowDomains: 'example.com' };
-    mockedConfigFile.loadAwfFileConfig.mockReturnValue(fileConfig as never);
+    mockedConfigFile.loadAwfConfig.mockReturnValue(fileConfig as never);
     mockedConfigMapper.mapAwfFileConfigToCliOptions.mockReturnValue(fileDerivedOptions);
     mockedConfigPrecedence.applyConfigOptionsInPlaceWithCliPrecedence.mockImplementation();
 
@@ -77,7 +78,7 @@ describe('applyConfigFilePrecedence', () => {
     const getSource = jest.fn().mockReturnValue('default');
     applyConfigFilePrecedence(options, getSource);
 
-    expect(mockedConfigFile.loadAwfFileConfig).toHaveBeenCalledWith('/path/to/config.yml');
+    expect(mockedConfigFile.loadAwfConfig).toHaveBeenCalledWith('/path/to/config.yml');
     expect(mockedConfigMapper.mapAwfFileConfigToCliOptions).toHaveBeenCalledWith(fileConfig);
     expect(mockedConfigPrecedence.applyConfigOptionsInPlaceWithCliPrecedence).toHaveBeenCalledWith(
       options,
@@ -87,7 +88,7 @@ describe('applyConfigFilePrecedence', () => {
   });
 
   it('exits on config file load error', () => {
-    mockedConfigFile.loadAwfFileConfig.mockImplementation(() => {
+    mockedConfigFile.loadAwfConfig.mockImplementation(() => {
       throw new Error('File not found');
     });
 
@@ -99,7 +100,7 @@ describe('applyConfigFilePrecedence', () => {
   it('only applies config value when flag was not set via CLI', () => {
     const fileConfig = {};
     const fileDerivedOptions = {};
-    mockedConfigFile.loadAwfFileConfig.mockReturnValue(fileConfig as never);
+    mockedConfigFile.loadAwfConfig.mockReturnValue(fileConfig as never);
     mockedConfigMapper.mapAwfFileConfigToCliOptions.mockReturnValue(fileDerivedOptions);
 
     let capturedPredicate: ((name: string) => boolean) | undefined;
@@ -119,7 +120,7 @@ describe('applyConfigFilePrecedence', () => {
   });
 
   it('treats --enable-token-steering on the CLI as setting steeringBudget', () => {
-    mockedConfigFile.loadAwfFileConfig.mockReturnValue({} as never);
+    mockedConfigFile.loadAwfConfig.mockReturnValue({} as never);
     mockedConfigMapper.mapAwfFileConfigToCliOptions.mockReturnValue({});
 
     let capturedPredicate: ((name: string) => boolean) | undefined;
