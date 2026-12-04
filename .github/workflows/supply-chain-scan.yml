@@ -75,11 +75,11 @@ jobs:
       - name: Configure Docker Hub cache
         run: bash scripts/ci/configure-docker-mirror.sh
 
-      - name: Checkout gh-aw v1.2.3
+      - name: Checkout gh-aw v1.4.5
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: github/gh-aw
-          ref: 5b6d021250c8a13b2b34fcc78724a2589a4c6772
+          ref: a88d510d2bbd5f76c5b61b8881f5263377aae49c
           path: .tmp/gh-aw-compiler
           persist-credentials: false
 
@@ -89,14 +89,14 @@ jobs:
           go-version-file: .tmp/gh-aw-compiler/go.mod
           cache: false
 
-      - name: Build gh-aw v1.2.3 compiler
+      - name: Build gh-aw v1.4.5 compiler
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$HOME/.local/share/gh/extensions/gh-aw"
           go build \
             -C .tmp/gh-aw-compiler \
-            -ldflags="-X main.version=v1.2.3" \
+            -ldflags="-X main.version=v1.4.5" \
             -o "$HOME/.local/share/gh/extensions/gh-aw/gh-aw" \
             ./cmd/gh-aw
           rm -rf .tmp/gh-aw-compiler
@@ -106,7 +106,7 @@ jobs:
         run: |
           # Keep the compiler's exact Syft reference so digest-qualified lookups
           # find it locally. The daemon cache also covers ordinary/nested builds.
-          docker pull anchore/syft:v1.55.0@sha256:4cc92b64ca74ffca4c94d4c8fcc01f217731375300be14d0b6eeb2e82eaa110a
+          docker pull anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a
 
       - name: Compile + generate SBOMs (Syft)
         env:
@@ -115,7 +115,7 @@ jobs:
           mapfile -t workflows < <(
             find .github/workflows -maxdepth 1 -type f -name '*.md' -print | sort
           )
-          gh aw compile --syft --action-mode action --action-tag v1.2.3 "${workflows[@]}"
+          gh aw compile --syft --action-mode action --action-tag v1.4.5 "${workflows[@]}"
 
       - name: Export compiled image inventory
         id: inventory
