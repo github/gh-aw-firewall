@@ -4,6 +4,43 @@
 
 The firewall includes a built-in `awf logs` command for viewing and analyzing Squid proxy logs:
 
+### Native Unified Agent Session Evidence
+
+At teardown, AWF writes `awf-session.jsonl` alongside the Squid logs: directly in
+`--proxy-logs-dir`, or in the preserved `squid-logs-<run>` directory when no log
+directory is configured. This also applies to the Cloud Hypervisor backend.
+Private enclave-proxy evidence is projected before its temporary directory is removed.
+The API proxy also persists owner-only `proxy-events.jsonl` metadata in its
+token-log directory so console-only events survive container removal. Its
+existing stdout logging is unchanged.
+
+AWF claims the **P (parser/normalizer) conformance class** for its emitted
+`firewall.http_access`, `firewall.token_usage`, `firewall.model_routing`,
+`firewall.upstream_error`, `firewall.steering`, `firewall.event`,
+`firewall.routing_learning`, `model_routing.outcome`, and `model.inventory` source observations under the
+[Unified Agent Session specification v2.18.0](https://github.github.com/gh-aw/specs/unified-agent-session-specification/).
+Records use compact JSONL with source component, `agent` phase, relative source
+path, and a zero-based **normalized event index**, not a raw line number.
+Paths use the logical AWF log layout; `enclave-proxy/` identifies private
+proxy sources without exposing their host-side private directory.
+Observed timestamps are retained; missing timestamps are not invented.
+Only allowlisted identifiers and accounting metadata are exported, not request
+or response bodies, prompts, arbitrary diagnostics, credentials, or URL queries.
+
+This is a **source fragment**, not a collector-owned unified session:
+it intentionally omits `session.format` (T-UAS-064). A collector assembling a
+file-format version 1 session must write its own single header and merge the
+source records. An empty run produces an empty source fragment. Inputs are
+limited to 32 MiB per source file and 1 MiB per JSONL record; oversized files
+are skipped with a warning.
+
+The existing `access.log`, `audit.jsonl`, `token-usage.jsonl`, proxy logs, and
+routing/model snapshots remain unchanged for compatibility throughout the
+deprecation window. `awf logs stats` and `awf logs summary` continue reading the
+existing Squid logs. Collectors should prefer native evidence when available
+and fall back to their legacy parsers on older AWF releases; they must not
+ingest both representations of the same observations.
+
 ### View Logs in Real-Time
 
 ```bash

@@ -1,8 +1,78 @@
 'use strict';
 
 const { generateRequestId, sanitizeForLog, logRequest, logRequestShape } = require('./logging');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 
 describe('logging', () => {
+  describe('durable native-session metadata', () => {
+    let directory;
+    let previous;
+    let stdoutSpy;
+
+    beforeEach(() => {
+      directory = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-session-events-'));
+      previous = process.env.AWF_TOKEN_LOG_DIR;
+      process.env.AWF_TOKEN_LOG_DIR = directory;
+      stdoutSpy = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    });
+
+    afterEach(() => {
+      stdoutSpy.mockRestore();
+      if (previous === undefined) delete process.env.AWF_TOKEN_LOG_DIR;
+      else process.env.AWF_TOKEN_LOG_DIR = previous;
+      fs.rmSync(directory, { recursive: true, force: true });
+    });
+
+    it('persists console-only steering without changing stdout or retaining diagnostics', () => {
+      logRequest('info', 'timeout_steering', {
+        request_id: 'request-1', trigger: 'little_left', threshold: null,
+        conversation: '0123456789ab', message: 'PRIVATE-PROMPT\nPRIVATE-RESPONSE',
+        response_body: 'PRIVATE', headers: { authorization: 'PRIVATE' },
+      });
+      const file = path.join(directory, 'proxy-events.jsonl');
+      const contents = fs.readFileSync(file, 'utf8');
+      expect(JSON.parse(contents)).toEqual({
+        timestamp: expect.any(String), event: 'timeout_steering', level: 'info',
+        request_id: 'request-1', trigger: 'little_left', threshold: null, conversation: '0123456789ab',
+      });
+      expect(contents.endsWith('\n')).toBe(true);
+      expect(contents).not.toContain('PRIVATE');
+      expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+      expect(JSON.parse(stdoutSpy.mock.calls[0][0]).message).toContain('PRIVATE-PROMPT\nPRIVATE-RESPONSE');
+    });
+
+    it('drops non-identifier errors and unexpected timestamp payloads', () => {
+      logRequest('warn', 'upstream_error_response', {
+        timestamp: { prompt: 'PRIVATE' }, status: 400,
+        error_code: 'invalid_request', error_type: 'PRIVATE DIAGNOSTIC', error_param: '/PRIVATE',
+        model: 'https://example.com', provider: 'copilot',
+      });
+      expect(JSON.parse(fs.readFileSync(path.join(directory, 'proxy-events.jsonl'), 'utf8'))).toEqual({
+        event: 'upstream_error_response', level: 'warn', status: 400,
+        error_code: 'invalid_request', provider: 'copilot',
+      });
+    });
+
+    it.each(['symlink', 'hardlink'])('does not append through a preexisting %s', kind => {
+      const outside = path.join(directory, 'outside');
+      fs.writeFileSync(outside, 'DO NOT CHANGE');
+      const file = path.join(directory, 'proxy-events.jsonl');
+      if (kind === 'symlink') fs.symlinkSync(outside, file);
+      else fs.linkSync(outside, file);
+      expect(() => logRequest('info', 'startup')).not.toThrow();
+      expect(fs.readFileSync(outside, 'utf8')).toBe('DO NOT CHANGE');
+    });
+
+    it('does not fail requests when evidence persistence is unavailable', () => {
+      fs.writeFileSync(path.join(directory, 'not-a-directory'), '');
+      process.env.AWF_TOKEN_LOG_DIR = path.join(directory, 'not-a-directory', 'events');
+      expect(() => logRequest('info', 'request_start')).not.toThrow();
+      expect(stdoutSpy).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('generateRequestId', () => {
     it('should return a valid UUID v4 format', () => {
       const id = generateRequestId();

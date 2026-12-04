@@ -1,0 +1,235 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import { TextDecoder } from 'util';
+import { randomUUID } from 'crypto';
+import { logger } from './logger';
+import { parseLogLine } from './logs/log-parser';
+import { resolveTokenLogSubdir } from './artifact-token-usage';
+import { resolveRunnerVisibleHostPath } from './services/host-path-prefix';
+import { openArtifactDirectory, resolveArtifactOwner } from './resolved-config-artifact';
+import { resolveEnclavePaths } from './enclave/paths';
+import { normalizeSessionEvidence, type SessionEvent } from './session-events';
+import type { WrapperConfig } from './types';
+
+export const SESSION_ARTIFACT_NAME = 'awf-session.jsonl';
+const MAX_SOURCE_BYTES = 32 * 1024 * 1024;
+const MAX_LINE_BYTES = 1024 * 1024;
+type EvidenceKind = Parameters<typeof normalizeSessionEvidence>[0];
+type NativeEvent = SessionEvent & {
+  provenance: { component: string; phase: string; path: string; index: number };
+};
+
+/** Read only named, bounded regular files, without following any symlink component. */
+function readEvidence(file: string): string | undefined {
+  let directory: number | undefined;
+  let fd: number | undefined;
+  try {
+    directory = openArtifactDirectory(path.dirname(file));
+    fd = fs.openSync(`/proc/self/fd/${directory}/${path.basename(file)}`,
+      fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1) return undefined;
+    if (stat.size > MAX_SOURCE_BYTES) {
+      logger.warn('Native session evidence source exceeds the size limit.');
+      return undefined;
+    }
+    const bytes = Buffer.alloc(Math.min(stat.size + 1, MAX_SOURCE_BYTES + 1));
+    let length = 0;
+    while (length < bytes.length) {
+      const count = fs.readSync(fd, bytes, length, bytes.length - length, null);
+      if (!count) break;
+      length += count;
+    }
+    if (length > stat.size) {
+      logger.warn('Native session evidence changed during collection.');
+      return undefined;
+    }
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      logger.debug('Could not read a native session evidence source.');
+    }
+    return undefined;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+    if (directory !== undefined) fs.closeSync(directory);
+  }
+}
+
+function json(value: string | undefined): unknown {
+  try { return value === undefined ? undefined : JSON.parse(value); } catch { return undefined; }
+}
+
+/** ISO clocks retain sub-millisecond precision for ordering, not fabricated timestamps. */
+function timestampKey(event: SessionEvent): bigint | undefined {
+  const { timestamp } = event;
+  if (typeof timestamp === 'number' && Number.isFinite(timestamp)) {
+    const nanoseconds = timestamp * (event.type === 'firewall.http_access' ? 1_000_000_000 : 1_000_000);
+    return Number.isFinite(nanoseconds) ? BigInt(Math.trunc(nanoseconds)) : undefined;
+  }
+  if (typeof timestamp !== 'string' ||
+      !/T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i.test(timestamp)) return undefined;
+  const milliseconds = Date.parse(timestamp);
+  if (!Number.isFinite(milliseconds)) return undefined;
+  const fraction = timestamp.match(/\.(\d+)(?:Z|[+-]\d{2}:\d{2})$/i)?.[1] ?? '';
+  return BigInt(milliseconds) * 1_000_000n + BigInt(fraction.padEnd(9, '0').slice(3, 9));
+}
+
+function orderSources(sources: NativeEvent[][]): NativeEvent[] {
+  const ordered = sources.flatMap((events, source) => {
+    let anchor = events.map(timestampKey).find(key => key !== undefined);
+    return events.map((event, index) => {
+      const observed = timestampKey(event);
+      if (observed !== undefined && (anchor === undefined || observed > anchor)) anchor = observed;
+      return { event, anchor, source, index };
+    });
+  });
+  ordered.sort((left, right) => {
+    if (left.anchor !== right.anchor) {
+      if (left.anchor === undefined) return 1;
+      if (right.anchor === undefined) return -1;
+      return left.anchor < right.anchor ? -1 : 1;
+    }
+    return left.source - right.source || left.index - right.index;
+  });
+  return ordered.map(item => item.event);
+}
+
+/**
+ * AWF is a P-class source producer, not the conclusion collector. In particular,
+ * the collector-owned session.format header is not part of this source fragment.
+ */
+export function writeSessionArtifact(config: Pick<WrapperConfig,
+  'workDir' | 'proxyLogsDir' | 'dockerHostPathPrefix' | 'tokenLogDir' | 'modelRoutingBootstrap'
+>): string | undefined {
+  const logRoot = path.resolve(config.proxyLogsDir
+    ? resolveRunnerVisibleHostPath(config.proxyLogsDir, config.dockerHostPathPrefix)
+    : path.join(config.workDir, 'squid-logs'));
+  const proxyRoot = config.proxyLogsDir
+    ? path.join(logRoot, 'api-proxy-logs') : path.join(config.workDir, 'api-proxy-logs');
+  const sources: NativeEvent[][] = [];
+  function collect(
+    contents: string | undefined, sourcePath: string, component: string,
+    kind: EvidenceKind, single = false, skipTypes: readonly string[] = [],
+  ): void {
+    if (contents === undefined) return;
+    const events: NativeEvent[] = [];
+    for (const line of single ? [contents] : contents.split('\n')) {
+      if (!line.trim() || Buffer.byteLength(line) > (single ? MAX_SOURCE_BYTES : MAX_LINE_BYTES)) continue;
+      const value = kind === 'http' && sourcePath.endsWith('access.log') ? parseLogLine(line) : json(line);
+      for (const event of normalizeSessionEvidence(kind, value)) {
+        if (skipTypes.includes(event.type)) continue;
+        events.push({
+          ...event,
+          provenance: { component, phase: 'agent', path: sourcePath, index: events.length },
+        });
+      }
+    }
+    sources.push(events);
+  }
+  const audit = readEvidence(path.join(logRoot, 'audit.jsonl'));
+  collect(audit ?? readEvidence(path.join(logRoot, 'access.log')),
+    audit === undefined ? 'access.log' : 'audit.jsonl', 'squid', 'http');
+
+  function collectProxy(
+    directory: string, prefix: string, component: string,
+    consoleDirectory = directory, consolePrefix = prefix,
+  ): void {
+    const routing = readEvidence(path.join(directory, 'model-routing.jsonl'));
+    const errors = readEvidence(path.join(directory, 'upstream-errors.jsonl'));
+    const tokens = readEvidence(path.join(directory, 'token-usage.jsonl'));
+    collect(tokens, `${prefix}/token-usage.jsonl`, component, 'usage');
+    collect(routing, `${prefix}/model-routing.jsonl`, component, 'routing');
+    collect(errors, `${prefix}/upstream-errors.jsonl`, component, 'proxy');
+    collect(readEvidence(path.join(directory, 'adaptive-selection.jsonl')),
+      `${prefix}/adaptive-selection.jsonl`, component, 'proxy');
+    collect(readEvidence(path.join(directory, 'token-tracker-audit.jsonl')),
+      `${prefix}/token-tracker-audit.jsonl`, component, 'proxy');
+    collect(readEvidence(path.join(directory, 'enclave-proxy-events.jsonl')),
+      `${prefix}/enclave-proxy-events.jsonl`, component, 'enclave-response');
+    const persistedEvents = readEvidence(path.join(directory, 'proxy-events.jsonl'));
+    collect(persistedEvents ?? readEvidence(path.join(consoleDirectory, 'proxy.log')),
+      persistedEvents === undefined ? `${consolePrefix}/proxy.log` : `${prefix}/proxy-events.jsonl`,
+      component, 'proxy', false, [
+        ...(routing === undefined ? [] : ['firewall.model_routing']),
+        ...(errors === undefined ? [] : ['firewall.upstream_error']),
+        ...(tokens === undefined ? [] : ['firewall.token_usage']),
+      ]);
+  }
+  const tokenSubdir = resolveTokenLogSubdir(config.tokenLogDir);
+  if (tokenSubdir !== undefined) {
+    collectProxy(path.join(proxyRoot, tokenSubdir),
+      path.posix.join('api-proxy-logs', tokenSubdir), 'api-proxy', proxyRoot, 'api-proxy-logs');
+  } else {
+    collect(readEvidence(path.join(proxyRoot, 'proxy.log')),
+      'api-proxy-logs/proxy.log', 'api-proxy', 'proxy');
+  }
+  const models = readEvidence(path.join(proxyRoot, 'models.json'));
+  collect(models ?? readEvidence(path.join(logRoot, 'awf-reflect.json')),
+    models === undefined ? 'awf-reflect.json' : 'api-proxy-logs/models.json',
+    'api-proxy', 'inventory', true);
+  const outcome = readEvidence(path.join(logRoot, 'awf-routing-outcome.json'));
+  if (outcome !== undefined) {
+    collect(outcome, 'awf-routing-outcome.json', 'awf', 'outcome', true);
+  } else if (config.modelRoutingBootstrap) {
+    const output = config.modelRoutingBootstrap.outputDir;
+    const object = (name: string): Record<string, unknown> | undefined => {
+      const value = json(readEvidence(path.join(output, name)));
+      return value !== null && typeof value === 'object' && !Array.isArray(value)
+        ? value as Record<string, unknown> : undefined;
+    };
+    const selection = object('selection.json');
+    const runtimeFailure = object('runtime-failure.json');
+    const failure = runtimeFailure ?? object('failure.json');
+    const complete = object('complete.json');
+    const choice = selection?.choice as Record<string, unknown> | undefined;
+    if (failure || complete) {
+      collect(JSON.stringify({
+        status: failure ? 'failed' : 'completed',
+        wire_model: selection?.wire_model,
+        selected_endpoint: selection?.endpoint,
+        effort: choice?.effort,
+        failure_code: failure?.code,
+      }), `routing/output/${runtimeFailure ? 'runtime-failure' : failure ? 'failure' : 'complete'}.json`,
+      'awf', 'outcome', true);
+    }
+  }
+  collectProxy(resolveEnclavePaths(config.workDir).apiProxyLogsDir, 'enclave-proxy', 'enclave-proxy');
+
+  let directory: number | undefined;
+  let fd: number | undefined;
+  let temporary: string | undefined;
+  try {
+    // The parent is an existing AWF log or work directory; never create ancestors.
+    if (!config.proxyLogsDir) {
+      const parent = openArtifactDirectory(config.workDir);
+      try {
+        try { fs.mkdirSync(`/proc/self/fd/${parent}/squid-logs`, { mode: 0o755 }); } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        }
+      } finally { fs.closeSync(parent); }
+    }
+    directory = openArtifactDirectory(logRoot);
+    temporary = `/proc/self/fd/${directory}/.${SESSION_ARTIFACT_NAME}-${randomUUID()}`;
+    fd = fs.openSync(temporary, 'wx', 0o600);
+    const owner = resolveArtifactOwner();
+    for (const event of orderSources(sources)) {
+      fs.writeFileSync(fd, `${JSON.stringify(event)}\n`);
+    }
+    fs.fsyncSync(fd);
+    fs.fchownSync(fd, owner.uid, owner.gid);
+    fs.fchmodSync(fd, 0o644);
+    // link is atomic and refuses an existing destination, including a symlink.
+    fs.linkSync(temporary, `/proc/self/fd/${directory}/${SESSION_ARTIFACT_NAME}`);
+    return path.join(logRoot, SESSION_ARTIFACT_NAME);
+  } catch {
+    logger.warn('Could not publish the native AWF session artifact.');
+    return undefined;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+    if (temporary !== undefined) {
+      try { fs.unlinkSync(temporary); } catch { /* Best-effort temporary-file cleanup. */ }
+    }
+    if (directory !== undefined) fs.closeSync(directory);
+  }
+}

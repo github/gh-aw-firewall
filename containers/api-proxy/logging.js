@@ -8,6 +8,8 @@
 'use strict';
 
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const { parseBodyAsObject } = require('./body-utils');
 const { redactTrustedServiceSecrets } = require('./trusted-service');
 
@@ -85,6 +87,52 @@ function sanitizeForLog(str, maxLen = 200) {
   return str.replace(/[\x00-\x1f\x7f]/g, '').slice(0, maxLen);
 }
 
+/** Persist only metadata needed by the host's native-session normalizer. */
+function persistSessionEvent(line) {
+  let fd;
+  try {
+    const projected = {};
+    if (typeof line.timestamp === 'string' &&
+        /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(line.timestamp)) {
+      projected.timestamp = line.timestamp;
+    }
+    for (const key of ['event', 'request_id', 'rid', 'provider', 'model']) {
+      const value = line[key];
+      if (typeof value === 'string' && value.length <= 256 &&
+          /^[A-Za-z0-9][A-Za-z0-9_.:/-]*$/.test(value) && !value.includes('://')) {
+        projected[key] = value;
+      }
+    }
+    if (!projected.event) return;
+    if (['debug', 'info', 'warn', 'error', 'trace'].includes(line.level)) projected.level = line.level;
+    if (Number.isInteger(line.status) && line.status >= 100 && line.status <= 599) projected.status = line.status;
+    if ([80, 90, 95, 99, null].includes(line.threshold)) projected.threshold = line.threshold;
+    if (['threshold', 'little_left'].includes(line.trigger)) projected.trigger = line.trigger;
+    if (line.conversation === null ||
+        typeof line.conversation === 'string' && /^[a-f0-9]{12}$/.test(line.conversation)) {
+      projected.conversation = line.conversation;
+    }
+    for (const key of ['error_code', 'error_type', 'error_param']) {
+      if (typeof line[key] === 'string' && /^[A-Za-z0-9_.:-]{1,64}$/.test(line[key])) projected[key] = line[key];
+    }
+    const directory = process.env.AWF_TOKEN_LOG_DIR || '/var/log/api-proxy';
+    fs.mkdirSync(directory, { recursive: true });
+    fd = fs.openSync(path.join(directory, 'proxy-events.jsonl'),
+      fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT |
+        fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, 0o600);
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1) return;
+    fs.fchmodSync(fd, 0o600);
+    fs.writeFileSync(fd, JSON.stringify(projected) + '\n');
+  } catch {
+    // Evidence persistence must never change proxy traffic or recursively log.
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { /* Best-effort evidence only. */ }
+    }
+  }
+}
+
 /**
  * Write a structured JSON log line to stdout.
  *
@@ -111,8 +159,9 @@ function logRequest(level, event, fields = {}) {
     event,
     ...Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, redact(value)])),
   };
-  // Single JSON line to stdout — tee handles file persistence
+  // Keep the existing stdout stream; durable session evidence is metadata-only.
   process.stdout.write(JSON.stringify(line) + '\n');
+  persistSessionEvent(line);
 }
 
 module.exports = { generateRequestId, sanitizeForLog, logRequest, logRequestShape };
