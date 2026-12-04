@@ -6,6 +6,8 @@
 !*.go
 *_test.go
 !routing/
-!routing/cost-*.json
+!routing/cost-economy.json
+!routing/cost-balanced.json
+!routing/cost-robust.json
 !trust/
 !trust/**

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 )
 
@@ -64,7 +63,8 @@ var TaskComplexities = []TaskComplexity{
 // Goal is a routing goal.
 type Goal string
 
-// The routing goals. GoalCostSpeed is accepted only in legacy table bundles.
+// The routing goals. GoalCostSpeed is retained only to produce an explicit
+// rejection message for stale requests.
 const (
 	GoalCost      Goal = "cost"
 	GoalCostSpeed Goal = "cost-speed"
@@ -250,14 +250,6 @@ var Profiles = []Profile{
 	{GoalCost, ModeBalanced},
 	{GoalCost, ModeRobust},
 }
-
-// tableProfiles includes retired profiles so existing bundles remain readable.
-var tableProfiles = append(slices.Clone(Profiles),
-	[]Profile{
-		{GoalCostSpeed, ModeEconomy},
-		{GoalCostSpeed, ModeBalanced},
-		{GoalCostSpeed, ModeRobust},
-	}...)
 
 // ClassifierOutput is the result of a classifier call.
 type ClassifierOutput struct {

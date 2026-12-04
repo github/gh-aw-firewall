@@ -386,26 +386,24 @@ outside the runtime package.
 The service validates every table it is given and picks one per request from `objective.goal` and
 the resolved mode. Auto is a selection rule, not a separate table profile. `/capabilities`
 lists only the fixed cost profiles that are loaded. For all automatic choices to work, load the
-three cost mode tables. Directory bundles missing any required cost profile fail at startup,
-even if they contain its old speed counterpart. The reader accepts either the three cost tables
-or the existing six-table bundle. Legacy `cost-speed` tables are validated but excluded from
-selection and discovery; their rankings do not affect cost routing or classifier order.
+three cost mode tables. Directory bundles must contain all three `cost` profiles (`economy`,
+`balanced`, and `robust`); missing required profiles or retired `cost-speed` table files fail
+validation at startup and in `validate-data`.
 
 A resolved profile that is not served fails with `invalid_request`. An inferred `robust` mode
 never silently becomes `balanced` because a table is unavailable. Single-file deployments work only when the
 resolved profile matches that file.
 
-Tables loaded together must share one schema version. Served cost tables must agree on
-their repository, agent catalogue, and generative classifier order. In v3 bundles every
-profile must also share those properties and the same decision order. Select a directory or a single file with
-`--routing-tables` or `GH_AW_ROUTER_ROUTING_TABLES`, and mount or publish generated tables
-read-only.
+Tables loaded together must share one schema version, repository, agent catalogue, and generative
+classifier order. In v3 bundles every profile must also share the same decision order. Select a
+directory or a single file with `--routing-tables` or `GH_AW_ROUTER_ROUTING_TABLES`, and mount or
+publish generated tables read-only.
 
 The loader supports `schema_version` 2 and 3. Version 2 replaced
-the `explain` task type with `analyze` and `review`, so version 1 tables no longer load. A table
-declares one fixed `cost` profile (or a legacy `cost-speed` profile) and carries no
-default-effort aliases. This format marker remains independent because tables can be supplied
-through a file or mount without replacing the router image.
+the `explain` task type with `analyze` and `review`, so version 1 tables no longer load. Each table
+declares one fixed `cost` profile and carries no default-effort aliases. This format marker
+remains independent because tables can be supplied through a file or mount without replacing the
+router image.
 
 [schemas/routing-table.v2.schema.json](schemas/routing-table.v2.schema.json) specifies the
 table file format as a JSON Schema. The loader also enforces rules that relate parts of a table
@@ -431,52 +429,28 @@ its `schema_version`. The bundled production tables are v3, and their decision o
 only `github-copilot/microsoft-decision-1-1`. Deploy a v3-capable reader before mounting a
 generated v3 bundle, and replace all profiles together.
 
-### Cost-only migration and release gates
+### Cost-only routing contract
 
-Released-reader compatibility:
+Released-reader history:
 
-| AWF image tag | Router | Three-cost-table bundle | Speed behavior |
+| AWF image tag | Router | Bundle shape | Speed behavior |
 | --- | --- | --- | --- |
-| `0.29.16` | `0.3.1` | Validated with `validate-data` and the route example; six-table default also validates | Still serves speed when its tables are loaded; not the retirement contract |
-| Next AWF release (not yet published) | `0.4.0` | Both bundle shapes covered by the reader tests, with required-cost validation | Rejects speed even with the legacy bundle |
+| `0.29.16` | `0.3.1` | Six tables (also accepted three cost tables) | Served `cost-speed` when loaded |
+| `0.29.17` to `0.29.23` | `0.4.0` to `0.5.1` | Accepted three cost tables or legacy six-table bundles | Rejected `cost-speed` requests; ignored legacy `cost-speed` tables |
+| Post-`0.29.23` | `0.6.0` | Three `cost` tables only | Rejects `cost-speed` requests and `cost-speed` table files |
 
-The released `0.29.16` compatibility check used
-`ghcr.io/github/gh-aw-firewall/router@sha256:b532a1b62ff3ab458ff03471b675ba0a27675d5836dbc7578bca493b051a7325`.
-It establishes a released cost-only consumer, not support for the new retirement contract or
-strict complete-bundle validation in that older reader.
+Router **0.6.0** removes the bundled `cost-speed` tables and stops accepting `cost-speed` table
+files in the loader. `/capabilities` advertises only `cost` profiles, `cost-speed` table files
+fail fast at startup and during `validate-data`, and explicit `cost-speed` requests continue to
+fail with HTTP 422 `invalid_json` and an `unsupported routing goal "cost-speed"` detail. The CLI
+reports the same error. Choose `cost` and an appropriate mode deliberately; there is no speed
+alias or automatic conversion. `cost/auto` still uses the classifier recommendation and falls back
+to balanced when the classification is absent or unknown.
 
-Router **0.4.0** is the cost-only serving contract: `/capabilities` advertises only cost,
-and explicit `cost-speed` requests fail with HTTP 422 `invalid_json` and an
-`unsupported routing goal "cost-speed"` detail. The CLI reports the same error.
-Choose `cost` and an appropriate mode deliberately; there is no speed alias or automatic
-conversion. `cost/auto` still uses the classifier recommendation and falls back to balanced
-when the classification is absent or unknown. Fixed cost rankings are unchanged.
-
-Coordinate rollout with [github/gh-aw#78930](https://github.com/github/gh-aw/issues/78930):
-
-1. Announce the compiler deprecation and migration window. Migrate supported speed sources
-   and imports to an explicitly chosen cost level, and recompile existing workflow locks with
-   the migrated compiler. Do not deploy the retiring reader to speed-using locks before the
-   announced window ends. Incompatible locks must fail, not silently route by cost.
-2. Publish and pin a tested AWF release containing router 0.4.0 and its matching OpenAPI
-   document and API-proxy companion. This source version is **not evidence of a published
-   release**. Record the AWF release tag and registry digest in the compiler pin update;
-   verify `--version`, `/capabilities`, `validate-data`, `/classify`, and `/route` against both
-   bundle shapes before rolling out that pin.
-3. Only after that reader is available and the compiler migration window has ended, switch
-   the separately maintained table producer and publication/packaging to three cost tables.
-   The six table files and packaging glob are intentionally retained in this change: it is
-   the reader migration, not the producer cutover. No migration deadline is asserted here.
-
-The HTTP corpus runs against three- and six-table bundles, and bundle regression tests
-compare fixed and automatic cost routing across every label cell. Missing or invalid required
-cost tables are rejected for either bundle shape. Published table schemas v1/v2 stay frozen;
-schema v2 still describes readable legacy files, not the set of served request goals.
-The cost-only migration itself does not require a change in table format.
-
-Keep old six-table release artifacts, image digests, schemas, and matching contracts available
-for old pinned readers. Never replace bytes under an old release or digest. Do not pair a new
-cost-only producer bundle with an unvalidated old compiler/reader combination.
+Published table schemas v1, v2, and v3 stay frozen and unchanged; the three `cost` profiles are a
+valid subset of those frozen schemas. Keep old six-table release artifacts, image digests,
+schemas, and matching contracts available for old pinned readers. Never replace bytes under an old
+release or digest.
 
 ## Container
 
@@ -543,17 +517,16 @@ under old pins.
 ## Test fixtures
 
 [The routing-contract corpus](testdata/routing-contract) covers all four endpoints using
-synthetic model identities and six distinguishable table profiles. Each case names the method,
+synthetic model identities and three distinguishable cost table profiles. Each case names the method,
 path, expected status, optional headers and a complete request; default to
 `Content-Type: application/json` when headers are omitted. `raw_request` marks malformed JSON,
 and `request_valid: false` marks a schema-invalid object. The test-only `response_file`
 reference shares an exact classifier response between cases. A 204 response has no body.
 
-A case's optional `profiles` list restricts the table files loaded. Otherwise test both the
-three cost tables and all six legacy bundle files; either shape advertises only cost.
-Compare successful responses exactly, including choice order, effort omission, and prompt
+A case's optional `profiles` list restricts the table files loaded. Otherwise test the three cost
+tables. Compare successful responses exactly, including choice order, effort omission, and prompt
 strings. For errors, compare status and the stable `code`; `detail` is diagnostic text, not a
-promise. The Go tests build the six tables in `corpus_test.go` and replay every case through the
+promise. The Go tests build the three cost tables in `corpus_test.go` and replay every case through the
 HTTP handler, and the container tests replay them against the image with the tables mounted.
 They also require unique case IDs, a case for every endpoint, and `explicit-*` route cases that
 cover all three cost profiles and reject the retired speed profiles. The fake model identities
