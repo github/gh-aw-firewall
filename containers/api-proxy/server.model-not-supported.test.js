@@ -205,6 +205,7 @@ describe('proxyRequest copilot model-not-supported retry', () => {
     const req = makeReq();
     const res = makeRes();
     proxyRequest(req, res, 'api.githubcopilot.com', { Authorization: '******' }, 'copilot');
+    req.emit('data', Buffer.from('{"model":"gpt-4o","messages":[]}'));
     req.emit('end');
     await flushPromises();
 
@@ -243,6 +244,7 @@ describe('proxyRequest copilot model-not-supported retry', () => {
     const req = makeReq();
     const res = makeRes();
     proxyRequest(req, res, 'api.githubcopilot.com', { Authorization: '******' }, 'copilot');
+    req.emit('data', Buffer.from('{"model":"gpt-4o","messages":[]}'));
     req.emit('end');
     await flushPromises();
 
@@ -274,6 +276,7 @@ describe('proxyRequest copilot model-not-supported retry', () => {
     const req = makeReq();
     const res = makeRes();
     proxyRequest(req, res, 'api.githubcopilot.com', { Authorization: '******' }, 'copilot');
+    req.emit('data', Buffer.from('{"model":"gpt-4o","messages":[]}'));
     req.emit('end');
     await flushPromises();
 
@@ -300,6 +303,7 @@ describe('proxyRequest copilot model-not-supported retry', () => {
     const req = makeReq();
     const res = makeRes();
     proxyRequest(req, res, 'api.githubcopilot.com', { Authorization: '******' }, 'copilot');
+    req.emit('data', Buffer.from('{"model":"gpt-4o","messages":[]}'));
     req.emit('end');
     await flushPromises();
 

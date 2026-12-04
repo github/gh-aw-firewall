@@ -331,7 +331,7 @@ unidentifiable model (including malformed JSON, a missing model, or a non-string
 or empty model) return HTTP 403 with `model_policy_violation` and reason
 `model_unverifiable`. Native Gemini, Vertex, and Bedrock model routes use the
 model in the upstream URL, regardless of listener. Requests whose URL cannot
-be classified are also rejected while a model policy is configured.
+be classified are also rejected while a model policy applies.
 Non-inference endpoints, including multipart file uploads, are otherwise unaffected.
 
 For gh-aw workflows, `models.allowed` and `models.blocked` set this request
