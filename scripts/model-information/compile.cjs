@@ -54,8 +54,8 @@ const httpsUrl = value => {
   }
 };
 
-// Coding tiers and release dates only order already eligible models. They live outside the canonical
-// record schema because every released catalogue reader rejects snapshots whose schema hash changes.
+// Coding tiers, release dates and vendors only order already eligible models. They live outside the
+// canonical record schema because every released catalogue reader rejects snapshots whose schema hash changes.
 function validateCodingTiers(document) {
   const provenance = document?.provenance;
   if (document?.schemaVersion !== 1 ||
@@ -72,22 +72,25 @@ function validateCodingTiers(document) {
   for (const [index, entry] of document.entries.entries()) {
     const at = `entries[${index}]`;
     if (!entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry)
-      .some(key => !['lookupId', 'codingTier', 'releaseDate', 'evidence'].includes(key))) {
-      errors.push(`${at}: expected only lookupId, codingTier, releaseDate and evidence`);
+      .some(key => !['lookupId', 'codingTier', 'releaseDate', 'vendor', 'evidence'].includes(key))) {
+      errors.push(`${at}: expected only lookupId, codingTier, releaseDate, vendor and evidence`);
       continue;
     }
-    const { lookupId, codingTier, releaseDate, evidence } = entry;
+    const { lookupId, codingTier, releaseDate, vendor, evidence } = entry;
     if (typeof lookupId !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(lookupId)) {
       errors.push(`${at}: lookupId must be a normalized lookup ID such as gpt-5-3-codex`);
       continue;
     }
     if (lookupId <= previous) errors.push(`${at}: ${lookupId} is duplicated or out of order`);
     previous = lookupId;
-    if (codingTier === undefined && releaseDate === undefined) {
-      errors.push(`${at}: ${lookupId} needs a coding tier or a release date`);
+    if (codingTier === undefined && releaseDate === undefined && vendor === undefined) {
+      errors.push(`${at}: ${lookupId} needs a coding tier, a release date or a vendor`);
     }
     if (codingTier !== undefined && !codingTiers.includes(codingTier)) {
       errors.push(`${at}: ${lookupId} coding tier must be one of ${codingTiers.join(', ')}`);
+    }
+    if (vendor !== undefined && (typeof vendor !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(vendor))) {
+      errors.push(`${at}: ${lookupId} vendor must be a lowercase provider name such as openai`);
     }
     if (releaseDate !== undefined) {
       const time = typeof releaseDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(releaseDate)
@@ -270,6 +273,7 @@ function compile() {
     {
       ...(entry.codingTier !== undefined ? { tier: entry.codingTier } : {}),
       ...(entry.releaseDate !== undefined ? { releaseDate: entry.releaseDate } : {}),
+      ...(entry.vendor !== undefined ? { vendor: entry.vendor } : {}),
     },
   ]));
   const generatedAt = latestTimestamp([{ at: imported.retrievedAt }, mapping.provenance,

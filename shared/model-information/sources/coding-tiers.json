@@ -12,6 +12,7 @@
       "lookupId": "claude-fable-5",
       "codingTier": "premium",
       "releaseDate": "2026-06-09",
+      "vendor": "anthropic",
       "evidence": [
         {
           "url": "https://www.anthropic.com/news/claude-fable-5-mythos-5",
@@ -27,6 +28,7 @@
       "lookupId": "claude-fable-5-1",
       "codingTier": "premium",
       "releaseDate": "2026-09-01",
+      "vendor": "anthropic",
       "evidence": [
         {
           "url": "https://www.anthropic.com/claude-fable-and-mythos-5-1",
@@ -42,6 +44,7 @@
       "lookupId": "claude-fable-5-2",
       "codingTier": "premium",
       "releaseDate": "2026-11-09",
+      "vendor": "anthropic",
       "evidence": [
         {
           "url": "https://www.anthropic.com/claude-fable-and-mythos-5-2",
@@ -57,6 +60,7 @@
       "lookupId": "claude-haiku-4-5",
       "codingTier": "lightweight",
       "releaseDate": "2025-10-15",
+      "vendor": "anthropic",
       "evidence": [
         {
           "url": "https://github.blog/changelog/2025-10-15-anthropics-claude-haiku-4-5-is-in-public-preview-for-github-copilot/",
@@ -72,6 +76,7 @@
       "lookupId": "claude-haiku-4-5-20251001",
       "codingTier": "lightweight",
       "releaseDate": "2025-10-15",
+      "vendor": "anthropic",
       "evidence": [
         {
           "url": "https://platform.claude.com/docs/en/models/haiku-4-5/overview",
@@ -87,6 +92,7 @@
       "lookupId": "claude-haiku-5-5",
       "codingTier": "lightweight",
       "releaseDate": "2026-10-07",
+      "vendor": "anthropic",
       "evidence": [
         {
           "url": "https://github.blog/changelog/2026-10-07-claude-haiku-5-5-in-github-copilot/",
@@ -98,6 +104,7 @@
       "lookupId": "claude-mythos-5",
       "codingTier": "premium",
       "releaseDate": "2026-06-09",
+      "vendor": "anthropic",
       "evidence": [
         {
           "url": "https://www.anthropic.com/news/claude-fable-5-mythos-5",
@@ -109,6 +116,7 @@
       "lookupId": "claude-mythos-5-1",
       "codingTier": "premium",
       "releaseDate": "2026-09-01",
+      "vendor": "anthropic",
       "evidence": [
         {
           "url": "https://www.anthropic.com/claude-fable-and-mythos-5-1",
@@ -124,6 +132,7 @@
       "lookupId": "claude-mythos-preview",
       "codingTier": "premium",
       "releaseDate": "2026-04-07",
+      "vendor": "anthropic",
       "evidence": [
         {
           "url": "https://www.anthropic.com/glasswing",
@@ -138,6 +147,7 @@
     {
       "lookupId": "claude-opus-4-6",
       "codingTier": "premium",
+      "vendor": "anthropic",
       "evidence": [
         {
           "url": "https://platform.claude.com/docs/en/about-claude/models/overview",
@@ -148,6 +158,7 @@
     {
       "lookupId": "claude-opus-4-7",
       "codingTier": "premium",
+      "vendor": "anthropic",
       "evidence": [
         {
           "url": "https://platform.claude.com/docs/en/about-claude/models/overview",
@@ -159,6 +170,7 @@
       "lookupId": "claude-opus-4-8",
       "codingTier": "premium",
       "releaseDate": "2026-05-28",
+      "vendor": "anthropic",
       "evidence": [
         {
           "url": "https://github.blog/changelog/2026-05-28-claude-opus-4-8-is-generally-available-for-github-copilot/",
@@ -174,10 +186,15 @@
       "lookupId": "claude-opus-5",
       "codingTier": "premium",
       "releaseDate": "2026-07-24",
+      "vendor": "anthropic",
       "evidence": [
         {
           "url": "https://github.blog/changelog/2026-07-24-claude-opus-5-is-now-available-in-github-copilot/",
           "quote": "It is designed for complex, long-running coding tasks that require careful reasoning, effective tool use, and reliable execution across multiple steps."
+        },
+        {
+          "url": "https://github.blog/changelog/2026-07-24-claude-opus-5-is-now-available-in-github-copilot/",
+          "quote": "Claude Opus 5, Anthropic’s newest Opus model, is now available in GitHub Copilot."
         }
       ]
     },
@@ -185,6 +202,7 @@
       "lookupId": "claude-opus-5-5",
       "codingTier": "premium",
       "releaseDate": "2026-09-22",
+      "vendor": "anthropic",
       "evidence": [
         {
           "url": "https://github.blog/changelog/2026-09-22-claude-opus-5-5-is-now-available-in-github-copilot/",
@@ -195,6 +213,7 @@
     {
       "lookupId": "claude-sonnet-4-5",
       "codingTier": "standard",
+      "vendor": "anthropic",
       "evidence": [
         {
           "url": "https://platform.claude.com/docs/en/about-claude/models/overview",
@@ -206,6 +225,7 @@
       "lookupId": "claude-sonnet-4-6",
       "codingTier": "standard",
       "releaseDate": "2026-02-17",
+      "vendor": "anthropic",
       "evidence": [
         {
           "url": "https://github.blog/changelog/2026-02-17-claude-sonnet-4-6-is-now-generally-available-in-github-copilot/",
@@ -221,10 +241,15 @@
       "lookupId": "claude-sonnet-5",
       "codingTier": "standard",
       "releaseDate": "2026-06-30",
+      "vendor": "anthropic",
       "evidence": [
         {
           "url": "https://github.blog/changelog/2026-06-30-claude-sonnet-5-is-generally-available-for-github-copilot/",
           "quote": "It brings strong coding performance to everyday development and agentic workflows, giving developers a new Sonnet-class option for tasks across the IDE and CLI."
+        },
+        {
+          "url": "https://github.blog/changelog/2026-06-30-claude-sonnet-5-is-generally-available-for-github-copilot/",
+          "quote": "Claude Sonnet 5 is Anthropic’s latest Sonnet-class model, now available in GitHub Copilot."
         }
       ]
     },
@@ -232,16 +257,22 @@
       "lookupId": "claude-sonnet-5-5",
       "codingTier": "standard",
       "releaseDate": "2026-09-28",
+      "vendor": "anthropic",
       "evidence": [
         {
           "url": "https://github.blog/changelog/2026-09-28-claude-sonnet-5-5-in-github-copilot/",
           "quote": "It is designed for well-scoped everyday work like building features and fixing bugs."
+        },
+        {
+          "url": "https://github.blog/changelog/2026-09-28-claude-sonnet-5-5-in-github-copilot/",
+          "quote": "Claude Sonnet 5.5, Anthropic’s newest Sonnet model, is now generally available in GitHub Copilot."
         }
       ]
     },
     {
       "lookupId": "gemini-3-1-pro-preview",
       "codingTier": "premium",
+      "vendor": "google",
       "evidence": [
         {
           "url": "https://ai.google.dev/gemini-api/docs/models?hl=en",
@@ -253,6 +284,7 @@
       "lookupId": "gemini-3-8-flash",
       "codingTier": "lightweight",
       "releaseDate": "2026-09-02",
+      "vendor": "google",
       "evidence": [
         {
           "url": "https://blog.google/innovation-and-ai/models-and-research/gemini-models/3-8-flash-and-3-8-flash-cyber/",
@@ -268,6 +300,7 @@
       "lookupId": "gemini-4-argon",
       "codingTier": "premium",
       "releaseDate": "2026-10-01",
+      "vendor": "google",
       "evidence": [
         {
           "url": "https://blog.google/intl/en-mena/company-news/technology/gemini-4-argon-our-next-era-of-frontier-intelligence/",
@@ -283,6 +316,7 @@
       "lookupId": "gemini-4-carbon",
       "codingTier": "premium",
       "releaseDate": "2026-10-28",
+      "vendor": "google",
       "evidence": [
         {
           "url": "https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-carbon/",
@@ -294,6 +328,7 @@
       "lookupId": "gemini-4-hydrogen",
       "codingTier": "lightweight",
       "releaseDate": "2026-11-12",
+      "vendor": "google",
       "evidence": [
         {
           "url": "https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-hydrogen/",
@@ -309,6 +344,7 @@
       "lookupId": "gemini-4-neon",
       "codingTier": "standard",
       "releaseDate": "2026-11-18",
+      "vendor": "google",
       "evidence": [
         {
           "url": "https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-neon/",
@@ -324,6 +360,7 @@
       "lookupId": "gpt-5-3-codex",
       "codingTier": "standard",
       "releaseDate": "2026-02-05",
+      "vendor": "openai",
       "evidence": [
         {
           "url": "https://github.blog/changelog/2026-05-17-gpt-5-3-codex-is-now-the-base-model-for-copilot-business-and-enterprise/",
@@ -343,6 +380,7 @@
       "lookupId": "gpt-5-4-mini",
       "codingTier": "lightweight",
       "releaseDate": "2026-03-17",
+      "vendor": "openai",
       "evidence": [
         {
           "url": "https://openai.com/index/introducing-gpt-5-4-mini-and-nano/",
@@ -358,6 +396,7 @@
       "lookupId": "gpt-5-4-mini-2026-03-17",
       "codingTier": "lightweight",
       "releaseDate": "2026-03-17",
+      "vendor": "openai",
       "evidence": [
         {
           "url": "https://openai.com/index/introducing-gpt-5-4-mini-and-nano/",
@@ -373,6 +412,7 @@
       "lookupId": "gpt-5-4-nano",
       "codingTier": "lightweight",
       "releaseDate": "2026-03-17",
+      "vendor": "openai",
       "evidence": [
         {
           "url": "https://openai.com/index/introducing-gpt-5-4-mini-and-nano/",
@@ -384,6 +424,7 @@
       "lookupId": "gpt-5-5",
       "codingTier": "standard",
       "releaseDate": "2026-04-23",
+      "vendor": "openai",
       "evidence": [
         {
           "url": "https://openai.com/index/introducing-gpt-5-5/",
@@ -399,6 +440,7 @@
       "lookupId": "gpt-5-6",
       "codingTier": "standard",
       "releaseDate": "2026-06-26",
+      "vendor": "openai",
       "evidence": [
         {
           "url": "https://developers.openai.com/api/docs/models/gpt-5.6-sol.md",
@@ -414,6 +456,7 @@
       "lookupId": "gpt-5-6-luna",
       "codingTier": "lightweight",
       "releaseDate": "2026-06-26",
+      "vendor": "openai",
       "evidence": [
         {
           "url": "https://community.openai.com/t/introducing-gpt-5-6-series-sol-terra-and-luna-coming-july-9-10am-pt/1384931",
@@ -425,6 +468,7 @@
       "lookupId": "gpt-5-6-sol",
       "codingTier": "standard",
       "releaseDate": "2026-06-26",
+      "vendor": "openai",
       "evidence": [
         {
           "url": "https://community.openai.com/t/introducing-gpt-5-6-series-sol-terra-and-luna-coming-july-9-10am-pt/1384931",
@@ -444,6 +488,7 @@
       "lookupId": "gpt-5-6-terra",
       "codingTier": "standard",
       "releaseDate": "2026-06-26",
+      "vendor": "openai",
       "evidence": [
         {
           "url": "https://community.openai.com/t/introducing-gpt-5-6-series-sol-terra-and-luna-coming-july-9-10am-pt/1384931",
@@ -455,6 +500,7 @@
       "lookupId": "gpt-6-1-sol",
       "codingTier": "standard",
       "releaseDate": "2026-09-29",
+      "vendor": "openai",
       "evidence": [
         {
           "url": "https://openai.com/research/index/release/",
@@ -466,10 +512,15 @@
       "lookupId": "gpt-6-1-terra",
       "codingTier": "standard",
       "releaseDate": "2026-10-26",
+      "vendor": "openai",
       "evidence": [
         {
           "url": "https://github.blog/changelog/2026-10-26-gpt-6-1-terra-in-github-copilot/",
           "quote": "It is designed for everyday agentic coding and terminal work at a lower cost than GPT-6.1 Sol."
+        },
+        {
+          "url": "https://github.blog/changelog/2026-10-26-gpt-6-1-terra-in-github-copilot/",
+          "quote": "GPT-6.1 Terra, OpenAI’s newest model, is now generally available in GitHub Copilot."
         }
       ]
     },
@@ -477,6 +528,7 @@
       "lookupId": "gpt-6-2-astra",
       "codingTier": "premium",
       "releaseDate": "2026-11-17",
+      "vendor": "openai",
       "evidence": [
         {
           "url": "https://community.openai.com/t/gpt-6-2-astra-and-sol-are-now-available/1417531",
@@ -492,6 +544,7 @@
       "lookupId": "gpt-6-2-sol",
       "codingTier": "standard",
       "releaseDate": "2026-11-17",
+      "vendor": "openai",
       "evidence": [
         {
           "url": "https://github.blog/changelog/2026-11-17-openais-gpt-6-2-astra-and-gpt-6-2-sol-now-available/",
@@ -507,6 +560,7 @@
       "lookupId": "gpt-6-astra",
       "codingTier": "premium",
       "releaseDate": "2026-09-03",
+      "vendor": "openai",
       "evidence": [
         {
           "url": "https://openai.com/index/gpt-6-astra/",
@@ -522,10 +576,15 @@
       "lookupId": "gpt-6-luna",
       "codingTier": "lightweight",
       "releaseDate": "2026-09-22",
+      "vendor": "openai",
       "evidence": [
         {
           "url": "https://github.blog/changelog/2026-09-22-openais-gpt-6-sol-and-gpt-6-luna-now-available/",
           "quote": "A lightweight, cost-efficient model for smaller, faster tasks and the lowest-cost option in the GPT-6 family."
+        },
+        {
+          "url": "https://github.blog/changelog/2026-09-22-openais-gpt-6-sol-and-gpt-6-luna-now-available/",
+          "quote": "OpenAI’s GPT-6 family is expanding in GitHub Copilot with two additional models: GPT-6 Sol, and GPT-6 Luna."
         }
       ]
     },
@@ -533,10 +592,15 @@
       "lookupId": "gpt-6-sol",
       "codingTier": "standard",
       "releaseDate": "2026-09-22",
+      "vendor": "openai",
       "evidence": [
         {
           "url": "https://github.blog/changelog/2026-09-22-openais-gpt-6-sol-and-gpt-6-luna-now-available/",
           "quote": "A balanced model for interactive and agentic coding."
+        },
+        {
+          "url": "https://github.blog/changelog/2026-09-22-openais-gpt-6-sol-and-gpt-6-luna-now-available/",
+          "quote": "OpenAI’s GPT-6 family is expanding in GitHub Copilot with two additional models: GPT-6 Sol, and GPT-6 Luna."
         }
       ]
     },
@@ -544,6 +608,7 @@
       "lookupId": "grok-4-5",
       "codingTier": "standard",
       "releaseDate": "2026-07-16",
+      "vendor": "xai",
       "evidence": [
         {
           "url": "https://x.ai/news/grok-4-5",
@@ -555,6 +620,7 @@
       "lookupId": "grok-4-6",
       "codingTier": "standard",
       "releaseDate": "2026-08-12",
+      "vendor": "xai",
       "evidence": [
         {
           "url": "https://x.ai/news/grok-4-6",
@@ -566,16 +632,22 @@
       "lookupId": "grok-4-7",
       "codingTier": "standard",
       "releaseDate": "2026-09-21",
+      "vendor": "xai",
       "evidence": [
         {
           "url": "https://github.blog/changelog/2026-09-21-grok-4-7-is-now-available-in-github-copilot/",
           "quote": "Building on Grok 4.6, it is designed for agentic coding and complex, multistep workflows."
+        },
+        {
+          "url": "https://github.blog/changelog/2026-09-21-grok-4-7-is-now-available-in-github-copilot/",
+          "quote": "Grok 4.7, xAI’s latest reasoning model, is now rolling out in GitHub Copilot."
         }
       ]
     },
     {
       "lookupId": "kimi-k3",
       "codingTier": "standard",
+      "vendor": "moonshot-ai",
       "evidence": [
         {
           "url": "https://docs.github.com/en/copilot/reference/ai-models/model-comparison",
@@ -584,6 +656,10 @@
         {
           "url": "https://github.blog/changelog/2026-08-06-kimi-k3-is-now-available-in-github-copilot/",
           "quote": "Kimi K3, an open-weight model, is now generally available in GitHub Copilot."
+        },
+        {
+          "url": "https://docs.github.com/en/copilot/reference/ai-models/supported-models",
+          "quote": "Kimi K3 Moonshot AI GA"
         }
       ]
     },
@@ -591,6 +667,7 @@
       "lookupId": "mai-code-1-1-flash",
       "codingTier": "lightweight",
       "releaseDate": "2026-08-11",
+      "vendor": "microsoft",
       "evidence": [
         {
           "url": "https://github.blog/changelog/2026-08-11-mai-code-1-1-flash-available-in-github-copilot/",
@@ -602,10 +679,15 @@
       "lookupId": "mai-code-2",
       "codingTier": "standard",
       "releaseDate": "2026-11-17",
+      "vendor": "microsoft",
       "evidence": [
         {
           "url": "https://github.blog/changelog/2026-11-17-mai-code-2-and-mai-code-2-flash-in-github-copilot/",
           "quote": "A powerful, general purpose coding model built to help developers get from request to result with focused responses, practical code changes, and less unnecessary back and forth."
+        },
+        {
+          "url": "https://github.blog/changelog/2026-11-17-mai-code-2-and-mai-code-2-flash-in-github-copilot/",
+          "quote": "The next generation of Microsoft AI (MAI) coding models has arrived in GitHub Copilot. Introducing MAI Code 2 and MAI Code 2 Flash"
         }
       ]
     },
@@ -613,10 +695,15 @@
       "lookupId": "mai-code-2-flash",
       "codingTier": "lightweight",
       "releaseDate": "2026-11-17",
+      "vendor": "microsoft",
       "evidence": [
         {
           "url": "https://github.blog/changelog/2026-11-17-mai-code-2-and-mai-code-2-flash-in-github-copilot/",
           "quote": "A lightweight, cost-efficient coding model optimized for everyday development workflows."
+        },
+        {
+          "url": "https://github.blog/changelog/2026-11-17-mai-code-2-and-mai-code-2-flash-in-github-copilot/",
+          "quote": "The next generation of Microsoft AI (MAI) coding models has arrived in GitHub Copilot. Introducing MAI Code 2 and MAI Code 2 Flash"
         }
       ]
     }

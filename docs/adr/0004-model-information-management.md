@@ -233,9 +233,9 @@ for BYOK is not thereby a valid Copilot CLI completion model.
 
 ### Coding tier and release date
 
-Two model-level facts order models that are already eligible when the router
+Three model-level facts order models that are already eligible when the router
 cannot choose (github/gh-aw#80508). They never make a model eligible or keep one
-out, and a model missing either fact still runs.
+out, and a model missing any of them still runs.
 
 They live in `shared/model-information/sources/coding-tiers.json`, one entry per
 normalized lookup ID such as `gpt-5-3-codex`, so one entry covers every provider
@@ -254,9 +254,17 @@ Each entry has:
 - `codingTier`: `standard`, `premium`, `lightweight` or `none`;
 - `releaseDate`: the day of the model's first official announcement, as
   `YYYY-MM-DD`, no later than the file's review date, which itself can't be in
-  the future; and
+  the future;
+- `vendor`: the model developer's lowercase hyphen-separated provider name
+  matching the Provider column on GitHub's supported models page (for example
+  `openai`, `anthropic`, `google`, `microsoft`, `moonshot-ai`, `xai`) or the
+  developer's official documentation. It must come from evidence whose quote
+  names the developer or whose URL is the developer's own official site, never
+  inferred from the model ID. A vendor-only entry is allowed; omit `vendor` if
+  no official source names a developer. Vendor only orders already eligible
+  models within a tier; and
 - `evidence`: one or more `url` and `quote` pairs from official vendor or GitHub
-  sources that support the tier and the date.
+  sources that support the tier, date, and vendor.
 
 Label the tier by how the vendor positions the model's product line, not by how
 good or cheap the model looks today, so tiers stay stable as models improve.
@@ -279,7 +287,7 @@ For cases the table does not settle:
   was the GPT-5.6 flagship but has been positioned as balanced since GPT-6 Astra,
   so every Sol model is `standard`.
 - When the sources disagree or say nothing, omit that fact. An entry needs only
-  one of the two, and performance comparisons never count as evidence.
+  one of the three, and performance comparisons never count as evidence.
 - Models that can never enter an automatic pool, such as Decisions-only,
   embedding or picker-hidden models, need no entry.
 
@@ -1379,7 +1387,7 @@ The broader pricing/eligibility migration remains separately gated.
 | `shared/model-information/sources/pricing-reference.json` (reviewed reference coverage, provider documentation and dates; rates derive from canonical tiers, with explicitly recorded reasoning-equals-output baseline) | `containers/api-proxy/ai-credits-pricing-reference.json` | Active test oracle only, not a runtime configured catalogue or feed. |
 | `shared/model-information/sources/mapping.json` (pinned endpoint family/ordering, patterns, routing, provenance) | `docs/model-api-mapping.json`, `containers/api-proxy/model-api-mapping.json` | Active byte-identical compatibility format, no routing behavior change. |
 | `shared/model-information/sources/target.json` (#10029/#10030 evidence and exact corrections) | `shared/model-information/target.generated.json`, `baseline-to-target.generated.json` | Staged only; named changes require explicit Gates 4–6 activation/review. |
-| `shared/model-information/sources/coding-tiers.json` (coding tier and first-announcement date per lookup ID, with quoted evidence; see [Coding tier and release date](#coding-tier-and-release-date)) | `containers/api-proxy/model-information.coding-tiers.generated.json`; validated by `models:check` and counted in the catalogue revision | Active for the routing fallback only. Never exposed through `/reflect` and not published; kept outside the canonical schema so published snapshot hashes are unchanged. |
+| `shared/model-information/sources/coding-tiers.json` (coding tier, first-announcement date, and vendor per lookup ID, with quoted evidence; see [Coding tier and release date](#coding-tier-and-release-date)) | `containers/api-proxy/model-information.coding-tiers.generated.json`; validated by `models:check` and counted in the catalogue revision | Active for the routing fallback only. Never exposed through `/reflect` and not published; kept outside the canonical schema so published snapshot hashes are unchanged. |
 | Complete assembled maintained sources | `shared/model-information/catalog.generated.json`, `manifest.generated.json` | Static validated exports; not a central feed or live resolver input. |
 | `containers/api-proxy/models.dev.catalog.json` and `shared/model-information/imported/legacy-models-dev.metadata.json` (pinned raw bytes and provenance, not a native billing-provider mapping) | Governed imported snapshot and `containers/api-proxy/model-information.fallback-pricing.generated.json` | Active only for OpenRouter's full qualified IDs. Native-provider compatibility associations in `sources/pricing-reference.json` are explicit legacy accounting policy, not verified current billing evidence. |
 
