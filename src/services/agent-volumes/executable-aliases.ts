@@ -36,7 +36,14 @@ function* files(
     }
     ancestors.add(identity);
     try {
-      for (const entry of fs.readdirSync(root)) {
+      let entries: string[];
+      try {
+        entries = fs.readdirSync(root);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EACCES') return;
+        throw error;
+      }
+      for (const entry of entries) {
         yield* files(path.join(root, entry), excluded, ancestors);
       }
     } finally {
