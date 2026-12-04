@@ -141,6 +141,7 @@ describe('proxyRequest anthropic deprecated beta handling', () => {
     const req = makeReq({ 'anthropic-beta': 'context-1m-2025-08-07,prompt-caching-2024-07-31' });
     const res = makeRes();
     proxyRequest(req, res, 'api.githubcopilot.com', { authorization: 'Bearer ghu_test' }, 'copilot');
+    req.emit('data', Buffer.from('{"model":"claude-sonnet-4.6","messages":[]}'));
     req.emit('end');
     await flushPromises();
 
@@ -202,6 +203,7 @@ describe('proxyRequest anthropic deprecated beta handling', () => {
     const copilotReq = makeReq({ 'anthropic-beta': 'context-1m-2025-08-07,prompt-caching-2024-07-31' });
     const copilotRes = makeRes();
     proxyRequest(copilotReq, copilotRes, 'api.githubcopilot.com', { authorization: 'Bearer ghu_test' }, 'copilot');
+    copilotReq.emit('data', Buffer.from('{"model":"claude-sonnet-4.6","messages":[]}'));
     copilotReq.emit('end');
     await flushPromises();
 
