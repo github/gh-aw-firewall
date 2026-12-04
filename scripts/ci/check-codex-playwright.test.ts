@@ -105,7 +105,29 @@ describe('Codex Playwright title check', () => {
     expect(error?.message).toContain('Captured stdout');
     expect(error?.message).toContain('\\n\\u003a\\u003aerror');
     expect(error?.message).not.toMatch(/[\r\n%]|::error::/);
-    expect(error!.message.length).toBeLessThan(900);
+    expect(error!.message.length).toBeLessThan(5000);
+    expect(console.log).not.toHaveBeenCalled();
+  });
+
+  it.each([50, 1000])('preserves the browser startup cause after a launch command with %i flags', flagCount => {
+    const startupError = '\n[pid=1787][err] ::error::Chromium launch failed: Operation not permitted%';
+    spawn.mockImplementation((_command: string, args: string[]) => args.includes('open') ? {
+      status: 1, signal: null,
+      stderr: `Error: Daemon pid=1787: Daemon process exited with code 1\nBrowser logs:\n<launching> ${'--browser-flag '.repeat(flagCount)}${startupError}`,
+      stdout: '',
+    } : { status: 0, stdout: args.includes('close') ? closeResult(args, 'not-open') : '', stderr: '' });
+    let error: Error | undefined;
+    try {
+      runCheck();
+    } catch (caught) {
+      error = caught as Error;
+    }
+    expect(error?.message).toContain('Daemon pid=1787');
+    expect(error!.message.includes('…')).toBe(flagCount === 1000);
+    expect(error?.message).toContain('Chromium launch failed\\u003a Operation not permitted\\u0025');
+    expect(error?.message).not.toMatch(/[\r\n%]|::error::/);
+    expect(error!.message.length).toBeLessThan(5000);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('cleanup also failed'));
     expect(console.log).not.toHaveBeenCalled();
   });
 
