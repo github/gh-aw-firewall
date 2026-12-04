@@ -28,9 +28,6 @@
  * repository content never appear.
  */
 
-import * as crypto from 'crypto';
-import * as fs from 'fs';
-import * as path from 'path';
 import type { EnclaveDynamicPolicy } from '../types/enclave-options';
 import { logger } from '../logger';
 import type { EnclaveInformationBudgetLedger } from './information-budget';
@@ -49,6 +46,8 @@ import {
   type DelegationIdentity,
 } from './delegation-control-client';
 import type { EnclaveDynamicDelegationHandoff } from './dynamic-delegation-handoff';
+import { createDynamicDelegationIdentity } from './dynamic-delegation-admission';
+import { hashForAudit, writeDynamicDelegationAudit } from './dynamic-delegation-audit';
 import {
   DELEGATION_CHANNEL_VERSION,
   type DelegationAdmissionRequestMessage,
@@ -57,6 +56,9 @@ import {
   type DelegationSettlementReceiptMessage,
 } from './dynamic-delegation-protocol';
 
+export { deriveDelegationIdempotencyKey } from './dynamic-delegation-admission';
+export { hashForAudit } from './dynamic-delegation-audit';
+
 /**
  * Stable enclave-entry identifier. AWF accepts at most one agent entry per
  * run, so a fixed token is both stable across an AWF restart inside the same
@@ -64,12 +66,6 @@ import {
  * any private selector material.
  */
 export const ENCLAVE_DYNAMIC_ENTRY_ID = 'agent';
-
-/** Extra seconds allowed beyond the invocation timeout for broker overhead. */
-const INVOCATION_DEADLINE_GRACE_SECONDS = 30;
-
-/** Bound on one audit line, so a pathological value cannot fill the disk. */
-const MAX_AUDIT_LINE_BYTES = 4 * 1024;
 
 export interface DynamicDelegationRunIdentity {
   /** Must equal the compiler envelope's `run_id`. */
@@ -89,28 +85,6 @@ export function resolveDynamicDelegationRunId(env: NodeJS.ProcessEnv): string | 
   if (typeof runId !== 'string' || !/^[0-9]{1,20}$/.test(runId)) return undefined;
   if (typeof attempt !== 'string' || !/^[0-9]{1,10}$/.test(attempt)) return undefined;
   return `${runId}-${attempt}`;
-}
-
-/** Truncated SHA-256, so an audit record can correlate without disclosing. */
-export function hashForAudit(value: string): string {
-  return crypto.createHash('sha256').update(value, 'utf8').digest('hex').slice(0, 16);
-}
-
-/**
- * Derives the idempotency key mcpg dedupes retries on. It is a pure function
- * of the invocation binding, so an exact retry replays the same identity and a
- * different selector can never reuse another invocation's key.
- */
-export function deriveDelegationIdempotencyKey(
-  runId: string,
-  entryId: string,
-  invocationId: string,
-  selector: string,
-): string {
-  return crypto
-    .createHash('sha256')
-    .update([runId, entryId, invocationId, selector].join('\u0000'), 'utf8')
-    .digest('hex');
 }
 
 export interface DynamicDelegationServiceOptions {
@@ -263,26 +237,15 @@ export class DynamicDelegationService {
       return this.deny(request);
     }
 
-    const requestedTtlSeconds = this.policy.limits.timeoutSeconds;
-    const invocationExpiresAt = new Date(
-      Date.now() + (requestedTtlSeconds + INVOCATION_DEADLINE_GRACE_SECONDS) * 1000,
-    );
     let identity: DelegationIdentity;
     try {
-      identity = await this.client.createOrConfirm({
+      identity = await createDynamicDelegationIdentity(this.client, {
         runId: this.identity.runId,
         enclaveEntryId: this.identity.entryId,
         invocationId: request.invocationId,
         repository: outcome.repo,
         schemaHash: request.schemaHash,
-        requestedTtlSeconds,
-        invocationExpiresAt,
-        idempotencyKey: deriveDelegationIdempotencyKey(
-          this.identity.runId,
-          this.identity.entryId,
-          request.invocationId,
-          outcome.repo,
-        ),
+        requestedTtlSeconds: this.policy.limits.timeoutSeconds,
         ...(outcome.defaultBranchSha === undefined
           ? {}
           : { admittedDefaultBranchSha: outcome.defaultBranchSha }),
@@ -444,41 +407,7 @@ export class DynamicDelegationService {
     };
   }
 
-  /**
-   * Appends one bounded, structured, redacted audit record.
-   *
-   * Callers pass only hashed selectors and handles, counts, and enumerated
-   * categories. The record is truncated rather than dropped so a pathological
-   * value can neither fill the disk nor silence the stream.
-   */
   private audit(event: string, fields: Record<string, unknown>): void {
-    let line: string;
-    try {
-      line = JSON.stringify({
-        ts: new Date().toISOString(),
-        component: 'enclave-dynamic-delegation',
-        runId: this.identity.runId,
-        entryId: this.identity.entryId,
-        event,
-        ...fields,
-      });
-    } catch {
-      line = JSON.stringify({ ts: new Date().toISOString(), event, error: 'unserializable' });
-    }
-    if (Buffer.byteLength(line, 'utf8') > MAX_AUDIT_LINE_BYTES) {
-      line = JSON.stringify({
-        ts: new Date().toISOString(),
-        component: 'enclave-dynamic-delegation',
-        event,
-        truncated: true,
-      });
-    }
-    try {
-      fs.mkdirSync(path.dirname(this.auditPath), { recursive: true, mode: 0o700 });
-      fs.appendFileSync(this.auditPath, `${line}\n`, { mode: 0o600 });
-    } catch {
-      // Audit is best-effort on a full or read-only disk; the operator-facing
-      // logger already carries every failure that blocks admissions.
-    }
+    writeDynamicDelegationAudit(this.auditPath, this.identity, event, fields);
   }
 }

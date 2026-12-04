@@ -4,6 +4,13 @@ import {
   verifyNvxConfinement,
   type NvxConfinementVerifierDependencies,
 } from './confinement';
+import { verifyNvxCgroup } from './confinement-verify-cgroup';
+import {
+  verifyNvxNamespaces,
+  verifyNvxProcessIdentity,
+  verifyStableNvxProcessIdentity,
+} from './confinement-verify-process';
+import { verifyNvxThreads } from './confinement-verify-threads';
 
 const PID = 4242;
 const LAUNCHER_PID = 4200;
@@ -305,6 +312,136 @@ describe('NVX host confinement', () => {
       memoryMax: String(768 * 1024 * 1024),
       cpuMax: '300000 100000',
       pidsMax: '256',
+    });
+  });
+
+  describe('NVX confinement verification modules', () => {
+    const procDirectory = `/proc/${PID}`;
+
+    it.each([
+      [{ finalStartTime: '33333' },
+        `NVX confinement detected a process identity race: OpenVMM pid ${PID} ` +
+        'start time changed from 11111 to 33333'],
+      [{ finalExecutableIdentityMismatch: true },
+        'NVX confinement detected a process identity race: OpenVMM executable changed from ' +
+        '"/trusted/openvmm" (10:20) to "/trusted/openvmm" (10:21)'],
+    ])('rechecks the original process identity with %j', async (overrides, message) => {
+      const deps = dependencies(overrides);
+      const initialIdentity = await verifyNvxProcessIdentity(
+        procDirectory, '/trusted/openvmm', deps,
+      );
+
+      expect(initialIdentity).toEqual({
+        startTimeTicks: '11111',
+        executable: '/trusted/openvmm',
+        executableIdentity: { dev: 10n, ino: 20n },
+      });
+      await expect(verifyStableNvxProcessIdentity(
+        procDirectory, PID, initialIdentity, deps,
+      )).rejects.toThrow(new Error(message));
+    });
+
+    it('rejects an executable link change even when its device and inode are unchanged', async () => {
+      const deps = dependencies();
+      const initialIdentity = await verifyNvxProcessIdentity(
+        procDirectory, '/trusted/openvmm', deps,
+      );
+      jest.mocked(deps.readlink).mockResolvedValueOnce('/replaced/openvmm');
+
+      await expect(verifyStableNvxProcessIdentity(
+        procDirectory, PID, initialIdentity, deps,
+      )).rejects.toThrow(new Error(
+        'NVX confinement detected a process identity race: OpenVMM executable changed from ' +
+        '"/trusted/openvmm" (10:20) to "/replaced/openvmm" (10:20)',
+      ));
+    });
+
+    it.each([
+      ['net:[1]', 'mnt:[4026533001]', 'NVX OpenVMM is not in the expected network namespace'],
+      ['net:[4026533000]', 'mnt:[1]',
+        'NVX OpenVMM is not in the expected filesystem jail namespace'],
+    ])('rejects namespace mismatches for %s and %s', async (network, mount, message) => {
+      const deps = dependencies();
+      jest.mocked(deps.readlink).mockResolvedValueOnce(network).mockResolvedValueOnce(mount);
+
+      await expect(verifyNvxNamespaces(
+        procDirectory, verificationOptions(), deps,
+      )).rejects.toThrow(new Error(message));
+    });
+
+    it('returns cgroup evidence independently with sorted, deduplicated expected PIDs', async () => {
+      const deps = dependencies({ cgroupPids: `${PID}\n${LAUNCHER_PID}\n` });
+      const options = {
+        ...verificationOptions(),
+        expectedCgroupPids: [PID, LAUNCHER_PID, PID],
+      };
+
+      await expect(verifyNvxCgroup(procDirectory, options, deps)).resolves.toEqual({
+        path: CGROUP,
+        membership: `/awf-nvx/${RUN_ID}`,
+        processIds: [LAUNCHER_PID, PID],
+        limits: options.cgroupLimits,
+      });
+      expect(deps.readFile).toHaveBeenCalledTimes(5);
+      for (const operation of ['readlink', 'readdir', 'realpath', 'stat'] as const) {
+        expect(deps[operation]).not.toHaveBeenCalled();
+      }
+    });
+
+    it('rejects cgroup membership before reading PIDs or limits', async () => {
+      const deps = dependencies({
+        extraFiles: { [`${procDirectory}/cgroup`]: '0::/unexpected\n' },
+      });
+
+      await expect(verifyNvxCgroup(
+        procDirectory, verificationOptions(), deps,
+      )).rejects.toThrow(new Error(
+        `NVX confinement found cgroup /unexpected, expected /awf-nvx/${RUN_ID}`,
+      ));
+      expect(deps.readFile).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['memory.max', 'memoryMax'],
+      ['cpu.max', 'cpuMax'],
+      ['pids.max', 'pidsMax'],
+    ] as const)('rejects an unexpected %s limit', async (fileName, key) => {
+      const options = verificationOptions();
+      const deps = dependencies({ extraFiles: { [`${CGROUP}/${fileName}`]: 'max\n' } });
+
+      await expect(verifyNvxCgroup(procDirectory, options, deps)).rejects.toThrow(new Error(
+        `NVX confinement found ${key}=max, expected ${options.cgroupLimits[key]}`,
+      ));
+    });
+
+    it('defers the final thread sample and rejects a new unconfined worker', async () => {
+      const worker = PID + 1;
+      const deps = dependencies({
+        taskListings: [[String(PID)], [String(PID), String(worker)]],
+        extraFiles: {
+          [`${procDirectory}/task/${worker}/stat`]: procStat(worker, '22223'),
+          [`${procDirectory}/task/${worker}/status`]: status(worker, { Seccomp: '0' }),
+        },
+      });
+      const threads = await verifyNvxThreads(procDirectory, verificationOptions(), deps);
+
+      expect(deps.readdir).toHaveBeenCalledTimes(1);
+      expect(deps.readFile).not.toHaveBeenCalledWith(
+        `${procDirectory}/task/${worker}/status`, 'utf8',
+      );
+      await expect(threads.verifyFinalThreadSet()).rejects.toThrow(new Error(
+        `NVX OpenVMM thread ${worker} does not have seccomp filter mode 2`,
+      ));
+      expect(deps.readdir).toHaveBeenCalledTimes(2);
+    });
+
+    it('requires the main thread in the final thread set', async () => {
+      const deps = dependencies({ taskListings: [[String(PID)], [String(PID + 1)]] });
+      const threads = await verifyNvxThreads(procDirectory, verificationOptions(), deps);
+
+      await expect(threads.verifyFinalThreadSet()).rejects.toThrow(new Error(
+        `NVX confinement final task set is missing main thread ${PID}`,
+      ));
     });
   });
 

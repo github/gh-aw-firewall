@@ -1,10 +1,33 @@
 import {
   CloudHypervisorVmmIdentityManager,
   cloudHypervisorVmmIdentityTestHelpers,
+  withCloudHypervisorDeviceAclLock,
 } from './vmm-identity';
 import { dependencies, tools } from './vmm-identity.test-utils';
 
 describe('CloudHypervisorVmmIdentityManager locking', () => {
+  it.each([
+    undefined,
+    '/run/awf-cloud-hypervisor/.recovery-device-acl-lock',
+  ])('releases the recovery lock after operation failure (directory: %s)', async (lockDirectory) => {
+    const base = dependencies();
+    const failure = new Error('device recovery failed');
+    const operation = jest.fn().mockRejectedValue(failure);
+
+    await expect(withCloudHypervisorDeviceAclLock(
+      tools,
+      operation,
+      base.deps,
+      lockDirectory,
+    )).rejects.toBe(failure);
+
+    const directory = lockDirectory ?? '/run/awf-cloud-hypervisor/.device-acl-lock';
+    expect(base.deps.mkdir).toHaveBeenCalledWith(directory, { mode: 0o700 });
+    expect(operation).toHaveBeenCalledTimes(1);
+    expect(base.deps.rm).toHaveBeenCalledWith(directory, { recursive: true, force: true });
+    expect(base.run).not.toHaveBeenCalled();
+  });
+
   it('serializes concurrent allocation calls on one manager', async () => {
     let releaseUseradd!: () => void;
     const useraddGate = new Promise<void>((resolve) => {
