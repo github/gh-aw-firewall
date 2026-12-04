@@ -1,0 +1,87 @@
+import type { AwfFileConfig } from '../config-file';
+
+export function mapApiProxyConfig(config: AwfFileConfig['apiProxy']): Record<string, unknown> {
+  const geminiTargetConfig = config?.targets?.gemini;
+  const antigravityTargetConfig = config?.targets?.antigravity;
+
+  return {
+    // apiProxy.enabled is ignored — API proxy is always on (see #6207).
+    // We deliberately don't map it to enableApiProxy to avoid triggering
+    // CLI deprecation warnings/errors from config-file values.
+    apiProxyCaCert: config?.caCert,
+    // apiProxy.enableTokenSteering is an alias for apiProxy.steering.budget;
+    // conflicting values are rejected by validateAwfFileConfig.
+    steeringBudget: config?.steering?.budget ?? config?.enableTokenSteering,
+    anthropicAutoCache: config?.anthropicAutoCache,
+    anthropicCacheTailTtl: config?.anthropicCacheTailTtl as '5m' | '1h' | undefined,
+    claudeHostedWeb: config?.hostedWeb?.claude,
+    codexHostedWeb: config?.hostedWeb?.codex,
+    geminiHostedWeb: config?.hostedWeb?.gemini,
+    maxAiCredits: config?.maxAiCredits === -1 || config?.maxAiCredits === 0
+      ? undefined
+      : config?.maxAiCredits,
+    defaultAiCreditsPricing: config?.defaultAiCreditsPricing,
+    apiProxyProviders: config?.providers,
+    modelPricingCatalog: config?.modelPricingCatalog,
+    modelCatalogue: config?.modelCatalogue,
+    modelMultipliers: config?.modelMultipliers,
+    defaultModelMultiplier: config?.defaultModelMultiplier,
+    maxModelMultiplierCap: config?.maxModelMultiplierCap,
+    maxRuns: config?.maxTurns ?? config?.maxRuns,
+    maxPermissionDenied: config?.maxPermissionDenied,
+    maxCacheMisses: config?.maxCacheMisses,
+    requestedModel: config?.requestedModel,
+    copilotTokenBroker: config?.copilotTokenBroker,
+    modelFallback: config?.modelFallback,
+    fallbackModels: config?.fallbackModels,
+    modelRouting: config?.routing,
+    copilotProviderType: config?.modelRouter?.providerType,
+    copilotProviderBaseUrl: config?.modelRouter?.baseUrl,
+    openaiApiTarget: config?.targets?.openai?.host,
+    openaiTrustedService: config?.targets?.openai?.trustedService,
+    anthropicTrustedService: config?.targets?.anthropic?.trustedService,
+    openaiBaseUrlEnv: config?.targets?.openai?.baseUrlEnv,
+    openaiApiBasePath: config?.targets?.openai?.basePath,
+    openaiApiAuthHeader: config?.targets?.openai?.authHeader,
+    openaiApiAuthScheme: config?.targets?.openai?.authScheme,
+    anthropicApiTarget: config?.targets?.anthropic?.host,
+    anthropicApiBasePath: config?.targets?.anthropic?.basePath,
+    anthropicApiAuthHeader: config?.targets?.anthropic?.authHeader,
+    anthropicApiAuthScheme: config?.targets?.anthropic?.authScheme,
+    copilotApiTarget: config?.targets?.copilot?.host,
+    copilotByokExtraHeaders: config?.targets?.copilot?.extraHeaders,
+    copilotByokExtraBodyFields: config?.targets?.copilot?.extraBodyFields,
+    copilotByokSessionId: config?.targets?.copilot?.sessionId,
+    geminiApiTarget: antigravityTargetConfig?.host ?? geminiTargetConfig?.host,
+    geminiApiBasePath: antigravityTargetConfig?.basePath ?? geminiTargetConfig?.basePath,
+    vertexApiTarget: config?.targets?.vertex?.host,
+    vertexApiBasePath: config?.targets?.vertex?.basePath,
+    modelAliases: config?.models,
+    allowedModels: config?.allowedModels,
+    disallowedModels: config?.disallowedModels,
+    debugTokens: config?.logging?.debugTokens,
+    tokenLogDir: config?.logging?.tokenLogDir,
+    captureBlockedRequests: config?.diagnostics?.captureBlockedRequests,
+    maxCapturedBytes: config?.diagnostics?.maxCapturedBytes,
+    authType: config?.auth?.type,
+    authProvider: config?.auth?.provider,
+    authOidcAudience: config?.auth?.oidcAudience,
+    authAzureTenantId: config?.auth?.azureTenantId,
+    authAzureClientId: config?.auth?.azureClientId,
+    authAzureScope: config?.auth?.azureScope,
+    authAzureCloud: config?.auth?.azureCloud,
+    authAwsRoleArn: config?.auth?.awsRoleArn,
+    authAwsRegion: config?.auth?.awsRegion,
+    authAwsRoleSessionName: config?.auth?.awsRoleSessionName,
+    authGcpWorkloadIdentityProvider: config?.auth?.gcpWorkloadIdentityProvider,
+    authGcpServiceAccount: config?.auth?.gcpServiceAccount,
+    authGcpScope: config?.auth?.gcpScope,
+    authDatabricksHost: config?.auth?.databricksHost,
+    authDatabricksClientId: config?.auth?.databricksClientId,
+    authAnthropicFederationRuleId: config?.auth?.anthropicFederationRuleId,
+    authAnthropicOrganizationId: config?.auth?.anthropicOrganizationId,
+    authAnthropicServiceAccountId: config?.auth?.anthropicServiceAccountId,
+    authAnthropicWorkspaceId: config?.auth?.anthropicWorkspaceId,
+    anthropicTokenUrl: config?.auth?.anthropicTokenUrl,
+  };
+}
