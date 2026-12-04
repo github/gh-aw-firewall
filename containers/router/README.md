@@ -427,8 +427,9 @@ reject decision-only identities, including ones written with efforts. The API pr
 also checks model roles for automatic selection at runtime.
 
 A published schema file never changes. Every table must validate against the schema for
-its `schema_version`. The bundled production tables are still v2. Deploy a v3-capable
-reader before mounting a generated v3 bundle, and replace all profiles together.
+its `schema_version`. The bundled production tables are v3, and their decision order lists
+only `github-copilot/microsoft-decision-1-1`. Deploy a v3-capable reader before mounting a
+generated v3 bundle, and replace all profiles together.
 
 ### Cost-only migration and release gates
 
