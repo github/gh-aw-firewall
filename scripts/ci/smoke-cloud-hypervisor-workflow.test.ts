@@ -12,6 +12,7 @@ const workflowFiles = [
 
 interface WorkflowFrontmatter {
   model?: string;
+  'model-routing'?: boolean;
   concurrency?: {
     'job-discriminator'?: string;
   };
@@ -154,20 +155,21 @@ describe('Copilot Cloud Hypervisor smoke compatibility', () => {
 
 describe('Smoke Cloud Hypervisor token-usage verification', () => {
   it('runs only after the agent job succeeds', () => {
-    for (const workflowFile of workflowFiles) {
-      const workflow = fs.readFileSync(workflowFile, 'utf-8');
+    const source = fs.readFileSync(workflowFiles[0], 'utf-8');
+    expect(source).toMatch(/verify_token_usage:\s+needs: agent\s+if: needs\.agent\.result == 'success'/);
 
-      expect(workflow).toMatch(
-        /^[ \t]*verify_token_usage:[ \t]*\r?\n(?:[ \t]*name:[^\r\n]*\r?\n)?[ \t]*needs:[ \t]*agent[ \t]*\r?\n[ \t]*if:[ \t]*needs\.agent\.result[ \t]*==[ \t]*'success'[ \t]*$/m,
-      );
-    }
+    const lock = fs.readFileSync(workflowFiles[1], 'utf-8');
+    const job = lock.split('\n  verify_token_usage:\n')[1];
+    expect(job).toMatch(/^\s+name: verify_token_usage\n\s+needs:\n\s+- agent\n\s+- detection\n/);
+    expect(job).toMatch(/^\s+if: .*needs\.detection\.outputs\.detection_success == 'true'.*needs\.agent\.result == 'success'/m);
   });
 
   it('precomputes the merged PR check and keeps the agent tool surface small', () => {
     const frontmatter = loadFrontmatter(workflowFiles[0]);
     const lock = fs.readFileSync(workflowFiles[1], 'utf-8');
 
-    expect(frontmatter.model).toBe('auto');
+    expect(frontmatter.model).toBeUndefined();
+    expect(frontmatter['model-routing']).toBe(false);
     expect(frontmatter.tools?.github).toBe(false);
     expect(frontmatter.steps).toEqual([
       {
@@ -177,23 +179,12 @@ describe('Smoke Cloud Hypervisor token-usage verification', () => {
           'gh pr list --repo "$GITHUB_REPOSITORY" --state merged --limit 1 --json number,title',
         ),
       },
+      { name: 'Syntax-check Cloud Hypervisor smoke checks', run: expect.any(String) },
     ]);
-    expect(lock).toContain('COPILOT_MODEL: auto');
+    expect(lock).not.toContain('GH_AW_COPILOT_MODEL_ROUTER_CONFIG_B64:');
     expect(lock).not.toContain('"list_pull_requests"');
 
-    const prompt = fs.readFileSync(workflowFiles[0], 'utf-8');
-    expect(prompt).toContain('read `/tmp/gh-aw/agent/merged-pr.json` with one');
-    expect(prompt).toContain('`cat` command.');
-    expect(prompt).toContain('Make exactly one bash invocation for all four checks, the summary, and safe');
-    expect(prompt).toContain("MERGED_PR_JSON=$(cat /tmp/gh-aw/agent/merged-pr.json 2>/dev/null || :)");
-    expect(prompt).toContain("jq -e 'type == \"array\" and length > 0'");
-    expect(prompt).toContain(
-      'if [ "$MERGED_PR_RESULT" != PASS ] || [ "$GITHUB_RESULT" != PASS ] || [ "$FILE_RESULT" != PASS ] || [ "$BLOCKED_RESULT" != PASS ]; then OVERALL_RESULT=FAIL; fi',
-    );
-    expect(prompt).toContain('cat <<\'EOF\'');
-    expect(prompt).toContain('/tmp/gh-aw/agent/comment-body.md');
-    expect(prompt).toContain('Use the existing summary file');
-    expect(prompt).toContain('without rewriting it');
+    expect(lock).toMatch(/-- \/bin\/bash -c '[^\n]*AWF_CLOUD_HYPERVISOR_SMOKE_CHECKS=1[\s\S]*?\|\| exit \$\?; "\$GH_AW_NODE_EXEC" "\$\{RUNNER_TEMP\}\/gh-aw\/actions\/copilot_harness\.cjs"/);
   });
 
   describe('Cloud Hypervisor smoke safe-output contract', () => {
@@ -218,14 +209,16 @@ describe('Smoke Cloud Hypervisor token-usage verification', () => {
     });
 
     it.each([
-      ['pull_request', '200', '', ['add_comment', 'add_labels'], 'PASS', 0],
-      ['pull_request', '503', '', ['add_comment'], 'FAIL', 0],
-      ['workflow_dispatch', '200', '', ['noop'], 'PASS', 0],
-      ['workflow_dispatch', '503', '', ['noop'], 'FAIL', 0],
-      ['pull_request', '200', 'add_comment', ['add_comment'], 'PASS', 9],
-      ['pull_request', '200', 'add_labels', ['add_comment', 'add_labels'], 'PASS', 9],
-      ['workflow_dispatch', '200', 'noop', ['noop'], 'PASS', 9],
-    ])('reports %s HTTP%s with %s failure as %j', (event, http, failedTool, expectedTypes, overall, status) => {
+      ['pull_request', '200', '403', '', ['add_comment', 'add_labels'], 'PASS', 0],
+      ['pull_request', '503', '000', '', ['add_comment'], 'FAIL', 0],
+      ['pull_request', '200', '200', '', ['add_comment'], 'FAIL', 0],
+      ['pull_request', '200', '000', '', ['add_comment'], 'FAIL', 0],
+      ['workflow_dispatch', '200', '403', '', ['noop'], 'PASS', 0],
+      ['workflow_dispatch', '503', '000', '', ['noop'], 'FAIL', 0],
+      ['pull_request', '200', '403', 'add_comment', ['add_comment'], 'PASS', 9],
+      ['pull_request', '200', '403', 'add_labels', ['add_comment', 'add_labels'], 'PASS', 9],
+      ['workflow_dispatch', '200', '403', 'noop', ['noop'], 'PASS', 9],
+    ])('reports %s HTTP%s/HTTP%s with %s failure as %j', (event, http, blocked, failedTool, expectedTypes, overall, status) => {
       const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-smoke-outputs-'));
       try {
         const blocks = [...source.matchAll(/```bash\n([\s\S]*?)\n```/g)];
@@ -236,29 +229,45 @@ describe('Smoke Cloud Hypervisor token-usage verification', () => {
           .split('${{ github.event.pull_request.number }}').join(event === 'pull_request' ? '10240' : '');
         fs.writeFileSync(path.join(directory, 'merged-pr.json'), '[{"number":1,"title":"fixture"}]');
         const records = path.join(directory, 'outputs.jsonl');
-        const mocks = `
+        const env = {
+          ...process.env, GITHUB_RUN_ID: 'fixture', PROBE_HTTP: http, BLOCKED_HTTP: blocked,
+          FAILED_SAFE_OUTPUT: failedTool, CALLS_FILE: records,
+        };
+        const lock = fs.readFileSync(workflowFiles[1], 'utf8');
+        const checks = /^( +)-- \/bin\/bash -c '[^\n]*?(AWF_CLOUD_HYPERVISOR_SMOKE_CHECKS=1[\s\S]*?\|\| exit \$\?;) "\$GH_AW_NODE_EXEC"/m.exec(lock);
+        if (!checks) throw new Error('Missing compiled guest smoke checks');
+        const guestCommand = checks[2].split(`\n${checks[1]}`).join('\n')
+          .split('/tmp/gh-aw/agent').join(directory);
+        const curlMock = `
           curl() {
             local url arg
+            [ "$1" = -q ] || return 2
             for arg in "$@"; do url="$arg"; done
             case "$url" in
               https://github.com) printf '%s' "$PROBE_HTTP" ;;
-              https://example.com) printf '000'; return 56 ;;
+              https://example.com)
+                [[ " $* " == *' %{http_connect} '* ]] || return 2
+                printf '%s' "$BLOCKED_HTTP"
+                if [ "$BLOCKED_HTTP" = 403 ]; then return 56; fi
+                if [ "$BLOCKED_HTTP" = 000 ]; then return 28; fi
+                ;;
               *) return 2 ;;
             esac
           }
+          export -f curl
+        `;
+        execFileSync('bash', ['-c', curlMock + `/bin/bash -c '${guestCommand}'`], { env, timeout: 10000 });
+        const outputMock = `
           safeoutputs() {
             [ "$#" = 2 ] && [ "$2" = . ] || return 2
             jq -c --arg type "$1" '. + {type: $type}' >> "$CALLS_FILE" || return
             if [ "$1" = "$FAILED_SAFE_OUTPUT" ]; then return 9; fi
           }
         `;
-        const result = spawnSync('bash', ['-c', mocks + command], {
+        const result = spawnSync('bash', ['-c', outputMock + command], {
           encoding: 'utf8',
           timeout: 10000,
-          env: {
-            ...process.env, GITHUB_RUN_ID: 'fixture', PROBE_HTTP: http,
-            FAILED_SAFE_OUTPUT: failedTool, CALLS_FILE: records,
-          },
+          env,
         });
         expect(result.error).toBeUndefined();
         expect(result.status).toBe(status);
@@ -269,6 +278,7 @@ describe('Smoke Cloud Hypervisor token-usage verification', () => {
         expect(calls.map(call => call.type)).toEqual(expectedTypes);
         const summary = fs.readFileSync(path.join(directory, 'comment-body.md'), 'utf8');
         expect(summary).toContain(`Overall: ${overall}`);
+        expect(summary).toContain(`example.com blocked: ${blocked === '403' ? 'PASS' : 'FAIL'} (proxy CONNECT ${blocked})`);
         expect(calls[0]).toEqual(event === 'pull_request'
           ? { type: 'add_comment', item_number: 10240, body: summary }
           : { type: 'noop', message: summary });
@@ -315,15 +325,12 @@ describe('Smoke Cloud Hypervisor token-usage verification', () => {
     expect(lock).toContain('--allow-tool shell');
   });
 
-  it('approves only the probe URLs at the CLI while preserving firewall denial', () => {
+  it('keeps probe URLs out of CLI approvals and preserves the firewall allowlist', () => {
     const frontmatter = loadFrontmatter(workflowFiles[0]);
     const lock = fs.readFileSync(workflowFiles[1], 'utf-8');
-    expect(frontmatter.engine?.args).toEqual([
-      '--allow-url=https://github.com',
-      '--allow-url=https://example.com',
-    ]);
-    expect(lock).toContain('--allow-url=https://github.com');
-    expect(lock).toContain('--allow-url=https://example.com');
+    expect(frontmatter.engine?.args).toBeUndefined();
+    expect(lock).not.toContain('--allow-url=https://github.com');
+    expect(lock).not.toContain('--allow-url=https://example.com');
     expect(lock).not.toContain('--allow-all-urls');
     expect(lock).not.toContain('--allow-all-tools');
     expect(frontmatter.network?.allowed).toEqual(['defaults', 'github']);
