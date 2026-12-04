@@ -1095,9 +1095,11 @@ model using the configured Copilot credentials:
 - Disabled picker models, retired models, and models excluded by allow/deny
   policy or static preflight guards are omitted. Candidate ordering follows the
   shared coding-tier fallback order (`standard`, then `premium`, then
-  `unclassified`, then `lightweight`, newest release date first) with no
-  Codex-only model-name restriction on Responses (AWF translates `apply_patch`
-  into a standard function tool for any Responses model).
+  `unclassified`, then `lightweight`). Within a tier, OpenAI and Anthropic
+  share the first bucket, followed by Gemini, then all other vendors. Each
+  bucket uses newest release date first (undated last), then exact wire model
+  ID. Responses has no Codex-only model-name restriction (AWF translates
+  `apply_patch` into a standard function tool for any Responses model).
 - AWF removes `model_provider` before forwarding. Scoped requests never use the
   global ordered fallback chain or automatic runtime recovery;
   endpoint-blocked retries stay within the eligible ranked candidates and carry
@@ -1276,11 +1278,13 @@ Automatic recovery stays strictly within the same provider, never handles
 generic validation errors, `401`, `403`, `429`, or `5xx`, and makes at most
 three model substitutions per request, including a pre-dispatch replacement.
 Admitted candidates are ranked with AWF's shared coding-tier order (`standard`,
-`premium`, `unclassified`, `lightweight`, `none`, newest `releaseDate` first,
-exact wire ID tie-breaker), matching `apiProxy.routing` fallback and
-`POST /select-model`. Known-retired model suggestions are retained in error
-diagnostics rather than overriding coding-tier order. Existing same-model
-endpoint recovery remains available.
+`premium`, `unclassified`, `lightweight`, `none`), matching `apiProxy.routing`
+fallback and `POST /select-model`. Within a tier, OpenAI and Anthropic share
+the first bucket, followed by Gemini, then all other vendors. Each bucket
+uses newest `releaseDate` first (undated last), then exact wire model ID.
+Known-retired model suggestions are retained in error diagnostics rather than
+overriding coding-tier order. Existing same-model endpoint recovery remains
+available.
 
 Automatic candidates must preserve the client's endpoint/protocol, tools,
 streaming, structured-output and multimodal requirements, explicit reasoning
@@ -1636,7 +1640,7 @@ curl -sS -X POST http://172.30.0.30:10000/select-model \
 - `supported_efforts` *(required)*:
   - A non-empty array lists unique efforts the caller can send (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`).
   - `[]` requires verified omission: only models that forbid effort or are verified to allow omitting it are eligible.
-  - `null` selects a model and endpoint without negotiating effort. Models known to require effort are excluded, but unknown omission support does not disqualify a model. Compatible models are ranked by coding tier and release date and the selector returns `effort: null`. This is not a guarantee that the provider accepts omitted effort.
+  - `null` selects a model and endpoint without negotiating effort. Models known to require effort are excluded, but unknown omission support does not disqualify a model. Compatible models follow the shared coding-tier order. Within a tier, OpenAI and Anthropic share the first bucket, followed by Gemini, then all other vendors. Within each bucket, the newest release date comes first (undated last), then exact wire model ID breaks ties. The selector returns `effort: null`; this does not guarantee that the provider accepts omitted effort.
 - `endpoints` *(optional)*: `null` (defaults to all supported agent endpoints) or a non-empty array of unique agent endpoints (`"/responses"`, `"/chat/completions"`, `"/v1/messages"`, `"/v1beta/models/:generateContent"`)
 - `candidate_models` *(optional)*: `null` or non-empty array of literal wildcard narrowing patterns (intersected with server `allowedModels` / `disallowedModels`; never widens server policy)
 - `allow_no_effort` *(optional, default `true`)*: when `false`, excludes omitted-effort choices and models that forbid reasoning effort; when `true` and `effort_override` is `null`, effort-optional models (`mode: "optional"`) with no overlap with `supported_efforts` yield a valid omitted-effort (`effort: null`) choice
