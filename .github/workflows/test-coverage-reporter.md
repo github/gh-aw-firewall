@@ -97,6 +97,8 @@ steps:
       const raw = fs.readFileSync(process.env.COVERAGE_ARTIFACT, 'utf8');
       const summary = JSON.parse(raw);
       const metrics = ['statements', 'branches', 'functions', 'lines'];
+      // Istanbul adds branchesTrue to the root total; this workflow does not use it.
+      const IGNORED_METRIC_KEYS = ['branchesTrue'];
       const MAX_KEYS = 20000;
       const MAX_KEY_LENGTH = 512;
       const CONTROL_CHARS = /[\u0000-\u001F\u007F]/;
@@ -134,7 +136,10 @@ steps:
           throw new Error('Invalid coverage summary entry');
         }
 
-        const metricKeys = Object.keys(value);
+        const metricsOnly = Object.fromEntries(
+          Object.entries(value).filter(([key]) => !IGNORED_METRIC_KEYS.includes(key))
+        );
+        const metricKeys = Object.keys(metricsOnly);
         if (metricKeys.some(k => !metrics.includes(k))) {
           throw new Error('Unexpected coverage metric key');
         }
@@ -147,7 +152,7 @@ steps:
           throw new Error('Invalid coverage metric values');
         }
 
-        normalized[key] = value;
+        normalized[key] = metricsOnly;
       }
 
       if (!normalized.total || !hasNonTotal) {

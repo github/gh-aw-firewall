@@ -255,10 +255,47 @@ describe('test coverage reporter artifact handoff', () => {
         .toEqual({ total: metrics, 'src/cli.ts': metrics });
     });
 
+    it('drops the unused Istanbul branchesTrue metric without changing report metrics', () => {
+      const entry = {
+        ...metrics, branchesTrue: { total: 0, covered: 0, skipped: 0, pct: 'Unknown' },
+      };
+      const result = validate(JSON.stringify({
+        total: entry, '/producer/workspace/src/cli.ts': entry,
+      }));
+      expect(result.status).toBe(0);
+      expect(result.stdout).not.toContain('::warning::');
+      expect(fs.readFileSync(path.join(dir, 'output'), 'utf8')).toBe('available=true\n');
+      expect(JSON.parse(fs.readFileSync(path.join(dir, 'coverage/coverage-summary.json'), 'utf8')))
+        .toEqual({ total: metrics, 'src/cli.ts': metrics });
+    });
+
+    it.each(['total', 'src/cli.ts'])('still rejects unexpected metrics in %s', key => {
+      const result = validate(JSON.stringify({
+        total: metrics, 'src/cli.ts': metrics,
+        [key]: { ...metrics, branchesTrue: { pct: 'Unknown' }, foo: { pct: 80 } },
+      }));
+      expect(result.status).toBe(0);
+      expect(result.stderr).toContain('Unexpected coverage metric key');
+      expect(fs.readFileSync(path.join(dir, 'output'), 'utf8')).toBe('');
+      expect(fs.existsSync(path.join(dir, 'coverage/coverage-summary.json'))).toBe(false);
+    });
+
+    it.each(['Unknown', null, -1, 101])('still rejects a required metric percentage of %s', pct => {
+      const result = validate(JSON.stringify({
+        total: { ...metrics, branchesTrue: { pct: 'Unknown' }, lines: { pct } },
+        'src/cli.ts': metrics,
+      }));
+      expect(result.status).toBe(0);
+      expect(result.stderr).toContain('Invalid coverage metric values');
+      expect(fs.readFileSync(path.join(dir, 'output'), 'utf8')).toBe('');
+      expect(fs.existsSync(path.join(dir, 'coverage/coverage-summary.json'))).toBe(false);
+    });
+
     it.each([
       ['missing file', undefined],
       ['malformed JSON', '{'],
       ['missing totals', '{}'],
+      ['file entries without total', JSON.stringify({ 'src/cli.ts': metrics })],
       ['missing metrics', '{"total":{}}'],
       ['invalid percentage', JSON.stringify({ total: { ...metrics, lines: { pct: 101 } } })],
     ])('falls back for %s', (_, content) => {
