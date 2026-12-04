@@ -28,7 +28,7 @@ function printSandboxDiagnostics() {
 
 function escapedDiagnostic(value) {
   const text = String(value ?? '');
-  return JSON.stringify(text.slice(0, 512) + (text.length > 512 ? '…' : ''))
+  return JSON.stringify(text.length > 4096 ? `${text.slice(0, 512)}…${text.slice(-3584)}` : text)
     .replace(/[\x7f-\x9f\u2028\u2029]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
     .replace(/%/g, '\\u0025').replace(/:/g, '\\u003a');
 }
