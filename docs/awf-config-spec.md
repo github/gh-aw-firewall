@@ -3154,7 +3154,8 @@ passing choice (only `topK` requires the router's pairs to be unique), and the
   eligible sibling effort of that base, ordered by the target pair's rank
   position. If no effort of that base is eligible, no probe runs.
 - **Test.** The shortlist is the first effort of up to three distinct base models
-  in rank order. The rival with the best optimistic score is tested if its
+  in rank order, with the incumbent representing its own base if that base is on
+  the shortlist. The rival with the best optimistic score is tested if its
   optimistic rate exceeds its need and it has fewer than 20 tests.
 - **Permission.** A test or probe needs `explore.allowed`, attempt 1, the share
   (the previous live run did not explore), a test turn, and fewer earlier
@@ -3163,9 +3164,11 @@ passing choice (only `topK` requires the router's pairs to be unique), and the
   deserve a test, and would not be suspended, after n - 1 assumed failures.
   Otherwise the run serves the incumbent with the first unmet requirement as its
   reason; it never falls back to a lower-scored rival.
-- **All suspended.** When every eligible base is suspended, the run serves the
-  eligible pair with a record and the highest expected rate (ties by rank), or the
-  ordinary pick without one.
+- **All suspended.** When every eligible base is suspended, or when at least
+  three distinct base models have been suspended since the workflow last
+  succeeded (their probes are not due), the run serves the eligible pair with a
+  record and the highest expected rate (ties by rank), or the ordinary pick
+  without one. It does not switch, probe or test.
 - **Observe mode.** The run keeps the guard-permitted ordinary pick and reports
   in `would` what a live run would have chosen among guard-permitted pairs.
 
