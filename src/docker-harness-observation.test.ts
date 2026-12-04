@@ -135,8 +135,8 @@ fi
         resolvedBinary: `${directory}/bin/copilot`,
       });
       expect(fs.existsSync(`${directory}/command-context`)).toBe(false);
-      await observation.releaseHarness();
-      const result = await child;
+      // Execa starts reading stdout when its result is awaited.
+      const [result] = await Promise.all([child, observation.releaseHarness()]);
       expect(result.exitCode).toBe(23);
       expect(result.stdout).toBe('command-output');
       expect(fs.readFileSync(`${directory}/probe-context`, 'utf8'))
@@ -205,10 +205,10 @@ fi
   it('fails closed on a missing release, and cleanup can stop a waiting command', async () => {
     const observation = controller();
     const child = launch(script => script.replace('n<1200', 'n<2'));
-    await observeHarness(config, observation.probeHarness);
-    expect((await child).exitCode).toBe(125);
+    const [result] = await Promise.all([child, observeHarness(config, observation.probeHarness)]);
+    expect(result.exitCode).toBe(125);
     expect(fs.existsSync(`${directory}/command-context`)).toBe(false);
-    expect((await child).stderr).toContain('release timed out');
+    expect(result.stderr).toContain('release timed out');
     const waiting = launch();
     await observeHarness(config, controller().probeHarness);
     process.kill(-waiting.pid!, 'SIGTERM');

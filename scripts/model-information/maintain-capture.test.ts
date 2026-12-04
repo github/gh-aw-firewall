@@ -59,6 +59,7 @@ describe('offline scheduled source maintenance: capture', () => {
     for (const [file, bytes] of originals) {
       expect(fs.readFileSync(path.join(evidence, file))).toEqual(bytes);
     }
+    const expectedCards = [];
     for (const capture of loadCaptures(evidence)) {
       const index = JSON.parse(fs.readFileSync(path.join(evidence, `${capture.id}.index.json`), 'utf8'));
       expect(index.schemaVersion).toBe(1);
@@ -77,6 +78,7 @@ describe('offline scheduled source maintenance: capture', () => {
           expect(locator.offset).toBeLessThan(characters.length);
           expect(characters.slice(0, locator.offset).filter(character => character === '\n').length + 1)
             .toBe(locator.line);
+          expectedCards.push({ source: capture.id, file: file.file, sha256: file.sha256, ...locator });
         }
       }
     }
@@ -113,20 +115,7 @@ describe('offline scheduled source maintenance: capture', () => {
     const cardsBytes = fs.readFileSync(cardsFile, 'utf8');
     const cards = cardsBytes.trim().split('\n').map(line => JSON.parse(line));
     expect(new Set(cards.map(card => card.kind))).toEqual(new Set(['heading', 'model', 'price', 'date']));
-    expect(cards.filter(card => card.source === 'openai-models')).toHaveLength(
-      textIndex.locators.length + rawIndex.locators.length,
-    );
-    for (const card of cards) {
-      const bytes = fs.readFileSync(path.join(evidence, card.file));
-      const characters = Array.from(bytes.toString('utf8'));
-      expect(card.sha256).toBe(hash(bytes));
-      expect(card.file).toMatch(new RegExp(`^${card.source}\\.(txt|raw)$`));
-      expect(card.line).toBe(characters.slice(0, card.offset).filter(character => character === '\n').length + 1);
-      expect(card.snippet).toBe(characters.slice(card.offset, card.offset + 300).join(''));
-      expect(Array.from(card.snippet).length).toBeLessThanOrEqual(300);
-    }
-    expect(cards.some(card => card.file === 'openai-models.raw' && card.line === 3 &&
-      card.snippet.startsWith('gpt-6.1-sol costs $1.25'))).toBe(true);
+    expect(cards).toEqual(expectedCards);
     indexCaptures(evidence);
     expect(fs.readFileSync(cardsFile, 'utf8')).toBe(cardsBytes);
   });

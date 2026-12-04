@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { createHash } from 'crypto';
 import { execFileSync, spawnSync } from 'child_process';
@@ -19,7 +20,7 @@ const action = yaml.load(fs.readFileSync(path.join(root, 'action.yml'), 'utf8'))
 };
 const installAction = action.runs.steps.find(step => step.name === 'Install awf')!.run!;
 const pullAction = action.runs.steps.find(step => step.name === 'Pull Docker images')!.run!;
-const scratch = path.join(root, `.bootstrap-provenance-tests-${process.pid}`);
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-bootstrap-provenance-'));
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const tag = 'v1.2.3';
 const images = [
@@ -163,7 +164,7 @@ printf "%s" "\${GH_TOKEN+x}" > ${JSON.stringify(path.join(directory, 'helper-hos
           .replace('/usr/bin/python3 -I "$TEMP_DIR/$helper" check-install-host',
             '"$CASE_DIR/bin/helper-host-check" "$TEMP_DIR/$helper"') +
           '\ncheck_sudo() { :; }\n' +
-          // Keep all test artifacts in this project's scratch directory, never the OS temp area.
+          // Keep installer writes inside the private fixture directory.
           'INSTALL_DIR="$CASE_DIR/installed"\nmain "$INPUT_VERSION" "$@"\n'
         : target === 'action' ? installAction : pullAction;
       return spawnSync('bash', ['-c', script, 'test', ...args], {

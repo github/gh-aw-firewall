@@ -107,11 +107,11 @@ describe('scheduled canonical model source maintenance', () => {
       expect(context).toBeLessThan(upload);
     }
     expect(source).toContain('{source-id}.index.json');
-    expect(source).toContain('fact-cards.jsonl');
+    expect(source).toContain('locator-only `fact-cards.jsonl`');
     expect(source).toContain('at most 150 lines and at most 1,500');
     expect(source).toContain("`jq -Rrs '.[START:END]'` slices of at most 1,500 characters");
     expect(source).toContain('Never re-read a window already in context');
-    expect(source).toContain('not evidence, a substitute for verbatim quotes');
+    expect(source).toContain('Ground all claims and verbatim quotes in unchanged approved captures');
   });
 
   it('starts with bounded doc digests instead of whole-file views while preserving receipt and validation gates', () => {

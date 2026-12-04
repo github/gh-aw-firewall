@@ -328,17 +328,6 @@ function loadCaptures(directory, trustedManifestSha256) {
   return captures;
 }
 
-function sanitizeEvidenceSnippet(value) {
-  const text = String(value ?? '');
-  const withoutControls = text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, ' ');
-  const withoutMarkup = withoutControls
-    .replace(/[`]/g, "'")
-    .replace(/[<>]/g, ' ')
-    .replace(/\b(?:system|assistant|user)\s*:/gi, '$1\uFF1A');
-  const normalized = withoutMarkup.replace(/\s+/g, ' ').trim();
-  return `[EVIDENCE_SNIPPET] ${normalized}`;
-}
-
 function indexCaptures(directory) {
   const cards = [];
   for (const capture of loadCaptures(directory)) {
@@ -367,12 +356,8 @@ function indexCaptures(directory) {
         offset += Array.from(line).length + 1;
       }
       locators.sort((a, b) => a.offset - b.offset);
-      const characters = Array.from(bytes.toString('utf8'));
       for (const locator of locators) {
-        cards.push(JSON.stringify({
-          source: capture.id, file, sha256, ...locator,
-          snippet: sanitizeEvidenceSnippet(characters.slice(locator.offset, locator.offset + 300).join('')),
-        }));
+        cards.push(JSON.stringify({ source: capture.id, file, sha256, ...locator }));
       }
       return { file, sha256, locators };
     });
