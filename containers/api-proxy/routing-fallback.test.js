@@ -1158,13 +1158,13 @@ describe('named fallback fixtures', () => {
   it('obeys supportedEfforts and allowNoEffort across classifier, router ranking, and deterministic fallback', async () => {
     const models = [
       { id: 'claude-haiku-4.5', efforts: [], protocols: ['chat-completions'], contextWindow: 200_000 },
-      { id: 'xhigh-only-newest', efforts: ['xhigh', 'max'], protocols: ['responses'], contextWindow: 200_000 },
+      { id: 'gpt-xhigh-only-newest', efforts: ['xhigh', 'max'], protocols: ['responses'], contextWindow: 200_000 },
       // minimal and xhigh are equidistant from medium (xhigh wins ties when unconstrained).
       { id: 'codex-limited', efforts: ['minimal', 'xhigh', 'max'], protocols: ['responses'], contextWindow: 200_000 },
     ];
     const tiers = {
       'claude-haiku-4-5': { tier: 'lightweight', releaseDate: '2025-10-15' },
-      'xhigh-only-newest': { tier: 'standard', releaseDate: '2026-11-20' },
+      'gpt-xhigh-only-newest': { tier: 'standard', releaseDate: '2026-11-20' },
       'codex-limited': { tier: 'standard', releaseDate: '2026-11-10' },
     };
 
@@ -1214,8 +1214,8 @@ describe('named fallback fixtures', () => {
     });
     expect(unconstrainedFallback.result.ok).toBe(true);
     expect(unconstrainedFallback.result.selection).toMatchObject({
-      wire_model: 'xhigh-only-newest',
-      choice: { model: 'github-copilot/xhigh-only-newest', effort: 'xhigh' },
+      wire_model: 'gpt-xhigh-only-newest',
+      choice: { model: 'github-copilot/gpt-xhigh-only-newest', effort: 'xhigh' },
       selection_source: 'fallback',
     });
   });
