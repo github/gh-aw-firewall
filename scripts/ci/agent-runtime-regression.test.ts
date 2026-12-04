@@ -242,6 +242,28 @@ describe('agent regression harness', () => {
         }
         fs.writeFileSync(process.env.TEST_ROOT + '/agent-args.json', JSON.stringify(args));
         if (process.env.AGENT_MODE === 'exit') process.exit(42);
+        if (process.env.CHECK_CODEX_HOSTED_WEB_POLICY === '1') {
+          process.env.AWF_TOKEN_LOG_DIR = process.env.TEST_ROOT + '/policy-logs';
+          process.env.AWF_VERSION = '0.0.0-test';
+          const { makeCodexHostedWebTransform, parseCodexHostedWebPolicy } = require(${JSON.stringify(path.join(root, 'containers/api-proxy/codex-hosted-web.js'))});
+          const { createWebSocketUpgradeHandler } = require(${JSON.stringify(path.join(root, 'containers/api-proxy/server-factory.js'))});
+          const policy = parseCodexHostedWebPolicy();
+          const provider = args.find(arg => arg.startsWith('model_providers.awf='));
+          if (provider.includes('supports_websockets=true')) {
+            let rejected = false;
+            const socket = { write() {}, destroy() { rejected = true; } };
+            const adapter = { isEnabled: () => true, _hostedWebPolicy: policy };
+            createWebSocketUpgradeHandler(adapter, () => {})({}, socket, Buffer.alloc(0));
+            if (rejected) process.exit(1);
+          }
+          const tools = args.includes('web_search="disabled"') ? [] :
+            [{ type: 'web_search', external_web_access: false }];
+          try {
+            makeCodexHostedWebTransform(policy)(Buffer.from(JSON.stringify({ tools })), { url: '/v1/responses' });
+          } catch {
+            process.exit(1);
+          }
+        }
         const prompt = args.find(arg => arg.startsWith('Use your shell tool'));
         const match = prompt.match(/write exactly '([^']+)' followed by a newline to '([^']+)'/);
         if (!match) throw new Error('Missing tool-use prompt');
@@ -383,7 +405,8 @@ describe('agent regression harness', () => {
     expect(setting).toContain('wire_api="responses"');
     expect(setting).toContain('env_key="CODEX_API_KEY"');
     expect(setting).toContain('requires_openai_auth=false');
-    expect(setting).toContain('supports_websockets=true');
+    expect(setting).toContain('supports_websockets=false');
+    expect(args).toContain('web_search="disabled"');
   });
 
   it('fails before Codex inference if the sidecar URL is missing', () => {
@@ -611,6 +634,18 @@ describe('agent regression harness', () => {
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('Missing successful Codex inference through api-proxy');
     expect(fs.existsSync(path.join(directory, 'summary.md'))).toBe(false);
+  });
+
+  it.each(runtimes)('keeps Codex compatible with the default hosted-web policy on %s', runtime => {
+    const result = runHost('codex', runtime, { CHECK_CODEX_HOSTED_WEB_POLICY: '1' });
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+    const staged = path.join(environment.RUNNER_TEMP!, `agent-runtime-evidence-123-1-codex-${runtime}`);
+    expect(JSON.parse(fs.readFileSync(path.join(staged, 'marker-check.json'), 'utf8'))).toEqual({
+      proof: 'match', response: 'match', completion: runtime === 'nvx' ? 'match-crlf' : 'match-lf',
+    });
+    expect(JSON.parse(fs.readFileSync(path.join(staged, 'codex-routing.json'), 'utf8')).status)
+      .toBe('successful');
   });
 
   it.each([

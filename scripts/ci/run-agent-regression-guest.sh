@@ -73,11 +73,12 @@ case "$agent" in
     codex_base_url="${OPENAI_BASE_URL:?Missing OpenAI sidecar URL}"
     codex_base_url="${codex_base_url%/}"
     codex_base_url="${codex_base_url%/v1}/v1"
-    # Pin both transports to the sidecar; placeholders are replaced only there.
+    # Hosted-web policy requires inspectable HTTP with hosted search disabled.
     CODEX_API_KEY=sk-placeholder-for-api-proxy \
       codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox \
       -c 'model_provider="awf"' \
-      -c "model_providers.awf={name=\"AWF\",base_url=\"$codex_base_url\",wire_api=\"responses\",env_key=\"CODEX_API_KEY\",requires_openai_auth=false,supports_websockets=true}" \
+      -c "model_providers.awf={name=\"AWF\",base_url=\"$codex_base_url\",wire_api=\"responses\",env_key=\"CODEX_API_KEY\",requires_openai_auth=false,supports_websockets=false}" \
+      -c 'web_search="disabled"' \
       --model gpt-5.4 --output-last-message "$results/response.txt" "$prompt" < /dev/null
     ;;
   claude)
