@@ -80,6 +80,70 @@ describe('HTTP inference model policy validation', () => {
   });
 
   it.each([
+    '{"model":"gpt-5-codex"}X',
+    '',
+    '{}',
+    '{"model":null}',
+    '{"model":42}',
+    '{"model":""}',
+    '{"model":"   "}',
+  ])('fails closed under the default retired-model policy for %j', async body => {
+    load({});
+    expectBlocked(await send(body, { provider: 'copilot' }), 'model_unverifiable');
+  });
+
+  it('checks the final transformed body under the default retired-model policy', async () => {
+    load({});
+    expectBlocked(await send('{"model":"gpt-5.3-codex","messages":[]}', {
+      provider: 'copilot',
+      bodyTransform: () => Buffer.from('{"model":"gpt-5-codex"}X'),
+    }), 'model_unverifiable');
+  });
+
+  it('does not defer an unverifiable default retired-model rejection to fallback', async () => {
+    load({});
+    expectBlocked(await send('{}', {
+      provider: 'copilot',
+      bodyTransform: (_body, req) => {
+        req.awfLocalFallbackState = { provider: 'copilot', model: null };
+        return null;
+      },
+    }), 'model_unverifiable');
+  });
+
+  it.each(['gpt-5.3-codex', 'claude-sonnet-4.6'])('allows supported Copilot model %s without model lists', async model => {
+    load({});
+    const body = JSON.stringify({ model, messages: [] });
+    const { upstream, res } = await send(body, { provider: 'copilot' });
+    expect(upstream.spy).toHaveBeenCalledTimes(1);
+    expect(res.end).not.toHaveBeenCalled();
+    expect(upstream.upstreamRequest.write).toHaveBeenCalledWith(Buffer.from(body));
+  });
+
+  it('still rejects an identifiable retired Copilot model without model lists', async () => {
+    load({});
+    const { upstream, res } = await send('{"model":"gpt-5-codex","messages":[]}', {
+      provider: 'copilot',
+    });
+    expect(upstream.spy).not.toHaveBeenCalled();
+    expect(res.writeHead).toHaveBeenCalledWith(400, expect.any(Object));
+    expect(JSON.parse(res.end.mock.calls[0][0]).error).toMatchObject({
+      type: 'retired_model', message: expect.stringContaining("'gpt-5-codex' is retired"),
+    });
+  });
+
+  it.each([
+    ['POST', '/v1/files'],
+    ['POST', '/v1/responses/resp_123/cancel'],
+    ['GET', '/v1/models'],
+  ])('preserves Copilot %s %s outside inference without model lists', async (method, path) => {
+    load({});
+    const { upstream, res } = await send('{}', { provider: 'copilot', method, path });
+    expect(upstream.spy).toHaveBeenCalledTimes(1);
+    expect(res.end).not.toHaveBeenCalled();
+  });
+
+  it.each([
     ['copilot', '/chat/completions'],
     ['openai', '/v1/responses/?stream=true'],
     ['openai', '/v1/decisions'],

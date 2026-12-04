@@ -209,7 +209,7 @@ function enforceGuards({ body, provider, req, res, requestId, startTime, span, i
     } : {}),
   };
   const guardChecks = getCurrentGuardChecks(model, provider, pricingOptions);
-  if (checkModelMultiplier && (ALLOWED_MODELS || DISALLOWED_MODELS) &&
+  if (checkModelMultiplier && (ALLOWED_MODELS || DISALLOWED_MODELS || provider === 'copilot') &&
       (!pathname || (!model?.trim() && (pathModel ||
         isModelPolicyInferencePath(pathname, { provider, targetHost, targetScheme }))))) {
     guardChecks.push({

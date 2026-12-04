@@ -325,7 +325,8 @@ request for `gpt-5.4`. An omitted allowlist does not restrict models; an
 empty list or invalid `AWF_ALLOWED_MODELS` value prevents the proxy from
 starting rather than silently disabling the policy.
 
-When an allowlist or denylist is configured, JSON inference requests with an
+When an allowlist or denylist is configured, or the default Copilot retired-model
+policy applies, JSON inference requests with an
 unidentifiable model (including malformed JSON, a missing model, or a non-string
 or empty model) return HTTP 403 with `model_policy_violation` and reason
 `model_unverifiable`. Native Gemini, Vertex, and Bedrock model routes use the
