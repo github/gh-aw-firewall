@@ -66,4 +66,31 @@ describe('host executable filesystem aliases', () => {
     fs.linkSync(path.join(cache, 'data'), path.join(cache, 'other-data'));
     expect(executableAliases([cache], [runtime], [])).toEqual([path.join(cache, 'alias.js')]);
   });
+
+  it('continues past protected directories that cannot be read', () => {
+    const inaccessible = path.join(directory, 'inaccessible');
+    const runtime = path.join(directory, 'runtime');
+    const cache = path.join(directory, 'cache');
+    fs.mkdirSync(inaccessible);
+    fs.mkdirSync(runtime);
+    fs.mkdirSync(cache);
+    fs.writeFileSync(path.join(runtime, 'bundle.js'), 'bundle');
+    fs.linkSync(path.join(runtime, 'bundle.js'), path.join(cache, 'alias.js'));
+
+    const originalReaddirSync = fs.readdirSync;
+    const readdirSpy = jest.spyOn(jest.requireActual<typeof fs>('fs'), 'readdirSync')
+      .mockImplementation((root, ...args) => {
+        if (root === inaccessible) {
+          throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+        }
+        return originalReaddirSync(root, ...args);
+      });
+    try {
+      expect(executableAliases([cache], [inaccessible, runtime], [])).toEqual([
+        path.join(cache, 'alias.js'),
+      ]);
+    } finally {
+      readdirSpy.mockRestore();
+    }
+  });
 });
