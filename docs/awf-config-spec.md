@@ -853,9 +853,10 @@ same origin-binding and first-party-host exclusions as Azure/AWS/GCP.
 The selected upstream origin MUST also match `databricksHost`.
 Databricks OIDC enables OpenAI and Anthropic agent base URLs and compatibility
 placeholders without static keys when their upstream is explicitly configured.
-The exchanged token remains in the sidecar. Since no refresh token is issued
-and the token expires with its GitHub JWT, refresh uses a fraction of the
-remaining lifetime rather than a fixed five-minute margin.
+The exchanged token remains in the sidecar. Since no refresh token is issued,
+the cached lifetime is bounded by the earliest of the exchange lifetime, a
+conservative 300-second cap, and the GitHub JWT expiry. Refresh then uses 75% of
+that bounded lifetime (a 300-second token refreshes after 225 seconds).
 
 ```yaml
 apiProxy:

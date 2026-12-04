@@ -1427,10 +1427,10 @@ A permanent endpoint rejection never justifies an unchanged transient retry loop
 ### Health check
 
 Docker healthcheck on the `/health` endpoint (port 10000):
-- **Interval**: 1s
-- **Timeout**: 1s
-- **Retries**: 5
-- **Start period**: 2s
+- **Interval**: 2s
+- **Timeout**: 3s
+- **Retries**: 15
+- **Start period**: 30s
 
 The `/health` endpoint returns a JSON object that includes a `models_fetch_complete` field, indicating whether the startup model-discovery pass has finished:
 
