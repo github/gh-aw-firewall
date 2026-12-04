@@ -1,0 +1,17 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`squid service preserves the complete entrypoint with injected configuration 1`] = `
+[
+  "/bin/bash",
+  "-c",
+  "chown proxy:proxy /var/log/squid 2>/dev/null || chmod 0777 /var/log/squid; for f in /var/log/squid/access.log /var/log/squid/audit.jsonl /var/log/squid/cache.log; do if [ -L "$$f" ] || [ -e "$$f" ]; then chown -h proxy:proxy "$$f" 2>/dev/null || true; fi; done; if [ -d /var/spool/squid_ssl_db ]; then chown proxy:proxy /var/spool/squid_ssl_db 2>/dev/null || chmod 0777 /var/spool/squid_ssl_db; fi && exec su -s /bin/bash proxy -c 'echo "$$AWF_SQUID_CONFIG_B64" | base64 -d > /etc/squid/squid.conf && if grep -Fq "cert=/var/run/squid/awf-sni-guard-cert.pem" /etc/squid/squid.conf; then echo "[squid-entrypoint] Generating ephemeral TLS SNI guard certificate"; (umask 077; openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 -subj "/CN=awf-sni-guard.invalid" -keyout /var/run/squid/awf-sni-guard-key.pem -out /var/run/squid/awf-sni-guard-cert.pem >/dev/null 2>&1); fi && exec /usr/local/bin/entrypoint.sh'",
+]
+`;
+
+exports[`squid service preserves the complete entrypoint without injected configuration 1`] = `
+[
+  "/bin/bash",
+  "-c",
+  "chown proxy:proxy /var/log/squid 2>/dev/null || chmod 0777 /var/log/squid; for f in /var/log/squid/access.log /var/log/squid/audit.jsonl /var/log/squid/cache.log; do if [ -L "$$f" ] || [ -e "$$f" ]; then chown -h proxy:proxy "$$f" 2>/dev/null || true; fi; done; if [ -d /var/spool/squid_ssl_db ]; then chown proxy:proxy /var/spool/squid_ssl_db 2>/dev/null || chmod 0777 /var/spool/squid_ssl_db; fi && exec su -s /bin/bash proxy -c 'exec /usr/local/bin/entrypoint.sh'",
+]
+`;

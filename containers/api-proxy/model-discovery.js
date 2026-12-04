@@ -169,7 +169,7 @@ function fetchJson(url, opts, timeoutMs) {
 
 // ── httpProbe ─────────────────────────────────────────────────────────────────
 /**
- * Make an HTTPS request through the proxy and return the HTTP status code.
+ * Probe the provider and return its HTTP status code, rejecting failed proxy tunnels.
  *
  * @param {string} url
  * @param {{ method: string, headers: Record<string,string>, body?: string }} opts
@@ -191,6 +191,12 @@ function httpProbe(url, opts, timeoutMs) {
       res.on('close', () => resolveOnce(res.statusCode));
     });
 
+    // The proxy agent replays a failed CONNECT as a synthetic HTTP response.
+    req.on('proxyConnect', ({ statusCode }) => {
+      if (statusCode !== 200) {
+        rejectOnce(new Error(`Probe could not connect through the egress proxy (HTTP ${statusCode})`));
+      }
+    });
     req.on('timeout', () => { req.destroy(new Error(`Probe timed out after ${timeoutMs}ms`)); });
     req.on('error', rejectOnce);
 

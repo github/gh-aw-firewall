@@ -30,6 +30,24 @@ describe('model-discovery buildRequest proxyAgent attachment', () => {
     return res;
   }
 
+  it('rejects a CONNECT 403 instead of reporting a provider HTTP status', async () => {
+    const proxy = require('http').createServer();
+    proxy.on('connect', (_req, socket) => {
+      socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');
+    });
+    await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = proxy.address();
+      process.env.HTTPS_PROXY = `http://127.0.0.1:${port}`;
+      const { httpProbe } = require('./model-discovery');
+      await expect(httpProbe(`https://127.0.0.1:${port}/v1/models`, {
+        method: 'GET', headers: {},
+      }, 1000)).rejects.toThrow('Probe could not connect through the egress proxy (HTTP 403)');
+    } finally {
+      await new Promise(resolve => proxy.close(resolve));
+    }
+  });
+
   it.each([
     ['http', 11434],
     ['https', 8443],

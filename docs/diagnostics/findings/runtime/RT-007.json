@@ -1,0 +1,39 @@
+{
+  "$schema": "../../schema.json",
+  "id": "RT-007",
+  "boundary": "runtime",
+  "title": "Host TMPDIR is filtered when forwarding the environment into the sandbox",
+  "symptoms": [
+    "EACCES while a tool writes temporary or session state",
+    "Host TMPDIR is not forwarded by --env-all",
+    "the sandbox uses private temporary storage"
+  ],
+  "conditions": [
+    "The host TMPDIR is non-empty and not /tmp, --env-all is enabled, and TMPDIR is neither explicitly set in the sandbox nor excluded with --exclude-env TMPDIR",
+    "The warning indicates normal filtering, not an EACCES failure",
+    "For an actual EACCES, identify the failing path and how the tool derived it before attributing the error to an inaccessible host-derived path; distinguish permission problems under the /tmp/gh-aw handoff"
+  ],
+  "affects": { "runner": "arc-dind", "runtime": "chroot", "provider": "any", "authMode": "any" },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "workaround",
+  "rootCause": "AWF deliberately filters an inherited host TMPDIR because that path may not exist or be writable in the sandbox's private filesystem. The agent defaults TMPDIR to /tmp unless explicitly overridden. The #12227 change adds a warning about this existing behavior without logging the value; the warning alone does not establish that a tool used the host path or that any EACCES occurred.",
+  "probe": {
+    "command": "sh -c 'if [ \"${TMPDIR:-/tmp}\" = /tmp ]; then echo TMPDIR-default; else echo TMPDIR-override; fi; if [ -d \"${TMPDIR:-/tmp}\" ] && [ -w \"${TMPDIR:-/tmp}\" ]; then echo writable; else echo not-writable; fi'",
+    "expect": "Run this command inside AWF in place of the affected command, with the same configuration, workdir and agent identity; do not run it via docker exec. The effective TMPDIR should be /tmp or an explicit sandbox-writable override. This read-only check does not prove a later write will succeed or identify a tool's failing path. Compare the observed EACCES path and derivation separately; the warning alone is not evidence of its cause.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "No action is needed for the filtering warning alone. For a confirmed temporary-path failure, inspect the reported path and its derivation, and verify permissions on that path in the agent context. Keep the sandbox default private /tmp, or set an explicit sandbox-writable TMPDIR with --env TMPDIR=<sandbox-writable-path> or an env file. Do not forward the host TMPDIR or mount the host /tmp to satisfy the tool.",
+  "references": [
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/12227", "title": "Warn when --env-all discards host TMPDIR" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/12210", "title": "Cover ARC/DinD Copilot path isolation with private TMPDIR" },
+    { "kind": "code", "ref": "src/services/agent-environment/environment-builder.ts", "title": "Host TMPDIR discard warning and /tmp default" },
+    { "kind": "test", "ref": "src/services/agent-environment/environment-builder.test.ts", "title": "Host TMPDIR warning-condition cases" },
+    { "kind": "test", "ref": "src/compose-generator-arc-dind.test.ts", "title": "ARC/DinD handoff-path TMPDIR regression" },
+    { "kind": "doc", "ref": "docs/environment.md", "title": "Temporary directory environment behavior" },
+    { "kind": "doc", "ref": "docs/arc-dind.md", "title": "ARC/DinD runner guidance" }
+  ],
+  "related": ["A29", "RT-006"],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2026-12-09"
+}

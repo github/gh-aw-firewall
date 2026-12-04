@@ -32,7 +32,7 @@ const { createRoutingObservation } = require('./routing-observation');
 const { writeRoutingRecord } = require('./routing-persistence');
 const { createRoutingProviderExecutor } = require('./routing-provider-executor');
 const { createRoutingRouterClient } = require('./routing-router-client');
-const { cachedModels } = require('./key-validation');
+const { cachedModels, keyValidationResults } = require('./key-validation');
 const { logRequest } = require('./logging');
 const { checkRateLimit, proxyRequest } = require('./proxy-request');
 const { getRuntimeModels } = require('./runtime-model-catalog');
@@ -234,6 +234,7 @@ function createProductionRoutingController({
     getAdapter: resolveAdapter,
     getDiscoveredModels: provider => cachedModels[provider],
     getRuntimeModels,
+    getKeyValidationResult: provider => keyValidationResults[provider],
   });
   const executor = createRoutingProviderExecutor({
     getAdapter: resolveAdapter,

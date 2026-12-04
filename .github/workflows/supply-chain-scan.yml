@@ -525,7 +525,8 @@ jobs:
     needs: [compile, pr-image-scans, manifest-scans]
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 1
+    # Allow for hosted-runner initialization and finalization around the short check.
+    timeout-minutes: 5
     steps:
       - name: Require compilation and all scan jobs to succeed
         env:
