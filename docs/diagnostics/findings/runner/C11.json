@@ -1,0 +1,41 @@
+{
+  "$schema": "../../schema.json",
+  "id": "C11",
+  "boundary": "runner",
+  "title": "GHE.com installs fail with 401 when public github.com release and attestation lookups carry an enterprise token",
+  "symptoms": [
+    "401 from api.github.com release or attestation lookups",
+    "Release provenance lookup failed"
+  ],
+  "conditions": [
+    "GITHUB_SERVER_URL is a *.ghe.com host",
+    "The installer or composite action is running",
+    "An enterprise-issued workflow token is present",
+    "Public github.com release or attestation lookups return 401 and installation is refused"
+  ],
+  "affects": {
+    "runner": "any",
+    "runtime": "any",
+    "provider": "any",
+    "authMode": "any"
+  },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "fixed",
+  "rootCause": "Enterprise-issued workflow tokens are rejected by public github.com release and attestation APIs. The installer reused the enterprise credential for these public lookups.",
+  "probe": {
+    "command": "curl -q -sS -o /dev/null -w '%{http_code}\\n' https://api.github.com/repos/github/gh-aw-firewall/releases/latest",
+    "expect": "200 anonymously, with no auth header. Anonymous rate limits or network restrictions can produce a different result and are not proof of an enterprise-token failure.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Use an AWF build containing github/gh-aw-firewall#12224. Public release and attestation lookups on GHE.com use anonymous requests; signer, issuer and checksum verification remain fail-closed. jq is required and anonymous GitHub API rate limits apply.",
+  "references": [
+    { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/12193", "title": "Closed: enterprise token rejected by public release APIs" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/12224", "title": "Fetch public releases and attestations anonymously on GHE.com" },
+    { "kind": "code", "ref": "install.sh#verify_provenance" },
+    { "kind": "code", "ref": "action.yml" },
+    { "kind": "test", "ref": "scripts/ci/release-bootstrap-provenance.test.ts" }
+  ],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-31"
+}

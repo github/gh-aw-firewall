@@ -1,0 +1,41 @@
+{
+  "$schema": "../../schema.json",
+  "id": "A31",
+  "boundary": "runner",
+  "title": "Host TMPDIR discarded by --env-all can redirect Copilot session state outside /tmp/gh-aw on ARC/DinD",
+  "symptoms": [
+    "EACCES writing Copilot session state",
+    "Host TMPDIR is not forwarded by --env-all"
+  ],
+  "conditions": [
+    "AWF is invoked with --env-all",
+    "Host TMPDIR is set to a path other than /tmp",
+    "ARC/DinD or private sandbox temp storage makes the host path unwritable or inaccessible"
+  ],
+  "affects": {
+    "runner": "any",
+    "runtime": "any",
+    "provider": "any",
+    "authMode": "any"
+  },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "fixed",
+  "rootCause": "An inherited host TMPDIR can be unwritable in the sandbox, causing os.tmpdir()-derived Copilot session paths to fail. AWF already excludes inherited TMPDIR, but the fallback to /tmp was silent and could move session state away from the expected /tmp/gh-aw tree.",
+  "probe": {
+    "command": "test -w \"${TMPDIR:-/tmp}\" && echo writable || echo not-writable",
+    "expect": "Inside the agent, writable is expected; TMPDIR defaults to /tmp unless explicitly overridden. A runner-side writable result does not prove sandbox writability.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Pass --env TMPDIR=<sandbox-writable-path> or use --env-file for an explicit override when a different temp path is needed. Keep Copilot session state under /tmp/gh-aw. Upgrade to a build containing github/gh-aw-firewall#12227 for the warning; github/gh-aw-firewall#12210 adds tests only.",
+  "references": [
+    { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/12203", "title": "Closed: make the host TMPDIR fallback visible" },
+    { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/12194", "title": "Closed: Copilot session-state permission failures" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/12227", "title": "Warn when inherited host TMPDIR is discarded" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/12210", "title": "Test-only TMPDIR forwarding coverage" },
+    { "kind": "code", "ref": "src/services/agent-environment/environment-builder.ts" },
+    { "kind": "test", "ref": "src/services/agent-environment/environment-builder.test.ts" }
+  ],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-31"
+}

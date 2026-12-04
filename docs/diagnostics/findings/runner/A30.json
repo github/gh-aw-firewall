@@ -1,0 +1,40 @@
+{
+  "$schema": "../../schema.json",
+  "id": "A30",
+  "boundary": "runner",
+  "title": "ARC/DinD startup aborts on an optional NODE_EXTRA_CA_CERTS path not staged in the chroot",
+  "symptoms": [
+    "AWF trust policy: missing CA input",
+    "Startup aborts before the agent runs"
+  ],
+  "conditions": [
+    "runner.topology is arc-dind",
+    "Inherited NODE_EXTRA_CA_CERTS names a runner-only file that is not visible in the chroot",
+    "AWF_CA_CHROOT is unset",
+    "SSL-bump is not enabled"
+  ],
+  "affects": {
+    "runner": "arc-dind",
+    "runtime": "any",
+    "provider": "any",
+    "authMode": "any"
+  },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "fixed",
+  "rootCause": "The raw-path fallback passed an inaccessible optional NODE_EXTRA_CA_CERTS input to the trust filter, which exits on missing CA input. The fixed staging code warns and skips the optional input instead.",
+  "probe": {
+    "command": "if [ -z \"${AWF_DIAG_ORIGINAL_NODE_EXTRA_CA_CERTS:-}\" ]; then echo extra-CA-unset; elif [ -f \"$AWF_DIAG_ORIGINAL_NODE_EXTRA_CA_CERTS\" ]; then echo visible; else echo not-visible; fi",
+    "expect": "Before AWF startup, capture the original runner NODE_EXTRA_CA_CERTS value and explicitly pass it to the agent as AWF_DIAG_ORIGINAL_NODE_EXTRA_CA_CERTS; run this probe inside the agent to test that original path in the sandbox/chroot, not AWF's generated NODE_EXTRA_CA_CERTS bundle. extra-CA-unset means the original path was not supplied.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Upgrade to an AWF build containing github/gh-aw-firewall#12189. If private CA trust is required, stage and mount the bundle at a chroot-visible path. Mandatory SSL-bump still fails closed when the AWF CA is unstaged.",
+  "references": [
+    { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/12185", "title": "Closed: optional runner-only CA path aborts ARC/DinD startup" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/12189", "title": "Skip optional CA input that is not staged in the chroot" },
+    { "kind": "code", "ref": "containers/agent/lib/chroot-staging.sh" },
+    { "kind": "code", "ref": "containers/agent/trust/filter-ca-store.sh" }
+  ],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-31"
+}

@@ -19,6 +19,10 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 | token-usage.jsonl is missing for post-run consumers on arc-dind | A29 | runner | workaround |
 | gh-aw.aic / gen_ai.usage.* telemetry is absent on arc-dind | A29 | runner | workaround |
 | The run succeeds but token-usage telemetry is missing | A29 | runner | workaround |
+| AWF trust policy: missing CA input | A30 | runner | fixed |
+| Startup aborts before the agent runs | A30 | runner | fixed |
+| EACCES writing Copilot session state | A31 | runner | fixed |
+| Host TMPDIR is not forwarded by --env-all | A31 | runner | fixed |
 | capsh: not found | A4 | runner | workaround |
 | /bin/bash: no such file or directory during chroot startup | A4 | runner | workaround |
 | node: not found when the harness binary starts | A4 | runner | workaround |
@@ -28,6 +32,8 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 | sudo -n fails removing root-owned /tmp/gh-aw during setup or cleanup | B37 | runner | unresolved |
 | Copilot or threat-detect installer calls sudo because the compiled command lacks --rootless | B37 | runner | unresolved |
 | MCP gateway or safeoutputs container cannot read runner-owned mode 0600 config | B37 | runner | unresolved |
+| 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
+| Release provenance lookup failed | C11 | runner | fixed |
 | OCI runtime create failed | RT-001 | runtime | needs-evidence |
 | unknown capability reported by the container runtime at start | RT-001 | runtime | needs-evidence |
 | unsupported mount reported by the container runtime at start | RT-001 | runtime | needs-evidence |
@@ -174,6 +180,32 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 - **Provenance:** issue: Missing token-usage telemetry on ARC/DinD (https://github.com/github/gh-aw-firewall/issues/9352) · pull-request: Report and export the api-proxy token-usage log path (released in v0.28.31) (https://github.com/github/gh-aw-firewall/pull/9357) · doc: Locating API proxy token-usage logs (docs/arc-dind.md#locating-api-proxy-token-usage-logs) · test: src/artifact-preservation-token-usage.test.ts
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
 
+### A30 — ARC/DinD startup aborts on an optional NODE_EXTRA_CA_CERTS path not staged in the chroot
+
+- **Boundary:** runner · **Status:** fixed
+- **Affects:** runner=arc-dind, runtime=any, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** AWF trust policy: missing CA input · Startup aborts before the agent runs
+- **Discriminating conditions:** runner.topology is arc-dind · Inherited NODE_EXTRA_CA_CERTS names a runner-only file that is not visible in the chroot · AWF_CA_CHROOT is unset · SSL-bump is not enabled
+- **Root cause:** The raw-path fallback passed an inaccessible optional NODE_EXTRA_CA_CERTS input to the trust filter, which exits on missing CA input. The fixed staging code warns and skips the optional input instead.
+- **Safe probe:** `if [ -z "${AWF_DIAG_ORIGINAL_NODE_EXTRA_CA_CERTS:-}" ]; then echo extra-CA-unset; elif [ -f "$AWF_DIAG_ORIGINAL_NODE_EXTRA_CA_CERTS" ]; then echo visible; else echo not-visible; fi` → Before AWF startup, capture the original runner NODE_EXTRA_CA_CERTS value and explicitly pass it to the agent as AWF_DIAG_ORIGINAL_NODE_EXTRA_CA_CERTS; run this probe inside the agent to test that original path in the sandbox/chroot, not AWF's generated NODE_EXTRA_CA_CERTS bundle. extra-CA-unset means the original path was not supplied.
+- **Action:** Upgrade to an AWF build containing github/gh-aw-firewall#12189. If private CA trust is required, stage and mount the bundle at a chroot-visible path. Mandatory SSL-bump still fails closed when the AWF CA is unstaged.
+- **Provenance:** issue: Closed: optional runner-only CA path aborts ARC/DinD startup (https://github.com/github/gh-aw-firewall/issues/12185) · pull-request: Skip optional CA input that is not staged in the chroot (https://github.com/github/gh-aw-firewall/pull/12189) · code: containers/agent/lib/chroot-staging.sh · code: containers/agent/trust/filter-ca-store.sh
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
+
+### A31 — Host TMPDIR discarded by --env-all can redirect Copilot session state outside /tmp/gh-aw on ARC/DinD
+
+- **Boundary:** runner · **Status:** fixed
+- **Affects:** runner=any, runtime=any, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** EACCES writing Copilot session state · Host TMPDIR is not forwarded by --env-all
+- **Discriminating conditions:** AWF is invoked with --env-all · Host TMPDIR is set to a path other than /tmp · ARC/DinD or private sandbox temp storage makes the host path unwritable or inaccessible
+- **Root cause:** An inherited host TMPDIR can be unwritable in the sandbox, causing os.tmpdir()-derived Copilot session paths to fail. AWF already excludes inherited TMPDIR, but the fallback to /tmp was silent and could move session state away from the expected /tmp/gh-aw tree.
+- **Safe probe:** `test -w "${TMPDIR:-/tmp}" && echo writable || echo not-writable` → Inside the agent, writable is expected; TMPDIR defaults to /tmp unless explicitly overridden. A runner-side writable result does not prove sandbox writability.
+- **Action:** Pass --env TMPDIR=<sandbox-writable-path> or use --env-file for an explicit override when a different temp path is needed. Keep Copilot session state under /tmp/gh-aw. Upgrade to a build containing github/gh-aw-firewall#12227 for the warning; github/gh-aw-firewall#12210 adds tests only.
+- **Provenance:** issue: Closed: make the host TMPDIR fallback visible (https://github.com/github/gh-aw-firewall/issues/12203) · issue: Closed: Copilot session-state permission failures (https://github.com/github/gh-aw-firewall/issues/12194) · pull-request: Warn when inherited host TMPDIR is discarded (https://github.com/github/gh-aw-firewall/pull/12227) · pull-request: Test-only TMPDIR forwarding coverage (https://github.com/github/gh-aw-firewall/pull/12210) · code: src/services/agent-environment/environment-builder.ts · test: src/services/agent-environment/environment-builder.test.ts
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
+
 ### A4 — capsh, /bin/bash, or node missing inside the DinD chroot
 
 - **Boundary:** runner · **Status:** workaround
@@ -212,6 +244,19 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 - **Safe probe:** `for installer in install_copilot_cli.sh install_threat_detect_binary.sh; do printf '%s total/rootless:\n' "$installer"; grep -h -F -- "$installer" .github/workflows/*.lock.yml | awk 'BEGIN { total = 0; rootless = 0 } { total++; if (index($0, "--rootless")) rootless++ } END { print total, rootless }'; done` → For each installer, compare total matching command lines with those carrying --rootless. A smaller rootless count identifies commands to inspect on a no-sudo runner, not proof of a cleanup or container-identity defect. Only names and counts are printed; no files are changed. The 2026-11-08 scan reported 81 Copilot and 17 threat-detect installs with zero --rootless matches; counts are snapshot evidence, not invariants.
 - **Action:** On gh-aw revisions containing PRs #75445 and #75446, set runner.installation: rootless when rootless installation is required; #75446 also falls back to rootless installation when passwordless sudo is unavailable. PR #75443 fixes the confirmed safeoutputs child identity omission; retain mode 0600 config permissions. These changes do not establish that shared /tmp/gh-aw cleanup or full per-run private runtime-root isolation is resolved: #75444 leaves legacy cleanup and runtime-path migration incomplete. Verify the compiled lock and compiler metadata, keep release bounds unknown, and reconcile any reported gateway identity failure with the original artifact because the v1.0.1 generator already emits --user. Do not add passwordless sudo or widen permissions, and do not treat a renamed shared directory as run-scoped isolation.
 - **Provenance:** issue: Self-hosted VM without sudo still needs four post-compile workarounds (https://github.com/github/gh-aw-firewall/issues/11130) · issue: MCP container identity and owner-only config access (https://github.com/github/gh-aw/issues/75439) · issue: Rootless threat-detect installation on native self-hosted runners (https://github.com/github/gh-aw/issues/75440) · issue: Private runtime root and run-scoped cleanup without sudo (https://github.com/github/gh-aw/issues/75441) · issue: No-sudo Copilot installation in agent and detection jobs (https://github.com/github/gh-aw/issues/75442) · pull-request: Use effective runner identity for safeoutputs child containers (https://github.com/github/gh-aw/pull/75443) · pull-request: Improve unprivileged cleanup; full runtime isolation remains incomplete (https://github.com/github/gh-aw/pull/75444) · pull-request: Add runner.installation rootless option (https://github.com/github/gh-aw/pull/75445) · pull-request: Automatically fall back to rootless installation without sudo (https://github.com/github/gh-aw/pull/75446) · doc: ARC/DinD topology differs from native self-hosted runners (docs/arc-dind.md)
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
+
+### C11 — GHE.com installs fail with 401 when public github.com release and attestation lookups carry an enterprise token
+
+- **Boundary:** runner · **Status:** fixed
+- **Affects:** runner=any, runtime=any, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** 401 from api.github.com release or attestation lookups · Release provenance lookup failed
+- **Discriminating conditions:** GITHUB_SERVER_URL is a *.ghe.com host · The installer or composite action is running · An enterprise-issued workflow token is present · Public github.com release or attestation lookups return 401 and installation is refused
+- **Root cause:** Enterprise-issued workflow tokens are rejected by public github.com release and attestation APIs. The installer reused the enterprise credential for these public lookups.
+- **Safe probe:** `curl -q -sS -o /dev/null -w '%{http_code}\n' https://api.github.com/repos/github/gh-aw-firewall/releases/latest` → 200 anonymously, with no auth header. Anonymous rate limits or network restrictions can produce a different result and are not proof of an enterprise-token failure.
+- **Action:** Use an AWF build containing github/gh-aw-firewall#12224. Public release and attestation lookups on GHE.com use anonymous requests; signer, issuer and checksum verification remain fail-closed. jq is required and anonymous GitHub API rate limits apply.
+- **Provenance:** issue: Closed: enterprise token rejected by public release APIs (https://github.com/github/gh-aw-firewall/issues/12193) · pull-request: Fetch public releases and attestations anonymously on GHE.com (https://github.com/github/gh-aw-firewall/pull/12224) · code: install.sh#verify_provenance · code: action.yml · test: scripts/ci/release-bootstrap-provenance.test.ts
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
 
 ## Boundary: runtime
