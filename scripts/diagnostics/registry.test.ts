@@ -83,6 +83,53 @@ describe('diagnosis registry', () => {
     expect(finding.conditions.join(' ')).toContain('/tmp<dir>');
   });
 
+  it.each([
+    ['AWF trust policy: missing CA input', 'arc-dind', 'A30'],
+    ['Host TMPDIR is not forwarded by --env-all', 'arc-dind', 'A31'],
+    ['EACCES writing Copilot session state', 'arc-dind', 'A31'],
+    ['401 from api.github.com release or attestation lookups', 'ghe-com', 'C11'],
+    ['Release provenance lookup failed: HTTP 401 on tenant.ghe.com', 'ghe-com', 'C11'],
+  ])('routes %s on %s to %s', (text, runner, id) => {
+    expect(searchFindings(loaded, { text, runner, boundary: 'runner' })[0].id).toBe(id);
+    const finding = loaded.find((entry) => entry.finding.id === id)!.finding;
+    expect(finding.status).toBe('fixed');
+    expect(finding.versions).toEqual({ introduced: 'unknown', fixed: 'unknown' });
+    expect(finding.owner).toBe('@github/gh-aw-firewall-maintainers');
+    expect(finding.reviewBy).toBe('2027-03-31');
+  });
+
+  it('preserves the safety boundaries of the new runner fixes', () => {
+    const finding = (id: string) => loaded.find((entry) => entry.finding.id === id)!.finding;
+    expect(finding('A30').conditions).toContain('SSL-bump is not enabled');
+    expect(finding('A30').action).toContain('Mandatory SSL-bump still fails closed');
+    expect(finding('A31').action).toContain('--env TMPDIR=<sandbox-writable-path>');
+    expect(finding('A31').action).toContain('--env-file');
+    expect(finding('A31').action).toContain('/tmp/gh-aw');
+    expect(finding('A31').action).toContain('#12210 adds tests only');
+    expect(finding('C11').probe.command).toBe(
+      "curl -q -sS -o /dev/null -w '%{http_code}\\n' https://api.github.com/repos/github/gh-aw-firewall/releases/latest"
+    );
+    expect(finding('C11').action).toContain('signer, issuer and checksum verification remain fail-closed');
+  });
+
+  it('keeps the new runner catalog rows intact and linked from the doctor playbook', () => {
+    const catalog = fs.readFileSync(
+      path.join(REPO_ROOT, '.github/workflows/shared/self-hosted-failure-modes.md'), 'utf8'
+    );
+    const doctor = fs.readFileSync(
+      path.join(REPO_ROOT, '.github/workflows/self-hosted-runner-doctor.md'), 'utf8'
+    );
+    for (const id of ['A30', 'A31', 'C11']) {
+      const row = catalog.split('\n').find((line) => line.startsWith(`| ${id} |`))!;
+      expect(row).toBeDefined();
+      expect(row.match(/(?<!\\)\|/g)).toHaveLength(7);
+      expect(doctor).toContain(`→ ${id}`);
+      expect(doctor).toContain(`(${id})`);
+    }
+    expect(catalog).toMatch(/\| A29 \|[^\n]*\n\| A30 \|[^\n]*\n\| A31 \|/);
+    expect(catalog).toMatch(/\| C10 \|[^\n]*\n\| C11 \|/);
+  });
+
   it('routes Pi tee read-only errors to the ARC/DinD streaming-log workaround', () => {
     const matches = searchFindings(loaded, {
       text: 'tee: /tmp/gh-aw/pi-streaming.jsonl: Read-only file system',

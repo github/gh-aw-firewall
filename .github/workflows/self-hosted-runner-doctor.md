@@ -103,6 +103,30 @@ ls -l "${AWF_TOKEN_USAGE_LOG:-/dev/null}"
 
 Expect a set variable and an existing file when token usage was written. If `$GITHUB_ENV` was unavailable, use AWF's `Token usage log available at:` log line. Do not hardcode `/tmp/gh-aw/...` or print the file contents. Upgrade to AWF v0.28.31 or newer for github/gh-aw-firewall#9357; gh-aw's `parse_token_usage.cjs` must still consume the exported path.
 
+For an optional runner-only `NODE_EXTRA_CA_CERTS` path on ARC/DinD (A30), check visibility in the sandbox/chroot filesystem, not just on the runner:
+
+```bash
+test -f "${NODE_EXTRA_CA_CERTS:-/dev/null}" && echo visible || echo not-visible
+```
+
+Expect `not-visible` when the path was not staged. Match A30 only when `AWF_CA_CHROOT` is unset and SSL-bump is disabled. Upgrade for github/gh-aw-firewall#12189; stage and mount the bundle if private CA trust is required. Mandatory SSL-bump still fails closed when the AWF CA is unstaged.
+
+For Copilot session-state `EACCES` or the host TMPDIR warning with `--env-all` (A31), check inside the agent:
+
+```bash
+test -w "${TMPDIR:-/tmp}" && echo writable || echo not-writable
+```
+
+Expect writable `/tmp` unless explicitly overridden. AWF already excludes inherited host TMPDIR; github/gh-aw-firewall#12227 adds the warning and github/gh-aw-firewall#12210 is test-only. If another temp path is needed, pass `--env TMPDIR=<sandbox-writable-path>` or use `--env-file`; keep Copilot session state under `/tmp/gh-aw`.
+
+For `401` from public release or attestation lookups during installation on `*.ghe.com` (C11), probe anonymously, with no auth header:
+
+```bash
+curl -q -sS -o /dev/null -w '%{http_code}\n' https://api.github.com/repos/github/gh-aw-firewall/releases/latest
+```
+
+Expect `200`; anonymous rate limits and network restrictions can also affect the result. Upgrade for github/gh-aw-firewall#12224. Public lookups use anonymous requests; signer, issuer and checksum verification remain fail-closed. Requires `jq`.
+
 ### 3. Match symptom → failure mode
 
 Use the imported knowledge base to map the observed error strings and environment facts to the most likely failure mode ID. Cite the matched ID and linked issue numbers in your output.
@@ -171,6 +195,9 @@ Prefer the narrowest match. Examples:
 - `malformed version:` from `gh pr list --search`, `gh issue list --search`, or `gh search prs or issues` in cli-proxy gh-proxy mode → C5 (fixed in github/gh-aw-firewall#9189; the later-step `GH_HOST` leak remains a gh-aw issue)
 - `tee: /tmp/gh-aw/pi-streaming.jsonl: Read-only file system` on arc-dind → A28 (intended sandbox path: `/tmp/gh-aw/sandbox/agent/logs/pi-streaming.jsonl`; until compiler relocation, symlink the compiled `tee` path to the real child file and mount that file `:rw` at the child path, not at the symlink; fixed in github/gh-aw-firewall#9188)
 - `token-usage.jsonl` not found / missing `gh-aw.aic` or `gen_ai.usage.*` telemetry on arc-dind → A29 (check `AWF_TOKEN_USAGE_LOG` first; AWF path reporting fixed in github/gh-aw-firewall#9357, gh-aw parser adoption remains unresolved)
+- `AWF trust policy: missing CA input` on ARC/DinD with optional unstaged `NODE_EXTRA_CA_CERTS`, no `AWF_CA_CHROOT`, and SSL-bump disabled → A30 (github/gh-aw-firewall#12185; fixed in github/gh-aw-firewall#12189)
+- `Host TMPDIR is not forwarded by --env-all`, or `EACCES` writing Copilot session state with a non-`/tmp` host TMPDIR on ARC/DinD → A31 (github/gh-aw-firewall#12194, github/gh-aw-firewall#12203; warning added in github/gh-aw-firewall#12227, test-only coverage in github/gh-aw-firewall#12210)
+- `Release provenance lookup failed` with `401` during public release or attestation lookup on `*.ghe.com` → C11 (github/gh-aw-firewall#12193; fixed in github/gh-aw-firewall#12224; use anonymous public lookups without relaxing provenance checks)
 - TLS/certificate verification failure from api-proxy against a custom `--openai-api-target`/`--anthropic-api-target` internal endpoint using a private/corporate CA → B28 (api-proxy sidecar had no custom CA trust extension point; fixed in github/gh-aw-firewall#7816 with `apiProxy.caCert`/`--api-proxy-ca-cert`)
 - `context-rebuild circuit breaker tripped` together with a failed `cd` into the expected workspace path → B29 (container-workdir not bind-mounted into the chroot; fixed in github/gh-aw-firewall#8021)
 - `awf logs summary` reports "no log sources found" after a pre-egress startup failure with no Squid `access.log` → B30 (check preserved logs dir for `awf-startup-error.json`; fixed in github/gh-aw-firewall#8023)

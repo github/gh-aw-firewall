@@ -1,0 +1,40 @@
+{
+  "$schema": "../../schema.json",
+  "id": "A30",
+  "boundary": "runner",
+  "title": "ARC/DinD startup aborts on an optional NODE_EXTRA_CA_CERTS path not staged in the chroot",
+  "symptoms": [
+    "AWF trust policy: missing CA input",
+    "Startup aborts before the agent runs"
+  ],
+  "conditions": [
+    "runner.topology is arc-dind",
+    "Inherited NODE_EXTRA_CA_CERTS names a runner-only file that is not visible in the chroot",
+    "AWF_CA_CHROOT is unset",
+    "SSL-bump is not enabled"
+  ],
+  "affects": {
+    "runner": "arc-dind",
+    "runtime": "any",
+    "provider": "any",
+    "authMode": "any"
+  },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "fixed",
+  "rootCause": "The raw-path fallback passed an inaccessible optional NODE_EXTRA_CA_CERTS input to the trust filter, which exits on missing CA input. The fixed staging code warns and skips the optional input instead.",
+  "probe": {
+    "command": "test -f \"${NODE_EXTRA_CA_CERTS:-/dev/null}\" && echo visible || echo not-visible",
+    "expect": "In the sandbox/chroot filesystem, not-visible confirms that the inherited runner-only CA path was not staged; testing only on the runner does not establish chroot visibility.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Upgrade to an AWF build containing github/gh-aw-firewall#12189. If private CA trust is required, stage and mount the bundle at a chroot-visible path. Mandatory SSL-bump still fails closed when the AWF CA is unstaged.",
+  "references": [
+    { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/12185", "title": "Closed: optional runner-only CA path aborts ARC/DinD startup" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/12189", "title": "Skip optional CA input that is not staged in the chroot" },
+    { "kind": "code", "ref": "containers/agent/lib/chroot-staging.sh" },
+    { "kind": "code", "ref": "containers/agent/trust/filter-ca-store.sh" }
+  ],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-31"
+}
