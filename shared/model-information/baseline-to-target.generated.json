@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogRevision": "5e27a3bd97d0f88df4f0ae2eb327c0dbde2449a3d1448f6be2c38374beb02cdc",
+  "catalogRevision": "479877cd8a59ee8c7a3f9745eb804433edf7d37f64d09fb74de190c3565faf94",
   "activation": "staged: phases 4, 5 and 6",
   "differences": [
     {
@@ -61,8 +61,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -72,8 +72,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -83,8 +83,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -94,8 +94,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -104,8 +104,8 @@
           "provenance": {
             "authority": "imported",
             "source": "https://openrouter.ai/api/v1/models",
-            "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-            "at": "2026-11-29T12:30:59.460Z",
+            "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+            "at": "2026-12-04T12:33:20.397Z",
             "confidence": "imported",
             "freshness": "unknown"
           }
@@ -168,8 +168,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -179,8 +179,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -190,8 +190,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -201,8 +201,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -211,8 +211,8 @@
           "provenance": {
             "authority": "imported",
             "source": "https://openrouter.ai/api/v1/models",
-            "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-            "at": "2026-11-29T12:30:59.460Z",
+            "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+            "at": "2026-12-04T12:33:20.397Z",
             "confidence": "imported",
             "freshness": "unknown"
           }
@@ -302,8 +302,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -313,8 +313,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -324,8 +324,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -335,8 +335,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -345,8 +345,8 @@
           "provenance": {
             "authority": "imported",
             "source": "https://openrouter.ai/api/v1/models",
-            "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-            "at": "2026-11-29T12:30:59.460Z",
+            "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+            "at": "2026-12-04T12:33:20.397Z",
             "confidence": "imported",
             "freshness": "unknown"
           }
@@ -409,8 +409,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -420,8 +420,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -431,8 +431,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -442,8 +442,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -452,8 +452,8 @@
           "provenance": {
             "authority": "imported",
             "source": "https://openrouter.ai/api/v1/models",
-            "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-            "at": "2026-11-29T12:30:59.460Z",
+            "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+            "at": "2026-12-04T12:33:20.397Z",
             "confidence": "imported",
             "freshness": "unknown"
           }
@@ -1043,8 +1043,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1054,8 +1054,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1065,8 +1065,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1076,8 +1076,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1086,8 +1086,8 @@
           "provenance": {
             "authority": "imported",
             "source": "https://openrouter.ai/api/v1/models",
-            "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-            "at": "2026-11-29T12:30:59.460Z",
+            "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+            "at": "2026-12-04T12:33:20.397Z",
             "confidence": "imported",
             "freshness": "unknown"
           }
@@ -1150,8 +1150,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1161,8 +1161,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1172,8 +1172,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1183,8 +1183,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1193,8 +1193,8 @@
           "provenance": {
             "authority": "imported",
             "source": "https://openrouter.ai/api/v1/models",
-            "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-            "at": "2026-11-29T12:30:59.460Z",
+            "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+            "at": "2026-12-04T12:33:20.397Z",
             "confidence": "imported",
             "freshness": "unknown"
           }
@@ -1284,8 +1284,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1295,8 +1295,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1306,8 +1306,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1317,8 +1317,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1327,8 +1327,8 @@
           "provenance": {
             "authority": "imported",
             "source": "https://openrouter.ai/api/v1/models",
-            "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-            "at": "2026-11-29T12:30:59.460Z",
+            "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+            "at": "2026-12-04T12:33:20.397Z",
             "confidence": "imported",
             "freshness": "unknown"
           }
@@ -1391,8 +1391,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1402,8 +1402,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1413,8 +1413,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1424,8 +1424,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1434,8 +1434,8 @@
           "provenance": {
             "authority": "imported",
             "source": "https://openrouter.ai/api/v1/models",
-            "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-            "at": "2026-11-29T12:30:59.460Z",
+            "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+            "at": "2026-12-04T12:33:20.397Z",
             "confidence": "imported",
             "freshness": "unknown"
           }
@@ -1525,8 +1525,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1536,8 +1536,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1547,8 +1547,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1558,8 +1558,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1568,8 +1568,8 @@
           "provenance": {
             "authority": "imported",
             "source": "https://openrouter.ai/api/v1/models",
-            "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-            "at": "2026-11-29T12:30:59.460Z",
+            "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+            "at": "2026-12-04T12:33:20.397Z",
             "confidence": "imported",
             "freshness": "unknown"
           }
@@ -1632,8 +1632,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1643,8 +1643,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1654,8 +1654,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1665,8 +1665,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1675,8 +1675,8 @@
           "provenance": {
             "authority": "imported",
             "source": "https://openrouter.ai/api/v1/models",
-            "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-            "at": "2026-11-29T12:30:59.460Z",
+            "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+            "at": "2026-12-04T12:33:20.397Z",
             "confidence": "imported",
             "freshness": "unknown"
           }
@@ -1764,8 +1764,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1775,8 +1775,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1786,8 +1786,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1797,8 +1797,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1807,8 +1807,8 @@
           "provenance": {
             "authority": "imported",
             "source": "https://openrouter.ai/api/v1/models",
-            "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-            "at": "2026-11-29T12:30:59.460Z",
+            "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+            "at": "2026-12-04T12:33:20.397Z",
             "confidence": "imported",
             "freshness": "unknown"
           }
@@ -1871,8 +1871,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1882,8 +1882,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1893,8 +1893,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1904,8 +1904,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -1914,8 +1914,8 @@
           "provenance": {
             "authority": "imported",
             "source": "https://openrouter.ai/api/v1/models",
-            "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-            "at": "2026-11-29T12:30:59.460Z",
+            "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+            "at": "2026-12-04T12:33:20.397Z",
             "confidence": "imported",
             "freshness": "unknown"
           }
@@ -2005,8 +2005,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -2016,8 +2016,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -2027,8 +2027,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -2038,8 +2038,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -2048,8 +2048,8 @@
           "provenance": {
             "authority": "imported",
             "source": "https://openrouter.ai/api/v1/models",
-            "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-            "at": "2026-11-29T12:30:59.460Z",
+            "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+            "at": "2026-12-04T12:33:20.397Z",
             "confidence": "imported",
             "freshness": "unknown"
           }
@@ -2112,8 +2112,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -2123,8 +2123,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -2134,8 +2134,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -2145,8 +2145,8 @@
               "provenance": {
                 "authority": "imported",
                 "source": "https://openrouter.ai/api/v1/models",
-                "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-                "at": "2026-11-29T12:30:59.460Z",
+                "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+                "at": "2026-12-04T12:33:20.397Z",
                 "confidence": "imported",
                 "freshness": "unknown"
               }
@@ -2155,8 +2155,8 @@
           "provenance": {
             "authority": "imported",
             "source": "https://openrouter.ai/api/v1/models",
-            "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-            "at": "2026-11-29T12:30:59.460Z",
+            "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+            "at": "2026-12-04T12:33:20.397Z",
             "confidence": "imported",
             "freshness": "unknown"
           }
@@ -3448,8 +3448,8 @@
         "provenance": {
           "authority": "imported",
           "source": "https://openrouter.ai/api/v1/models",
-          "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-          "at": "2026-11-29T12:30:59.460Z",
+          "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+          "at": "2026-12-04T12:33:20.397Z",
           "confidence": "imported",
           "freshness": "unknown"
         }
@@ -3470,8 +3470,8 @@
         "provenance": {
           "authority": "imported",
           "source": "https://openrouter.ai/api/v1/models",
-          "revision": "835cf1bac15da2c33a59a4fcd1206c362da03519e9dbe0f27c2087e3908e5875",
-          "at": "2026-11-29T12:30:59.460Z",
+          "revision": "c4afee4089f42d3f34e7ab5826d391e41e68a25ca2350f83520267b41ec1aca0",
+          "at": "2026-12-04T12:33:20.397Z",
           "confidence": "imported",
           "freshness": "unknown"
         },
