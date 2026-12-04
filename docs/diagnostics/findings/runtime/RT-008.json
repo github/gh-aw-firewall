@@ -16,17 +16,17 @@
     "The failure occurs before the agent command gate is released, so no user command has run",
     "The configured directory must be an existing trusted private directory on ext4, XFS or tmpfs; a directory on an unsupported filesystem or overlay backing fails the topology check instead of being mounted"
   ],
-  "affects": { "runner": "any", "runtime": "runc|gvisor|kata|sbx|cloud-hypervisor|nvx", "provider": "any", "authMode": "any" },
+  "affects": { "runner": "any", "runtime": "any", "provider": "any", "authMode": "any" },
   "versions": { "introduced": "unknown", "fixed": "unknown" },
   "status": "unresolved",
   "rootCause": "Intentional fail-closed design (PR #12181). Same-UID agents can reach credential-bearing host sockets through read-only shares, so the feature verifies the complete generated and actual mount topology and rechecks it after setup. Alternate runtimes, split-filesystem Docker, host-path translation and unverifiable topologies are rejected rather than partially isolated. The error is expected for those topologies; it is not a fault in the socket directory itself. Whether a specific unsupported topology should gain support is an open product decision, not a defect.",
   "probe": {
-    "command": "sh -c 'id -u; test \"$(uname -s)\" = Linux && echo linux-host || echo non-linux-host; ls /proc/self/mountinfo >/dev/null && echo mountinfo-readable'",
-    "expect": "Expect uid 0, linux-host and mountinfo-readable for the supported topology. Any other result explains which precondition in the documented fail-closed list is unmet. Read-only; this does not start a container, exchange credentials, or prove the socket directory is safe. Compare the failing reason string with the fail-closed list in docs/mount-policy.md before attributing it to a defect.",
+    "command": "sh -c 'id -u; test \"$(uname -s)\" = Linux && echo linux-host || echo non-linux-host; cat /proc/self/mountinfo >/dev/null && echo mountinfo-readable'",
+    "expect": "Expect uid 0, linux-host and mountinfo-readable for the supported topology. A different result identifies an unmet prerequisite checked by this probe; passing does not establish that the topology is supported. Read-only; this does not start a container, exchange credentials, or prove the socket directory is safe. Compare the failing reason string with the fail-closed list in docs/mount-policy.md before attributing it to a defect.",
     "readOnly": true,
     "secretSafe": true
   },
-  "action": "Match the failure reason to the fail-closed list in docs/mount-policy.md. For supported local Linux Docker/runc with root host inspection, confirm the socket directory is an existing absolute private directory on ext4, XFS or tmpfs and does not overlap another mount. For unsupported topologies, remove the --private-host-socket-dir declaration and use an alternative boundary rather than disabling the gate, widening mounts, or enabling host access. Do not chmod or bind host socket paths to satisfy the check.",
+  "action": "Match the failure reason to the fail-closed list in docs/mount-policy.md. Keep the private socket directory declaration and use a supported local Linux Docker/runc topology with root host inspection. Confirm the socket directory is an existing absolute private directory on ext4, XFS or tmpfs and does not overlap another mount. Removing the declaration disables AWF's isolation checks; do not remove it to bypass the gate, widen mounts, enable host access, or chmod or bind host socket paths to satisfy the check.",
   "references": [
     { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/12181", "title": "fix: isolate trusted host socket directories" },
     { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/12180", "title": "Guarantee isolation of host socket directories" },
