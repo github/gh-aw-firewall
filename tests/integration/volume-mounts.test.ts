@@ -48,7 +48,7 @@ describe('Volume Mount Functionality', () => {
   });
 
   test.each(['readable', 'empty', 'unreadable-directory', 'unreadable-file'])(
-    'Detector input preflight with a %s read-write mount',
+    'Detector input preflight with %s mounted input',
     async (state) => {
       const inputFile = path.join(testDir, 'agent_output.json');
       fs.chmodSync(testDir, 0o755);
@@ -59,11 +59,14 @@ describe('Volume Mount Functionality', () => {
       if (state === 'unreadable-file') fs.chmodSync(inputFile, 0);
 
       const inputDir = '/tmp/gh-aw/threat-detection';
+      // An unreadable writable source is rejected by the host executable scan
+      // before the sandbox can check it. A read-only bind exercises preflight.
+      const mountMode = state === 'unreadable-directory' ? 'ro' : 'rw';
       const result = await runner.run(
         'printf "DETECTOR_CLEAN_VERDICT\\n"',
         {
           allowDomains: ['github.com'],
-          volumeMounts: [`${testDir}:${inputDir}:rw`],
+          volumeMounts: [`${testDir}:${inputDir}:${mountMode}`],
           inputDirs: [inputDir],
           timeout: 60000,
         }
