@@ -8,7 +8,7 @@ import {
 import { collectSessionState } from './workflow-patches/session-state';
 import {
   preserveCopilotReleaseCooldown, retryCopilotInstall, gateEngineLifecycle,
-  configureCopilotToolsAndModel,
+  configureCopilotToolsAndModel, runCloudHypervisorSmokeChecks,
 } from './workflow-patches/engine-lifecycle';
 import {
   excludeAuditorCredentials, restrictRecoveryRoots, excludeAzureCredentials,
@@ -49,6 +49,7 @@ const pipeline: readonly WorkflowTransform[] = [
   gateEngineLifecycle,
   scopeConclusionConcurrency,
   configureCopilotToolsAndModel,
+  runCloudHypervisorSmokeChecks,
   excludeAzureCredentials,
   hardenCacheMemory,
   preserveWritableMetadata,
