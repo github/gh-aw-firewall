@@ -99,15 +99,37 @@ describe('scheduled canonical model source maintenance', () => {
       const capture = producer.steps.findIndex((step: any) => step.id === 'capture');
       const index = producer.steps.findIndex((step: any) =>
         step.run === 'node scripts/model-information/maintain.cjs index-captures');
+      const context = producer.steps.findIndex((step: any) =>
+        step.run === 'node scripts/model-information/maintain.cjs build-context');
       const upload = producer.steps.findIndex((step: any) => step.name === 'Upload captured evidence');
       expect(index).toBeGreaterThan(capture);
-      expect(index).toBeLessThan(upload);
+      expect(context).toBeGreaterThan(index);
+      expect(context).toBeLessThan(upload);
     }
     expect(source).toContain('{source-id}.index.json');
-    expect(source).toContain('at most 150 lines and at most 4,000');
-    expect(source).toContain("`jq -Rrs '.[START:END]'` slices of at most 4,000 characters");
+    expect(source).toContain('locator-only `fact-cards.jsonl`');
+    expect(source).toContain('at most 150 lines and at most 1,500');
+    expect(source).toContain("`jq -Rrs '.[START:END]'` slices of at most 1,500 characters");
     expect(source).toContain('Never re-read a window already in context');
-    expect(source).toContain('not evidence, a substitute for verbatim quotes');
+    expect(source).toContain('Ground all claims and verbatim quotes in unchanged approved captures');
+  });
+
+  it('starts with bounded doc digests instead of whole-file views while preserving receipt and validation gates', () => {
+    expect(source).toContain('/tmp/gh-aw/model-maintenance/context/sources.json');
+    for (const digest of ['ownership', 'maintenance', 'coding-tiers', 'reasoning', 'protocols', 'credentials']) {
+      expect(source).toContain(`\`${digest}.json\``);
+    }
+    expect(source).toContain('Do not view whole docs');
+    expect(source).toContain('at least 20 characters');
+    expect(source).toContain('beforeSha256');
+    expect(source).toContain('afterSha256');
+    const body = source.split('\n---\n')[1];
+    expect(Buffer.byteLength(body)).toBeLessThan(11000);
+    expect(body).toMatch(/run generate\n.*run report\n.*run check\n.*run verify/);
+    expect(body).toContain('Never\ncreate a second PR');
+    expect(body).toContain('No auto-merge');
+    expect(frontmatter.engine).not.toHaveProperty('max-turns');
+    expect(frontmatter.tools).not.toHaveProperty('max-calls');
   });
 
   it('preserves independent validation, reuses the selected branch, and gates safe outputs', () => {
