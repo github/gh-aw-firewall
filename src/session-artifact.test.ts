@@ -491,6 +491,40 @@ describe('native AWF session artifact', () => {
     }
   });
 
+  it.each([
+    [1001, 1001, 1001, true],
+    [1001, 0, 0, true],
+    [1001, 1001, 0, true],
+    [1001, 0, 1001, true],
+    [1001, 1002, 1001, false],
+    [1001, 1001, 1002, false],
+    [0, 1001, 0, false],
+    [0, 0, 1001, false],
+  ])('checks GITHUB_ENV ownership for euid %i, directory %i, file %i', (uid, directoryUid, fileUid, allowed) => {
+    const envFile = write(root, 'github-env', 'unchanged');
+    const previousEnv = process.env.GITHUB_ENV;
+    const previousArtifact = process.env.AWF_SESSION_ARTIFACT;
+    const realFstat = fs.fstatSync;
+    const uidSpy = jest.spyOn(process, 'geteuid').mockReturnValue(uid);
+    const statSpy = jest.spyOn(fs, 'fstatSync').mockImplementation(fd => {
+      const stat = realFstat(fd);
+      return Object.assign(stat, { uid: stat.isDirectory() ? directoryUid : fileUid });
+    });
+    process.env.GITHUB_ENV = envFile;
+    try {
+      expect(clearSessionArtifactDiscovery()).toBe(allowed);
+      expect(fs.readFileSync(envFile, 'utf8'))
+        .toBe(allowed ? 'unchangedAWF_SESSION_ARTIFACT=\n' : 'unchanged');
+    } finally {
+      statSpy.mockRestore();
+      uidSpy.mockRestore();
+      if (previousEnv === undefined) delete process.env.GITHUB_ENV;
+      else process.env.GITHUB_ENV = previousEnv;
+      if (previousArtifact === undefined) delete process.env.AWF_SESSION_ARTIFACT;
+      else process.env.AWF_SESSION_ARTIFACT = previousArtifact;
+    }
+  });
+
   it('does not remove a replacement lock file during failed collection', () => {
     const logs = path.join(root, 'logs');
     fs.mkdirSync(logs);
