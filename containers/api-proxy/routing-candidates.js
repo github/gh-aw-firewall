@@ -338,6 +338,9 @@ function buildRoutingCandidates({
     throw createRoutingError('provider_unavailable', 'The selected provider is not configured');
   }
   if (catalogue.discovery !== 'complete' || !Array.isArray(catalogue.models) || catalogue.models.length === 0) {
+    if (catalogue.authRejection) {
+      throw createRoutingError('provider_auth_failed', `Authentication failed for the selected provider: ${catalogue.authRejection}`);
+    }
     throw createRoutingError('provider_unavailable', 'The selected provider model catalogue is unavailable');
   }
 

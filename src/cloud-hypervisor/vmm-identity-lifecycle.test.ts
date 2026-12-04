@@ -204,6 +204,69 @@ describe('CloudHypervisorVmmIdentityManager', () => {
     );
   });
 
+  it('preserves lock, ACL restoration, account deletion, and intent release ordering', async () => {
+    const base = dependencies({}, false);
+    const events: string[] = [];
+    const originalMkdir = base.deps.mkdir;
+    const originalRm = base.deps.rm;
+    const originalRun = base.deps.run;
+    base.deps.mkdir = jest.fn(async (directory, options) => {
+      await originalMkdir(directory, options);
+      if (directory.endsWith('.account-lock')) events.push('lock account');
+      if (directory.endsWith('.device-acl-lock')) events.push('lock devices');
+    });
+    base.deps.rm = jest.fn(async (directory, options) => {
+      await originalRm(directory, options);
+      if (directory.endsWith('.account-lock')) events.push('unlock account');
+      if (directory.endsWith('.device-acl-lock')) events.push('unlock devices');
+    });
+    base.deps.run = jest.fn(async (command, args) => {
+      if (command === tools.setfacl && args[0].startsWith('--set=')) {
+        events.push(`restore ${args[1]}`);
+      }
+      if (command === tools.userdel) events.push('delete account');
+      if (command === tools.groupdel) events.push('delete group');
+      return originalRun(command, args);
+    });
+    const manager = new CloudHypervisorVmmIdentityManager(
+      'cleanup-order',
+      tools,
+      base.deps,
+      {
+        prepareAccount: jest.fn().mockResolvedValue(undefined),
+        captureIdentity: jest.fn().mockResolvedValue(undefined),
+        prepareAcl: jest.fn(async (devicePath) => {
+          events.push(`prepare ${devicePath}`);
+        }),
+        releaseAcl: jest.fn(async (devicePath) => {
+          events.push(`release ${devicePath}`);
+        }),
+      },
+    );
+    await manager.allocate();
+    events.length = 0;
+    await manager.withDeviceAccess(async () => undefined);
+    expect(events).toEqual([
+      'lock devices',
+      'prepare /dev/kvm', 'prepare /dev/net/tun',
+      'restore /dev/net/tun', 'restore /dev/kvm',
+      'release /dev/net/tun', 'release /dev/kvm',
+      'unlock devices',
+    ]);
+
+    events.length = 0;
+    await manager.cleanup();
+    expect(events).toEqual([
+      'lock account', 'lock devices',
+      'prepare /dev/kvm', 'prepare /dev/net/tun',
+      'restore /dev/net/tun', 'restore /dev/kvm',
+      'delete account', 'delete group',
+      'restore /dev/net/tun', 'restore /dev/kvm',
+      'release /dev/net/tun', 'release /dev/kvm',
+      'unlock devices', 'unlock account',
+    ]);
+  });
+
   it('preserves a distinct runner KVM ACE through locked account and group deletion', async () => {
     const runnerBaseline = [
       'user::rw-',
@@ -550,10 +613,11 @@ describe('CloudHypervisorVmmIdentityManager', () => {
     await manager.allocate();
     await manager.withDeviceAccess(async () => undefined);
     observer.prepareAcl.mockClear();
-    const aclPaths = Reflect.get(manager, 'aclPaths') as Set<string>;
-    const aclBaselines = Reflect.get(manager, 'aclBaselines') as Map<string, string[]>;
+    const locks = Reflect.get(manager, 'locks');
+    const aclPaths = Reflect.get(locks, 'aclPaths') as Set<string>;
+    const aclBaselines = Reflect.get(locks, 'aclBaselines') as Map<string, string[]>;
     const aclTemporaryUids = Reflect.get(
-      manager,
+      locks,
       'aclTemporaryUids',
     ) as Map<string, number[]>;
     aclPaths.add('/dev/kvm');
@@ -937,7 +1001,8 @@ describe('CloudHypervisorVmmIdentityManager', () => {
     const manager = new CloudHypervisorVmmIdentityManager('missing-baseline', tools, base.deps);
     await manager.allocate();
     const operation = async () => {
-      (Reflect.get(manager, 'aclBaselines') as Map<string, string[]>).clear();
+      const locks = Reflect.get(manager, 'locks');
+      (Reflect.get(locks, 'aclBaselines') as Map<string, string[]>).clear();
     };
 
     await expect(manager.withDeviceAccess(operation))

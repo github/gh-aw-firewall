@@ -64,8 +64,9 @@ jobs:
                 status=$?
               fi
               if awk '
-                tolower($0) ~ /preparing build cache for export|exporting.*cache/ { exporters[$1] = 1 }
-                exporters[$1] && /ERROR:|error:|failed/ { failed = 1 }
+                tolower($0) ~ /^#[0-9]+ (preparing build cache for export|exporting.*cache)/ { exporters[$1] = 1 }
+                exporters[$1] && tolower($0) ~ /error:|failed|error writing (layer|config)/ { failed = 1 }
+                /^#[0-9]+ / && tolower($2) !~ /^(error:?|failed|exporting|preparing|writing)$/ { next }
                 tolower($0) ~ /(error|failed).*export.*cache|export.*cache.*(error|failed)|cache.*export.*(error|failed)|error writing (layer|config)/ { failed = 1 }
                 END { exit !failed }
               ' "$log_file"; then
@@ -79,7 +80,7 @@ jobs:
                 echo "- Cache exports: $(grep -ciE 'preparing build cache for export|exporting.*cache' "$log_file" || true)"
                 echo "- Cache scope: it-${image}; mode: ${cache_mode}"
                 echo '```text'
-                grep -im 100 -E '^#[0-9]+ (preparing build cache for export|exporting.*cache|writing (layer|config))' "$log_file" || true
+                grep -im 100 -E '^#[0-9]+ (importing cache|preparing build cache for export|exporting.*cache|sending cache|writing (layer|config)|ERROR:|error:)|^ERROR:' "$log_file" || true
                 echo '```'
               } >> "$GITHUB_STEP_SUMMARY"
               if [ "$status" -eq 0 ]; then
@@ -118,39 +119,101 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  # Keep the existing required-check names as gates over both parallel shards.
+  # Preserve the selected set; private-host-sockets remains an explicit privileged step.
+  # Existing exclusions remain out of scope. Other coverage:
+  # chroot-{browser,languages,package-managers,procfs,edge-cases} (test-chroot.yml),
+  # model-routing (test-model-routing.yml). Unverified here: chroot-capsh-chain,
+  # chroot-copilot-home, api-target-allowlist, cleanup-fixture, cli-proxy, enclave-*,
+  # gh-host-injection, ghes-auto-populate, host-runtime-ipc, workdir-tmpfs-hiding.
   test-domain:
     name: Domain Tests
+    needs: [test-domain-core, test-domain-patterns]
+    if: always() && (github.event_name != 'pull_request' || github.event.label.name == 'ready-for-aw')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps: &shard-check
+      - name: Verify both integration shards succeeded
+        env:
+          SHARD_RESULTS: ${{ join(needs.*.result, ',') }}
+        run: |
+          if [ "$SHARD_RESULTS" != success,success ]; then
+            echo "Integration shards did not all succeed: $SHARD_RESULTS" >&2
+            exit 1
+          fi
+
+  test-network:
+    name: Network Tests
+    needs: [test-network-core, test-network-local]
+    if: always() && (github.event_name != 'pull_request' || github.event.label.name == 'ready-for-aw')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps: *shard-check
+
+  test-protocol-security:
+    name: Protocol & Security Tests
+    needs: [test-protocol-security-core, test-token-protocol]
+    if: always() && (github.event_name != 'pull_request' || github.event.label.name == 'ready-for-aw')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps: *shard-check
+
+  test-container-ops:
+    name: Container & Ops Tests
+    needs: [test-container-ops-core, test-container-environment]
+    if: always() && (github.event_name != 'pull_request' || github.event.label.name == 'ready-for-aw')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps: *shard-check
+
+  test-api-proxy:
+    name: API Proxy Tests
+    needs: [test-api-proxy-core, test-host-services]
+    if: always() && (github.event_name != 'pull_request' || github.event.label.name == 'ready-for-aw')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps: *shard-check
+
+  # Balanced using jest-timings-* from main run 47036559046: 458-641s per shard.
+  test-domain-core:
+    name: Domain Core Tests
     needs: build-images
     if: always() && (github.event_name != 'pull_request' || github.event.label.name == 'ready-for-aw')
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
     steps:
-      - name: Fail if integration images were not built
+      - &image-build-check
+        name: Fail if integration images were not built
         if: always() && needs.build-images.result != 'success'
         run: |
           echo "Integration image build did not succeed" >&2
           exit 1
 
-      - name: Checkout repository
+      - &test-checkout
+        name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
 
-      - name: Setup Node.js
+      - &test-node
+        name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22'
           cache: 'npm'
 
-      - name: Install dependencies
+      - &test-install
+        name: Install dependencies
         run: npm ci
 
-      - name: Download integration images
+      - &image-download
+        name: Download integration images
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: integration-images
           path: ${{ runner.temp }}/integration-images
 
-      - name: Load integration images
+      - &image-load
+        name: Load integration images
         shell: bash
         run: |
           test -s "$RUNNER_TEMP/integration-images/images.tar.gz"
@@ -159,7 +222,8 @@ jobs:
           docker images
           echo "Image load: ${SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Pre-test cleanup
+      - &pre-test-cleanup
+        name: Pre-test cleanup
         run: |
           echo "=== Pre-test cleanup ==="
           ./scripts/ci/cleanup.sh || true
@@ -168,7 +232,7 @@ jobs:
         run: |
           echo "=== Running domain tests ==="
           npm run test:integration -- \
-            --testPathPatterns="(blocked-domains|dns-servers|wildcard-patterns|no-docker|skip-pull|sudo-secure-path|git-operations)" \
+            --testPathPatterns="(blocked-domains|skip-pull|sudo-secure-path|git-operations)" \
             --verbose --json --outputFile=/tmp/awf-jest-domain.json
         env:
           JEST_TIMEOUT: 180000
@@ -204,13 +268,15 @@ jobs:
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${lines.join('\n')}\n`);
           NODE
 
-      - name: Post-test cleanup
+      - &post-test-cleanup
+        name: Post-test cleanup
         if: always()
         run: |
           echo "=== Post-test cleanup ==="
           ./scripts/ci/cleanup.sh || true
 
-      - name: Collect logs on failure
+      - &failure-logs
+        name: Collect logs on failure
         if: failure()
         run: |
           echo "=== Collecting failure logs ==="
@@ -220,8 +286,8 @@ jobs:
           ls -la /tmp/awf-* 2>/dev/null || true
           sudo cat /tmp/awf-*/squid-logs/access.log 2>/dev/null || true
 
-  test-network:
-    name: Network Tests
+  test-network-core:
+    name: Network Core Tests
     needs: build-images
     if: always() && (github.event_name != 'pull_request' || github.event.label.name == 'ready-for-aw')
     runs-on: ubuntu-latest
@@ -270,7 +336,7 @@ jobs:
         run: |
           echo "=== Running network tests ==="
           npm run test:integration -- \
-            --testPathPatterns="(ipv6|localhost-access|network-security|empty-domains)" \
+            --testPathPatterns="(network-security|empty-domains)" \
             --verbose --json --outputFile=/tmp/awf-jest-network.json
         env:
           JEST_TIMEOUT: 180000
@@ -305,8 +371,8 @@ jobs:
           ls -la /tmp/awf-* 2>/dev/null || true
           sudo cat /tmp/awf-*/squid-logs/access.log 2>/dev/null || true
 
-  test-protocol-security:
-    name: Protocol & Security Tests
+  test-protocol-security-core:
+    name: Protocol & Security Core Tests
     needs: build-images
     if: always() && (github.event_name != 'pull_request' || github.event.label.name == 'ready-for-aw')
     runs-on: ubuntu-latest
@@ -355,7 +421,7 @@ jobs:
         run: |
           echo "=== Running protocol & security tests ==="
           npm run test:integration -- \
-            --testPathPatterns="(protocol-support|credential-hiding|one-shot-tokens|token-unset)" \
+            --testPathPatterns="(credential-hiding|token-unset)" \
             --verbose --json --outputFile=/tmp/awf-jest-protocol-security.json
         env:
           JEST_TIMEOUT: 180000
@@ -397,8 +463,8 @@ jobs:
           ls -la /tmp/awf-* 2>/dev/null || true
           sudo cat /tmp/awf-*/squid-logs/access.log 2>/dev/null || true
 
-  test-container-ops:
-    name: Container & Ops Tests
+  test-container-ops-core:
+    name: Container & Ops Core Tests
     needs: build-images
     if: always() && (github.event_name != 'pull_request' || github.event.label.name == 'ready-for-aw')
     runs-on: ubuntu-latest
@@ -447,7 +513,7 @@ jobs:
         run: |
           echo "=== Running container & ops tests ==="
           npm run test:integration -- \
-            --testPathPatterns="(compose-environment|container-workdir|environment-variables|error-handling|exit-code-propagation|filesystem-allowwrite|log-commands|topology-compose)" \
+            --testPathPatterns="(error-handling|exit-code-propagation|log-commands)" \
             --verbose --json --outputFile=/tmp/awf-jest-container-ops.json
         env:
           JEST_TIMEOUT: 180000
@@ -482,8 +548,8 @@ jobs:
           ls -la /tmp/awf-* 2>/dev/null || true
           sudo cat /tmp/awf-*/squid-logs/access.log 2>/dev/null || true
 
-  test-api-proxy:
-    name: API Proxy Tests
+  test-api-proxy-core:
+    name: API Proxy Core Tests
     needs: build-images
     if: always() && (github.event_name != 'pull_request' || github.event.label.name == 'ready-for-aw')
     runs-on: ubuntu-latest
@@ -532,7 +598,7 @@ jobs:
         run: |
           echo "=== Running API proxy tests ==="
           npm run test:integration -- \
-            --testPathPatterns="(api-proxy|volume-mounts|host-tcp-services)" \
+            --testPathPatterns="(api-proxy)" \
             --verbose --json --outputFile=/tmp/awf-jest-api-proxy.json
         env:
           JEST_TIMEOUT: 180000
@@ -566,3 +632,188 @@ jobs:
           docker logs awf-agent 2>&1 || true
           ls -la /tmp/awf-* 2>/dev/null || true
           sudo cat /tmp/awf-*/squid-logs/access.log 2>/dev/null || true
+
+  test-domain-patterns:
+    name: Domain Pattern Tests
+    needs: build-images
+    if: always() && (github.event_name != 'pull_request' || github.event.label.name == 'ready-for-aw')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - *image-build-check
+      - *test-checkout
+      - *test-node
+      - *test-install
+      - *image-download
+      - *image-load
+      - *pre-test-cleanup
+      - name: Run domain pattern tests
+        run: |
+          npm run test:integration -- \
+            --testPathPatterns="(dns-servers|wildcard-patterns|no-docker)" \
+            --verbose --json --outputFile=/tmp/awf-jest-domain-patterns.json
+        env:
+          JEST_TIMEOUT: 180000
+      - name: Upload Jest timings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jest-timings-domain-patterns
+          path: /tmp/awf-jest-domain-patterns.json
+          retention-days: 7
+      - name: Summarize Jest timings
+        if: always()
+        env:
+          JEST_RESULTS: /tmp/awf-jest-domain-patterns.json
+        run: *jest-timing-summary
+      - *post-test-cleanup
+      - *failure-logs
+
+  test-network-local:
+    name: Local Network Tests
+    needs: build-images
+    if: always() && (github.event_name != 'pull_request' || github.event.label.name == 'ready-for-aw')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - *image-build-check
+      - *test-checkout
+      - *test-node
+      - *test-install
+      - *image-download
+      - *image-load
+      - *pre-test-cleanup
+      - name: Run local network tests
+        run: |
+          npm run test:integration -- \
+            --testPathPatterns="(ipv6|localhost-access)" \
+            --verbose --json --outputFile=/tmp/awf-jest-network-local.json
+        env:
+          JEST_TIMEOUT: 180000
+      - name: Upload Jest timings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jest-timings-network-local
+          path: /tmp/awf-jest-network-local.json
+          retention-days: 7
+      - name: Summarize Jest timings
+        if: always()
+        env:
+          JEST_RESULTS: /tmp/awf-jest-network-local.json
+        run: *jest-timing-summary
+      - *post-test-cleanup
+      - *failure-logs
+
+  test-token-protocol:
+    name: Token & Protocol Tests
+    needs: build-images
+    if: always() && (github.event_name != 'pull_request' || github.event.label.name == 'ready-for-aw')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - *image-build-check
+      - *test-checkout
+      - *test-node
+      - *test-install
+      - *image-download
+      - *image-load
+      - *pre-test-cleanup
+      - name: Run token & protocol tests
+        run: |
+          npm run test:integration -- \
+            --testPathPatterns="(protocol-support|one-shot-tokens)" \
+            --verbose --json --outputFile=/tmp/awf-jest-token-protocol.json
+        env:
+          JEST_TIMEOUT: 180000
+      - name: Upload Jest timings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jest-timings-token-protocol
+          path: /tmp/awf-jest-token-protocol.json
+          retention-days: 7
+      - name: Summarize Jest timings
+        if: always()
+        env:
+          JEST_RESULTS: /tmp/awf-jest-token-protocol.json
+        run: *jest-timing-summary
+      - *post-test-cleanup
+      - *failure-logs
+
+  test-container-environment:
+    name: Container Environment Tests
+    needs: build-images
+    if: always() && (github.event_name != 'pull_request' || github.event.label.name == 'ready-for-aw')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - *image-build-check
+      - *test-checkout
+      - *test-node
+      - *test-install
+      - *image-download
+      - *image-load
+      - *pre-test-cleanup
+      - name: Run container environment tests
+        run: |
+          npm run test:integration -- \
+            --testPathPatterns="(compose-environment|container-workdir|environment-variables|filesystem-allowwrite|topology-compose)" \
+            --verbose --json --outputFile=/tmp/awf-jest-container-environment.json
+        env:
+          JEST_TIMEOUT: 180000
+      - name: Upload Jest timings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jest-timings-container-environment
+          path: /tmp/awf-jest-container-environment.json
+          retention-days: 7
+      - name: Summarize Jest timings
+        if: always()
+        env:
+          JEST_RESULTS: /tmp/awf-jest-container-environment.json
+        run: *jest-timing-summary
+      - *post-test-cleanup
+      - *failure-logs
+
+  test-host-services:
+    name: Host Service Tests
+    needs: build-images
+    if: always() && (github.event_name != 'pull_request' || github.event.label.name == 'ready-for-aw')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - *image-build-check
+      - *test-checkout
+      - *test-node
+      - *test-install
+      - *image-download
+      - *image-load
+      - *pre-test-cleanup
+      - name: Run host service tests
+        run: |
+          npm run test:integration -- \
+            --testPathPatterns="(volume-mounts|host-tcp-services)" \
+            --verbose --json --outputFile=/tmp/awf-jest-host-services.json
+        env:
+          JEST_TIMEOUT: 180000
+      - name: Upload Jest timings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jest-timings-host-services
+          path: /tmp/awf-jest-host-services.json
+          retention-days: 7
+      - name: Summarize Jest timings
+        if: always()
+        env:
+          JEST_RESULTS: /tmp/awf-jest-host-services.json
+        run: *jest-timing-summary
+      - *post-test-cleanup
+      - *failure-logs

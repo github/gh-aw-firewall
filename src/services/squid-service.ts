@@ -5,7 +5,7 @@ import type { RuntimeImageName } from '../image-resolver';
 import { logger } from '../logger';
 import { WrapperConfig } from '../types';
 import { applyHostPathPrefixToVolumes } from './host-path-prefix';
-import { SNI_GUARD_CERT_PATH, SNI_GUARD_KEY_PATH } from '../squid/ssl-bump';
+import { buildSquidEntrypoint } from './squid-entrypoint';
 
 /** Network configuration passed to service builders */
 export interface NetworkConfig {
@@ -122,56 +122,6 @@ export function buildSquidService(params: SquidServiceParams): any {
   // squid.conf fails because the daemon creates a directory at the missing path.
   // Passing the config as a base64-encoded env var works universally because
   // env vars are part of the container spec sent via the Docker API.
-  //
-  // The entrypoint also runs a chown preflight as root to repair the
-  // bind-mount source ownership on split runner/Docker daemon filesystems
-  // (e.g. ARC + DinD). The wrapper chowns /workDir/squid-logs to UID 13:13
-  // in config-writer.ts, but only against the runner's view of the filesystem.
-  // On DinD the daemon's view of that path starts empty and Docker auto-creates
-  // it as root-owned, overriding the Dockerfile-baked /var/log/squid (proxy-
-  // owned) inside the container. Squid (UID 13) then exits 1 the first time it
-  // tries to open access.log. The non-recursive chown here repairs the dir's
-  // own ownership before squid starts. On shared-filesystem runners it is a
-  // no-op because the dir is already 13:13. After the chown the entrypoint
-  // drops to the proxy user via 'su -s /bin/bash proxy -c ...' before the
-  // image's own entrypoint script runs (which does the IPv6 strip and execs
-  // squid as the proxy user).
-  //
-  // su is used instead of runuser/gosu because the squid base image is plain
-  // ubuntu; su is in util-linux and present without any extra install. This
-  // keeps the change wrapper-only with no rebuild of the squid container.
-  //
-  // The chown is tolerant: if chown fails (e.g. root-squash NFS, or the dir is
-  // already owned by the proxy user on a FS that denies root chown), we fall
-  // back to chmod 0777 — the same strategy as config-writer.ts — so the
-  // container does not exit when the directory is already writable.
-  // The chown is non-recursive (no -R): it repairs the bind-mount dir's own
-  // ownership plus AWF's known top-level Squid log files, not its (potentially
-  // large) contents. Existing log files can be left behind when topology mode
-  // starts Squid once to create the internal network and Compose then recreates
-  // Squid after patching topology peer host entries.
-  //
-  // Use $$ to escape $ for Docker Compose variable interpolation.
-  // Docker Compose interprets $VAR as variable substitution in YAML values;
-  // $$ produces a literal $ that the shell inside the container will expand.
-  const SQUID_PROXY_USER = 'proxy';
-  const squidLogFiles = SQUID_LOG_FILES.join(' ');
-  const logFilePreflight =
-    `; for f in ${squidLogFiles}; do ` +
-    `if [ -L "$$f" ] || [ -e "$$f" ]; then chown -h ${SQUID_PROXY_USER}:${SQUID_PROXY_USER} "$$f" 2>/dev/null || true; fi; ` +
-    `done`;
-  const chownPreflight =
-    `chown ${SQUID_PROXY_USER}:${SQUID_PROXY_USER} /var/log/squid 2>/dev/null || chmod 0777 /var/log/squid` +
-    logFilePreflight +
-    `; if [ -d /var/spool/squid_ssl_db ]; then chown ${SQUID_PROXY_USER}:${SQUID_PROXY_USER} /var/spool/squid_ssl_db 2>/dev/null || chmod 0777 /var/spool/squid_ssl_db; fi`;
-  const dropToProxy = `exec su -s /bin/bash ${SQUID_PROXY_USER} -c`;
-  const initializeSniGuard =
-    `if grep -Fq "cert=${SNI_GUARD_CERT_PATH}" /etc/squid/squid.conf; then ` +
-    `echo "[squid-entrypoint] Generating ephemeral TLS SNI guard certificate"; ` +
-    `(umask 077; openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 1 ` +
-    `-subj "/CN=awf-sni-guard.invalid" -keyout ${SNI_GUARD_KEY_PATH} ` +
-    `-out ${SNI_GUARD_CERT_PATH} >/dev/null 2>&1); fi`;
-
   squidService.user = '0:0';
   if (squidConfigContent) {
     const configB64 = Buffer.from(squidConfigContent).toString('base64');
@@ -179,20 +129,11 @@ export function buildSquidService(params: SquidServiceParams): any {
       ...squidService.environment,
       AWF_SQUID_CONFIG_B64: configB64,
     };
-    // After the chown, drop to proxy and decode the config there (so the
-    // resulting /etc/squid/squid.conf is proxy-owned and the image
-    // entrypoint's later sed -i succeeds), then exec the image entrypoint.
-    squidService.entrypoint = [
-      '/bin/bash', '-c',
-      `${chownPreflight} && ${dropToProxy} 'echo "$$AWF_SQUID_CONFIG_B64" | base64 -d > /etc/squid/squid.conf && ${initializeSniGuard} && exec /usr/local/bin/entrypoint.sh'`,
-    ];
-  } else {
-    // No config injection — just chown + drop + run the image entrypoint.
-    squidService.entrypoint = [
-      '/bin/bash', '-c',
-      `${chownPreflight} && ${dropToProxy} 'exec /usr/local/bin/entrypoint.sh'`,
-    ];
   }
+  squidService.entrypoint = [
+    '/bin/bash', '-c',
+    buildSquidEntrypoint(SQUID_LOG_FILES, Boolean(squidConfigContent)),
+  ];
 
   // Only enable host.docker.internal when explicitly requested via --enable-host-access
   // This allows containers to reach services on the host machine (e.g., MCP gateways)

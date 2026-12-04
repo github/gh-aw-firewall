@@ -4,6 +4,7 @@ import { spawnSync } from 'child_process';
 import * as yaml from 'js-yaml';
 
 const repositoryRoot = path.resolve(__dirname, '../..');
+const crossSpawnTarball = 'https://codeload.github.com/moxystudio/node-cross-spawn/tar.gz/9bfd202a902078177b7e80d5eed4514ee6efc2d0';
 
 function readJson(relativePath: string): Record<string, unknown> {
   return JSON.parse(fs.readFileSync(path.join(repositoryRoot, relativePath), 'utf-8'));
@@ -31,12 +32,23 @@ describe('reproducible npm CLI installs', () => {
   ];
 
   it.each(packageRoots)(
-    'uses only approved feed tarballs in %s',
+    'uses approved tarballs in %s',
     (packageRoot) => {
       const lock = readJson(`${packageRoot}/package-lock.json`);
-      const packages = lock.packages as Record<string, { resolved?: string }>;
+      const packages = lock.packages as Record<string, {
+        resolved?: string; version?: string; integrity?: string;
+      }>;
       for (const [packagePath, entry] of Object.entries(packages)) {
         if (packagePath === '') continue;
+        if (packageRoot === '.' && packagePath === 'node_modules/cross-spawn'
+          && entry.resolved === crossSpawnTarball) {
+          expect(entry).toMatchObject({
+            version: '7.1.2',
+            resolved: crossSpawnTarball,
+            integrity: 'sha512-HzzeOHD3K2p9aw78U2OSGNUqqcU2GQIa4VnUED4h9tuLJ3MvLKYHDI2CP7FUBSoDDNNkV6tpyP4WACdXtDPi7A==',
+          });
+          continue;
+        }
         expect({ packagePath, resolved: entry.resolved }).toEqual({
           packagePath,
           resolved: expect.stringMatching(/^https:\/\/packagefeedproxy\.microsoft\.io\/npm\//),

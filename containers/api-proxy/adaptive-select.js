@@ -200,6 +200,9 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
   const order = new Map(rank.map((pair, index) => [pair, index]));
   const blocked = new Set(summary.pairs.filter(entry => entry.suspended !== null).map(entry => baseOf(entry.pair)));
   const usable = rank.filter(pair => !blocked.has(baseOf(pair)));
+  const suspendedSinceSuccess = new Set(
+    summary.pairs.filter(entry => entry.suspended?.probe_due === false).map(entry => baseOf(entry.pair)),
+  );
   const position = new Map(usable.map((pair, index) => [pair, index]));
   const incumbentBefore = summary.incumbent;
   const allowed = explore.allowed === true && job.attempt === 1;
@@ -238,7 +241,7 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
     return Object.assign(receipt, { costs: costRecord, concurrency, reason });
   };
 
-  if (usable.length === 0) {
+  if (usable.length === 0 || suspendedSinceSuccess.size >= SHORTLIST) {
     let pick = ordinary;
     let best;
     for (const pair of rank) {
@@ -329,13 +332,15 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
     want = ['probe', due[0]];
     room = 1;
   } else if (incumbentCost) {
+    const incumbentBase = baseOf(incumbent);
     const seen = new Set();
     const shortlist = [];
     for (const pair of usable) {
       if (shortlist.length === SHORTLIST) break;
-      if (seen.has(baseOf(pair))) continue;
-      seen.add(baseOf(pair));
-      shortlist.push(pair);
+      const base = baseOf(pair);
+      if (seen.has(base)) continue;
+      seen.add(base);
+      shortlist.push(base === incumbentBase ? incumbent : pair);
     }
     const rivals = new Map();
     for (const pair of shortlist) {
