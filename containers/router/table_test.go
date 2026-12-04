@@ -105,7 +105,10 @@ func TestParseTableRejections(t *testing.T) {
 		{"unknown profile field", func(d map[string]any) { d["profile"].(map[string]any)["overrides"] = nil }, "overrides"},
 		{"unknown ranking group field", func(d map[string]any) { group(d, 0)["weight"] = 1 }, "weight"},
 		{"missing profile", func(d map[string]any) { delete(d, "profile") }, "profile"},
-		{"missing profile goal", func(d map[string]any) { delete(d["profile"].(map[string]any), "goal") }, "fixed cost or cost-speed profile"},
+		{"missing profile goal", func(d map[string]any) { delete(d["profile"].(map[string]any), "goal") }, "fixed cost profile"},
+		{"retired cost-speed economy", func(d map[string]any) { d["profile"] = map[string]any{"goal": "cost-speed", "mode": "economy"} }, "fixed cost profile"},
+		{"retired cost-speed balanced", func(d map[string]any) { d["profile"] = map[string]any{"goal": "cost-speed", "mode": "balanced"} }, "fixed cost profile"},
+		{"retired cost-speed robust", func(d map[string]any) { d["profile"] = map[string]any{"goal": "cost-speed", "mode": "robust"} }, "fixed cost profile"},
 		{"missing repository", func(d map[string]any) { delete(d, "repository") }, "repository"},
 		{"missing classification_choices", func(d map[string]any) { delete(d, "classification_choices") }, "classification_choices"},
 		{"missing rankings", func(d map[string]any) { delete(d, "rankings") }, "rankings"},
@@ -242,38 +245,39 @@ func TestServiceRequiresSharedDecisionContract(t *testing.T) {
 	first := mustTable(t, decisionDocument())
 	for _, c := range []struct {
 		name   string
-		goal   string
 		mutate func(map[string]any)
 		want   string
 	}{
-		{"shared v3", "cost", func(map[string]any) {}, ""},
-		{"mixed v2 and v3", "cost", func(d map[string]any) {
+		{"shared v3", func(map[string]any) {}, ""},
+		{"mixed v2 and v3", func(d map[string]any) {
 			d["schema_version"] = 2
 			delete(d, "decision_classifier_choices")
 		}, "schema_version"},
-		{"mixed with legacy profile", "cost-speed", func(d map[string]any) {
-			d["schema_version"] = 2
-			delete(d, "decision_classifier_choices")
-		}, "schema_version"},
-		{"different decision order", "cost", func(d map[string]any) {
+		{"different decision order", func(d map[string]any) {
 			slices.Reverse(d["decision_classifier_choices"].([]string))
 		}, "decision classifier order"},
-		{"different ignored legacy decision order", "cost-speed", func(d map[string]any) {
-			d["decision_classifier_choices"] = []string{}
-		}, "decision classifier order"},
-		{"different generative order", "cost", func(d map[string]any) {
+		{"different generative order", func(d map[string]any) {
 			slices.Reverse(d["classification_choices"].([]string))
 		}, "classifier order"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			doc := decisionDocument()
-			doc["profile"] = map[string]any{"goal": c.goal, "mode": "economy"}
+			doc["profile"] = map[string]any{"goal": "cost", "mode": "economy"}
 			c.mutate(doc)
 			_, err := NewService([]*Table{first, mustTable(t, doc)})
 			if (c.want == "" && err != nil) || (c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want))) {
 				t.Fatalf("error = %v, want %q", err, c.want)
 			}
 		})
+	}
+}
+
+func TestNewServiceRejectsUnsupportedProfile(t *testing.T) {
+	costTable := mustTable(t, syntheticDocument())
+	retired := *costTable
+	retired.Profile = Profile{GoalCostSpeed, ModeBalanced}
+	if _, err := NewService([]*Table{costTable, &retired}); err == nil || !strings.Contains(err.Error(), "not supported: cost-speed/balanced") {
+		t.Fatalf("error = %v, want unsupported profile error", err)
 	}
 }
 
@@ -418,15 +422,11 @@ func TestLoadService(t *testing.T) {
 	})
 }
 
-// copyBundle stages unchanged published table bytes, with or without legacy profiles.
-func copyBundle(t testing.TB, legacy bool) string {
+// copyBundle stages unchanged published cost table bytes.
+func copyBundle(t testing.TB) string {
 	t.Helper()
 	dir := t.TempDir()
-	profiles := Profiles
-	if legacy {
-		profiles = tableProfiles
-	}
-	for _, p := range profiles {
+	for _, p := range Profiles {
 		name := string(p.Goal) + "-" + string(p.Mode) + ".json"
 		data, err := os.ReadFile(filepath.Join("routing", name))
 		if err != nil {
@@ -439,53 +439,49 @@ func copyBundle(t testing.TB, legacy bool) string {
 	return dir
 }
 
-func TestBundleShapesPreserveCostRouting(t *testing.T) {
-	for _, legacy := range []bool{false, true} {
-		t.Run(map[bool]string{false: "cost-only", true: "legacy-six"}[legacy], func(t *testing.T) {
-			dir := copyBundle(t, legacy)
-			s, err := LoadService(dir)
-			if err != nil {
-				t.Fatal(err)
+func TestCostOnlyBundlePreservesCostRouting(t *testing.T) {
+	dir := copyBundle(t)
+	s, err := LoadService(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Capabilities().RoutingProfiles; !slices.Equal(got, Profiles) {
+		t.Fatalf("profiles = %v, want cost only", got)
+	}
+	summary := runCLI(t, nil, "", "--routing-tables", dir, "validate-data")
+	if summary.code != 0 || strings.Contains(summary.stdout, "cost-speed") {
+		t.Fatalf("validate-data = %+v", summary)
+	}
+	var models List[ModelCandidate]
+	for _, p := range s.primary.Pairs {
+		models = append(models, candidate(p.String(), p.Model, p.Effort))
+	}
+	for _, profile := range Profiles {
+		table, err := LoadTable(filepath.Join(dir, string(profile.Goal)+"-"+string(profile.Mode)+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, labels := range labelCellsForTest() {
+			req := &RouteRequest{
+				Objective: &profile, Models: models,
+				Conversation:   List[Message]{userText("Fix this function")},
+				Classification: &ClassifierOutput{Labels: labels, Mode: Recommendation(profile.Mode)},
 			}
-			if got := s.Capabilities().RoutingProfiles; !slices.Equal(got, Profiles) {
-				t.Fatalf("profiles = %v, want cost only", got)
+			want := ids(table.Route(req))
+			if got := ids(s.Route(req)); !slices.Equal(got, want) || len(got) == 0 {
+				t.Fatalf("%s %s: ranked %v, want %v", profile.Key(), labels.Key(), got, want)
 			}
-			summary := runCLI(t, nil, "", "--routing-tables", dir, "validate-data")
-			if summary.code != 0 || strings.Contains(summary.stdout, "cost-speed") {
-				t.Fatalf("validate-data = %+v", summary)
+			req.Objective = &Profile{GoalCost, ModeAuto}
+			if got := ids(s.Route(req)); !slices.Equal(got, want) {
+				t.Fatalf("auto %s %s: ranked %v, want %v", profile.Key(), labels.Key(), got, want)
 			}
-			var models List[ModelCandidate]
-			for _, p := range s.primary.Pairs {
-				models = append(models, candidate(p.String(), p.Model, p.Effort))
-			}
-			for _, profile := range Profiles {
-				table, err := LoadTable(filepath.Join(dir, string(profile.Goal)+"-"+string(profile.Mode)+".json"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, labels := range labelCellsForTest() {
-					req := &RouteRequest{
-						Objective: &profile, Models: models,
-						Conversation:   List[Message]{userText("Fix this function")},
-						Classification: &ClassifierOutput{Labels: labels, Mode: Recommendation(profile.Mode)},
-					}
-					want := ids(table.Route(req))
-					if got := ids(s.Route(req)); !slices.Equal(got, want) || len(got) == 0 {
-						t.Fatalf("%s %s: ranked %v, want %v", profile.Key(), labels.Key(), got, want)
-					}
-					req.Objective = &Profile{GoalCost, ModeAuto}
-					if got := ids(s.Route(req)); !slices.Equal(got, want) {
-						t.Fatalf("auto %s %s: ranked %v, want %v", profile.Key(), labels.Key(), got, want)
-					}
-				}
-			}
-			for _, mode := range []Mode{ModeEconomy, ModeBalanced, ModeRobust, ModeAuto} {
-				req := routeRequest("Fix this function", nil, models...)
-				req.Objective = &Profile{GoalCostSpeed, mode}
-				_, err := s.Route(req)
-				wantKind(t, err, BadRequest, `unsupported routing goal "cost-speed"`)
-			}
-		})
+		}
+	}
+	for _, mode := range []Mode{ModeEconomy, ModeBalanced, ModeRobust, ModeAuto} {
+		req := routeRequest("Fix this function", nil, models...)
+		req.Objective = &Profile{GoalCostSpeed, mode}
+		_, err := s.Route(req)
+		wantKind(t, err, BadRequest, `unsupported routing goal "cost-speed"`)
 	}
 }
 
@@ -501,30 +497,51 @@ func labelCellsForTest() []Labels {
 	return labels
 }
 
-func TestBundleRejectsMissingOrInvalidCostTables(t *testing.T) {
-	for _, legacy := range []bool{false, true} {
-		for _, p := range Profiles {
-			for _, corrupt := range []bool{false, true} {
-				dir := copyBundle(t, legacy)
-				path := filepath.Join(dir, "cost-"+string(p.Mode)+".json")
-				var err error
-				if corrupt {
-					err = os.WriteFile(path, []byte("{}"), 0o600)
-				} else {
-					err = os.Remove(path)
-				}
-				if err != nil {
-					t.Fatal(err)
-				}
-				if _, err := LoadService(dir); err == nil {
-					t.Fatalf("accepted legacy=%t corrupt=%t %s", legacy, corrupt, p.Key())
-				}
+func TestBundleRejectsMissingInvalidOrRetiredTables(t *testing.T) {
+	for _, p := range Profiles {
+		for _, corrupt := range []bool{false, true} {
+			dir := copyBundle(t)
+			path := filepath.Join(dir, "cost-"+string(p.Mode)+".json")
+			var err error
+			if corrupt {
+				err = os.WriteFile(path, []byte("{}"), 0o600)
+			} else {
+				err = os.Remove(path)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadService(dir); err == nil {
+				t.Fatalf("accepted corrupt=%t %s", corrupt, p.Key())
 			}
 		}
+	}
+	dir := copyBundle(t)
+	doc := decisionDocument()
+	doc["profile"] = map[string]any{"goal": "cost-speed", "mode": string(ModeBalanced)}
+	const retired = "cost-speed-balanced.json"
+	if err := os.WriteFile(filepath.Join(dir, retired), marshal(t, doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := runCLI(t, nil, "", "--routing-tables", dir, "validate-data")
+	if res.code != 2 || !strings.Contains(res.stderr, retired) || !strings.Contains(res.stderr, "fixed cost profile") {
+		t.Fatalf("%s: validate-data = %+v", retired, res)
 	}
 }
 
 func TestBundledTables(t *testing.T) {
+	entries, err := os.ReadDir("routing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	wantFiles := []string{"cost-balanced.json", "cost-economy.json", "cost-robust.json"}
+	if !slices.Equal(names, wantFiles) {
+		t.Fatalf("routing/ contains %v, want %v", names, wantFiles)
+	}
 	s, err := LoadService("routing")
 	if err != nil {
 		t.Fatal(err)

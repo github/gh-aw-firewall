@@ -207,28 +207,23 @@ func LoadService(path string) (*Service, error) {
 	return s, nil
 }
 
-// NewService indexes tables by profile, rejecting a profile served twice and
-// tables that disagree outside their rankings.
+// NewService indexes tables by profile, rejecting unsupported or duplicate
+// profiles and tables that disagree outside their rankings.
 func NewService(tables []*Table) (*Service, error) {
 	if len(tables) == 0 {
 		return nil, errors.New("a service requires at least one routing table")
 	}
 	s := &Service{tables: map[Profile]*Table{}}
-	seen := map[Profile]bool{}
-	var reference *Table
+	reference := tables[0]
 	for _, t := range tables {
-		if seen[t.Profile] {
+		if !slices.Contains(Profiles, t.Profile) {
+			return nil, fmt.Errorf("routing table profile is not supported: %s", t.Profile.Key())
+		}
+		if s.tables[t.Profile] != nil {
 			return nil, fmt.Errorf("more than one routing table declares %s", t.Profile.Key())
 		}
-		seen[t.Profile] = true
-		if t.schemaVersion != tables[0].schemaVersion {
+		if t.schemaVersion != reference.schemaVersion {
 			return nil, errors.New("routing profiles must share one schema_version")
-		}
-		if t.Profile.Goal == GoalCostSpeed && t.schemaVersion == 2 {
-			continue
-		}
-		if reference == nil {
-			reference = t
 		}
 		if t.Repository != reference.Repository || !sameCatalogue(t.Pairs, reference.Pairs) ||
 			!slices.Equal(t.Classification, reference.Classification) {
@@ -237,17 +232,9 @@ func NewService(tables []*Table) (*Service, error) {
 		if !slices.Equal(t.DecisionClassification, reference.DecisionClassification) {
 			return nil, errors.New("routing profiles must share one decision classifier order")
 		}
-		if t.Profile.Goal == GoalCostSpeed {
-			continue
-		}
-		if s.primary == nil {
-			s.primary = t
-		}
 		s.tables[t.Profile] = t
 	}
-	if s.primary == nil {
-		return nil, errors.New("a service requires at least one cost routing table")
-	}
+	s.primary = reference
 	return s, nil
 }
 

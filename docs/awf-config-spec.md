@@ -2836,10 +2836,9 @@ apiProxy:
 | `objective.mode` | `economy`, `balanced`, `robust`, `auto` | Fixed routing profile, or `auto` classification |
 | `task.conversationFile` | non-empty string | Host path to the task conversation whose description the router classifies |
 
-The cost-only contract targets router `0.4.0`; its release is pending.
-The legacy six-file routing bundle remains packaged until a supporting reader
-is released and the compiler migration window is complete. No removal deadline
-has been announced. Retaining those files does not enable `cost-speed` requests.
+Router `0.6.0` packages only the three `cost` routing tables (`economy`, `balanced`, and
+`robust`) and rejects retired `cost-speed` table files at load time. Stale `cost-speed`
+config values and route requests continue to fail explicitly without aliasing to `cost`.
 
 The task conversation must be written by the workflow host before AWF starts.
 Callers are responsible for preparing task-relevant conversation content before

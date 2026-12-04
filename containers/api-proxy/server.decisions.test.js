@@ -591,21 +591,19 @@ describe('OpenAI Decisions HTTP conformance', () => {
       }
     };
     const tables = fs.mkdtempSync(path.join(tokenLogDir, 'router-fixture-'));
-    for (const goal of ['cost', 'cost-speed']) {
-      for (const mode of ['economy', 'balanced', 'robust']) {
-        const table = {
-          schema_version: legacy ? 2 : 3,
-          profile: { goal, mode },
-          repository: 'global',
-          classification_choices: classifierOrder,
-          ...(legacy ? {} : { decision_classifier_choices: decisionOrder }),
-          rankings: [{
-            applies_to: rankings.flatMap(group => group.applies_to),
-            choices: mode === 'robust' ? [...classifierOrder].reverse() : classifierOrder,
-          }],
-        };
-        fs.writeFileSync(path.join(tables, `${goal}-${mode}.json`), JSON.stringify(table));
-      }
+    for (const mode of ['economy', 'balanced', 'robust']) {
+      const table = {
+        schema_version: legacy ? 2 : 3,
+        profile: { goal: 'cost', mode },
+        repository: 'global',
+        classification_choices: classifierOrder,
+        ...(legacy ? {} : { decision_classifier_choices: decisionOrder }),
+        rankings: [{
+          applies_to: rankings.flatMap(group => group.applies_to),
+          choices: mode === 'robust' ? [...classifierOrder].reverse() : classifierOrder,
+        }],
+      };
+      fs.writeFileSync(path.join(tables, `cost-${mode}.json`), JSON.stringify(table));
     }
 
     const router = await startFixtureRouter(executable, tables);

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: gh-aw-router HTTP API
-  version: 0.5.1
+  version: 0.6.0
   license:
     name: MIT
     identifier: MIT
@@ -15,9 +15,8 @@ info:
     economy, balanced, robust, or auto. Auto uses the supplied classification's mode,
     falling back to balanced when classification is absent or its mode is unknown.
     /capabilities lists the fixed profiles the loaded tables serve.
-    Routing tables (schema_version 2 or 3) each carry one fixed profile. Legacy cost-speed
-    tables remain readable for bundle upgrades, but are never advertised or served.
-    Other schema versions are rejected. Unserved profiles return invalid_request without fallback.
+    Routing tables (schema_version 2 or 3) each carry one fixed cost profile.
+    Other profiles and schema versions are rejected. Unserved profiles return invalid_request without fallback.
     Planning requests contain only decision inputs. Execution identity and
     outcome correlation remain with the caller; the router stores no task state.
     Every application error uses the Error envelope, including unknown paths,
