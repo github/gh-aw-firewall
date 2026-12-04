@@ -8,25 +8,21 @@ const os = require('os');
 const path = require('path');
 
 describe('logging', () => {
+  let directory;
+  let stdoutSpy;
+
+  beforeEach(() => {
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-session-events-'));
+    jest.replaceProperty(process, 'env', { ...process.env, AWF_TOKEN_LOG_DIR: directory });
+    stdoutSpy = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+
   describe('durable native-session metadata', () => {
-    let directory;
-    let previous;
-    let stdoutSpy;
-
-    beforeEach(() => {
-      directory = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-session-events-'));
-      previous = process.env.AWF_TOKEN_LOG_DIR;
-      process.env.AWF_TOKEN_LOG_DIR = directory;
-      stdoutSpy = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
-    });
-
-    afterEach(() => {
-      stdoutSpy.mockRestore();
-      if (previous === undefined) delete process.env.AWF_TOKEN_LOG_DIR;
-      else process.env.AWF_TOKEN_LOG_DIR = previous;
-      fs.rmSync(directory, { recursive: true, force: true });
-    });
-
     it('persists console-only steering without changing stdout or retaining diagnostics', () => {
       logRequest('info', 'timeout_steering', {
         request_id: 'request-1', trigger: 'little_left', threshold: null,
@@ -70,19 +66,25 @@ describe('logging', () => {
     it('caps an existing log and leaves a persistent overflow marker on the first dropped event', () => {
       logRequest('info', 'startup');
       const file = path.join(directory, 'proxy-events.jsonl');
-      const recordLength = fs.statSync(file).size;
-      fs.truncateSync(file, SESSION_EVENT_MAX_BYTES - SESSION_EVENT_MARKER_RESERVE - recordLength);
-      logRequest('info', 'startup');
-      expect(fs.statSync(file).size).toBe(SESSION_EVENT_MAX_BYTES - SESSION_EVENT_MARKER_RESERVE);
-      expect(fs.existsSync(path.join(directory, 'proxy-events.overflow'))).toBe(false);
-      logRequest('info', 'startup');
-      logRequest('info', 'startup');
       const marker = path.join(directory, 'proxy-events.overflow');
-      expect(fs.statSync(file).size).toBeLessThanOrEqual(SESSION_EVENT_MAX_BYTES);
-      expect(fs.statSync(marker).size).toBe(0);
-      expect(fs.statSync(marker).mode & 0o777).toBe(0o600);
-      expect(stdoutSpy).toHaveBeenCalledTimes(5);
-      expect(fs.readFileSync(file, 'utf8')).toContain('{"event":"proxy_events_incomplete","reason":"overflow"}');
+      const fd = fs.openSync(file, fs.constants.O_RDWR | fs.constants.O_NOFOLLOW);
+      try {
+        const recordLength = fs.fstatSync(fd).size;
+        fs.ftruncateSync(fd, SESSION_EVENT_MAX_BYTES - SESSION_EVENT_MARKER_RESERVE - recordLength);
+        logRequest('info', 'startup');
+        expect(fs.fstatSync(fd).size).toBe(SESSION_EVENT_MAX_BYTES - SESSION_EVENT_MARKER_RESERVE);
+        expect(fs.existsSync(marker)).toBe(false);
+        logRequest('info', 'startup');
+        logRequest('info', 'startup');
+        expect(fs.fstatSync(fd).size).toBeLessThanOrEqual(SESSION_EVENT_MAX_BYTES);
+        const markerStat = fs.statSync(marker);
+        expect(markerStat.size).toBe(0);
+        expect(markerStat.mode & 0o777).toBe(0o600);
+        expect(stdoutSpy).toHaveBeenCalledTimes(5);
+        expect(fs.readFileSync(fd, 'utf8')).toContain('{"event":"proxy_events_incomplete","reason":"overflow"}');
+      } finally {
+        fs.closeSync(fd);
+      }
     });
 
     it('records an in-band overflow sentinel if the sidecar cannot be created', () => {
@@ -215,16 +217,6 @@ describe('logging', () => {
   });
 
   describe('logRequest', () => {
-    let stdoutSpy;
-
-    beforeEach(() => {
-      stdoutSpy = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
-    });
-
-    afterEach(() => {
-      stdoutSpy.mockRestore();
-    });
-
     it('should output valid JSON to stdout', () => {
       logRequest('info', 'test_event');
       expect(stdoutSpy).toHaveBeenCalledTimes(1);

@@ -95,7 +95,7 @@ async function makeRun(binary = 'copilot', mode = 'valid', options = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-live-harness-'));
   directories.add(directory);
   fs.chmodSync(directory, 0o755);
-  for (const subdirectory of ['bin', 'pinned', 'workspace', 'home', 'etc', 'control', 'control/api-proxy-logs', 'exchange']) {
+  for (const subdirectory of ['bin', 'pinned', 'workspace', 'home', 'etc', 'control', 'control/api-proxy-logs', 'control/squid-logs', 'exchange']) {
     fs.mkdirSync(path.join(directory, subdirectory), { mode: 0o755 });
   }
   fs.chownSync(`${directory}/workspace`, 1001, 1002);

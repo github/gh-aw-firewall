@@ -6,7 +6,7 @@ jest.mock('./enclave/manager', () => ({ teardownEnclaves: jest.fn() }));
 jest.mock('./commands/main-action-audit', () => ({ getResolvedConfigSnapshot: jest.fn() }));
 jest.mock('../containers/api-proxy/http-client', () => ({ proxyAgent: null }));
 
-import * as fs from 'fs';
+import fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
@@ -59,12 +59,16 @@ describe('native AWF session artifact', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.replaceProperty(process, 'env', { ...process.env });
+    delete process.env.GITHUB_ENV;
+    delete process.env.AWF_SESSION_ARTIFACT;
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-native-session-'));
     workDir = path.join(root, `awf-${path.basename(root)}`);
     fs.mkdirSync(workDir);
   });
 
   afterEach(() => {
+    jest.restoreAllMocks();
     for (const directory of [root, ...extraCleanup.splice(0)]) {
       fs.rmSync(directory, { recursive: true, force: true });
     }
@@ -104,37 +108,37 @@ describe('native AWF session artifact', () => {
 
   it('collects actual proxy routing inventory rather than the pricing-only snapshot', () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const server = require('../containers/api-proxy/server');
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const catalog = require('../containers/api-proxy/runtime-model-catalog');
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const validation = require('../containers/api-proxy/key-validation');
+    const { buildModelsJson, writeModelsJson } = require('../containers/api-proxy/model-discovery');
     const proxy = path.join(workDir, 'api-proxy-logs');
-    server.resetModelCacheState();
-    try {
-      server.cachedModels.copilot = ['fixture-model'];
-      catalog.replaceRuntimeModels('copilot', [{
+    process.env.AWF_TOKEN_LOG_DIR = proxy;
+    const adapters = [{
+      name: 'copilot',
+      getReflectionInfo: () => ({ configured: true, models_cache_key: 'copilot' }),
+      isEnabled: () => true,
+      getTargetHost: () => 'api.githubcopilot.com',
+    }];
+    const cachedModels = { copilot: ['fixture-model'] };
+    const payload = buildModelsJson(adapters, cachedModels, null, {}, {
+      modelsFetchComplete: true,
+      routingModelMetadata: { copilot: [{
         id: 'fixture-model', supportedEndpoints: ['/responses'],
         supportedReasoningEfforts: ['low', 'high'],
         capabilities: { limits: { max_context_window_tokens: 123456 }, private: 'PRIVATE' },
-      }]);
-      validation.setModelFetchComplete(true);
-      server.writeModelsJson(proxy);
-      const events = read(writeSessionArtifact({ workDir }));
-      const inventory = events.find(event => event.type === 'model.inventory');
-      expect(inventory).toMatchObject({
-        provenance: { path: 'api-proxy-logs/models.json' },
-        data: { modelsFetchComplete: true, endpoints: expect.arrayContaining([expect.objectContaining({
-          provider: 'copilot', models: ['fixture-model'], routingModels: [{
-            modelId: 'fixture-model', supportedEndpoints: ['/responses'],
-            supportedReasoningEfforts: ['low', 'high'], contextWindowTokens: 123456,
-          }],
-        })]) },
-      });
-      expect(JSON.stringify(inventory)).not.toContain('PRIVATE');
-    } finally {
-      server.resetModelCacheState();
-    }
+      }] },
+    });
+    writeModelsJson(adapters, cachedModels, null, proxy, payload);
+    const events = read(writeSessionArtifact({ workDir }));
+    const inventory = events.find(event => event.type === 'model.inventory');
+    expect(inventory).toMatchObject({
+      provenance: { path: 'api-proxy-logs/models.json' },
+      data: { modelsFetchComplete: true, endpoints: expect.arrayContaining([expect.objectContaining({
+        provider: 'copilot', models: ['fixture-model'], routingModels: [{
+          modelId: 'fixture-model', supportedEndpoints: ['/responses'],
+          supportedReasoningEfforts: ['low', 'high'], contextWindowTokens: 123456,
+        }],
+      })]) },
+    });
+    expect(JSON.stringify(inventory)).not.toContain('PRIVATE');
   });
 
   it('prefers structured Squid and dedicated routing/error files without duplicate events', () => {
