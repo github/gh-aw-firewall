@@ -22,6 +22,23 @@ describe('squid service', () => {
     () => mockConfig
   );
 
+    it.each([
+      { name: 'without injected configuration', squidConfig: undefined },
+      { name: 'with injected configuration', squidConfig: 'http_port 3128\n' },
+    ])('preserves the complete entrypoint $name', ({ squidConfig }) => {
+      const result = generateDockerCompose(mockConfig, mockNetworkConfig, undefined, squidConfig);
+
+      expect(result.services['squid-proxy'].entrypoint).toMatchSnapshot();
+    });
+
+    it('treats empty config content like omitted config content', () => {
+      const omitted = generateDockerCompose(mockConfig, mockNetworkConfig);
+      const empty = generateDockerCompose(mockConfig, mockNetworkConfig, undefined, '');
+
+      expect(empty.services['squid-proxy'].entrypoint).toEqual(omitted.services['squid-proxy'].entrypoint);
+      expect(empty.services['squid-proxy'].environment).toEqual(omitted.services['squid-proxy'].environment);
+    });
+
     it('should configure squid container correctly', () => {
       const result = generateDockerCompose(mockConfig, mockNetworkConfig);
       const squid = result.services['squid-proxy'];

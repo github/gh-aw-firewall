@@ -354,8 +354,8 @@ describe('routing controller', () => {
         reason: 'all_suspended',
       });
 
-      const recordedSuspended = summary({
-        incumbent: null,
+      const heldByOffRankSuspensions = summary({
+        incumbent: 'github-copilot/model-c@medium',
         pairs: [
           {
             pair: 'github-copilot/model-a@low', wins: 10, losses: 3, runs: 13, credits: null,
@@ -368,13 +368,13 @@ describe('routing controller', () => {
             suspended: { pending: 3, probe_due: false },
           },
           {
-            pair: 'github-copilot/model-c@medium', wins: 0, losses: 3, runs: 3, credits: null,
+            pair: 'github-copilot/model-d@high', wins: 0, losses: 3, runs: 3, credits: null,
             model_credits: null, bills: 0, tokens: null, streak: 3, tests: 0,
             suspended: { pending: 3, probe_due: false },
           },
         ],
       });
-      const bestPassing = await run(recordedSuspended, { checkBeforePrimary }).controller.run();
+      const bestPassing = await run(heldByOffRankSuspensions, { checkBeforePrimary }).controller.run();
       expect(bestPassing.ok).toBe(true);
       expect(bestPassing.selection).toMatchObject({ wire_model: 'model-b', selection_source: 'router' });
       expect(bestPassing.adaptiveReceipt).toMatchObject({
@@ -382,6 +382,7 @@ describe('routing controller', () => {
         selected: 'github-copilot/model-b@high',
         ordinary: 'github-copilot/model-b@high',
         would: null,
+        incumbent: { before: 'github-copilot/model-c@medium', after: 'github-copilot/model-c@medium' },
         reason: 'all_suspended',
       });
     });

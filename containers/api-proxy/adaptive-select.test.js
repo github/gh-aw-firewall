@@ -197,7 +197,7 @@ describe('cost estimate guards', () => {
   });
 });
 
-describe('sibling-effort probe recovery', () => {
+describe('sibling-effort selection', () => {
   const probeDueVector = vectors.cases.find(c => c.name === 'probe-due');
   const job = probeDueVector.job;
   const price = priceFrom(vectors.tariffs);
@@ -215,6 +215,22 @@ describe('sibling-effort probe recovery', () => {
     incumbent: incumbentPair,
     pairs,
     ...overrides,
+  });
+
+  it('switches to a better sibling without testing another effort of the same base', () => {
+    const switchCase = vectors.cases.find(c => c.name === 'switch');
+    const [incumbent, rival] = switchCase.summary.pairs;
+    const sibling = { ...rival, pair: 'github-copilot/model-b@low', losses: 1, runs: rival.runs + 1 };
+    const summary = { ...switchCase.summary, level: 'economy', pairs: [incumbent, sibling] };
+    const rank = ['github-copilot/model-b@medium', incumbent.pair, sibling.pair];
+
+    const receipt = selectAdaptive({ summary, rank, job: switchCase.job, price });
+    expect(receipt).toMatchObject({
+      role: 'serve',
+      selected: sibling.pair,
+      incumbent: { before: incumbent.pair, after: sibling.pair },
+      reason: 'incumbent_switched',
+    });
   });
 
   it('probes the highest-ranked eligible sibling effort when the suspended effort left the rank', () => {
@@ -316,9 +332,14 @@ describe('sibling-effort probe recovery', () => {
     expect(receipt.selected).toBe(incumbentPair);
   });
 
-  it('keeps sibling efforts blocked without probing when probe_due is false', () => {
-    const summary = makeSummary([incumbentEntry(), suspendedEntry('github-copilot/model-a@low', false)]);
-    const rank = ['github-copilot/model-a@high', incumbentPair];
+  it('blocks sibling efforts but counts them as one base toward the hold', () => {
+    const summary = makeSummary([
+      incumbentEntry(),
+      suspendedEntry('github-copilot/model-a@low', false),
+      suspendedEntry('github-copilot/model-a@medium', false),
+      suspendedEntry('github-copilot/model-c@high', false),
+    ]);
+    const rank = ['github-copilot/model-a@high', 'github-copilot/model-c@high', incumbentPair];
 
     const receipt = selectAdaptive({ summary, rank, job, price });
     expect(receipt).toMatchObject({
