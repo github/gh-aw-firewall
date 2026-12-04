@@ -107,7 +107,7 @@ describe('applyConfigFilePrecedence — String(error) branch (line 51)', () => {
 
   it('formats error via String(error) when a non-Error object is thrown', () => {
     // Throwing a plain string exercises the `String(error)` branch at line 51.
-    mockedConfigFile.loadAwfFileConfig.mockImplementation(() => {
+    mockedConfigFile.loadAwfConfig.mockImplementation(() => {
       // eslint-disable-next-line @typescript-eslint/only-throw-error
       throw 'plain-string-config-error';
     });

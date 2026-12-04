@@ -80,7 +80,7 @@ program
 
   .option(
     '--config <path>',
-    'Path to AWF JSON/YAML config file (use "-" to read from stdin)'
+    'Path to AWF JSON/YAML config file (use "-" for stdin; overrides AWF_CONFIG JSON environment variable)'
   )
 
   // -- Domain Filtering --

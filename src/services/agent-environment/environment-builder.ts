@@ -35,10 +35,10 @@ export function buildAgentEnvironment(params: AgentEnvironmentParams): Record<st
     );
   }
   environment.TMPDIR ??= '/tmp';
-  // Router export and OIDC auth settings belong to trusted sidecars. Drop their
-  // reserved namespaces, whether --env-all, --env-file or --env supplied them.
+  // Host configuration, router export, and OIDC auth settings are not for the
+  // agent, whether --env-all, --env-file or --env supplied them.
   for (const name of Object.keys(environment)) {
-    if (isRouterOtelHostEnvVar(name) || name.startsWith('AWF_AUTH_')) delete environment[name];
+    if (name === 'AWF_CONFIG' || isRouterOtelHostEnvVar(name) || name.startsWith('AWF_AUTH_')) delete environment[name];
   }
   warnLargeEnvironmentIfNeeded(params.config.envAll, environment);
   buildApiProxyEnvironment({ ...params, environment });

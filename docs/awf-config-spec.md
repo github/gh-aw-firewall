@@ -6,7 +6,7 @@ This specification defines the configuration model, processing rules, and
 environment semantics for the Agentic Workflow Firewall (AWF). It is the
 normative reference for:
 
-- the `awf` CLI runtime (`--config`)
+- the `awf` CLI runtime (`--config` or `AWF_CONFIG`)
 - tooling that compiles workflows into AWF invocations (e.g., `gh-aw`)
 - IDE and static-analysis validation via JSON Schema
 
@@ -38,11 +38,16 @@ document and MUST reject every non-conforming one.
 
 ## 2. Processing Model
 
-When the user invokes `awf --config <path|-> -- <command>`, a conforming
+When the user supplies configuration for `awf -- <command>`, a conforming
 implementation MUST execute the following steps in order:
 
-1. If `<path>` is `-`, read configuration bytes from standard input.
+1. Select the configuration source:
+   - An explicit `--config <path|->` selects a file, or standard input when
+     `<path>` is `-`, ignoring `AWF_CONFIG`.
+   - Otherwise, read JSON text directly from the host `AWF_CONFIG` environment
+     variable. An unset, empty, or whitespace-only variable supplies no document.
 2. Determine the serialisation format:
+   - For `AWF_CONFIG`, parse strictly as JSON, with no YAML or base64 decoding.
    - If `<path>` ends with `.json`, parse as JSON.
    - If `<path>` ends with `.yaml` or `.yml`, parse as YAML.
    - Otherwise, attempt JSON first; if that fails, attempt YAML.
@@ -57,8 +62,13 @@ The effective value for any configuration parameter SHALL be determined by
 the following precedence order (highest wins):
 
 1. Explicit CLI flags
-2. Config file (`--config`)
-3. AWF internal defaults
+2. Explicit config file or stdin (`--config`)
+3. Host JSON configuration (`AWF_CONFIG`)
+4. AWF internal defaults
+
+The file/stdin and environment documents MUST NOT be merged: an explicit
+`--config` source completely replaces `AWF_CONFIG`, even when loading that
+explicit source fails.
 
 > **Note:** This model enables reusable, checked-in configuration files
 > with environment-specific CLI overrides.
@@ -213,8 +223,11 @@ below. The left side is the configuration-document path; the right side is
 the corresponding CLI flag.
 
 Security-sensitive values (API keys, tokens, and credential secrets) MUST be
-provided via environment variables, not AWF config documents. Non-sensitive
-AWF settings MAY be supplied via config files, including stdin (`--config -`).
+provided via their dedicated environment variables or credential mechanisms,
+not AWF config documents (including `AWF_CONFIG`). Non-sensitive AWF settings
+MAY be supplied via config files, stdin (`--config -`), or JSON in `AWF_CONFIG`.
+See [Environment Variables](environment.md#host-configuration-awf_config)
+for shell and GitHub Actions examples.
 
 - `network.allowDomains[]` → `--allow-domains <csv>`
 - `network.blockDomains[]` → `--block-domains <csv>`
@@ -491,6 +504,9 @@ On parse or validation failure, a conforming implementation MUST:
 2. emit a diagnostic message identifying the location and nature of the
    error; and
 3. refrain from partial execution of the agent command.
+
+For `AWF_CONFIG`, diagnostics MUST identify the environment source and MUST NOT
+print its contents, including parser excerpts or user-controlled validation data.
 
 ## 8. Environment Merge Semantics
 

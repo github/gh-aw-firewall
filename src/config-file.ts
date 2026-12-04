@@ -403,6 +403,10 @@ export function loadAwfFileConfig(configPath: string, readStdin: () => string = 
     throw new Error(`Failed to parse AWF config from ${sourceLabel}: ${error instanceof Error ? error.message : String(error)}`);
   }
 
+  return normalizeAndValidateAwfConfig(parsed, sourceLabel);
+}
+
+function normalizeAndValidateAwfConfig(parsed: unknown, sourceLabel: string): AwfFileConfig {
   const normalized = normalizeMaxAiCredits(parsed);
   const errors = normalized.error ? [normalized.error] : validateAwfFileConfig(normalized.config);
   if (errors.length > 0) {
@@ -410,4 +414,27 @@ export function loadAwfFileConfig(configPath: string, readStdin: () => string = 
   }
 
   return normalized.config as AwfFileConfig;
+}
+
+export function loadAwfConfig(configPath?: string): AwfFileConfig | undefined {
+  if (configPath) return loadAwfFileConfig(configPath);
+
+  const rawContent = process.env.AWF_CONFIG;
+  if (!rawContent?.trim()) return undefined;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawContent);
+  } catch {
+    throw new Error('Failed to parse AWF config from AWF_CONFIG environment variable: expected valid JSON');
+  }
+
+  try {
+    return normalizeAndValidateAwfConfig(parsed, 'AWF_CONFIG environment variable');
+  } catch {
+    // Validation errors can contain user-controlled property names or values.
+    throw new Error(
+      'Invalid AWF config at AWF_CONFIG environment variable: configuration must match the AWF config schema (docs/awf-config.schema.json)',
+    );
+  }
 }

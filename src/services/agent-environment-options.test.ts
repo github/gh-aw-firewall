@@ -320,6 +320,24 @@ describe('agent environment: options', () => {
     }
   });
 
+  it.each(['host', 'env', 'env-file'])('does not pass AWF_CONFIG from %s to the agent', (source) => {
+    const envFile = path.join(mockConfig.workDir, 'awf-config.env');
+    fs.writeFileSync(envFile, 'AWF_CONFIG={"network":{}}\nFILE_VAR=kept\n');
+    withEnv({ AWF_CONFIG: '{"network":{}}', AWF_CONFIG_TEST_OTHER: 'kept' }, () => {
+      const result = generateDockerCompose({
+        ...mockConfig,
+        envAll: source === 'host',
+        ...(source === 'env' ? { additionalEnv: { AWF_CONFIG: '{"network":{}}', EXPLICIT_VAR: 'kept' } } : {}),
+        ...(source === 'env-file' ? { envFile } : {}),
+      }, mockNetworkConfig);
+      const env = result.services.agent.environment as Record<string, string>;
+
+      expect(env.AWF_CONFIG).toBeUndefined();
+      expect(env[source === 'host' ? 'AWF_CONFIG_TEST_OTHER' : source === 'env' ? 'EXPLICIT_VAR' : 'FILE_VAR']).toBe('kept');
+      expect(process.env.AWF_CONFIG).toBe('{"network":{}}');
+    });
+  });
+
   it('should skip env vars exceeding MAX_ENV_VALUE_SIZE from env-all passthrough', () => {
     const largeVarName = 'AWF_TEST_OVERSIZED_VAR';
     const saved = process.env[largeVarName];

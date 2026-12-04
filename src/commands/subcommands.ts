@@ -18,15 +18,19 @@ function validateFormat(format: string, validFormats: string[]): void {
 }
 
 /**
- * Reads the compiler-authorized image manifest from an AWF config file so the
+ * Reads the compiler-authorized image manifest from AWF configuration so the
  * pre-download pulls exactly the pinned references the run will use.
  */
 async function loadConfiguredImageManifest(
   configPath?: string,
 ): Promise<ImageManifestConfig['images']> {
-  if (!configPath) return undefined;
-  const { loadAwfFileConfig } = await import('../config-file');
-  return loadAwfFileConfig(configPath).container?.images;
+  const { loadAwfConfig } = await import('../config-file');
+  try {
+    return loadAwfConfig(configPath)?.container?.images;
+  } catch (error) {
+    logger.error(error instanceof Error ? error.message : String(error));
+    throw error;
+  }
 }
 
 /**
