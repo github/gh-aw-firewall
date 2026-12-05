@@ -412,20 +412,20 @@ echo "$*" >> "$TRACE"
   it('builds the pinned compiler before scanning', () => {
     const steps = jobs('supply-chain-scan.yml').compile.steps;
     const install = steps.findIndex(
-      (step) => step.name === 'Build gh-aw v1.4.5 compiler',
+      (step) => step.name === 'Build gh-aw v1.4.8 compiler',
     );
     const compile = steps.findIndex((step) =>
       step.name === 'Compile + generate SBOMs (Syft)');
     expect(install).toBeGreaterThanOrEqual(0);
     expect(compile).toBeGreaterThan(install);
-    expect(steps[install - 2].name).toBe('Checkout gh-aw v1.4.5');
-    expect(steps[install - 2].with?.ref).toBe('a88d510d2bbd5f76c5b61b8881f5263377aae49c');
-    expect(steps[install].run).toContain('-ldflags="-X main.version=v1.4.5"');
+    expect(steps[install - 2].name).toBe('Checkout gh-aw v1.4.8');
+    expect(steps[install - 2].with?.ref).toBe('8320375318b28229673a6b518c5208d774f7f30c');
+    expect(steps[install].run).toContain('-ldflags="-X main.version=v1.4.8"');
     expect(steps[install].run).toContain('gh aw version');
     expect(steps[install].env?.GH_TOKEN).toBe('${{ github.token }}');
     expect(steps[compile].run).toContain("find .github/workflows -maxdepth 1 -type f -name '*.md'");
     expect(steps[compile].run)
-      .toContain('gh aw compile --syft --action-mode action --action-tag v1.4.5 "${workflows[@]}"');
+      .toContain('gh aw compile --syft --action-mode action --action-tag v1.4.8 "${workflows[@]}"');
     for (const index of [install, compile]) {
       expect(steps[index].if).toBeUndefined();
       expect(steps[index]['continue-on-error']).toBeUndefined();

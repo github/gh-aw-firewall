@@ -75,11 +75,11 @@ jobs:
       - name: Configure Docker Hub cache
         run: bash scripts/ci/configure-docker-mirror.sh
 
-      - name: Checkout gh-aw v1.4.5
+      - name: Checkout gh-aw v1.4.8
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: github/gh-aw
-          ref: a88d510d2bbd5f76c5b61b8881f5263377aae49c
+          ref: 8320375318b28229673a6b518c5208d774f7f30c
           path: .tmp/gh-aw-compiler
           persist-credentials: false
 
@@ -89,14 +89,14 @@ jobs:
           go-version-file: .tmp/gh-aw-compiler/go.mod
           cache: false
 
-      - name: Build gh-aw v1.4.5 compiler
+      - name: Build gh-aw v1.4.8 compiler
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$HOME/.local/share/gh/extensions/gh-aw"
           go build \
             -C .tmp/gh-aw-compiler \
-            -ldflags="-X main.version=v1.4.5" \
+            -ldflags="-X main.version=v1.4.8" \
             -o "$HOME/.local/share/gh/extensions/gh-aw/gh-aw" \
             ./cmd/gh-aw
           rm -rf .tmp/gh-aw-compiler
@@ -115,7 +115,7 @@ jobs:
           mapfile -t workflows < <(
             find .github/workflows -maxdepth 1 -type f -name '*.md' -print | sort
           )
-          gh aw compile --syft --action-mode action --action-tag v1.4.5 "${workflows[@]}"
+          gh aw compile --syft --action-mode action --action-tag v1.4.8 "${workflows[@]}"
 
       - name: Export compiled image inventory
         id: inventory
