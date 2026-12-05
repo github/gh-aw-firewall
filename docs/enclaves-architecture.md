@@ -1524,7 +1524,7 @@ script does not change already-generated workflows.
 The script requires Linux x64 or ARM64, Bash, GNU coreutils, and root execution
 from authenticated, protected staging. It writes exactly one absolute canonical
 Node executable path to stdout; errors and package-manager output go to stderr.
-Its Node API baseline is >=20.19, matching AWF, not an exact distribution version.
+Its Node API baseline is >=22, matching AWF, not an exact distribution version.
 Selection order is:
 
 1. Explicit `--node-path /absolute/path` candidates (repeatable), then
@@ -1535,7 +1535,7 @@ Selection order is:
    architecture are checked, not inferred from directory names.
 3. With `--install`, refresh the system's authenticated APT repositories and
    inspect the `nodejs` candidate before installing. APT installs only a candidate
-   at or above the Node >=20.19 baseline; repository update and candidate-query
+   at or above the Node >=22 baseline; repository update and candidate-query
    failures are fatal. APT manages architecture, package authentication and its
    normal download cache. No Node archive URL, tar member, architecture digest
    table or AWF runtime distribution is maintained.
