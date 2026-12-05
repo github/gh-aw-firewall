@@ -3109,12 +3109,12 @@ and MUST NOT follow symbolic links. No explicit flush is required.
 `apiProxy.routing.adaptiveSummaryFile` lets a workflow's own routing evidence
 choose the primary pair among the models the router already permits. gh-aw's
 trusted prepare step writes the **evidence summary** to that host file before AWF
-starts: for the workflow, its incumbent pair, an optional boolean `held` flag,
-and, for each pair with a record, discounted success and failure counts over its
-last 50 outcomes within 60 days, its test count, and its average measured cost
-and tokens on this workflow (plus legacy `streak` and `suspended` fields when
-`held` is omitted), together with whether this run may explore. AWF makes one
-deterministic choice, records it, and keeps no state of its own. Without the
+starts: for the workflow, its incumbent pair, and, for each pair with a record,
+discounted success and failure counts over its last 50 outcomes within 60 days,
+its test count, its average measured cost and tokens on this workflow, and an
+optional boolean-or-null `last_ok` flag indicating whether its most recent
+counted outcome succeeded, together with whether this run may explore. AWF makes
+one deterministic choice, records it, and keeps no state of its own. Without the
 option, routing, logs and router calls are unchanged.
 
 AWF reads the file once during the routing bootstrap, before the agent starts,
@@ -3147,57 +3147,44 @@ eligibility), where a pair the router ranks twice counts once at its first
 passing choice (only `topK` requires the router's pairs to be unique), and the
 **ordinary pick** is the first guard-permitted choice in that rank.
 
-The summary's optional boolean `held` field switches between explicit
-workflow-level holds and legacy per-model suspension:
+Each pair entry accepts an optional `last_ok` field (`true`, `false`, or
+`null`); any non-boolean, non-null `last_ok` value is rejected as
+`invalid_evidence`. Legacy fields (`streak`, `suspended`, `held`, and
+`explore.share`) are neither required nor acted on if sent by an older `gh-aw`
+build.
 
-- When `held` is explicitly present (`true` or `false`), per-pair `streak` and
-  `suspended` fields may be omitted (if present they must still be valid),
-  per-model suspension blocking and retry probes are skipped, and `held: true`
-  pauses exploration directly as described under **Hold (`all_suspended`)**.
-  A non-boolean `held` value is rejected as `invalid_evidence`.
-- When `held` is omitted (older `gh-aw` builds during rollout), per-pair
-  `streak` and `suspended` fields remain required, and legacy per-model
-  suspension blocking, legacy holds, and due probes remain active under the
-  same single-test concurrency cap.
+The selector uses these rules:
 
-Within the applicable mode, the selector uses these rules:
-
-- **Incumbent.** It keeps the summary's incumbent while it is eligible (and,
-  in legacy mode when `held` is omitted, its base model is not suspended).
-  Otherwise it chooses the eligible pair with the lowest expected cost per
-  success among pairs that have succeeded here and have a measured cost, else
-  the highest-ranked pair that has succeeded here, else the first eligible pair.
-- **Switch.** A rival with its own record takes over when its expected success
-  rate exceeds its need, the rate at which it would cost no more per success
-  than the incumbent's optimistic rate. Switching needs no permission to explore.
-  A rival that won on an estimate and cannot price itself keeps that estimate.
-- **Legacy probe.** Only when `held` is omitted, a suspended pair whose probe
-  is due runs once, before any test, the highest-ranked first. A suspension
-  covers every effort of its base; if a due pair's exact effort is no longer in
-  the eligible rank (and no other due pair of that base is in the rank), the
-  probe falls back to the highest-ranked eligible sibling effort of that base,
-  ordered by the target pair's rank position. If no effort of that base is
-  eligible, no probe runs.
+- **Incumbent.** It keeps the summary's incumbent while it is eligible,
+  regardless of its own `last_ok` value. Otherwise it chooses among eligible
+  pairs whose `last_ok` is not `false` (`true`, `null`, or omitted): the pair
+  with the lowest expected cost per success among those that have succeeded here
+  and have a measured cost, else the highest-ranked pair that has succeeded
+  here, else the first qualifying eligible pair. If no usable incumbent exists
+  and every eligible ranked pair has `last_ok: false`, the selector uses the
+  first eligible ranked pair as a provisional scoring baseline without
+  installing an incumbent (`incumbent.after` stays equal to `incumbent.before`,
+  so no pair's test budget resets).
+- **Switch.** A rival with its own record and `last_ok !== false` takes over
+  when its expected success rate exceeds its need, the rate at which it would
+  cost no more per success than the incumbent's optimistic rate. Switching needs
+  no permission to explore. A rival that won on an estimate and cannot price
+  itself keeps that estimate.
 - **Test.** The shortlist is the first effort of up to three distinct base models
-  in rank order, with the incumbent representing its own base if that base is on
-  the shortlist. The rival with the best optimistic score is tested if its
-  optimistic rate exceeds its need and it has fewer than 20 tests.
-- **Permission.** A test (or legacy probe) needs `explore.allowed`, attempt 1,
-  the share (the previous live run did not explore), a test turn
+  in rank order, with the incumbent (or provisional baseline) representing its
+  own base if that base is on the shortlist. The rival with the best optimistic
+  score is tested if its optimistic rate exceeds its need and it has fewer than
+  20 tests; a rival with `last_ok: false` remains eligible for challenger tests
+  within its 20-test cap. When using an unpriceable provisional baseline (no
+  measurable cost or tokens and `last_ok: false`), the selector instead targets
+  the next eligible distinct ranked shortlist pair with fewer than 20 tests
+  without promoting it.
+- **Permission.** A test needs `explore.allowed`, attempt 1, a test turn
   (`explore.turn`), and zero earlier turn-holders in flight
   (`explore.in_flight === 0`), with a fixed recorded concurrency `capacity` of
-  `1`. Otherwise the run serves the incumbent with the first unmet requirement
-  as its reason; it never falls back to a lower-scored rival. Legacy challenger
-  tests also retain the current-streak safety check: a streak of at least three
-  failures (at most 20 retained runs) or five failures (more than 20 retained
-  runs) prevents the test with `no_turn`, even before suspension is recorded.
-- **Hold (`all_suspended`).** When `held` is `true`, or (when `held` is
-  omitted) every eligible base is suspended or at least three distinct base
-  models have been suspended since the workflow last succeeded (their probes
-  are not due), the run serves the eligible pair with a record and the highest
-  expected rate (ties by rank), or the ordinary pick without one, with reason
-  `all_suspended`. When `held` is `true`, only records with at least one run
-  count. A hold does not switch, probe or test.
+  `1`. Otherwise the run serves the incumbent (or provisional baseline) with the
+  first unmet requirement as its reason; it never falls back to a lower-scored
+  rival.
 - **Observe mode.** The run keeps the guard-permitted ordinary pick and reports
   in `would` what a live run would have chosen among guard-permitted pairs.
 
@@ -3226,8 +3213,8 @@ without a cost is never chosen on cost.
 An evidence summary changes only which permitted pair runs, never whether a run
 starts. Router-ranked choices rejected by a per-model guard (such as a retired
 or disallowed model, the multiplier cap, pricing resolution, or harness
-eligibility) are excluded before selection, so `ordinary`, live choices
-(including `all_suspended`), observe-mode `would`, and adaptive `topK`
+eligibility) are excluded before selection, so `ordinary`, live choices,
+observe-mode `would`, and adaptive `topK`
 `routeOptions` only reflect guard-permitted pairs. When per-model guards reject
 every router-ranked choice, AWF falls back to ordinary routing's eligible
 fallback pool (never trying a rejected choice twice) and records an `ordinary`
@@ -3263,19 +3250,18 @@ agent, already is.
 | `event`, `v` | `adaptive_selection`, version `2` |
 | `workflow`, `run.id`, `run.attempt` | The job AWF runs in |
 | `generation`, `mode`, `scope` | Copied from the summary (`null` without a valid one) |
-| `role` | `serve`, `test`, `probe`, `observe` or `ordinary` |
+| `role` | `serve`, `test`, `observe` or `ordinary` |
 | `explore_allowed` | Whether the summary allowed exploration on attempt 1 |
 | `selected`, `ordinary`, `would` | The pair AWF asked the harness to run, the first guard-permitted router pick (or the pair that runs on an `ordinary` receipt), and in observe mode what live mode would have run among guard-permitted pairs |
-| `incumbent.before`, `incumbent.after` | The summary's incumbent and the incumbent after this decision; they differ only when the rule chose or switched one, and stay equal on `selection_rejected` and `router_fallback` receipts (`null` as a whole without a valid summary) |
-| `costs` | For the incumbent and each pair compared: `credits` and `basis` (`measured` or `estimated`), or `{}` on an `ordinary` receipt |
-| `concurrency` | `turn` and `in_flight` from the summary, and the fixed `capacity` of `1` when a challenger or legacy probe is considered (or `null`); `null` as a whole without a valid summary |
+| `incumbent.before`, `incumbent.after` | The summary's incumbent and the incumbent after this decision; they differ only when the rule chose or switched one, and stay equal on provisional baselines, `selection_rejected`, and `router_fallback` receipts (`null` as a whole without a valid summary) |
+| `costs` | For the incumbent (or provisional baseline) and each pair compared: `credits` and `basis` (`measured` or `estimated`), or `{}` on an `ordinary` receipt |
+| `concurrency` | `turn` and `in_flight` from the summary, and the fixed `capacity` of `1` when a challenger is considered (or `null`); `null` as a whole without a valid summary |
 | `reason` | One of the reasons below |
 
 | Role | Reasons |
 |---|---|
 | `ordinary` | `summary_missing`, `invalid_evidence`, `selection_rejected`, `router_fallback` |
-| `serve` | `incumbent_chosen`, `incumbent_switched`, `no_challenger`, `all_suspended`; or, when a test or probe could not run, `explore_denied`, `attempt_not_first`, `share_taken` or `no_turn` |
-| `probe` | `probe_due` |
+| `serve` | `incumbent_chosen`, `incumbent_switched`, `no_challenger`; or, when a test could not run, `explore_denied`, `attempt_not_first` or `no_turn` |
 | `test` | `challenger_hopeful_clears_need` |
 
 For example, at `balanced` (a failure weighs 500 credits), incumbent B has 40
