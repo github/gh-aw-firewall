@@ -31,6 +31,11 @@ export function buildGitHubActionsEnvironment(params: GitHubActionsEnvironmentPa
 
   if (config.envFile) {
     const fileEnv = readEnvFile(config.envFile);
+    // Browser config is host-forwarded, but an explicit file value takes precedence.
+    copyEnvEntries(fileEnv, environment, {
+      excludedKeys: excludedEnvVars,
+      keyPredicate: (key) => key === 'CHROME_CONFIG_HOME',
+    });
     copyEnvEntries(fileEnv, environment, {
       excludedKeys: excludedEnvVars,
       noOverwrite: true,

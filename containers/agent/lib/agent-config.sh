@@ -1,6 +1,26 @@
 #!/bin/bash
 # Agent configuration and environment diagnostics sourced by entrypoint.sh.
 
+configure_chromium_config() {
+  # Run after privilege drop, in the command's filesystem view. Chromium's
+  # Crashpad uses the default config home even with a temporary user-data-dir.
+  local PATH=/usr/bin:/bin
+  if [ -z "${CHROME_CONFIG_HOME:-}" ]; then
+    CHROME_CONFIG_HOME="$(mktemp -d /tmp/awf-chromium.XXXXXX)" || return 1
+    export CHROME_CONFIG_HOME
+  fi
+
+  local probe
+  if [[ "${CHROME_CONFIG_HOME}" != /* ]] ||
+    ! mkdir -p -- "${CHROME_CONFIG_HOME}" ||
+    ! probe="$(mktemp -d "${CHROME_CONFIG_HOME}/.awf-write-check.XXXXXX")"; then
+    echo "[entrypoint][ERROR] CHROME_CONFIG_HOME must be an absolute writable directory inside the sandbox. Set --env CHROME_CONFIG_HOME=/tmp/browser-config to use private browser state." >&2
+    return 1
+  fi
+  rmdir -- "${probe}"
+}
+
+
 configure_claude_api_key() {
 # Configure Claude Code API key helper
 # This ensures the apiKeyHelper is properly configured in the config files

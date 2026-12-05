@@ -31,7 +31,7 @@ describe('agent Dockerfile security hardening', () => {
     expect(instruction).toContain('rm -f /tmp/undici-6.29.1.tgz');
   });
 
-  it.each(['agent', 'api-proxy', 'cli-proxy', 'gh-aw-node'])(
+  it.each(['agent', 'api-proxy', 'cli-proxy'])(
     'pins patched Undici with verified bytes throughout the %s npm installation', image => {
       const source = fs.readFileSync(path.resolve(__dirname, `../../containers/${image}/Dockerfile`), 'utf8');
       expect(source).not.toContain('undici-6.28.1');
@@ -39,6 +39,16 @@ describe('agent Dockerfile security hardening', () => {
       expect(source).toContain('29c4b8e0b2d86cb8795571c1959012ce057a14ecfd34858335f47c31e770a04f  /tmp/undici-6.29.1.tgz');
       expect(source).toContain('tar -xzf /tmp/undici-6.29.1.tgz -C "$npm_dir/undici" --strip-components=1');
       expect(source).toContain('const expected={undici:"6.29.1"');
+    },
+  );
+
+  it.each(['api-proxy', 'cli-proxy', 'gh-aw-node'])(
+    'removes npm and its bundled dependencies from the %s runtime image', image => {
+      const source = fs.readFileSync(path.resolve(__dirname, `../../containers/${image}/Dockerfile`), 'utf8');
+      const removal = source.lastIndexOf('rm -rf /usr/local/lib/node_modules/npm \\\n');
+      expect(removal).toBeGreaterThan(-1);
+      expect(source.slice(removal)).toContain('rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack');
+      expect(source.slice(removal)).not.toMatch(/\bnpm (?:ci|install)\b/);
     },
   );
 
