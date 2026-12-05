@@ -87,6 +87,17 @@ describe('agent environment: options', () => {
   });
 
   describe('sandbox temporary directory', () => {
+    it('forwards caller Chrome configuration and preserves explicit overrides', () => {
+      withEnv({ CHROME_CONFIG_HOME: '/tmp/caller-chrome' }, () => {
+        const forwarded = generateDockerCompose(mockConfig, mockNetworkConfig);
+        expect(forwarded.services.agent.environment?.CHROME_CONFIG_HOME).toBe('/tmp/caller-chrome');
+        const overridden = generateDockerCompose({
+          ...mockConfig, additionalEnv: { CHROME_CONFIG_HOME: '/tmp/explicit-chrome' },
+        }, mockNetworkConfig);
+        expect(overridden.services.agent.environment?.CHROME_CONFIG_HOME).toBe('/tmp/explicit-chrome');
+      });
+    });
+
     it('keeps ARC DinD Copilot session paths under the mounted handoff instead of private host TMPDIR', () => {
       const hostTmpDir = '/tmp/gh-aw-runtime-private';
       withEnv({ TMPDIR: hostTmpDir }, () => {

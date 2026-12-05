@@ -51,6 +51,9 @@ function runCheck() {
 }
 
 function checkTitle(scratch, proxy) {
+  const chromeConfigHome = path.join(scratch, 'chrome-config');
+  fs.mkdirSync(chromeConfigHome, { mode: 0o700 });
+  const browserEnv = { ...process.env, CHROME_CONFIG_HOME: chromeConfigHome };
   const configFile = path.join(scratch, 'cli.config.json');
   fs.writeFileSync(configFile, JSON.stringify({
     browser: {
@@ -69,6 +72,7 @@ function checkTitle(scratch, proxy) {
   const session = `codex-smoke-${crypto.randomBytes(8).toString('hex')}`;
   const cli = (command, flags, ...args) => {
     const result = childProcess.spawnSync('playwright-cli', [`-s=${session}`, ...flags, command, ...args], {
+      env: browserEnv,
       encoding: 'utf8', timeout: 90000, maxBuffer: 1024 * 1024,
     });
     if (result.error || result.status !== 0 || /^### Error\b/m.test(result.stdout ?? '')) {
