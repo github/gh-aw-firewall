@@ -66,7 +66,7 @@ awf --env-file /tmp/runtime-paths.env -e MY_VAR=override 'command'
 
 ## Default Behavior
 
-When using `sudo -E`, these host variables are automatically passed: `GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_PERSONAL_ACCESS_TOKEN`, `USER`, `TERM`, `HOME`, `XDG_CONFIG_HOME`.
+When using `sudo -E`, these host variables are automatically passed: `GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_PERSONAL_ACCESS_TOKEN`, `USER`, `TERM`, `HOME`, `XDG_CONFIG_HOME`, `CHROME_CONFIG_HOME`.
 
 GitHub Actions supplies `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN` when the job grants `id-token: write`. Never print or inspect either value. AWF excludes them from the agent environment. It forwards them directly to the API-proxy sidecar when `AWF_AUTH_TYPE=github-oidc`, and also when `GH_AW_OTLP_WORKLOAD_IDENTITY` is set to enable OIDC workload identity for the OTLP trace exporter (`buildOtelEnv()` in `src/services/api-proxy-env-config.ts`).
 
@@ -79,6 +79,29 @@ sandbox value or `--exclude-env TMPDIR` already expresses that choice.
 The host `TMPDIR` still controls AWF's host-side temporary files. To use a
 different sandbox temp directory, set `TMPDIR` explicitly with `--env-file`
 or `--env`; that path must exist and be writable inside the sandbox.
+
+**Chromium configuration (Compose Docker/chroot and gVisor):** Unless a nonempty
+`CHROME_CONFIG_HOME` is supplied, the entrypoint creates a unique mode-`0700`
+directory at `/tmp/awf-chromium.*` as the command user. This is sandbox-private
+tmpfs storage, removed when the container stops, not host `/tmp`. Chromium's
+Crashpad database uses this default config root even when Playwright supplies a
+temporary `--user-data-dir`. No host Chrome configuration or credentials are
+copied. `XDG_CONFIG_HOME` remains unchanged for other tools; Chromium uses the
+more specific `CHROME_CONFIG_HOME`.
+
+`CHROME_CONFIG_HOME` from `--env` takes precedence over `--env-file`, which
+takes precedence over the host value. A nonempty value is preserved, not cleaned up by AWF, and must
+be an absolute directory writable inside the sandbox. The entrypoint creates
+the directory if needed and checks an actual temporary-directory create/remove
+as the command user; an unusable override fails startup with an actionable
+diagnostic rather than silently falling back. For example, use
+`--env CHROME_CONFIG_HOME=/tmp/my-browser-config`. This grants no additional
+mount access. Host executable/install paths remain read-only, including a
+covering home `.config` bind when a protected child cannot be mounted safely.
+Other tools needing writable sibling state must use their own narrowly scoped
+runtime-state settings; the read-only covering-bind fallback is not relaxed.
+This entrypoint default does not establish support for sbx, NVX, or Cloud
+Hypervisor browser configuration.
 
 ### Self-hosted runner home directory support
 
