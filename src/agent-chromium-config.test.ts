@@ -21,10 +21,11 @@ describe('agent Chromium configuration', () => {
 
   function configure(env: NodeJS.ProcessEnv = {}) {
     return spawnSync('/bin/bash', ['-c', [
-      'source "$1"',
+      'source containers/agent/lib/agent-config.sh',
       'configure_chromium_config || exit 1',
       'printf "%s\\n" "$CHROME_CONFIG_HOME"',
-    ].join('\n'), 'chromium-test', entrypoint], {
+    ].join('\n')], {
+      cwd: path.resolve(__dirname, '..'),
       encoding: 'utf8',
       env: { ...process.env, CHROME_CONFIG_HOME: '', XDG_CONFIG_HOME: '', ...env },
     });
@@ -55,12 +56,14 @@ describe('agent Chromium configuration', () => {
   it('uses system utilities without changing the command PATH', () => {
     for (const override of ['', path.join(directory, 'configured')]) {
       const result = spawnSync('/bin/bash', ['-c', [
-        'source "$1"',
+        'source containers/agent/lib/agent-config.sh',
+        'PATH=/nonexistent',
         'configure_chromium_config || exit 1',
         'printf "%s\\n%s\\n" "$CHROME_CONFIG_HOME" "$PATH"',
-      ].join('\n'), 'chromium-test', entrypoint], {
+      ].join('\n')], {
+        cwd: path.resolve(__dirname, '..'),
         encoding: 'utf8',
-        env: { ...process.env, PATH: '/nonexistent', CHROME_CONFIG_HOME: override },
+        env: { ...process.env, CHROME_CONFIG_HOME: override },
       });
       expect(result.status).toBe(0);
       const [root, commandPath] = result.stdout.trim().split('\n');
@@ -105,14 +108,16 @@ describe('agent Chromium configuration', () => {
     const root = path.join(directory, 'host');
     fs.mkdirSync(path.join(root, 'run'), { recursive: true });
     const source = fs.readFileSync(path.join(path.dirname(entrypoint), 'lib/chroot-env.sh'), 'utf8')
-      .replace(/\/host/g, root);
+      .replace(/\/host/g, '${TEST_HOST_ROOT}');
+    fs.writeFileSync(path.join(directory, 'chroot-env.sh'), source);
+    fs.copyFileSync(path.join(path.dirname(entrypoint), 'lib/agent-config.sh'), path.join(directory, 'agent-config.sh'));
     const result = spawnSync('/bin/bash', ['-c', [
-      'source "$1"',
-      source,
+      'source ./agent-config.sh',
+      'source ./chroot-env.sh',
       'SCRIPT_FILE=/run/command.sh',
       'CHROOT_HOME_OVERRIDE=/sandbox/home',
       'build_path_script /bin/echo user-command',
-    ].join('\n'), 'chromium-test', entrypoint], { encoding: 'utf8' });
+    ].join('\n')], { cwd: directory, encoding: 'utf8', env: { ...process.env, TEST_HOST_ROOT: root } });
     expect(result.status).toBe(0);
     const script = fs.readFileSync(path.join(root, 'run/command.sh'), 'utf8');
     expect(script.indexOf('configure_chromium_config || exit 1'))
