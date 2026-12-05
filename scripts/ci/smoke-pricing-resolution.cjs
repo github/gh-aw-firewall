@@ -208,8 +208,7 @@ async function main() {
     }, model, 'openrouter').aiCreditsThisResponse, credits);
   }
   assertEstimated('openai/gpt-4-turbo', { provider: 'openrouter' });
-  assert.equal(charge('openai/gpt-4-turbo:batch', { provider: 'openrouter' })
-    .ai_credits_this_response, 500);
+  assertEstimated('openai/gpt-4-turbo:batch', { provider: 'openrouter' });
   for (const [model, tokens, credits, tier] of [
     ['gpt-6.1-sol', 271999, 54.3998, 'default'],
     ['gpt-6.1-sol', 272000, 54.4, 'default'],
