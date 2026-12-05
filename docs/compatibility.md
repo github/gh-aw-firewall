@@ -61,12 +61,11 @@ Optional runtimes have their own prerequisites, not inherited coverage from the 
 
 | Version | Status | Notes |
 |---------|--------|-------|
-| Node.js 22.x | CI build coverage | Build Verification and live Docker/chroot checks |
-| Node.js 20.x | CI build coverage | Minimum: 20.19.0 |
+| Node.js 22.x | CI build coverage | Minimum: 22.0.0; Build Verification and live Docker/chroot checks |
 | Node.js 24.x | Documentation/release tooling | Used by docs CI and standalone executable packaging |
-| Node.js < 20.19 | ❌ Not Supported | Below minimum engine requirement |
+| Node.js < 22 | ❌ Not Supported | Below minimum engine requirement |
 
-The minimum Node.js version for source/npm execution is specified in [`package.json`](../package.json) under `engines.node: ">=20.19.0"`. Standalone executables bundle Node.js; the sandboxed command's language runtime is a separate prerequisite.
+The minimum Node.js version for source/npm execution is specified in [`package.json`](../package.json) under `engines.node: ">=22.0.0"`. Standalone executables bundle Node.js; the sandboxed command's language runtime is a separate prerequisite.
 
 ### Ubuntu / Linux
 
@@ -279,8 +278,8 @@ The checked-in workflows configure the following checks (subject to their event/
 
 | Workflow | Runner / Node.js | What it exercises |
 |----------|------------------|-------------------|
-| [Build Verification](../.github/workflows/build.yml) | `ubuntu-latest`; Node 20, 22 on PRs and main pushes | TypeScript build/lint and API/CLI proxy unit tests |
-| [Test Coverage](../.github/workflows/test-coverage.yml) | `ubuntu-latest`; Node 20 | Root Jest unit/regression suite, including endpoint/configuration tests |
+| [Build Verification](../.github/workflows/build.yml) | `ubuntu-latest`; Node 22 on PRs and main pushes | TypeScript build/lint and API/CLI proxy unit tests |
+| [Test Coverage](../.github/workflows/test-coverage.yml) | `ubuntu-latest`; Node 22 | Root Jest unit/regression suite, including endpoint/configuration tests |
 | [Chroot Integration Tests](../.github/workflows/test-chroot.yml) | Browser: `ubuntu-22.04`, `ubuntu-24.04`; languages: `ubuntu-latest`; Node 22 | Live Docker chroot execution |
 | [Live Docker harness observations](../.github/workflows/test-docker-harness-observation.yml) | `ubuntu-24.04`; Node 22 | Provider-free native Docker and real split-filesystem DinD execution, explicitly not Kubernetes ARC |
 
@@ -292,7 +291,7 @@ To check if your environment meets the requirements:
 
 ```bash
 # Check Node.js version
-node --version  # Should be v20.19.0 or higher
+node --version  # Should be v22.0.0 or higher
 
 # Check Docker version
 docker --version  # Should be 20.10 or higher
