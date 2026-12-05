@@ -28,7 +28,7 @@ Thank you for your interest in contributing! We welcome contributions from the c
 
 ### Prerequisites
 - **Docker**: Must be running for integration tests
-- **Node.js**: v20.19.0+ and npm for AWF; Node 22.22.2+ on the Node 22 line for Markdown lint tooling
+- **Node.js**: v22.0.0+ and npm for AWF; Node 22.22.2+ on the Node 22 line for Markdown lint tooling
 - **Root/Sudo Access**: Required for testing iptables functionality
 - **Git**: For version control
 

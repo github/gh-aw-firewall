@@ -87,6 +87,17 @@ describe('agent environment: options', () => {
   });
 
   describe('sandbox temporary directory', () => {
+    it('forwards caller Chrome configuration and preserves explicit overrides', () => {
+      withEnv({ CHROME_CONFIG_HOME: '/tmp/caller-chrome' }, () => {
+        const forwarded = generateDockerCompose(mockConfig, mockNetworkConfig);
+        expect(forwarded.services.agent.environment?.CHROME_CONFIG_HOME).toBe('/tmp/caller-chrome');
+        const overridden = generateDockerCompose({
+          ...mockConfig, additionalEnv: { CHROME_CONFIG_HOME: '/tmp/explicit-chrome' },
+        }, mockNetworkConfig);
+        expect(overridden.services.agent.environment?.CHROME_CONFIG_HOME).toBe('/tmp/explicit-chrome');
+      });
+    });
+
     it('keeps ARC DinD Copilot session paths under the mounted handoff instead of private host TMPDIR', () => {
       const hostTmpDir = '/tmp/gh-aw-runtime-private';
       withEnv({ TMPDIR: hostTmpDir }, () => {
@@ -444,6 +455,29 @@ describe('agent environment: options', () => {
 
     afterEach(() => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    it.each([false, true])('prioritizes Chrome config from --env-file and --env over the host (envAll=%s)', (envAll) => {
+      const envFile = path.join(tmpDir, '.env');
+      fs.writeFileSync(envFile, 'CHROME_CONFIG_HOME=/tmp/file-chrome\n');
+      withEnv({ CHROME_CONFIG_HOME: '/tmp/host-chrome' }, () => {
+        const fromFile = generateDockerCompose({ ...mockConfig, envFile, envAll }, mockNetworkConfig);
+        expect(fromFile.services.agent.environment?.CHROME_CONFIG_HOME).toBe('/tmp/file-chrome');
+        const fromFlag = generateDockerCompose({
+          ...mockConfig, envFile, envAll, additionalEnv: { CHROME_CONFIG_HOME: '/tmp/flag-chrome' },
+        }, mockNetworkConfig);
+        expect(fromFlag.services.agent.environment?.CHROME_CONFIG_HOME).toBe('/tmp/flag-chrome');
+        const excluded = generateDockerCompose({
+          ...mockConfig, envFile, envAll, excludeEnv: ['CHROME_CONFIG_HOME'],
+        }, mockNetworkConfig);
+        expect(excluded.services.agent.environment?.CHROME_CONFIG_HOME).toBeUndefined();
+        fs.writeFileSync(envFile, 'UNRELATED=value\n');
+        const hostFallback = generateDockerCompose({ ...mockConfig, envFile, envAll }, mockNetworkConfig);
+        expect(hostFallback.services.agent.environment?.CHROME_CONFIG_HOME).toBe('/tmp/host-chrome');
+        fs.writeFileSync(envFile, 'CHROME_CONFIG_HOME=\n');
+        const emptyOverride = generateDockerCompose({ ...mockConfig, envFile, envAll }, mockNetworkConfig);
+        expect(emptyOverride.services.agent.environment?.CHROME_CONFIG_HOME).toBe('');
+      });
     });
 
     it('should inject variables from env file into agent environment', () => {
