@@ -27,7 +27,7 @@ trusted_path() {
 }
 
 probe_node() {
-    local candidate metadata version major minor
+    local candidate metadata version major
     candidate=$(trusted_path "$1") || return 1
     [[ -f "$candidate" && -x "$candidate" ]] || return 1
     metadata=$(/usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C \
@@ -37,9 +37,8 @@ probe_node() {
     version=${metadata##*:}
     [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || return 1
     major=${BASH_REMATCH[1]}
-    minor=${BASH_REMATCH[2]}
     # Match AWF's minimum Node API baseline, without pinning a distribution.
-    (( major > 20 || (major == 20 && minor >= 19) )) || return 1
+    (( major >= 22 )) || return 1
     printf '%s\n' "$candidate"
 }
 
@@ -55,7 +54,7 @@ find_node() {
 }
 
 apt_candidate_is_compatible() {
-    local apt_cache=$1 policy candidate version major minor line
+    local apt_cache=$1 policy candidate version major line
     policy=$(/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C \
         "$apt_cache" policy nodejs) || fail 'Could not inspect authenticated Node package candidate.'
     candidate=
@@ -68,17 +67,15 @@ apt_candidate_is_compatible() {
     version=${candidate#*:}
     if [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.[0-9]+([+~.-].*)?$ ]]; then
         major=${BASH_REMATCH[1]}
-        minor=${BASH_REMATCH[2]}
     else
         major=0
-        minor=0
     fi
-    (( major > 20 || (major == 20 && minor >= 19) ))
+    (( major >= 22 ))
 }
 
 install_node() {
     local apt apt_cache
-    apt=$(trusted_path /usr/bin/apt-get) || fail 'No trusted apt-get; provision a root-managed Node >=20.19 installation or protected tool cache.'
+    apt=$(trusted_path /usr/bin/apt-get) || fail 'No trusted apt-get; provision a root-managed Node >=22 installation or protected tool cache.'
     [[ -f "$apt" && -x "$apt" ]] || fail 'apt-get is not executable.'
     apt_cache=$(trusted_path /usr/bin/apt-cache) || fail 'No trusted apt-cache; cannot check the authenticated Node package candidate.'
     [[ -f "$apt_cache" && -x "$apt_cache" ]] || fail 'apt-cache is not executable.'
@@ -86,11 +83,11 @@ install_node() {
     /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C DEBIAN_FRONTEND=noninteractive \
         "$apt" update >&2 || fail 'Could not refresh authenticated Node packages.'
     if ! apt_candidate_is_compatible "$apt_cache"; then
-        "$allow_nodesource" || fail 'No compatible Node >=20.19 APT candidate; explicitly enable NodeSource or configure a suitable authenticated package source.'
+        "$allow_nodesource" || fail 'No compatible Node >=22 APT candidate; explicitly enable NodeSource or configure a suitable authenticated package source.'
         configure_nodesource
         /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C DEBIAN_FRONTEND=noninteractive \
             "$apt" update >&2 || fail 'Could not refresh authenticated NodeSource packages.'
-        apt_candidate_is_compatible "$apt_cache" || fail 'NodeSource has no compatible Node >=20.19 APT candidate.'
+        apt_candidate_is_compatible "$apt_cache" || fail 'NodeSource has no compatible Node >=22 APT candidate.'
     fi
     /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C DEBIAN_FRONTEND=noninteractive \
         "$apt" install -y --no-install-recommends nodejs >&2 || fail 'Could not install Node through apt-get.'
@@ -147,7 +144,7 @@ resolve_node() {
             return
         fi
     fi
-    fail 'No trusted compatible Node >=20.19 runtime. Configure an authenticated system package source providing it, or a root-managed installation/cache; runner-writable PATH and setup-node caches cannot be elevated.'
+    fail 'No trusted compatible Node >=22 runtime. Configure an authenticated system package source providing it, or a root-managed installation/cache; runner-writable PATH and setup-node caches cannot be elevated.'
 }
 
 main() {
