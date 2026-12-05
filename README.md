@@ -19,7 +19,7 @@ A network firewall for agentic workflows that restricts outbound HTTP/HTTPS to a
 ## Requirements
 
 - **Docker**: 20.10+ with Docker Compose v2
-- **Node.js**: 20.19.0+ (for building from source)
+- **Node.js**: 22.0.0+ (for building from source)
 - **OS**: Ubuntu 22.04+ or compatible Linux distribution (x86_64 and arm64)
 
 See the [AWF environment/runner applicability summary](docs/compatibility.md#environment-and-runner-applicability) for GitHub deployment (github.com, GHEC, GHES), hosted/self-hosted/ARC runners, version prerequisites, and CI coverage. AWF endpoint routing and ARC/DinD execution do not establish official upstream Agentic Workflows support on GHES.

@@ -3109,10 +3109,11 @@ and MUST NOT follow symbolic links. No explicit flush is required.
 `apiProxy.routing.adaptiveSummaryFile` lets a workflow's own routing evidence
 choose the primary pair among the models the router already permits. gh-aw's
 trusted prepare step writes the **evidence summary** to that host file before AWF
-starts: for the workflow, its incumbent pair and, for each pair with a record,
-discounted success and failure counts over its last 50 outcomes within 60 days,
-its streak, tests and suspension, and its average measured cost and tokens on
-this workflow, together with whether this run may explore. AWF makes one
+starts: for the workflow, its incumbent pair, an optional boolean `held` flag,
+and, for each pair with a record, discounted success and failure counts over its
+last 50 outcomes within 60 days, its test count, and its average measured cost
+and tokens on this workflow (plus legacy `streak` and `suspended` fields when
+`held` is omitted), together with whether this run may explore. AWF makes one
 deterministic choice, records it, and keeps no state of its own. Without the
 option, routing, logs and router calls are unchanged.
 
@@ -3144,39 +3145,59 @@ works on the full validated rank permitted by per-model guards (such as the
 multiplier cap, retired or disallowed models, pricing resolution, or harness
 eligibility), where a pair the router ranks twice counts once at its first
 passing choice (only `topK` requires the router's pairs to be unique), and the
-**ordinary pick** is the first guard-permitted choice in that rank:
+**ordinary pick** is the first guard-permitted choice in that rank.
 
-- **Incumbent.** It keeps the summary's incumbent while it is eligible and its
-  base model is not suspended. Otherwise it chooses the eligible pair with the
-  lowest expected cost per success among pairs that have succeeded here and have
-  a measured cost, else the highest-ranked pair that has succeeded here, else
-  the first eligible pair.
+The summary's optional boolean `held` field switches between explicit
+workflow-level holds and legacy per-model suspension:
+
+- When `held` is explicitly present (`true` or `false`), per-pair `streak` and
+  `suspended` fields may be omitted (if present they must still be valid),
+  per-model suspension blocking and retry probes are skipped, and `held: true`
+  pauses exploration directly as described under **Hold (`all_suspended`)**.
+  A non-boolean `held` value is rejected as `invalid_evidence`.
+- When `held` is omitted (older `gh-aw` builds during rollout), per-pair
+  `streak` and `suspended` fields remain required, and legacy per-model
+  suspension blocking, legacy holds, and due probes remain active under the
+  same single-test concurrency cap.
+
+Within the applicable mode, the selector uses these rules:
+
+- **Incumbent.** It keeps the summary's incumbent while it is eligible (and,
+  in legacy mode when `held` is omitted, its base model is not suspended).
+  Otherwise it chooses the eligible pair with the lowest expected cost per
+  success among pairs that have succeeded here and have a measured cost, else
+  the highest-ranked pair that has succeeded here, else the first eligible pair.
 - **Switch.** A rival with its own record takes over when its expected success
   rate exceeds its need, the rate at which it would cost no more per success
   than the incumbent's optimistic rate. Switching needs no permission to explore.
   A rival that won on an estimate and cannot price itself keeps that estimate.
-- **Probe.** A suspended pair whose probe is due runs once, before any test, the
-  highest-ranked first. A suspension covers every effort of its base; if a due
-  pair's exact effort is no longer in the eligible rank (and no other due pair
-  of that base is in the rank), the probe falls back to the highest-ranked
-  eligible sibling effort of that base, ordered by the target pair's rank
-  position. If no effort of that base is eligible, no probe runs.
+- **Legacy probe.** Only when `held` is omitted, a suspended pair whose probe
+  is due runs once, before any test, the highest-ranked first. A suspension
+  covers every effort of its base; if a due pair's exact effort is no longer in
+  the eligible rank (and no other due pair of that base is in the rank), the
+  probe falls back to the highest-ranked eligible sibling effort of that base,
+  ordered by the target pair's rank position. If no effort of that base is
+  eligible, no probe runs.
 - **Test.** The shortlist is the first effort of up to three distinct base models
   in rank order, with the incumbent representing its own base if that base is on
   the shortlist. The rival with the best optimistic score is tested if its
   optimistic rate exceeds its need and it has fewer than 20 tests.
-- **Permission.** A test or probe needs `explore.allowed`, attempt 1, the share
-  (the previous live run did not explore), a test turn, and fewer earlier
-  turn-holders in flight than the rival's capacity (a probe needs none in
-  flight). Capacity is the largest n up to 3 for which the rival would still
-  deserve a test, and would not be suspended, after n - 1 assumed failures.
-  Otherwise the run serves the incumbent with the first unmet requirement as its
-  reason; it never falls back to a lower-scored rival.
-- **All suspended.** When every eligible base is suspended, or when at least
-  three distinct base models have been suspended since the workflow last
-  succeeded (their probes are not due), the run serves the eligible pair with a
-  record and the highest expected rate (ties by rank), or the ordinary pick
-  without one. It does not switch, probe or test.
+- **Permission.** A test (or legacy probe) needs `explore.allowed`, attempt 1,
+  the share (the previous live run did not explore), a test turn
+  (`explore.turn`), and zero earlier turn-holders in flight
+  (`explore.in_flight === 0`), with a fixed recorded concurrency `capacity` of
+  `1`. Otherwise the run serves the incumbent with the first unmet requirement
+  as its reason; it never falls back to a lower-scored rival. Legacy challenger
+  tests also retain the current-streak safety check: a streak of at least three
+  failures (at most 20 retained runs) or five failures (more than 20 retained
+  runs) prevents the test with `no_turn`, even before suspension is recorded.
+- **Hold (`all_suspended`).** When `held` is `true`, or (when `held` is
+  omitted) every eligible base is suspended or at least three distinct base
+  models have been suspended since the workflow last succeeded (their probes
+  are not due), the run serves the eligible pair with a record and the highest
+  expected rate (ties by rank), or the ordinary pick without one, with reason
+  `all_suspended`. When `held` is `true`, only records with at least one run
+  count. A hold does not switch, probe or test.
 - **Observe mode.** The run keeps the guard-permitted ordinary pick and reports
   in `would` what a live run would have chosen among guard-permitted pairs.
 
@@ -3247,7 +3268,7 @@ agent, already is.
 | `selected`, `ordinary`, `would` | The pair AWF asked the harness to run, the first guard-permitted router pick (or the pair that runs on an `ordinary` receipt), and in observe mode what live mode would have run among guard-permitted pairs |
 | `incumbent.before`, `incumbent.after` | The summary's incumbent and the incumbent after this decision; they differ only when the rule chose or switched one, and stay equal on `selection_rejected` and `router_fallback` receipts (`null` as a whole without a valid summary) |
 | `costs` | For the incumbent and each pair compared: `credits` and `basis` (`measured` or `estimated`), or `{}` on an `ordinary` receipt |
-| `concurrency` | `turn` and `in_flight` from the summary, and the `capacity` computed for the challenger or probe considered (or `null`); `null` as a whole without a valid summary |
+| `concurrency` | `turn` and `in_flight` from the summary, and the fixed `capacity` of `1` when a challenger or legacy probe is considered (or `null`); `null` as a whole without a valid summary |
 | `reason` | One of the reasons below |
 
 | Role | Reasons |
