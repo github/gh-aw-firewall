@@ -52,12 +52,16 @@ describe('agent Chromium configuration', () => {
     expect(fs.readdirSync(root)).toEqual([]);
   });
 
-  it('honors explicit XDG configuration when Chrome configuration is absent', () => {
-    expect(configure({ XDG_CONFIG_HOME: directory }).stdout.trim()).toBe(directory);
+  it('uses browser-private storage without redirecting XDG configuration for other tools', () => {
+    const result = configure({ XDG_CONFIG_HOME: '/nonexistent/xdg' });
+    expect(result.status).toBe(0);
+    const root = result.stdout.trim();
+    privateDirectories.push(root);
+    expect(root).toMatch(/^\/tmp\/awf-chromium\./);
   });
 
-  it.each(['CHROME_CONFIG_HOME', 'XDG_CONFIG_HOME'])('rejects a relative %s with an actionable diagnostic', (name) => {
-    const result = configure({ [name]: 'relative/path' });
+  it('rejects relative Chrome configuration with an actionable diagnostic', () => {
+    const result = configure({ CHROME_CONFIG_HOME: 'relative/path' });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('must be an absolute writable directory inside the sandbox');
     expect(result.stderr).toContain('--env CHROME_CONFIG_HOME=');
