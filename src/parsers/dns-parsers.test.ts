@@ -53,7 +53,7 @@ describe('parseDnsServers', () => {
     '2001:db8::1/64',
     '[::1]',
   ])('rejects malformed IPv6 address %s with the exact error', (server) => {
-    expect(() => parseDnsServers(server)).toThrow(`Invalid DNS server IP address: ${server}`);
+    expect(() => parseDnsServers(server)).toThrow(new Error(`Invalid DNS server IP address: ${server}`));
   });
 
   it('rejects a malformed IPv6 entry even when a valid server precedes it', () => {
