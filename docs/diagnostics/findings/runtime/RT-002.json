@@ -23,8 +23,12 @@
   "references": [
     { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/9530", "title": "Allocation propagation fix" },
     { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/9536", "title": "Invocation destination fix and v0.28.44 evidence" },
-    { "kind": "code", "ref": "src/cloud-hypervisor/trusted-enclave-storage.ts" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/12272", "title": "Storage module extraction; preserves propagation and journal ordering" },
+    { "kind": "code", "ref": "src/cloud-hypervisor/trusted-enclave-storage.ts", "title": "Provider and preparation facade" },
+    { "kind": "code", "ref": "src/cloud-hypervisor/trusted-enclave-storage-mounts.ts", "title": "Allocation-private and captured invocation-private mounts" },
+    { "kind": "code", "ref": "src/cloud-hypervisor/trusted-enclave-storage-propagation.ts", "title": "Exact private propagation, mount options, capacity and device verification" },
     { "kind": "test", "ref": "src/cloud-hypervisor/trusted-enclave-storage.test.ts" },
+    { "kind": "test", "ref": "src/cloud-hypervisor/trusted-enclave-storage-mounts.test.ts", "title": "Mount journal ordering and failure-stop regressions" },
     { "kind": "test", "ref": "src/cloud-hypervisor/enclave-trusted-storage.integration.test.ts", "title": "Privileged Linux cases; not macOS acceptance" },
     { "kind": "doc", "ref": "docs/cloud-hypervisor-foundation.md#private-invocation-state-mount" }
   ],
