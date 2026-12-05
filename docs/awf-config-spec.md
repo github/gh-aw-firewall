@@ -3187,7 +3187,10 @@ Within the applicable mode, the selector uses these rules:
   (`explore.turn`), and zero earlier turn-holders in flight
   (`explore.in_flight === 0`), with a fixed recorded concurrency `capacity` of
   `1`. Otherwise the run serves the incumbent with the first unmet requirement
-  as its reason; it never falls back to a lower-scored rival.
+  as its reason; it never falls back to a lower-scored rival. Legacy challenger
+  tests also retain the current-streak safety check: a streak of at least three
+  failures (at most 20 retained runs) or five failures (more than 20 retained
+  runs) prevents the test with `no_turn`, even before suspension is recorded.
 - **Hold (`all_suspended`).** When `held` is `true`, or (when `held` is
   omitted) every eligible base is suspended or at least three distinct base
   models have been suspended since the workflow last succeeded (their probes

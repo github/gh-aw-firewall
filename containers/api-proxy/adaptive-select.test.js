@@ -382,6 +382,28 @@ describe('fixed concurrency cap and explicit workflow hold', () => {
     });
   });
 
+  it('keeps the legacy streak limit when old outcomes age out, without applying it in explicit mode', () => {
+    const aged = vectors.cases.find(c => c.name === 'capacity-streak');
+    const challenger = aged.rank[0];
+    const summary = {
+      ...aged.summary,
+      pairs: aged.summary.pairs.map(entry => entry.pair === challenger ? { ...entry, streak: 3 } : entry),
+    };
+    const input = { rank: aged.rank, job: aged.job, price };
+
+    expect(selectAdaptive({ ...input, summary })).toMatchObject({
+      role: 'serve',
+      selected: summary.incumbent,
+      concurrency: { turn: true, in_flight: 0, capacity: 1 },
+      reason: 'no_turn',
+    });
+    expect(selectAdaptive({ ...input, summary: { ...summary, held: false } })).toMatchObject({
+      role: 'test',
+      selected: challenger,
+      reason: 'challenger_hopeful_clears_need',
+    });
+  });
+
   it('serves the highest expected-rate eligible pair (breaking ties by rank) when held is true', () => {
     const tokens = cheaperCase.summary.pairs[0].tokens;
     const minimalPair = (pair, wins, losses, runs) => ({

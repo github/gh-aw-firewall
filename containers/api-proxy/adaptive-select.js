@@ -22,6 +22,9 @@ const PRIOR_LOSSES = 0.5;
 const CAP = 0.999;
 const TEST_RUNS = 20;
 const SHORTLIST = 3;
+const LEGACY_PROVEN_RUNS = 20;
+const LEGACY_STREAK_NEW = 3;
+const LEGACY_STREAK_PROVEN = 5;
 const MAX_SUMMARY_PAIRS = 32;
 const MAX_SUMMARY_BYTES = 16 * 1024;
 
@@ -339,12 +342,16 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
   }
   const [kind, target] = want;
   concurrency.capacity = 1;
+  const targetRecord = records.get(target);
+  // Legacy history can age below the proven threshold before the producer marks a suspension.
+  const legacyStreakBlocksTest = !explicitHold && kind === 'test' && targetRecord &&
+    targetRecord.streak >= (targetRecord.runs <= LEGACY_PROVEN_RUNS ? LEGACY_STREAK_NEW : LEGACY_STREAK_PROVEN);
   // Observe mode reports what live mode would run, so its denial counts as permission here.
   const permitted = allowed || (mode === 'observe' && explore.reason === 'observe' && job.attempt === 1);
   let blockedReason = null;
   if (!permitted) blockedReason = job.attempt === 1 ? 'explore_denied' : 'attempt_not_first';
   else if (!explore.share) blockedReason = 'share_taken';
-  else if (!(explore.turn && explore.in_flight === 0)) blockedReason = 'no_turn';
+  else if (!explore.turn || explore.in_flight !== 0 || legacyStreakBlocksTest) blockedReason = 'no_turn';
   if (blockedReason !== null) return finish('serve', incumbent, blockedReason, incumbent, costs);
   if (kind === 'probe') return finish('probe', target, 'probe_due', incumbent, costs);
   return finish('test', target, 'challenger_hopeful_clears_need', incumbent, costs);
