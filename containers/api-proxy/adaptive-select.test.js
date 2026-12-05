@@ -349,3 +349,126 @@ describe('sibling-effort selection', () => {
     });
   });
 });
+
+describe('fixed concurrency cap and explicit workflow hold', () => {
+  const cheaperCase = vectors.cases.find(c => c.name === 'cheaper-test');
+  const probeCase = vectors.cases.find(c => c.name === 'probe-due');
+  const job = cheaperCase.job;
+  const price = priceFrom(vectors.tariffs);
+  const stripLegacy = pairs => pairs.map(({ streak: _s, suspended: _u, ...rest }) => rest);
+
+  it('enforces the 20-test allowance cleanly when in_flight is 0', () => {
+    const base = vectors.cases.find(c => c.name === 'allowance-19-tests');
+    const summary19 = {
+      ...base.summary,
+      explore: { ...base.summary.explore, turn: true, in_flight: 0 },
+    };
+    expect(selectAdaptive({ summary: summary19, rank: base.rank, job: base.job, price })).toMatchObject({
+      role: 'test',
+      selected: 'github-copilot/model-f@high',
+      concurrency: { turn: true, in_flight: 0, capacity: 1 },
+      reason: 'challenger_hopeful_clears_need',
+    });
+
+    const summary20 = {
+      ...summary19,
+      pairs: summary19.pairs.map(entry => (entry.pair === 'github-copilot/model-f@high' ? { ...entry, tests: 20 } : entry)),
+    };
+    expect(selectAdaptive({ summary: summary20, rank: base.rank, job: base.job, price })).toMatchObject({
+      role: 'serve',
+      selected: 'github-copilot/model-b@high',
+      concurrency: { turn: true, in_flight: 0, capacity: null },
+      reason: 'no_challenger',
+    });
+  });
+
+  it('serves the highest expected-rate eligible pair (breaking ties by rank) when held is true', () => {
+    const tokens = cheaperCase.summary.pairs[0].tokens;
+    const minimalPair = (pair, wins, losses, runs) => ({
+      pair, wins, losses, runs, credits: 20, model_credits: 20, bills: runs, tokens, tests: 0,
+    });
+    const summary = {
+      ...cheaperCase.summary,
+      held: true,
+      incumbent: 'github-copilot/model-c@high',
+      pairs: [
+        minimalPair('github-copilot/model-d@high', 30, 0, 30), // off-rank: must be ignored
+        minimalPair('github-copilot/model-a@high', 1, 2, 3),
+        minimalPair('github-copilot/model-b@high', 10, 0, 10),
+        minimalPair('github-copilot/model-c@high', 10, 0, 10), // tied rate: rank order breaks tie
+      ],
+    };
+    const rank = ['github-copilot/model-a@high', 'github-copilot/model-b@high', 'github-copilot/model-c@high'];
+
+    expect(validSummary(summary, job)).toBe(true);
+    expect(selectAdaptive({ summary, rank, job, price })).toMatchObject({
+      role: 'serve',
+      selected: 'github-copilot/model-b@high',
+      ordinary: 'github-copilot/model-a@high',
+      incumbent: { before: 'github-copilot/model-c@high', after: 'github-copilot/model-c@high' },
+      costs: {},
+      concurrency: { turn: true, in_flight: 0, capacity: null },
+      reason: 'all_suspended',
+    });
+  });
+
+  it('never blocks models, enters legacy hold, or schedules probes when held is false', () => {
+    const incumbent = probeCase.summary.pairs.find(entry => entry.pair === 'github-copilot/model-b@high');
+    const withLegacySuspensions = {
+      ...probeCase.summary,
+      held: false,
+      incumbent: 'github-copilot/model-b@high',
+      pairs: [
+        { ...incumbent, streak: 5, suspended: { pending: 5, probe_due: false } },
+        { ...incumbent, pair: 'github-copilot/model-a@high', wins: 0, losses: 0, runs: 0, credits: null, model_credits: null, bills: 0, tokens: null, streak: 3, tests: 0, suspended: { pending: 3, probe_due: true } },
+        { ...incumbent, pair: 'github-copilot/model-c@high', wins: 0, losses: 3, runs: 3, credits: null, model_credits: null, bills: 0, tokens: null, streak: 3, tests: 3, suspended: { pending: 3, probe_due: false } },
+        { ...incumbent, pair: 'github-copilot/model-d@high', wins: 0, losses: 3, runs: 3, credits: null, model_credits: null, bills: 0, tokens: null, streak: 3, tests: 3, suspended: { pending: 3, probe_due: false } },
+      ],
+    };
+    const receipt = selectAdaptive({
+      summary: withLegacySuspensions,
+      rank: ['github-copilot/model-a@high', 'github-copilot/model-b@high', 'github-copilot/model-c@high'],
+      job: probeCase.job,
+      price,
+    });
+    expect(receipt).toMatchObject({
+      role: 'test',
+      selected: 'github-copilot/model-a@high',
+      incumbent: { before: 'github-copilot/model-b@high', after: 'github-copilot/model-b@high' },
+      concurrency: { turn: true, in_flight: 0, capacity: 1 },
+      reason: 'challenger_hopeful_clears_need',
+    });
+  });
+
+  it.each([
+    ['null held', { ...cheaperCase.summary, held: null }],
+    ['string held', { ...cheaperCase.summary, held: 'false' }],
+    ['numeric held', { ...cheaperCase.summary, held: 0 }],
+    ['undefined own held', { ...cheaperCase.summary, held: undefined }],
+    ['malformed optional streak when held is present', {
+      ...cheaperCase.summary,
+      held: false,
+      pairs: [{ ...stripLegacy(cheaperCase.summary.pairs)[0], streak: -1 }],
+    }],
+    ['malformed optional suspended when held is present', {
+      ...cheaperCase.summary,
+      held: false,
+      pairs: [{ ...stripLegacy(cheaperCase.summary.pairs)[0], suspended: { pending: 1, probe_due: 'yes' } }],
+    }],
+    ['omitted streak when held is omitted', {
+      ...cheaperCase.summary,
+      pairs: cheaperCase.summary.pairs.map(({ streak: _s, ...rest }) => rest),
+    }],
+    ['omitted suspended when held is omitted', {
+      ...cheaperCase.summary,
+      pairs: cheaperCase.summary.pairs.map(({ suspended: _u, ...rest }) => rest),
+    }],
+  ])('rejects %s as invalid_evidence', (_label, summary) => {
+    expect(validSummary(summary, job)).toBe(false);
+    expect(selectAdaptive({ summary, rank: cheaperCase.rank, job, price })).toMatchObject({
+      role: 'ordinary',
+      reason: 'invalid_evidence',
+      concurrency: null,
+    });
+  });
+});

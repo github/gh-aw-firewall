@@ -5,26 +5,23 @@
  *
  * gh-aw's prepare step summarizes the workflow's routing history (the evidence summary,
  * `v: 2`) and AWF passes it here with the router's full eligible rank. The selector keeps a
- * reliable incumbent, switches to a rival whose own record clears its need, probes a
- * suspended pair once another model has succeeded, and tests a promising rival within the
- * exploration the summary allows. It returns the selection receipt AWF records before the
- * primary starts. The function is pure: costs it has not measured come from `price`.
+ * reliable incumbent, switches to a rival whose own record clears its need, and tests a
+ * promising rival when it holds a turn with no earlier turn-holder in flight. Summaries with
+ * an explicit boolean `held` flag use workflow-level holds directly without per-model
+ * suspension or probes; legacy summaries that omit `held` keep per-model suspension, hold,
+ * and probe handling under the same single-test concurrency cap. It returns the selection
+ * receipt AWF records before the primary starts. The function is pure: costs it has not
+ * measured come from `price`.
  *
- * The rule is the reference bandit's (gh-aw adaptive routing, plan v2); the oracle vectors
- * in fixtures/adaptive/fw2-selector.json pin every decision and reason.
+ * The oracle vectors in fixtures/adaptive/fw2-selector.json pin every decision and reason.
  */
 
 const PRICE = Object.freeze({ economy: 100, balanced: 500, robust: 2500 });
 const PRIOR_WINS = 4.5;
 const PRIOR_LOSSES = 0.5;
 const CAP = 0.999;
-const DECAY = 0.98;
-const STREAK_NEW = 3;
-const STREAK_PROVEN = 5;
-const PROVEN_RUNS = 20;
 const TEST_RUNS = 20;
 const SHORTLIST = 3;
-const CAPACITY_MAX = 3;
 const MAX_SUMMARY_PAIRS = 32;
 const MAX_SUMMARY_BYTES = 16 * 1024;
 
@@ -65,14 +62,21 @@ function validTokens(tokens) {
     (tokens.reasoning === null || isAmount(tokens.reasoning));
 }
 
-function validPair(entry) {
-  return isRecord(entry) && typeof entry.pair === 'string' && PAIR_PATTERN.test(entry.pair) &&
+function validSuspended(value) {
+  return value === null ||
+    (isRecord(value) && isCount(value.pending) && typeof value.probe_due === 'boolean');
+}
+
+function validPair(entry, explicitHold = false) {
+  if (!isRecord(entry)) return false;
+  const streakOk = Object.hasOwn(entry, 'streak') ? isCount(entry.streak) : explicitHold;
+  const suspendedOk = Object.hasOwn(entry, 'suspended') ? validSuspended(entry.suspended) : explicitHold;
+  return typeof entry.pair === 'string' && PAIR_PATTERN.test(entry.pair) &&
     isAmount(entry.wins) && isAmount(entry.losses) && isCount(entry.runs) &&
     (entry.credits === null || isAmount(entry.credits)) &&
     (entry.model_credits === null || isAmount(entry.model_credits)) &&
-    isCount(entry.bills) && validTokens(entry.tokens) && isCount(entry.streak) && isCount(entry.tests) &&
-    (entry.suspended === null ||
-      (isRecord(entry.suspended) && isCount(entry.suspended.pending) && typeof entry.suspended.probe_due === 'boolean'));
+    isCount(entry.bills) && validTokens(entry.tokens) && streakOk && isCount(entry.tests) &&
+    suspendedOk;
 }
 
 /**
@@ -88,46 +92,20 @@ function validSummary(summary, job, resolvedLevel) {
   if (!['live', 'observe'].includes(summary.mode) ||
       typeof level !== 'string' || !Object.hasOwn(PRICE, level)) return false;
   if (typeof summary.generation !== 'string' || typeof summary.scope !== 'string') return false;
+  const explicitHold = Object.hasOwn(summary, 'held');
+  if (explicitHold && typeof summary.held !== 'boolean') return false;
   if (summary.incumbent !== null && (typeof summary.incumbent !== 'string' || !PAIR_PATTERN.test(summary.incumbent))) {
     return false;
   }
   const explore = summary.explore;
   if (!isRecord(explore) || typeof explore.allowed !== 'boolean' || typeof explore.share !== 'boolean' ||
       typeof explore.turn !== 'boolean' || !isCount(explore.in_flight)) return false;
-  if (!Array.isArray(summary.pairs) || summary.pairs.length > MAX_SUMMARY_PAIRS || !summary.pairs.every(validPair)) {
+  if (!Array.isArray(summary.pairs) || summary.pairs.length > MAX_SUMMARY_PAIRS ||
+      !summary.pairs.every(entry => validPair(entry, explicitHold))) {
     return false;
   }
   if (new Set(summary.pairs.map(entry => entry.pair)).size !== summary.pairs.length) return false;
   return Buffer.byteLength(JSON.stringify(summary), 'utf8') <= MAX_SUMMARY_BYTES;
-}
-
-/**
- * The largest n from 1 to 3 for which, with n - 1 failures appended as the rival's newest
- * outcomes, its hopeful score still beats the incumbent's, the assumed failures would not
- * suspend it, and its 20-test allowance lasts. Earlier runs that may be testing count as those
- * failures, so a broken rival fails no more runs than it would if runs took turns.
- */
-function capacity(entry, credits, incumbentHope, price) {
-  const wins = entry ? entry.wins : 0;
-  const losses = entry ? entry.losses : 0;
-  const streak = entry ? entry.streak : 0;
-  const tests = entry ? entry.tests : 0;
-  const runs = entry ? entry.runs : 0;
-  let room = 0;
-  for (let n = 1; n <= CAPACITY_MAX; n += 1) {
-    const assumed = n - 1;
-    let w = wins;
-    let l = losses;
-    for (let i = 0; i < assumed; i += 1) {
-      w *= DECAY;
-      l = l * DECAY + 1;
-    }
-    if (!(score(credits, rate(w, l, true), price) < incumbentHope)) break;
-    if (!(streak + assumed < (runs + assumed <= PROVEN_RUNS ? STREAK_NEW : STREAK_PROVEN))) break;
-    if (!(tests + assumed < TEST_RUNS)) break;
-    room = n;
-  }
-  return room;
 }
 
 function compareKeys(left, right) {
@@ -196,13 +174,17 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
 
   const { mode, explore } = summary;
   const failurePrice = PRICE[level === undefined ? summary.level : level];
+  const explicitHold = Object.hasOwn(summary, 'held');
   const records = new Map(summary.pairs.map(entry => [entry.pair, entry]));
-  const order = new Map(rank.map((pair, index) => [pair, index]));
-  const blocked = new Set(summary.pairs.filter(entry => entry.suspended !== null).map(entry => baseOf(entry.pair)));
+  const blocked = explicitHold
+    ? new Set()
+    : new Set(summary.pairs.filter(entry => entry.suspended !== null).map(entry => baseOf(entry.pair)));
   const usable = rank.filter(pair => !blocked.has(baseOf(pair)));
-  const suspendedSinceSuccess = new Set(
-    summary.pairs.filter(entry => entry.suspended?.probe_due === false).map(entry => baseOf(entry.pair)),
-  );
+  const held = explicitHold
+    ? summary.held
+    : usable.length === 0 || new Set(
+      summary.pairs.filter(entry => entry.suspended?.probe_due === false).map(entry => baseOf(entry.pair)),
+    ).size >= SHORTLIST;
   const position = new Map(usable.map((pair, index) => [pair, index]));
   const incumbentBefore = summary.incumbent;
   const allowed = explore.allowed === true && job.attempt === 1;
@@ -241,7 +223,7 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
     return Object.assign(receipt, { costs: costRecord, concurrency, reason });
   };
 
-  if (usable.length === 0 || suspendedSinceSuccess.size >= SHORTLIST) {
+  if (held) {
     let pick = ordinary;
     let best;
     for (const pair of rank) {
@@ -311,27 +293,20 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
     }
   }
 
-  const dueEntries = summary.pairs.filter(entry => entry.suspended?.probe_due);
-  const exactDueBases = new Set(
-    dueEntries.filter(entry => order.has(entry.pair)).map(entry => baseOf(entry.pair)),
-  );
-  const dueTargets = new Set();
-  for (const entry of dueEntries) {
-    let target = null;
-    if (order.has(entry.pair)) {
-      target = entry.pair;
-    } else if (!exactDueBases.has(baseOf(entry.pair))) {
-      target = rank.find(pair => baseOf(pair) === baseOf(entry.pair)) ?? null;
-    }
-    if (target !== null) dueTargets.add(target);
-  }
-  const due = [...dueTargets].sort((left, right) => order.get(left) - order.get(right));
   let want = null;
-  let room = 0;
-  if (due.length > 0) {
-    want = ['probe', due[0]];
-    room = 1;
-  } else if (incumbentCost) {
+  if (!explicitHold) {
+    const dueEntries = summary.pairs.filter(entry => entry.suspended?.probe_due);
+    if (dueEntries.length > 0) {
+      const exactDue = new Set(dueEntries.map(entry => entry.pair));
+      const exactDueBases = new Set(rank.filter(pair => exactDue.has(pair)).map(baseOf));
+      const fallbackBases = new Set(
+        dueEntries.map(entry => baseOf(entry.pair)).filter(base => !exactDueBases.has(base)),
+      );
+      const target = rank.find(pair => exactDue.has(pair) || fallbackBases.has(baseOf(pair)));
+      if (target !== undefined) want = ['probe', target];
+    }
+  }
+  if (want === null && incumbentCost) {
     const incumbentBase = baseOf(incumbent);
     const seen = new Set();
     const shortlist = [];
@@ -354,7 +329,6 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
       const incumbentHope = keyOf(incumbent, incumbentCost[0], true)[0];
       if (keyOf(challenger, rivals.get(challenger)[0], true)[0] < incumbentHope) {
         want = ['test', challenger];
-        room = capacity(records.get(challenger), rivals.get(challenger)[0], incumbentHope, failurePrice);
       }
     }
   }
@@ -364,13 +338,13 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
     return finish('serve', incumbent, reason, incumbent, costs);
   }
   const [kind, target] = want;
-  concurrency.capacity = room;
+  concurrency.capacity = 1;
   // Observe mode reports what live mode would run, so its denial counts as permission here.
   const permitted = allowed || (mode === 'observe' && explore.reason === 'observe' && job.attempt === 1);
   let blockedReason = null;
   if (!permitted) blockedReason = job.attempt === 1 ? 'explore_denied' : 'attempt_not_first';
   else if (!explore.share) blockedReason = 'share_taken';
-  else if (!(explore.turn && explore.in_flight < room)) blockedReason = 'no_turn';
+  else if (!(explore.turn && explore.in_flight === 0)) blockedReason = 'no_turn';
   if (blockedReason !== null) return finish('serve', incumbent, blockedReason, incumbent, costs);
   if (kind === 'probe') return finish('probe', target, 'probe_due', incumbent, costs);
   return finish('test', target, 'challenger_hopeful_clears_need', incumbent, costs);
@@ -381,7 +355,6 @@ module.exports = {
   MAX_SUMMARY_BYTES,
   PRICE,
   baseOf,
-  capacity,
   rate,
   score,
   selectAdaptive,
