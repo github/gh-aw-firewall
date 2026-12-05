@@ -3145,9 +3145,10 @@ works on the full validated rank permitted by per-model guards (such as the
 multiplier cap, retired or disallowed models, pricing resolution, or harness
 eligibility), where a pair the router ranks twice counts once at its first
 passing choice (only `topK` requires the router's pairs to be unique), and the
-**ordinary pick** is the first guard-permitted choice in that rank:
+**ordinary pick** is the first guard-permitted choice in that rank.
 
-The summary's optional boolean `held` field switches between explicit workflow-level holds and legacy per-model suspension:
+The summary's optional boolean `held` field switches between explicit
+workflow-level holds and legacy per-model suspension:
 
 - When `held` is explicitly present (`true` or `false`), per-pair `streak` and
   `suspended` fields may be omitted (if present they must still be valid),
@@ -3158,6 +3159,8 @@ The summary's optional boolean `held` field switches between explicit workflow-l
   `streak` and `suspended` fields remain required, and legacy per-model
   suspension blocking, legacy holds, and due probes remain active under the
   same single-test concurrency cap.
+
+Within the applicable mode, the selector uses these rules:
 
 - **Incumbent.** It keeps the summary's incumbent while it is eligible (and,
   in legacy mode when `held` is omitted, its base model is not suspended).
