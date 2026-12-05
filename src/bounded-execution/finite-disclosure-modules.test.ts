@@ -77,6 +77,50 @@ describe('finite disclosure focused modules', () => {
     expect(validateSchema(validation.schema).valid).toBe(false);
   });
 
+  it.each([
+    [{ type: 'const', value: '\n' }, 'const value must be a bounded string, a safe integer, a boolean, or null'],
+    [{ type: 'boolean', extra: true }, 'boolean schema must have only "type"'],
+    [{ type: 'string', extra: true }, 'string schema must have only "type"'],
+    [{ type: 'enum', values: [true, true] }, 'enum values must be unique'],
+    [{ type: 'integer', minimum: 2, maximum: 1 }, 'integer maximum must be >= minimum'],
+    [{ type: 'object', fields: { first: { type: 'invalid' }, 'bad-name': { type: 'boolean' } } },
+      'object field name "bad-name" is not a bounded ASCII identifier'],
+    [{ type: 'tuple', items: [{ type: 'boolean', extra: true }, { type: 'invalid' }] },
+      'boolean schema must have only "type"'],
+    [{ type: 'array', length: 65, items: { type: 'invalid' } },
+      'array "length" must be an integer between 0 and 64'],
+    [{ type: 'union', variants: { first: { type: 'enum', values: [] }, second: { type: 'invalid' } } },
+      'enum values must be a non-empty array'],
+  ])('preserves the first schema error and broker parity for %#', (wire, error) => {
+    const expected = { valid: false, errors: [error] };
+    expect(validateSchema(wire)).toEqual(expected);
+    expect(brokerSchema.validateSchema(wire)).toEqual(expected);
+  });
+
+  it('preserves depth and node-count limits before descending further', () => {
+    const nested = (depth: number): unknown => depth === 0
+      ? { type: 'boolean' }
+      : { type: 'array', length: 0, items: nested(depth - 1) };
+    const nodes = (count: number): unknown => ({
+      type: 'tuple',
+      items: Array.from({ length: 4 }, (_, index) => ({
+        type: 'tuple',
+        items: Array.from({ length: index === 3 ? count - 45 : 15 }, () => ({ type: 'boolean' })),
+      })),
+    });
+    for (const [wire, expected] of [
+      [nested(6), true],
+      [nested(7), 'schema exceeds maximum depth of 6'],
+      [nodes(59), true],
+      [nodes(60), 'schema exceeds maximum node count of 64'],
+    ] as const) {
+      const result = validateSchema(wire);
+      if (expected === true) expect(result.valid).toBe(true);
+      else expect(result).toEqual({ valid: false, errors: [expected] });
+      expect(brokerSchema.validateSchema(wire)).toEqual(result);
+    }
+  });
+
   it('keeps schema validation and cardinality calculation independently usable', () => {
     const validation = validateSchema({
       type: 'object',
