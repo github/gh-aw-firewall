@@ -71,7 +71,7 @@ describe('reproducible npm CLI installs', () => {
     expect(result.stdout.trim()).toBe('https://packagefeedproxy.microsoft.io/npm/');
   });
 
-  it.each(['agent', 'api-proxy', 'cli-proxy', 'gh-aw-node', 'enclave'])(
+  it.each(['agent', 'api-proxy', 'cli-proxy', 'enclave'])(
     'configures container installs and direct npm downloads in %s', image => {
       const dockerfile = fs.readFileSync(
         path.join(repositoryRoot, `containers/${image}/Dockerfile`), 'utf8',

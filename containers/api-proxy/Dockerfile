@@ -56,8 +56,11 @@ WORKDIR /app
 # Copy package files
 COPY package*.json ./
 
-# Install dependencies from lockfile (deterministic)
-RUN npm ci --omit=dev
+# Install dependencies from lockfile (deterministic), then remove npm, which is
+# only needed at build time, so its bundled dependencies are not in the runtime image.
+RUN npm ci --omit=dev \
+    && rm -rf /usr/local/lib/node_modules/npm \
+    && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
 # Copy application files
 COPY server.js logging.js metrics.js rate-limiter.js rate-limiter-window.js \
