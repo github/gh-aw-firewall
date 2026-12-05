@@ -3,6 +3,7 @@
 const { replaceRuntimeModels, clearRuntimeModels } = require('./runtime-model-catalog');
 
 const DEFAULT_DISCOVERY_WAIT_MS = 5_000;
+const MAX_DISCOVERY_WAITERS = 256;
 
 /** @type {Record<string, string[]|null>} */
 const cachedModels = {};
@@ -14,6 +15,7 @@ const discoveryWaiters = new Map();
 const inFlightProviderDiscoveries = new Map();
 let modelCacheGeneration = 0;
 let modelFetchComplete = false;
+let discoveryWaiterCount = 0;
 
 function notifyDiscoveryWaiters(provider, state) {
   const waiters = discoveryWaiters.get(provider);
@@ -51,25 +53,29 @@ function publishProviderSnapshot(provider, cacheKey, models, metadata) {
  *
  * @param {string} provider
  * @param {number} [timeoutMs]
+ * @param {AbortSignal} [signal]
  * @returns {Promise<'pending'|'ready'|'failed'>}
  */
-function waitForProviderDiscovery(provider, timeoutMs = DEFAULT_DISCOVERY_WAIT_MS) {
+function waitForProviderDiscovery(provider, timeoutMs = DEFAULT_DISCOVERY_WAIT_MS, signal) {
   const current = getProviderDiscoveryState(provider);
   if (current !== 'pending') return Promise.resolve(current);
-  if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+  if (signal?.aborted || discoveryWaiterCount >= MAX_DISCOVERY_WAITERS ||
+      typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     return Promise.resolve(current);
   }
 
   return new Promise((resolve) => {
     const finish = (state) => {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       const waiters = discoveryWaiters.get(provider);
-      if (waiters) {
-        waiters.delete(finish);
+      if (waiters && waiters.delete(finish)) {
+        discoveryWaiterCount--;
         if (waiters.size === 0) discoveryWaiters.delete(provider);
       }
       resolve(state);
     };
+    const onAbort = () => finish(getProviderDiscoveryState(provider));
 
     const timer = setTimeout(() => finish(getProviderDiscoveryState(provider)), timeoutMs);
     timer.unref?.();
@@ -80,6 +86,8 @@ function waitForProviderDiscovery(provider, timeoutMs = DEFAULT_DISCOVERY_WAIT_M
       discoveryWaiters.set(provider, waiters);
     }
     waiters.add(finish);
+    discoveryWaiterCount++;
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
 

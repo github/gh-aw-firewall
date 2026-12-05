@@ -6,6 +6,7 @@ const { getReasoningScope } = require('./model-reasoning');
 const MODELS_PAGE_TIMEOUT_MS = 10_000;
 const MODELS_MAX_PAGES = 10;
 const MODELS_MAX_DURATION_MS = 15_000;
+const MODELS_MAX_ENTRIES = 20_000;
 
 function getModelMetadataScope(provider, url) {
   try {
@@ -63,7 +64,10 @@ async function fetchPaginatedModels(provider, config, adapter) {
     }
 
     listKey = parsed.listKey;
-    entries.push(...parsed.entries);
+    if (parsed.entries.length > MODELS_MAX_ENTRIES - entries.length) {
+      return { ok: false, reason: 'inventory_limit_exceeded', pagesFetched: page };
+    }
+    for (const entry of parsed.entries) entries.push(entry);
 
     if (!parsed.hasMore) {
       const merged = { [listKey]: entries };

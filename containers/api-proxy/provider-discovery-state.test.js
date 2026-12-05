@@ -30,3 +30,26 @@ test('reset preserves cache identity, invalidates the generation and settles wai
   expect(cache).toEqual({});
   expect(validation.isModelFetchComplete()).toBe(false);
 });
+
+test('bounds waiters globally and frees capacity when cancelled or reset', async () => {
+  const controllers = Array.from({ length: 256 }, () => new AbortController());
+  const waits = Array.from({ length: 256 }, (_, i) =>
+    state.waitForProviderDiscovery(i % 2 ? 'openai' : 'anthropic', 5_000, controllers[i].signal));
+  await expect(state.waitForProviderDiscovery('copilot', 5_000)).resolves.toBe('pending');
+
+  for (const controller of controllers) controller.abort();
+  await expect(Promise.all(waits)).resolves.toEqual(Array(256).fill('pending'));
+  const next = state.waitForProviderDiscovery('copilot', 5_000);
+  state.setProviderDiscoveryState('copilot', 'ready');
+  await expect(next).resolves.toBe('ready');
+
+  const afterReset = state.waitForProviderDiscovery('openai', 5_000);
+  state.resetModelCacheState();
+  await expect(afterReset).resolves.toBe('pending');
+});
+
+test('does not register an already aborted waiter', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  await expect(state.waitForProviderDiscovery('anthropic', 5_000, controller.signal)).resolves.toBe('pending');
+});

@@ -220,6 +220,24 @@ describe('fetchJson', () => {
     expect(result).toBeNull();
   });
 
+  it('bounds response bytes for chunked model responses', async () => {
+    const limit = 4 * 1024 * 1024;
+    await startServer(200, JSON.stringify({ data: [], padding: 'x'.repeat(limit) }));
+    await expect(fetchJson(`http://127.0.0.1:${serverPort}/v1/models`, {
+      method: 'GET', headers: {},
+    }, 5000)).resolves.toBeNull();
+  });
+
+  it('accepts a response exactly at the byte limit', async () => {
+    const prefix = '{"padding":"';
+    const suffix = '"}';
+    await startServer(200, prefix + 'x'.repeat(4 * 1024 * 1024 - prefix.length - suffix.length) + suffix);
+    const result = await fetchJson(`http://127.0.0.1:${serverPort}/v1/models`, {
+      method: 'GET', headers: {},
+    }, 5000);
+    expect(result.padding.length).toBe(4 * 1024 * 1024 - prefix.length - suffix.length);
+  });
+
   it('should return null on timeout', async () => {
     server = http.createServer(() => {
       // intentionally never respond

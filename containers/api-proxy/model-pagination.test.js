@@ -47,3 +47,28 @@ test('accepts renewable auth and merges models across pages', async () => {
   expect(adapter.recordAuthReadiness).toHaveBeenCalledTimes(2);
   expect(adapter.recordAuthReadiness).toHaveBeenCalledWith(true);
 });
+
+test('rejects a cumulative inventory exceeding the entry limit', async () => {
+  const entries = Array.from({ length: 10_000 }, (_, i) => ({ id: `model-${i}` }));
+  fetchJson
+    .mockResolvedValueOnce({ data: entries, has_more: true, last_id: 'first' })
+    .mockResolvedValueOnce({ data: entries, has_more: true, last_id: 'second' })
+    .mockResolvedValueOnce({ data: [{ id: 'extra' }], has_more: false });
+
+  await expect(fetchPaginatedModels('copilot', config)).resolves.toEqual({
+    ok: false, reason: 'inventory_limit_exceeded', pagesFetched: 3,
+  });
+});
+
+test('accepts an inventory at the entry limit', async () => {
+  fetchJson.mockResolvedValue({ data: Array(20_000).fill({ id: 'model' }) });
+  const result = await fetchPaginatedModels('copilot', config);
+  expect(result).toMatchObject({ ok: true, models: ['model'], pagesFetched: 1 });
+});
+
+test('handles a page exceeding the JavaScript argument limit without throwing', async () => {
+  fetchJson.mockResolvedValue({ data: Array(200_000).fill({ id: 'model' }) });
+  await expect(fetchPaginatedModels('copilot', config)).resolves.toEqual({
+    ok: false, reason: 'inventory_limit_exceeded', pagesFetched: 1,
+  });
+});
