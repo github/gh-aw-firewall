@@ -221,7 +221,12 @@ function buildRateLimitEnv(config: WrapperConfig): Record<string, string> {
     }),
     ...(config.agentTimeout !== undefined && {
       AWF_AGENT_TIMEOUT_MINUTES: String(config.agentTimeout),
-      AWF_AGENT_RUNTIME_START_FILE: '/var/log/api-proxy/agent-runtime/started-at-ms',
+    }),
+    ...(config.timeoutSteeringDeadlineMs !== undefined && {
+      AWF_TIMEOUT_STEERING_DEADLINE_MS: String(config.timeoutSteeringDeadlineMs),
+    }),
+    ...((config.agentTimeout !== undefined || config.timeoutSteeringDeadlineMs !== undefined) && {
+      AWF_AGENT_RUNTIME_START_FILE: '/var/log/api-proxy/agent-runtime/host-started-at-ms',
     }),
   };
 }

@@ -155,4 +155,6 @@ export interface RateLimitOptions {
    * false`, or `--no-steering-budget` turns budget steering off.
    */
   enableTokenSteering?: boolean;
+  /** Absolute Unix timestamp in milliseconds for advisory time notices only. */
+  timeoutSteeringDeadlineMs?: number;
 }

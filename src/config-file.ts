@@ -45,6 +45,7 @@ export interface AwfFileConfig {
     enableTokenSteering?: boolean;
     steering?: {
       budget?: boolean;
+      deadlineMs?: number;
     };
     anthropicAutoCache?: boolean;
     anthropicCacheTailTtl?: string;

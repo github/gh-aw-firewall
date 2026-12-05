@@ -246,6 +246,9 @@ function buildModelRoutingConfig(inputs: BuildConfigInputs) {
     maxPermissionDenied: inputs.maxPermissionDenied,
     maxCacheMisses: inputs.maxCacheMisses,
     enableTokenSteering: resolveSteeringBudgetOrExit(options),
+    ...(options.timeoutSteeringDeadlineMs !== undefined && {
+      timeoutSteeringDeadlineMs: options.timeoutSteeringDeadlineMs,
+    }),
   } satisfies Partial<WrapperConfig>;
 }
 

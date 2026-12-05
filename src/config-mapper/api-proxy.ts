@@ -12,6 +12,7 @@ export function mapApiProxyConfig(config: AwfFileConfig['apiProxy']): Record<str
     // apiProxy.enableTokenSteering is an alias for apiProxy.steering.budget;
     // conflicting values are rejected by validateAwfFileConfig.
     steeringBudget: config?.steering?.budget ?? config?.enableTokenSteering,
+    timeoutSteeringDeadlineMs: config?.steering?.deadlineMs,
     anthropicAutoCache: config?.anthropicAutoCache,
     anthropicCacheTailTtl: config?.anthropicCacheTailTtl as '5m' | '1h' | undefined,
     claudeHostedWeb: config?.hostedWeb?.claude,

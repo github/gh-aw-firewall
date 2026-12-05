@@ -248,7 +248,8 @@ describe('container-lifecycle retry and timeout branches', () => {
       const startTimeMs = Date.now();
       const runtimeDir = path.join(getDir(), 'api-proxy-logs', 'agent-runtime');
       fs.mkdirSync(runtimeDir, { recursive: true });
-      fs.writeFileSync(path.join(runtimeDir, 'started-at-ms'), String(startTimeMs + 10 * 60 * 1000));
+      const markerPath = path.join(runtimeDir, 'host-started-at-ms');
+      fs.writeFileSync(markerPath, String(startTimeMs + 10 * 60 * 1000));
       jest.setSystemTime(startTimeMs + 30_000);
       try {
         mockExecaFn
@@ -257,6 +258,9 @@ describe('container-lifecycle retry and timeout branches', () => {
           .mockResolvedValueOnce(ok() as any);
 
         const resultPromise = runAgentCommand(getDir(), ['github.com'], undefined, 1);
+        expect(fs.readFileSync(markerPath, 'utf8').trim()).toBe(String(startTimeMs + 30_000));
+        fs.chmodSync(markerPath, 0o644);
+        fs.writeFileSync(markerPath, String(startTimeMs + 20 * 60 * 1000));
         await jest.advanceTimersByTimeAsync(60_001);
         await jest.advanceTimersByTimeAsync(300);
 
@@ -267,6 +271,31 @@ describe('container-lifecycle retry and timeout branches', () => {
           ['stop', '-t', '10', 'awf-agent'],
           expect.objectContaining({ reject: false }),
         );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('does not spend the hard timeout budget before the host wait starts', async () => {
+      jest.useFakeTimers();
+      const entrypointStartMs = Date.now();
+      const runtimeDir = path.join(getDir(), 'api-proxy-logs', 'agent-runtime');
+      fs.mkdirSync(runtimeDir, { recursive: true });
+      fs.writeFileSync(path.join(runtimeDir, 'started-at-ms'), String(entrypointStartMs));
+      jest.setSystemTime(entrypointStartMs + 2 * 60_000);
+      try {
+        mockExecaFn
+          .mockResolvedValueOnce(ok() as any)
+          .mockReturnValueOnce(new Promise<never>(() => {}))
+          .mockResolvedValueOnce(ok() as any);
+
+        const resultPromise = runAgentCommand(getDir(), ['github.com'], undefined, 20);
+        expect(fs.readFileSync(path.join(runtimeDir, 'host-started-at-ms'), 'utf8').trim())
+          .toBe(String(entrypointStartMs + 2 * 60_000));
+        await jest.advanceTimersByTimeAsync(18 * 60_000);
+        expect(mockExecaFn.mock.calls.some(call => call[1]?.[0] === 'stop')).toBe(false);
+        await jest.advanceTimersByTimeAsync(2 * 60_000 + 300);
+        expect((await resultPromise).exitCode).toBe(124);
       } finally {
         jest.useRealTimers();
       }
@@ -362,6 +391,10 @@ describe('container-lifecycle retry and timeout branches', () => {
         const result = await runAgentCommand(getDir(), ['github.com'], undefined, 1, 'gvisor');
 
         expect(result.exitCode).toBe(124);
+        expect(fs.readFileSync(
+          path.join(getDir(), 'api-proxy-logs', 'agent-runtime', 'host-started-at-ms'),
+          'utf8',
+        ).trim()).toBe(String(baseTime));
 
         // docker start was called (retry was initiated)
         expect(mockExecaFn).toHaveBeenCalledWith(

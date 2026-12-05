@@ -12,6 +12,9 @@ import { typedDynamicEnclavePolicyFixture } from './enclave/dynamic-policy.test-
 jest.mock('./harness-observation', () => ({ observeHarness: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('./private-host-sockets', () => ({ preparePrivateHostSocketIsolation: jest.fn() }));
 import { preparePrivateHostSocketIsolation } from './private-host-sockets';
+jest.mock('./agent-runtime-start');
+import { ensureAgentRuntimeStartMarker } from './agent-runtime-start';
+import { runtimeUsesComposeAgent } from './container-runtime';
 
 jest.mock('./topology', () => ({
   TOPOLOGY_NETWORK_NAME: 'awf-net',
@@ -751,6 +754,7 @@ describe('runMainWorkflow', () => {
   });
 
   it('passes agentTimeout to runAgentCommand', async () => {
+    jest.mocked(ensureAgentRuntimeStartMarker).mockClear();
     const configWithTimeout: WrapperConfig = {
       ...baseConfig,
       agentTimeout: 30,
@@ -763,6 +767,35 @@ describe('runMainWorkflow', () => {
       undefined,
       30
     );
+    expect(ensureAgentRuntimeStartMarker).not.toHaveBeenCalled();
+  });
+
+  it('retains the host execution-handoff advisory start for non-Compose runtimes', async () => {
+    jest.mocked(runtimeUsesComposeAgent).mockReturnValue(false);
+    jest.mocked(ensureAgentRuntimeStartMarker).mockClear();
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    try {
+      const config = { ...baseConfig, containerRuntime: 'sbx', timeoutSteeringDeadlineMs: 1_700_001_000_000 };
+      const { dependencies } = await runWorkflowWithDefaults(config);
+      expect(ensureAgentRuntimeStartMarker).toHaveBeenCalledWith(config.workDir, undefined, 1_700_000_000_000);
+      expect(jest.mocked(ensureAgentRuntimeStartMarker).mock.invocationCallOrder[0])
+        .toBeLessThan(jest.mocked(dependencies.runAgentCommand).mock.invocationCallOrder[0]);
+    } finally {
+      nowSpy.mockRestore();
+      jest.mocked(runtimeUsesComposeAgent).mockReturnValue(true);
+    }
+  });
+
+  it('publishes an advisory-only start when there is no hard timeout', async () => {
+    jest.mocked(ensureAgentRuntimeStartMarker).mockClear();
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    try {
+      const config = { ...baseConfig, timeoutSteeringDeadlineMs: 1_700_001_000_000 };
+      await runWorkflowWithDefaults(config);
+      expect(ensureAgentRuntimeStartMarker).toHaveBeenCalledWith(config.workDir, undefined, 1_700_000_000_000);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   it('passes undefined agentTimeout when not set', async () => {

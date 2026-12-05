@@ -42,6 +42,20 @@ const ENV_KEYS = [
 ] as const;
 
 describe('buildConfig', () => {
+  it('maps an advisory deadline to the proxy without setting a hard timeout', () => {
+    const inputs = makeInputs();
+    const mapped = mapAwfFileConfigToCliOptions({
+      apiProxy: { steering: { deadlineMs: 1_700_000_000_000 } },
+    });
+    const config = buildConfig({ ...inputs, options: { ...inputs.options, ...mapped } }, {});
+    expect(config.timeoutSteeringDeadlineMs).toBe(1_700_000_000_000);
+    expect(config.agentTimeout).toBeUndefined();
+    const env = apiProxyEnvTestHelpers.buildRateLimitEnv(config);
+    expect(env.AWF_TIMEOUT_STEERING_DEADLINE_MS).toBe('1700000000000');
+    expect(env.AWF_AGENT_RUNTIME_START_FILE).toBe('/var/log/api-proxy/agent-runtime/host-started-at-ms');
+    expect(env.AWF_AGENT_TIMEOUT_MINUTES).toBeUndefined();
+  });
+
   it('maps the trusted filesystem socket-directory contract into runtime configuration', () => {
     const inputs = makeInputs();
     const mapped = mapAwfFileConfigToCliOptions({

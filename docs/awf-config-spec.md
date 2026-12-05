@@ -1539,6 +1539,12 @@ container:
 
 `steering.budget` is a boolean. Credit notices use `apiProxy.maxAiCredits`, or
 the hard cap when it is not set; time notices use `container.agentTimeout`.
+An optional, config-only `apiProxy.steering.deadlineMs` sets an absolute Unix
+timestamp in milliseconds for an earlier advisory deadline, such as a GitHub
+Actions step timeout. AWF uses the earlier of that timestamp and its own hard
+deadline. This also works without `container.agentTimeout`; it never changes
+AWF's hard-stop duration. Integrations must calculate this timestamp from their
+own timeout's start time, not from the later AWF agent start.
 Thresholds, triggers, wording, and placement are fixed by AWF and are not
 configurable. `apiProxy.steering` is a closed object: unknown keys are rejected.
 
@@ -1552,11 +1558,16 @@ When `steering.budget` is enabled, the proxy tracks AI-credit and runtime
 thresholds at 80%, 90%, 95%, and 99%, plus one "little left" trigger per kind
 (below). Each kind is tracked independently: credit notices are always available
 because the hard cap applies even without `maxAiCredits`, while time notices
-are sent only when `container.agentTimeout` is set. Credit thresholds use the lower of configured
+are sent only when `container.agentTimeout` or `apiProxy.steering.deadlineMs` is set. Credit thresholds use the lower of configured
 `maxAiCredits` and the operator-controlled hard cap (10,000 credits by default; the hard cap is
 the ceiling when `maxAiCredits` is not configured). Runtime thresholds use the
-agent start marker written by the runtime; the host timeout and API proxy use
-that same start time and deadline.
+host start marker published when `runAgentCommand` begins waiting, after
+container startup and harness observation. For Docker and gVisor, the host
+timeout and API proxy use that same start time and deadline, including across
+retries. Other runtimes retain an advisory start at their host execution handoff.
+The agent does not write or receive a dedicated mount of this marker, and enforcement
+never reads it. An earlier advisory deadline changes only the notices and their
+thresholds, measured from that same host start; it does not stop the agent.
 
 Warnings are advisory and are injected into a later eligible outbound model
 request after a threshold crossing. They do not interrupt an in-progress model

@@ -1,32 +1,28 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-export const AGENT_RUNTIME_START_FILE = '/run/awf-runtime/started-at-ms';
-
 function resolveAgentRuntimeStartFile(workDir: string, proxyLogsDir?: string): string {
-  return path.join(proxyLogsDir || workDir, 'api-proxy-logs', 'agent-runtime', 'started-at-ms');
+  return path.join(proxyLogsDir || workDir, 'api-proxy-logs', 'agent-runtime', 'host-started-at-ms');
 }
 
-function readAgentRuntimeStartTimeMs(workDir: string, proxyLogsDir?: string): number | undefined {
-  try {
-    const value = Number(fs.readFileSync(resolveAgentRuntimeStartFile(workDir, proxyLogsDir), 'utf8').trim());
-    return Number.isFinite(value) && value > 0 ? value : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-export function ensureAgentRuntimeStartMarker(workDir: string, proxyLogsDir?: string): number | undefined {
-  const existingStartedAtMs = readAgentRuntimeStartTimeMs(workDir, proxyLogsDir);
-  if (existingStartedAtMs !== undefined) return existingStartedAtMs;
-
+export function ensureAgentRuntimeStartMarker(
+  workDir: string,
+  proxyLogsDir: string | undefined,
+  startedAtMs: number,
+): number | undefined {
   const markerPath = resolveAgentRuntimeStartFile(workDir, proxyLogsDir);
   const markerDir = path.dirname(markerPath);
-  const startedAtMs = Date.now();
   let fileDescriptor: number | undefined;
   try {
     fs.mkdirSync(markerDir, { recursive: true, mode: 0o700 });
+    if (!fs.lstatSync(markerDir).isDirectory()) return undefined;
     fs.chmodSync(markerDir, 0o700);
+    // Replace any stale marker without following a symlink or trusting its value.
+    try {
+      fs.unlinkSync(markerPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
     fileDescriptor = fs.openSync(
       markerPath,
       fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW,
@@ -40,9 +36,9 @@ export function ensureAgentRuntimeStartMarker(workDir: string, proxyLogsDir?: st
       fileDescriptor = undefined;
       fs.closeSync(openedFileDescriptor);
     }
-    fs.chmodSync(markerDir, 0o555);
+    fs.chmodSync(markerDir, 0o755);
     return startedAtMs;
   } catch {
-    return readAgentRuntimeStartTimeMs(workDir, proxyLogsDir);
+    return undefined;
   }
 }
