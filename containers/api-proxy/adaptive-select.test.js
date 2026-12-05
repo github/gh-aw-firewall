@@ -430,6 +430,24 @@ describe('fixed concurrency cap and explicit workflow hold', () => {
     });
   });
 
+  it('still considers a zero-run eligible record in a legacy hold', () => {
+    const legacy = vectors.cases.find(c => c.name === 'hold-three-suspended');
+    const [candidate, ...suspended] = legacy.summary.pairs;
+    const summary = {
+      ...legacy.summary,
+      pairs: [
+        { ...candidate, wins: 0, runs: 0, credits: null, model_credits: null, bills: 0, tokens: null },
+        ...suspended,
+      ],
+    };
+
+    expect(selectAdaptive({ summary, rank: legacy.rank, job: legacy.job, price })).toMatchObject({
+      role: 'serve',
+      selected: candidate.pair,
+      reason: 'all_suspended',
+    });
+  });
+
   it('never blocks models, enters legacy hold, or schedules probes when held is false', () => {
     const incumbent = probeCase.summary.pairs.find(entry => entry.pair === 'github-copilot/model-b@high');
     const withLegacySuspensions = {
