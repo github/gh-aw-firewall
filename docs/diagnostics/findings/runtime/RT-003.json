@@ -21,8 +21,11 @@
   "action": "Use source with the 4 GiB host verification/image-staging ceiling and per-role temporary-copy release, keeping guest writable limits, immutable artifacts, digest/attestation checks and cleanup guards unchanged. Preserve startup and cleanup evidence even when verification fails; do not infer a fixed release tag.",
   "references": [
     { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/11239" },
-    { "kind": "code", "ref": "src/cloud-hypervisor/trusted-enclave-storage.ts" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/12272", "title": "Storage module extraction; preserves the host-only verification ceiling" },
+    { "kind": "code", "ref": "src/cloud-hypervisor/trusted-enclave-storage.ts", "title": "Provider facade re-exports the host verification storage profile" },
+    { "kind": "code", "ref": "src/cloud-hypervisor/trusted-enclave-storage-mounts.ts", "title": "4 GiB host verification and separate image-staging allocations" },
     { "kind": "code", "ref": "src/cloud-hypervisor/enclave-artifact-preflight.ts" },
+    { "kind": "test", "ref": "src/cloud-hypervisor/trusted-enclave-storage-mounts.test.ts", "title": "Frozen profile re-export and host-cap mount regressions" },
     { "kind": "test", "ref": "src/cloud-hypervisor/trusted-enclave-preflight.test.ts" },
     { "kind": "test", "ref": "src/cloud-hypervisor/host-enclave-executor.test.ts" },
     { "kind": "doc", "ref": "docs/cloud-hypervisor-foundation.md" }
