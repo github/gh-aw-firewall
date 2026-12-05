@@ -412,6 +412,24 @@ describe('fixed concurrency cap and explicit workflow hold', () => {
     });
   });
 
+  it('serves the ordinary pick when explicit hold has only a zero-run eligible record', () => {
+    const ordinary = 'github-copilot/model-a@high';
+    const rival = 'github-copilot/model-b@high';
+    const summary = {
+      ...cheaperCase.summary,
+      held: true,
+      pairs: [
+        { pair: rival, wins: 0, losses: 0, runs: 0, credits: null, model_credits: null, bills: 0, tokens: null, tests: 0 },
+      ],
+    };
+
+    expect(selectAdaptive({ summary, rank: [ordinary, rival], job, price })).toMatchObject({
+      role: 'serve',
+      selected: ordinary,
+      reason: 'all_suspended',
+    });
+  });
+
   it('never blocks models, enters legacy hold, or schedules probes when held is false', () => {
     const incumbent = probeCase.summary.pairs.find(entry => entry.pair === 'github-copilot/model-b@high');
     const withLegacySuspensions = {

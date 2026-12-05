@@ -227,7 +227,7 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
     let pick = ordinary;
     let best;
     for (const pair of rank) {
-      if (!records.has(pair)) continue;
+      if (runsOf(pair) === 0) continue;
       const expected = ratesOf(pair)[0];
       if (best === undefined || expected > best) {
         best = expected;

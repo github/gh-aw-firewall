@@ -3193,7 +3193,8 @@ Within the applicable mode, the selector uses these rules:
   models have been suspended since the workflow last succeeded (their probes
   are not due), the run serves the eligible pair with a record and the highest
   expected rate (ties by rank), or the ordinary pick without one, with reason
-  `all_suspended`. It does not switch, probe or test.
+  `all_suspended`. When `held` is `true`, only records with at least one run
+  count. A hold does not switch, probe or test.
 - **Observe mode.** The run keeps the guard-permitted ordinary pick and reports
   in `would` what a live run would have chosen among guard-permitted pairs.
 
