@@ -437,7 +437,7 @@ Released-reader history:
 | --- | --- | --- | --- |
 | `0.29.16` | `0.3.1` | Six tables (also accepted three cost tables) | Served `cost-speed` when loaded |
 | `0.29.17` to `0.29.23` | `0.4.0` to `0.5.1` | Accepted three cost tables or legacy six-table bundles | Rejected `cost-speed` requests; ignored legacy `cost-speed` tables |
-| Post-`0.29.23` | `0.6.0` | Three `cost` tables only | Rejects `cost-speed` requests and `cost-speed` table files |
+| Post-`0.29.23` | `0.6.0`+ | Three `cost` tables only | Rejects `cost-speed` requests and `cost-speed` table files |
 
 Router **0.6.0** removes the bundled `cost-speed` tables and stops accepting `cost-speed` table
 files in the loader. `/capabilities` advertises only `cost` profiles, `cost-speed` table files
