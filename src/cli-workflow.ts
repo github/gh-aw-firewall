@@ -44,7 +44,7 @@ export async function runMainWorkflow(
     // execution handoff; otherwise agent-run.ts publishes its enforcement clock.
     if ((!runtimeUsesComposeAgent(config.containerRuntime) || config.agentTimeout === undefined) &&
       (config.agentTimeout !== undefined || config.timeoutSteeringDeadlineMs !== undefined)) {
-      ensureAgentRuntimeStartMarker(config.workDir, config.proxyLogsDir, Date.now());
+      ensureAgentRuntimeStartMarker(config.workDir, config.proxyLogsDir, Date.now(), config.dockerHostPathPrefix);
     }
   }
   // The usual wait/log path also collects diagnostics from an exited entrypoint.

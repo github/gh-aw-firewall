@@ -264,6 +264,7 @@ export async function runAgentCommand(
   agentTimeoutMinutes?: number,
   containerRuntime?: string,
   commandOutputCapture?: ProtectedCommandOutputCapture,
+  dockerHostPathPrefix?: string,
 ): Promise<{ exitCode: number; blockedDomains: string[] }> {
   logger.info('Executing agent command...');
 
@@ -275,7 +276,7 @@ export async function runAgentCommand(
       ? agentStartTimeMs + agentTimeoutMinutes * 60 * 1000
       : undefined;
     if (agentTimeoutMinutes !== undefined &&
-      ensureAgentRuntimeStartMarker(workDir, proxyLogsDir, agentStartTimeMs) === undefined) {
+      ensureAgentRuntimeStartMarker(workDir, proxyLogsDir, agentStartTimeMs, dockerHostPathPrefix) === undefined) {
       logger.warn('Could not publish the host runtime start for timeout steering');
     }
 

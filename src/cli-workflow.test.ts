@@ -775,9 +775,9 @@ describe('runMainWorkflow', () => {
     jest.mocked(ensureAgentRuntimeStartMarker).mockClear();
     const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
     try {
-      const config = { ...baseConfig, containerRuntime: 'sbx', timeoutSteeringDeadlineMs: 1_700_001_000_000 };
+      const config = { ...baseConfig, containerRuntime: 'sbx', timeoutSteeringDeadlineMs: 1_700_001_000_000, dockerHostPathPrefix: '/tmp' };
       const { dependencies } = await runWorkflowWithDefaults(config);
-      expect(ensureAgentRuntimeStartMarker).toHaveBeenCalledWith(config.workDir, undefined, 1_700_000_000_000);
+      expect(ensureAgentRuntimeStartMarker).toHaveBeenCalledWith(config.workDir, undefined, 1_700_000_000_000, '/tmp');
       expect(jest.mocked(ensureAgentRuntimeStartMarker).mock.invocationCallOrder[0])
         .toBeLessThan(jest.mocked(dependencies.runAgentCommand).mock.invocationCallOrder[0]);
     } finally {
@@ -792,7 +792,7 @@ describe('runMainWorkflow', () => {
     try {
       const config = { ...baseConfig, timeoutSteeringDeadlineMs: 1_700_001_000_000 };
       await runWorkflowWithDefaults(config);
-      expect(ensureAgentRuntimeStartMarker).toHaveBeenCalledWith(config.workDir, undefined, 1_700_000_000_000);
+      expect(ensureAgentRuntimeStartMarker).toHaveBeenCalledWith(config.workDir, undefined, 1_700_000_000_000, undefined);
     } finally {
       nowSpy.mockRestore();
     }

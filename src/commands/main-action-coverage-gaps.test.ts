@@ -220,6 +220,8 @@ describe('createMainAction coverage gaps', () => {
         undefined,
         5,
         'docker',
+        undefined,
+        undefined,
       );
     });
   });

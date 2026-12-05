@@ -276,6 +276,23 @@ describe('container-lifecycle retry and timeout branches', () => {
       }
     });
 
+    it('publishes the host start to the runner-visible prefixed log directory', async () => {
+      const startTimeMs = Date.now();
+      const proxyLogsDir = getDir().slice('/tmp'.length);
+      const now = jest.spyOn(Date, 'now').mockReturnValue(startTimeMs);
+      mockExecaFn
+        .mockResolvedValueOnce(ok() as any)
+        .mockResolvedValueOnce({ ...ok(), stdout: '0' } as any);
+      try {
+        await runAgentCommand(getDir(), ['github.com'], proxyLogsDir, 1, 'docker', undefined, '/tmp');
+        expect(fs.readFileSync(
+          path.join(getDir(), 'api-proxy-logs', 'agent-runtime', 'host-started-at-ms'), 'utf8',
+        ).trim()).toBe(String(startTimeMs));
+      } finally {
+        now.mockRestore();
+      }
+    });
+
     it('does not spend the hard timeout budget before the host wait starts', async () => {
       jest.useFakeTimers();
       const entrypointStartMs = Date.now();

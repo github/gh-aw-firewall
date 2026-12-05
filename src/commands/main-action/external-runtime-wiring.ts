@@ -78,10 +78,10 @@ export function createWorkflowDependencies(
     externalWorkflowDependencies?.runAgentCommand
     ?? ((workDir, allowedDomains, proxyLogsDir, agentTimeoutMinutes, capture) => capture
       ? runAgentCommand(
-        workDir, allowedDomains, proxyLogsDir, agentTimeoutMinutes, config.containerRuntime, capture,
+        workDir, allowedDomains, proxyLogsDir, agentTimeoutMinutes, config.containerRuntime, capture, config.dockerHostPathPrefix,
       )
       : runAgentCommand(
-        workDir, allowedDomains, proxyLogsDir, agentTimeoutMinutes, config.containerRuntime,
+        workDir, allowedDomains, proxyLogsDir, agentTimeoutMinutes, config.containerRuntime, undefined, config.dockerHostPathPrefix,
       ));
   const trackedRunAgentCommand: WorkflowDependencies['runAgentCommand'] = async (
     workDir, allowedDomains, proxyLogsDir, agentTimeoutMinutes, capture,
