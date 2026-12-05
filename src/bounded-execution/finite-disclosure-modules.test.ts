@@ -101,18 +101,19 @@ describe('finite disclosure focused modules', () => {
     const nested = (depth: number): unknown => depth === 0
       ? { type: 'boolean' }
       : { type: 'array', length: 0, items: nested(depth - 1) };
-    const nodes = (count: number): unknown => ({
+    // Five tuple nodes and 45 leaves outside the final tuple.
+    const nodes = (totalNodes: number): unknown => ({
       type: 'tuple',
       items: Array.from({ length: 4 }, (_, index) => ({
         type: 'tuple',
-        items: Array.from({ length: index === 3 ? count - 45 : 15 }, () => ({ type: 'boolean' })),
+        items: Array.from({ length: index === 3 ? totalNodes - 50 : 15 }, () => ({ type: 'boolean' })),
       })),
     });
     for (const [wire, expected] of [
       [nested(6), true],
       [nested(7), 'schema exceeds maximum depth of 6'],
-      [nodes(59), true],
-      [nodes(60), 'schema exceeds maximum node count of 64'],
+      [nodes(64), true],
+      [nodes(65), 'schema exceeds maximum node count of 64'],
     ] as const) {
       const result = validateSchema(wire);
       if (expected === true) expect(result.valid).toBe(true);
