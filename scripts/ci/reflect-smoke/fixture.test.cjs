@@ -243,7 +243,7 @@ for (const [name, scenario, steps] of [
         const reflected = await f.request('GET', '/reflect');
         assert.equal(reflected.status, 200);
         const recent = reflected.body.model_decision_diagnostics.recent.decisions;
-        if (scenario === 'deny' && steps[0] === 'envelope') {
+        if (steps[0] === 'envelope') {
           assert.ok(recent.some(item => item.reason === 'policy_denied'));
         } else {
           assert.deepEqual(recent, []);
@@ -254,9 +254,9 @@ for (const [name, scenario, steps] of [
         const body = step === 'envelope' ? f.task : structuredClone(f.task.request);
         if (step === 'corrected') body.reasoning.effort = supportedEffort;
         const response = await f.request('POST', step === 'post-reflect' ? '/reflect' : '/responses', body);
-        assert.equal(response.status, step === 'envelope' ? (scenario === 'deny' ? 403 : 422) : step === 'corrected' ? 200 :
+        assert.equal(response.status, step === 'envelope' ? 403 : step === 'corrected' ? 200 :
           scenario === 'deny' ? 403 : 400);
-        if (step === 'envelope' && scenario === 'deny') {
+        if (step === 'envelope') {
           assert.equal(response.body.error.type, 'model_policy_violation');
           assert.equal(response.body.error.reason, 'model_unverifiable');
         }
@@ -277,13 +277,12 @@ for (const [name, scenario, steps] of [
       for (const field of ['modelMatches', 'initialEffortMatches', 'supportedEffortMatches',
         'inputMatches', 'streamMatches', 'exactInitialMatches', 'exactCorrectedMatches']) {
         assert.equal(summary.trace[0].requestShape[field], false);
-        if (scenario === 'recover') assert.equal(summary.upstream[0].requestShape[field], false);
       }
-      if (scenario === 'recover') {
-        assert.equal(summary.upstream[0].reason, 'fixture_task_mismatch');
-        assert.equal(summary.upstream[0].status, 422);
-      } else {
-        assert.deepEqual(summary.upstream, []);
+      assert.deepEqual(summary.upstream.map(event => event.status),
+        steps.filter(step => step === 'corrected').map(() => 200));
+      for (const event of summary.upstream) {
+        assert.equal(event.reason, null);
+        assert.equal(event.requestShape.exactCorrectedMatches, true);
       }
     } else {
       assert.equal(summary.trace[1].method, 'POST');

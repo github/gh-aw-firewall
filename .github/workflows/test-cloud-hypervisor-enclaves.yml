@@ -55,6 +55,7 @@ on:
       - 'guest/microvm-supervisor/**'
       - 'scripts/ci/*cloud-hypervisor*.test.ts'
       - 'scripts/ci/cloud-hypervisor-enclave-live-smoke.js'
+      - 'scripts/ci/cloud-hypervisor-enclave-live-smoke/**'
       - 'scripts/ci/enclave-smoke/**'
       - 'scripts/ci/cloud-hypervisor-enclave-release-gate.js'
       - 'scripts/ci/cloud-hypervisor-enclave-candidate.js'
@@ -159,7 +160,11 @@ jobs:
             src/cloud-hypervisor/cleanup-process.test.ts \
             src/cloud-hypervisor/host-eligibility.test.ts \
             scripts/ci/cloud-hypervisor-enclave-artifacts.test.ts \
-            scripts/ci/cloud-hypervisor-enclave-live-smoke.test.ts \
+            scripts/ci/cloud-hypervisor-enclave-live-smoke/startup-diagnostics.test.ts \
+            scripts/ci/cloud-hypervisor-enclave-live-smoke/acceptance-harness.test.ts \
+            scripts/ci/cloud-hypervisor-enclave-live-smoke/mcp-acceptance.test.ts \
+            scripts/ci/cloud-hypervisor-enclave-live-smoke/crash-recovery.test.ts \
+            scripts/ci/cloud-hypervisor-enclave-live-smoke/failure-reporting.test.ts \
             scripts/ci/cloud-hypervisor-enclave-modules.test.ts \
             scripts/ci/cloud-hypervisor-enclave-gateway.test.ts \
             scripts/ci/cloud-hypervisor-enclave-release-gate.test.ts \

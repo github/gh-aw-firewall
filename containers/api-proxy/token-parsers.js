@@ -167,6 +167,9 @@ function buildUsageFromSource(usageSource) {
   if (typeof usageSource.prompt_tokens === 'number') usage.prompt_tokens = usageSource.prompt_tokens;
   if (typeof usageSource.completion_tokens === 'number') usage.completion_tokens = usageSource.completion_tokens;
   if (typeof usageSource.total_tokens === 'number') usage.total_tokens = usageSource.total_tokens;
+  if (typeof usageSource.input_tokens_include_cache === 'boolean') {
+    usage.input_tokens_include_cache = usageSource.input_tokens_include_cache;
+  }
 
   const reasoningTokens = extractReasoningTokens(usageSource);
   if (typeof reasoningTokens === 'number') usage.reasoning_tokens = reasoningTokens;
@@ -174,11 +177,11 @@ function buildUsageFromSource(usageSource) {
   const cacheReadTokens = extractCacheReadTokens(usageSource);
   if (typeof cacheReadTokens === 'number') {
     usage.cache_read_input_tokens = cacheReadTokens;
-    if (
+    if (usage.input_tokens_include_cache === undefined && (
       typeof usageSource.prompt_tokens === 'number' ||
       (typeof usageSource.input_tokens === 'number' &&
         (usageSource.input_tokens_details || usageSource.prompt_tokens_details))
-    ) {
+    )) {
       usage.input_tokens_include_cache = true;
     }
   }
@@ -208,6 +211,7 @@ function mergeCopilotBreakdown(usage, json) {
 
 function buildAnthropicMessageStartUsage(usage) {
   const out = {};
+  if (typeof usage.input_tokens_include_cache === 'boolean') out.input_tokens_include_cache = usage.input_tokens_include_cache;
   if (typeof usage.input_tokens === 'number') out.input_tokens = usage.input_tokens;
   if (typeof usage.cache_creation_input_tokens === 'number') {
     out.cache_creation_input_tokens = usage.cache_creation_input_tokens;
@@ -233,6 +237,7 @@ function isPositiveNumber(value) {
  */
 function buildAnthropicMessageDeltaUsage(usage) {
   const out = {};
+  if (typeof usage.input_tokens_include_cache === 'boolean') out.input_tokens_include_cache = usage.input_tokens_include_cache;
   if (typeof usage.output_tokens === 'number') out.output_tokens = usage.output_tokens;
   if (isPositiveNumber(usage.input_tokens)) out.input_tokens = usage.input_tokens;
   if (isPositiveNumber(usage.cache_creation_input_tokens)) {
@@ -247,6 +252,7 @@ function buildAnthropicMessageDeltaUsage(usage) {
 
 function buildResponseCompletionUsage(usage) {
   const out = {};
+  if (typeof usage.input_tokens_include_cache === 'boolean') out.input_tokens_include_cache = usage.input_tokens_include_cache;
   if (typeof usage.input_tokens === 'number') out.input_tokens = usage.input_tokens;
   if (typeof usage.output_tokens === 'number') out.output_tokens = usage.output_tokens;
   if (typeof usage.total_tokens === 'number') out.total_tokens = usage.total_tokens;
@@ -255,13 +261,14 @@ function buildResponseCompletionUsage(usage) {
   const cacheReadTokens = extractCacheReadTokens(usage);
   if (typeof cacheReadTokens === 'number') {
     out.cache_read_input_tokens = cacheReadTokens;
-    out.input_tokens_include_cache = true;
+    if (out.input_tokens_include_cache === undefined) out.input_tokens_include_cache = true;
   }
   return out;
 }
 
 function buildStreamingFinalChunkUsage(usage) {
   const out = {};
+  if (typeof usage.input_tokens_include_cache === 'boolean') out.input_tokens_include_cache = usage.input_tokens_include_cache;
   if (typeof usage.prompt_tokens === 'number') out.prompt_tokens = usage.prompt_tokens;
   if (typeof usage.completion_tokens === 'number') out.completion_tokens = usage.completion_tokens;
   if (typeof usage.total_tokens === 'number') out.total_tokens = usage.total_tokens;
@@ -270,7 +277,7 @@ function buildStreamingFinalChunkUsage(usage) {
   const cacheReadTokens = extractCacheReadTokens(usage);
   if (typeof cacheReadTokens === 'number') {
     out.cache_read_input_tokens = cacheReadTokens;
-    out.input_tokens_include_cache = true;
+    if (out.input_tokens_include_cache === undefined) out.input_tokens_include_cache = true;
   }
   return out;
 }
@@ -499,8 +506,9 @@ function normalizeUsage(usage) {
   if (!usage) return null;
 
   const cacheReadTokens = extractCacheReadTokens(usage) ?? 0;
-  const inputTokensIncludeCache = usage.input_tokens_include_cache === true ||
-    (cacheReadTokens > 0 && (
+  const inputTokensIncludeCache = typeof usage.input_tokens_include_cache === 'boolean'
+    ? usage.input_tokens_include_cache
+    : Boolean(cacheReadTokens > 0 && (
     typeof usage.prompt_tokens === 'number' ||
     (typeof usage.input_tokens === 'number' &&
       (usage.input_tokens_details || usage.prompt_tokens_details))
@@ -513,7 +521,8 @@ function normalizeUsage(usage) {
       (typeof usage.input_tokens_details?.cache_write_tokens === 'number'
         ? usage.input_tokens_details.cache_write_tokens : 0),
     reasoning_tokens: usage.reasoning_tokens ?? 0,
-    ...(inputTokensIncludeCache ? { input_tokens_include_cache: true } : {}),
+    ...(inputTokensIncludeCache || usage.input_tokens_include_cache === false
+      ? { input_tokens_include_cache: inputTokensIncludeCache } : {}),
   };
 }
 

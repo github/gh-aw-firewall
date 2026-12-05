@@ -97,7 +97,7 @@ function modelPolicyPatternMatches(pattern, model, provider) {
 
 function isDynamicModelUnverifiable(model, allowedModels, disallowedModels, provider) {
   return modelPolicyPatternMatches('auto', model, provider) &&
-    !!disallowedModels &&
+    (!!disallowedModels || (provider === 'copilot' && !allowedModels)) &&
     !(allowedModels && allowedModels.some(pattern => modelPolicyPatternMatches(pattern, model, provider)));
 }
 
@@ -111,11 +111,11 @@ function isDynamicModelUnverifiable(model, allowedModels, disallowedModels, prov
  * @returns {boolean} true when the model is permitted.
  */
 function isModelPermittedByPolicy(model, allowedModels = ALLOWED_MODELS, disallowedModels = DISALLOWED_MODELS, provider = null) {
-  if (!allowedModels && !disallowedModels) return true;
   if (!model) return true;
 
   // Provider-aware resolution must not offer a dynamic model the request guard rejects.
   if (provider && isDynamicModelUnverifiable(model, allowedModels, disallowedModels, provider)) return false;
+  if (!allowedModels && !disallowedModels) return true;
 
   // Disallowed check first (denylist takes priority over allowlist)
   if (disallowedModels && disallowedModels.some(pattern => modelPolicyPatternMatches(pattern, model, provider))) {
@@ -140,11 +140,10 @@ function isModelPermittedByPolicy(model, allowedModels = ALLOWED_MODELS, disallo
  */
 function getModelPolicyBlockState(model, provider = null) {
   if (!model) return null;
-  if (!ALLOWED_MODELS && !DISALLOWED_MODELS) return null;
-
   if (isDynamicModelUnverifiable(model, ALLOWED_MODELS, DISALLOWED_MODELS, provider)) {
     return { model, reason: 'dynamic_model_unverifiable' };
   }
+  if (!ALLOWED_MODELS && !DISALLOWED_MODELS) return null;
 
   if (DISALLOWED_MODELS && DISALLOWED_MODELS.some(pattern => modelPolicyPatternMatches(pattern, model, provider))) {
     return { model, reason: 'disallowed' };
@@ -165,9 +164,9 @@ function getModelPolicyBlockState(model, provider = null) {
  */
 function buildModelPolicyError(state) {
   const message = state.reason === 'model_unverifiable'
-    ? 'The request model could not be identified reliably, so the configured model policy cannot be enforced.'
+    ? 'The request model could not be identified reliably, so the applicable model policy cannot be enforced.'
     : state.reason === 'dynamic_model_unverifiable'
-    ? `Model '${state.model}' selects a concrete model at runtime, so the configured denylist cannot be proven. Explicitly allow 'auto' to opt in.`
+    ? `Model '${state.model}' selects a concrete model at runtime, so the applicable model policy cannot be verified. Select a concrete model or explicitly allow 'auto' to opt in.`
     : state.reason === 'disallowed'
     ? `Model '${state.model}' is not permitted: it is explicitly disallowed by the model policy.`
     : `Model '${state.model}' is not permitted: it does not match the allowed models policy.`;

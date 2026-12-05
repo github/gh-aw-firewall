@@ -114,8 +114,10 @@ func TestSchemaMatchesRuntime(t *testing.T) {
 			profiles = append(profiles, Profile{Goal: goal, Mode: mode})
 		}
 	}
-	if !slices.Equal(profiles, tableProfiles) {
-		t.Errorf("schema profiles %v, want readable table profiles %v", profiles, tableProfiles)
+	for _, p := range Profiles {
+		if !slices.Contains(profiles, p) {
+			t.Errorf("frozen schema profiles %v do not include runtime profile %v", profiles, p)
+		}
 	}
 
 	labelPattern := schema.Defs["labelKey"].Pattern
@@ -138,9 +140,9 @@ func TestSchemaMatchesRuntime(t *testing.T) {
 	for name, doc := range contractDocuments() {
 		docs["contract "+name] = doc
 	}
-	bundled, _ := filepath.Glob(filepath.Join("routing", "cost-*.json"))
-	if len(bundled) == 0 {
-		t.Fatal("no bundled tables in routing/")
+	bundled, _ := filepath.Glob(filepath.Join("routing", "*.json"))
+	if len(bundled) != len(Profiles) {
+		t.Fatalf("routing/ holds %d JSON tables (%v), want %d cost tables", len(bundled), bundled, len(Profiles))
 	}
 	for _, path := range bundled {
 		data, err := os.ReadFile(path)
@@ -153,7 +155,7 @@ func TestSchemaMatchesRuntime(t *testing.T) {
 		}
 		docs[filepath.ToSlash(path)] = doc
 	}
-	if want := len(tableProfiles) + len(bundled); len(docs) != want {
+	if want := len(Profiles) + len(bundled); len(docs) != want {
 		t.Fatalf("checking %d tables, want %d", len(docs), want)
 	}
 	for name, doc := range docs {

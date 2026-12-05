@@ -194,6 +194,7 @@ function enforceGuards({ body, provider, req, res, requestId, startTime, span, i
   const checkModelMultiplier = req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH';
   const requestPath = upstreamPath || req.url;
   const pathname = getModelPolicyPath(requestPath);
+  const incomingPathname = getModelPolicyPath(req.url);
   const pathModel = getNativeInferenceModel(pathname);
   const model = checkModelMultiplier
     ? pathModel ? pathModel.model : getRequestModel(body)?.model || null
@@ -209,9 +210,10 @@ function enforceGuards({ body, provider, req, res, requestId, startTime, span, i
     } : {}),
   };
   const guardChecks = getCurrentGuardChecks(model, provider, pricingOptions);
-  if (checkModelMultiplier && (ALLOWED_MODELS || DISALLOWED_MODELS) &&
-      (!pathname || (!model?.trim() && (pathModel ||
-        isModelPolicyInferencePath(pathname, { provider, targetHost, targetScheme }))))) {
+  if (checkModelMultiplier && (ALLOWED_MODELS || DISALLOWED_MODELS || provider === 'copilot') &&
+      (!pathname || !incomingPathname || (!model?.trim() && (pathModel ||
+        [pathname, incomingPathname].some(path =>
+          isModelPolicyInferencePath(path, { provider, targetHost, targetScheme })))))) {
     guardChecks.push({
       block: { model: null, reason: 'model_unverifiable' },
       isBlocked: () => true,
@@ -232,6 +234,7 @@ function enforceGuards({ body, provider, req, res, requestId, startTime, span, i
     if (
       deferLocalFallbackGuard &&
       guard.block?.reason !== 'model_unverifiable' &&
+      guard.block?.reason !== 'dynamic_model_unverifiable' &&
       (
         guard.eventName === 'retired_model' ||
         guard.eventName === 'model_policy_violation' ||

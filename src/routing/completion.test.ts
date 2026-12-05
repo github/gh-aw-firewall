@@ -262,3 +262,7 @@ describe('routed host workflow completion', () => {
     expect(records.filter(record => record.stage === 'failure')).toEqual([]);
   });
 });
+jest.mock('../session-artifact', () => ({
+  ...jest.requireActual('../session-artifact'),
+  beginSessionArtifact: jest.fn().mockReturnValue(true),
+}));

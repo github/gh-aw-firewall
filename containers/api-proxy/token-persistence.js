@@ -303,7 +303,7 @@ function steeringRecordFields(steering) {
 function buildTokenUsageRecord(normalized, opts) {
   const {
     requestId, provider, model, reqPath, status, streaming, duration, responseBytes, purpose,
-    caller, requestedEndpoint, upstreamEndpoint, steering,
+    caller, requestedEndpoint, upstreamEndpoint, steering, isDecisionEndpoint, pathSource,
   } = opts;
   return {
     _schema: TOKEN_USAGE_SCHEMA,
@@ -313,13 +313,17 @@ function buildTokenUsageRecord(normalized, opts) {
     provider,
     model: model || 'unknown',
     path: reqPath,
+    ...(['logical_request', 'canonical_endpoint'].includes(pathSource) ? { path_source: pathSource } : {}),
     status,
     streaming,
     input_tokens: normalized.input_tokens,
     output_tokens: normalized.output_tokens,
     cache_read_tokens: normalized.cache_read_tokens,
     cache_write_tokens: normalized.cache_write_tokens,
-    ...(purpose === 'routing_classification' && normalized.reasoning_tokens > 0 && getPricingEndpoint(reqPath) === 'decisions'
+    ...(typeof normalized.input_tokens_include_cache === 'boolean'
+      ? { input_tokens_include_cache: normalized.input_tokens_include_cache } : {}),
+    ...(purpose === 'routing_classification' && normalized.reasoning_tokens > 0 &&
+      (isDecisionEndpoint ?? (getPricingEndpoint(reqPath) === 'decisions'))
       ? { reasoning_tokens: normalized.reasoning_tokens } : {}),
     duration_ms: duration,
     response_bytes: responseBytes,

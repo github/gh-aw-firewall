@@ -25,6 +25,11 @@ const ROBUST_TIER_ORDER = Object.freeze([
 
 const VALID_TIERS = new Set(['standard', 'premium', 'lightweight', 'none']);
 
+const VENDOR_PRIORITY_BUCKETS = Object.freeze([
+  Object.freeze(['openai', 'anthropic']),
+  Object.freeze(['google']),
+]);
+
 const EFFORT_LADDER = Object.freeze([
   'none',
   'minimal',
@@ -53,6 +58,12 @@ function toLookupId(wireModel, provider) {
   return normalizeId(stripped, { caseInsensitive: true, separators: true });
 }
 
+function getVendorBucket(vendor) {
+  if (typeof vendor !== 'string' || !vendor) return VENDOR_PRIORITY_BUCKETS.length;
+  const bucket = VENDOR_PRIORITY_BUCKETS.findIndex(vendors => vendors.includes(vendor));
+  return bucket === -1 ? VENDOR_PRIORITY_BUCKETS.length : bucket;
+}
+
 function getTierOrder(objective) {
   const mode = typeof objective === 'string' ? objective : objective?.mode;
   return mode === 'robust' ? ROBUST_TIER_ORDER : DEFAULT_TIER_ORDER;
@@ -65,7 +76,7 @@ function lookupTierInfo(wireModel, provider, codingTiers) {
   const releaseDate = typeof entry?.releaseDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(entry.releaseDate)
     ? entry.releaseDate
     : null;
-  return { tier, releaseDate };
+  return { tier, vendorBucket: getVendorBucket(entry?.vendor), releaseDate };
 }
 
 function compareEffortPreference(left, right) {
@@ -110,6 +121,8 @@ function resolveWireModel(choice, mapping) {
 function compareTierEntries(left, right, tierRank) {
   const tierDiff = tierRank.get(left.tier) - tierRank.get(right.tier);
   if (tierDiff !== 0) return tierDiff;
+  const vendorDiff = left.vendorBucket - right.vendorBucket;
+  if (vendorDiff !== 0) return vendorDiff;
   if (left.releaseDate !== right.releaseDate) {
     if (left.releaseDate === null) return 1;
     if (right.releaseDate === null) return -1;
@@ -137,13 +150,14 @@ function orderTierModels(models, options = {}) {
  *
  * Returns one choice per model (at medium effort, else nearest offered effort
  * with the higher effort breaking ties, else no effort), ordered by coding
- * tier, newest releaseDate first (undated after dated), and exact wire model ID.
- * Native-provider exact-ID protocol eligibility is already enforced when
- * building the candidate pool.
+ * tier, recorded-vendor bucket (OpenAI and Anthropic, then Google, then other
+ * or unrecorded vendors), newest releaseDate first (undated after dated), and
+ * exact wire model ID. Native-provider exact-ID protocol eligibility is already
+ * enforced when building the candidate pool.
  *
  * @param {{ choices: Array<object>, byId?: Record<string, object> }} pool
- * @param {{ codingTiers?: Record<string, { tier?: string, releaseDate?: string }>, objective?: string | { mode?: string } }} [options]
- * @returns {ReadonlyArray<{ choice: object, wireModel: string, tier: string, releaseDate: string | null }>}
+ * @param {{ codingTiers?: Record<string, { tier?: string, releaseDate?: string, vendor?: string }>, objective?: string | { mode?: string } }} [options]
+ * @returns {ReadonlyArray<{ choice: object, wireModel: string, tier: string, vendorBucket: number, releaseDate: string | null }>}
  */
 function orderFallbackChoices(pool, options = {}) {
   const choices = Array.isArray(pool?.choices) ? pool.choices : [];
@@ -168,12 +182,10 @@ function orderFallbackChoices(pool, options = {}) {
   const ordered = [];
   for (const group of byWireModel.values()) {
     const choice = chooseFallbackChoiceForModel(group.choices);
-    const { tier, releaseDate } = lookupTierInfo(group.wireModel, group.provider, codingTiers);
     ordered.push(Object.freeze({
       choice,
       wireModel: group.wireModel,
-      tier,
-      releaseDate,
+      ...lookupTierInfo(group.wireModel, group.provider, codingTiers),
     }));
   }
 
@@ -187,6 +199,7 @@ module.exports = {
   DEFAULT_TIER_ORDER,
   EFFORT_LADDER,
   ROBUST_TIER_ORDER,
+  VENDOR_PRIORITY_BUCKETS,
   getTierOrder,
   lookupTierInfo,
   orderFallbackChoices,

@@ -42,6 +42,22 @@ describe('createMainAction', () => {
   });
 
   describe('when args is empty', () => {
+    it('clears stale artifact discovery even when startup fails before collection', async () => {
+      const previousArtifact = process.env.AWF_SESSION_ARTIFACT;
+      const previousGithubEnv = process.env.GITHUB_ENV;
+      process.env.AWF_SESSION_ARTIFACT = 'stale-path';
+      delete process.env.GITHUB_ENV;
+      try {
+        await expect(createMainAction(getOptionValueSource)([], {})).rejects.toThrow('process.exit: 1');
+        expect(process.env.AWF_SESSION_ARTIFACT).toBeUndefined();
+      } finally {
+        if (previousArtifact === undefined) delete process.env.AWF_SESSION_ARTIFACT;
+        else process.env.AWF_SESSION_ARTIFACT = previousArtifact;
+        if (previousGithubEnv === undefined) delete process.env.GITHUB_ENV;
+        else process.env.GITHUB_ENV = previousGithubEnv;
+      }
+    });
+
     it('exits with code 1 and prints usage error', async () => {
       const action = createMainAction(getOptionValueSource);
       await expect(action([], {})).rejects.toThrow('process.exit: 1');

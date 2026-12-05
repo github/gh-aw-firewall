@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -20,7 +19,7 @@ var contractChoices = []string{"github-copilot/router-fast", "github-copilot/rou
 
 func contractDocuments() map[string]map[string]any {
 	docs := map[string]map[string]any{}
-	for _, p := range tableProfiles {
+	for _, p := range Profiles {
 		doc := syntheticDocument(contractChoices...)
 		doc["profile"] = map[string]any{"goal": string(p.Goal), "mode": string(p.Mode)}
 		reversed := []any{contractChoices[1], contractChoices[0]}
@@ -29,9 +28,6 @@ func contractDocuments() map[string]map[string]any {
 			for _, scope := range TaskScopes {
 				for _, complexity := range TaskComplexities {
 					first := p.Mode == ModeRobust || p.Mode == ModeBalanced && task == TaskFix
-					if p.Goal == GoalCostSpeed {
-						first = !first
-					}
 					key := Labels{TaskType: task, Scope: scope, TaskComplexity: complexity}.Key()
 					if first {
 						reasoning = append(reasoning, key)
@@ -160,11 +156,13 @@ func checkCorpusResponse(t testing.TB, c corpusCase, status int, body []byte) {
 }
 
 // TestRoutingContractCorpusCoverage checks that case IDs are unique, that every
-// served path has a case, and that the explicit-* route cases cover every profile.
+// served path has a case, and that the explicit-* route cases cover every served
+// cost profile and retired cost-speed rejection.
 func TestRoutingContractCorpusCoverage(t *testing.T) {
 	ids := map[string]bool{}
 	paths := map[string]bool{}
 	explicit := map[Profile]bool{}
+	retiredModes := []Mode{ModeEconomy, ModeBalanced, ModeRobust}
 	for _, c := range loadCorpus(t) {
 		if ids[c.ID] {
 			t.Errorf("duplicate case ID %s", c.ID)
@@ -178,8 +176,9 @@ func TestRoutingContractCorpusCoverage(t *testing.T) {
 			if err := json.Unmarshal(c.Request, &req); err != nil {
 				t.Fatalf("%s: %v", c.ID, err)
 			}
-			if !slices.Contains(tableProfiles, req.Objective) {
-				t.Errorf("%s routes with %s, which isn't a profile", c.ID, req.Objective.Key())
+			retired := c.Status == 422 && req.Objective.Goal == GoalCostSpeed && slices.Contains(retiredModes, req.Objective.Mode)
+			if !slices.Contains(Profiles, req.Objective) && !retired {
+				t.Errorf("%s routes with %s, which isn't a served or retired profile", c.ID, req.Objective.Key())
 			}
 			explicit[req.Objective] = true
 		}
@@ -194,33 +193,34 @@ func TestRoutingContractCorpusCoverage(t *testing.T) {
 			t.Errorf("no explicit-* case routes with the %s profile", p.Key())
 		}
 	}
+	for _, mode := range retiredModes {
+		p := Profile{GoalCostSpeed, mode}
+		if !explicit[p] {
+			t.Errorf("no explicit-* case rejects the retired %s profile", p.Key())
+		}
+	}
 }
 
 // TestRoutingContractCorpus replays every corpus case through the HTTP handler.
 func TestRoutingContractCorpus(t *testing.T) {
 	docs := contractDocuments()
-	for _, legacy := range []bool{false, true} {
-		for _, c := range loadCorpus(t) {
-			t.Run(fmt.Sprintf("legacy=%t/%s", legacy, c.ID), func(t *testing.T) {
-				names := c.Profiles
-				if names == nil {
-					names = slices.Collect(maps.Keys(docs))
-					if !legacy {
-						names = slices.DeleteFunc(names, func(name string) bool { return strings.HasPrefix(name, "cost-speed-") })
-					}
-				}
-				var served []*Table
-				for _, name := range slices.Sorted(slices.Values(names)) {
-					served = append(served, mustTable(t, docs[name]))
-				}
-				service, err := NewService(served)
-				if err != nil {
-					t.Fatal(err)
-				}
-				s, _ := newTestServerFor(t, service, nil)
-				r := serveRequest(t, s, c.Method, c.Path, c.header(), bytes.NewReader(c.body()))
-				checkCorpusResponse(t, c, r.status, r.body)
-			})
-		}
+	for _, c := range loadCorpus(t) {
+		t.Run(c.ID, func(t *testing.T) {
+			names := c.Profiles
+			if names == nil {
+				names = slices.Collect(maps.Keys(docs))
+			}
+			var served []*Table
+			for _, name := range slices.Sorted(slices.Values(names)) {
+				served = append(served, mustTable(t, docs[name]))
+			}
+			service, err := NewService(served)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, _ := newTestServerFor(t, service, nil)
+			r := serveRequest(t, s, c.Method, c.Path, c.header(), bytes.NewReader(c.body()))
+			checkCorpusResponse(t, c, r.status, r.body)
+		})
 	}
 }

@@ -5,6 +5,7 @@ const {
   DEFAULT_TIER_ORDER,
   ROBUST_TIER_ORDER,
   orderFallbackChoices,
+  orderTierModels,
   selectFallbackEffort,
   toLookupId,
 } = require('./routing-fallback-order');
@@ -16,20 +17,27 @@ const EIGHT_MODEL_FIXTURE = Object.freeze([
   { wireModel: 'other-dated', efforts: ['medium'], tier: 'none', releaseDate: '2026-11-10' },
   { wireModel: 'unclass-dated', efforts: ['low', 'medium'], tier: undefined, releaseDate: '2026-11-05' },
   { wireModel: 'std-undated', efforts: ['medium'], tier: 'standard', releaseDate: undefined },
-  { wireModel: 'claude-effortless', efforts: [], tier: 'lightweight', releaseDate: '2025-10-15' },
+  { wireModel: 'claude-effortless', efforts: [], tier: 'lightweight', vendor: 'anthropic', releaseDate: '2025-10-15' },
   // Same tier and release date as std-dated, and no medium effort: breaks ties by exact wire ID and picks high.
   { wireModel: 'alpha-no-medium', efforts: ['low', 'high'], tier: 'standard', releaseDate: '2026-10-01' },
 ]);
 
+function expectedVendorBucket(vendor) {
+  if (vendor === 'openai' || vendor === 'anthropic') return 0;
+  if (vendor === 'google') return 1;
+  return 2;
+}
+
 const FIXTURE_CODING_TIERS = Object.freeze(
   Object.fromEntries(
     EIGHT_MODEL_FIXTURE
-      .filter(model => model.tier !== undefined || model.releaseDate !== undefined)
+      .filter(model => model.tier !== undefined || model.releaseDate !== undefined || model.vendor !== undefined)
       .map(model => [
         toLookupId(model.wireModel, 'copilot'),
         {
           ...(model.tier !== undefined ? { tier: model.tier } : {}),
           ...(model.releaseDate !== undefined ? { releaseDate: model.releaseDate } : {}),
+          ...(model.vendor !== undefined ? { vendor: model.vendor } : {}),
         },
       ]),
   ),
@@ -103,9 +111,10 @@ describe('routing fallback order', () => {
         });
 
         // Deterministic and invariant under reversed input order.
-        const project = list => list.map(({ wireModel, tier, releaseDate, choice }) => ({
+        const project = list => list.map(({ wireModel, tier, vendorBucket, releaseDate, choice }) => ({
           wireModel,
           tier,
+          vendorBucket,
           releaseDate,
           effort: choice.effort,
         }));
@@ -119,27 +128,28 @@ describe('routing fallback order', () => {
         for (const entry of forward) {
           const spec = byWireModel.get(entry.wireModel);
           expect(entry.tier).toBe(spec.tier ?? 'unclassified');
+          expect(entry.vendorBucket).toBe(expectedVendorBucket(spec.vendor));
           expect(entry.releaseDate).toBe(spec.releaseDate ?? null);
           expect(entry.choice.effort).toBe(expectedEffortFor(spec.efforts));
         }
 
-        // Pairwise order: tier order, then newest releaseDate first (undated after dated), then wire ID.
+        // Pairwise order: tier, vendor bucket, newest release date, then exact wire ID.
         for (let i = 1; i < forward.length; i++) {
           const prev = forward[i - 1];
           const curr = forward[i];
           const prevTier = tierRank.get(prev.tier);
           const currTier = tierRank.get(curr.tier);
           expect(prevTier).toBeLessThanOrEqual(currTier);
-          if (prevTier === currTier) {
-            if (prev.releaseDate === null) {
-              expect(curr.releaseDate).toBeNull();
-              expect(prev.wireModel < curr.wireModel).toBe(true);
-            } else if (curr.releaseDate !== null) {
-              expect(prev.releaseDate >= curr.releaseDate).toBe(true);
-              if (prev.releaseDate === curr.releaseDate) {
-                expect(prev.wireModel < curr.wireModel).toBe(true);
-              }
-            }
+          if (prevTier !== currTier) continue;
+          expect(prev.vendorBucket).toBeLessThanOrEqual(curr.vendorBucket);
+          if (prev.vendorBucket !== curr.vendorBucket) continue;
+          if (prev.releaseDate === null) {
+            expect(curr.releaseDate).toBeNull();
+          } else if (curr.releaseDate !== null) {
+            expect(prev.releaseDate >= curr.releaseDate).toBe(true);
+          }
+          if (prev.releaseDate === curr.releaseDate) {
+            expect(prev.wireModel < curr.wireModel).toBe(true);
           }
         }
       }
@@ -191,7 +201,125 @@ describe('routing fallback order', () => {
     expect(DEFAULT_CODING_TIERS['gpt-5-3-codex']).toEqual({
       tier: 'standard',
       releaseDate: '2026-02-05',
+      vendor: 'openai',
     });
+  });
+
+  it('ranks a catalogued model by its recorded vendor for fallback and recovery even when its wire ID gives no hint', () => {
+    const models = ['other-coder', 'gemini-4-neon', 'house-coder'];
+    const codingTiers = {
+      'house-coder': { tier: 'standard', releaseDate: '2026-10-01', vendor: 'openai' },
+      'gemini-4-neon': { tier: 'standard', releaseDate: '2026-11-18', vendor: 'google' },
+      'other-coder': { tier: 'standard', releaseDate: '2026-11-19', vendor: 'microsoft' },
+    };
+    const pool = buildPoolForSubset(models.map(wireModel => ({ wireModel, efforts: ['medium'] })));
+    const ordered = orderFallbackChoices(pool, { codingTiers });
+    expect(ordered.map(entry => ({ wireModel: entry.wireModel, vendorBucket: entry.vendorBucket }))).toEqual([
+      { wireModel: 'house-coder', vendorBucket: 0 },
+      { wireModel: 'gemini-4-neon', vendorBucket: 1 },
+      { wireModel: 'other-coder', vendorBucket: 2 },
+    ]);
+    expect(orderTierModels(models, { provider: 'copilot', codingTiers }))
+      .toEqual(['house-coder', 'gemini-4-neon', 'other-coder']);
+  });
+
+  it('sorts uncatalogued vendor-looking IDs with other vendors in unclassified by date then wire ID', () => {
+    const codingTiers = {
+      'alpha-other': { releaseDate: '2026-11-20' },
+    };
+    const models = ['gpt-9-preview', 'gemini-next', 'claude-next', 'alpha-other'];
+    const pool = buildPoolForSubset(models.map(wireModel => ({ wireModel, efforts: ['medium'] })));
+    const ordered = orderFallbackChoices(pool, { codingTiers });
+    expect(ordered.map(entry => ({
+      wireModel: entry.wireModel,
+      tier: entry.tier,
+      vendorBucket: entry.vendorBucket,
+    }))).toEqual([
+      { wireModel: 'alpha-other', tier: 'unclassified', vendorBucket: 2 },
+      { wireModel: 'claude-next', tier: 'unclassified', vendorBucket: 2 },
+      { wireModel: 'gemini-next', tier: 'unclassified', vendorBucket: 2 },
+      { wireModel: 'gpt-9-preview', tier: 'unclassified', vendorBucket: 2 },
+    ]);
+  });
+
+  it('keeps a vendor-only entry unclassified while ranking it ahead of unrecorded models in that tier', () => {
+    const codingTiers = {
+      'alpha-unrecorded': { releaseDate: '2026-11-20' },
+      'zeta-vendor-only': { vendor: 'openai' },
+    };
+    const pool = buildPoolForSubset([
+      { wireModel: 'alpha-unrecorded', efforts: ['medium'] },
+      { wireModel: 'zeta-vendor-only', efforts: ['medium'] },
+    ]);
+    const ordered = orderFallbackChoices(pool, { codingTiers });
+    expect(ordered.map(entry => ({
+      wireModel: entry.wireModel,
+      tier: entry.tier,
+      vendorBucket: entry.vendorBucket,
+      releaseDate: entry.releaseDate,
+    }))).toEqual([
+      { wireModel: 'zeta-vendor-only', tier: 'unclassified', vendorBucket: 0, releaseDate: null },
+      { wireModel: 'alpha-unrecorded', tier: 'unclassified', vendorBucket: 2, releaseDate: '2026-11-20' },
+    ]);
+  });
+
+  it('uses recorded vendors on native providers instead of inferring from the serving provider', () => {
+    expect(orderTierModels(['gpt-6-sol', 'gpt-6.2-sol', 'gpt-6.1-sol'], { provider: 'openai' }))
+      .toEqual(['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol']);
+    const codingTiers = {
+      'gpt-older': { tier: 'standard', releaseDate: '2026-10-01', vendor: 'openai' },
+      'deployment-newer': { tier: 'standard', releaseDate: '2026-11-18' },
+    };
+    expect(orderTierModels(['deployment-newer', 'gpt-older'], { provider: 'openai', codingTiers }))
+      .toEqual(['gpt-older', 'deployment-newer']);
+  });
+
+  it('orders bundled Copilot models by their backfilled recorded vendors for fallback and recovery', () => {
+    const models = ['gemini-4-neon', 'gpt-6.2-sol', 'claude-sonnet-5.5', 'mai-code-2'];
+    const expected = ['gpt-6.2-sol', 'claude-sonnet-5.5', 'gemini-4-neon', 'mai-code-2'];
+    const pool = buildPoolForSubset(models.map(wireModel => ({ wireModel, efforts: ['medium'] })));
+    expect(orderFallbackChoices(pool).map(entry => entry.wireModel)).toEqual(expected);
+    expect(orderTierModels(models, { provider: 'copilot' })).toEqual(expected);
+  });
+
+  it('shares one bucket between OpenAI and Anthropic, ordered by newest release first', () => {
+    const codingTiers = {
+      'claude-newer': { tier: 'standard', releaseDate: '2026-11-18', vendor: 'anthropic' },
+      'claude-older': { tier: 'standard', releaseDate: '2026-10-20', vendor: 'anthropic' },
+      'gpt-6-2-sol': { tier: 'standard', releaseDate: '2026-11-17', vendor: 'openai' },
+    };
+    expect(orderTierModels(['claude-older', 'gpt-6.2-sol', 'claude-newer'], { provider: 'copilot', codingTiers }))
+      .toEqual(['claude-newer', 'gpt-6.2-sol', 'claude-older']);
+  });
+
+  test.each([
+    ['balanced', ['gpt-6.2-astra', 'claude-haiku-5.5', 'mai-code-2', 'gemini-4-neon'],
+      ['gemini-4-neon', 'mai-code-2', 'gpt-6.2-astra', 'claude-haiku-5.5']],
+    ['balanced', ['gpt-6.2-astra', 'claude-haiku-5.5', 'mai-code-2'],
+      ['mai-code-2', 'gpt-6.2-astra', 'claude-haiku-5.5']],
+    ['robust', ['gpt-6.2-sol', 'gemini-4-argon'], ['gemini-4-argon', 'gpt-6.2-sol']],
+  ])('applies %s tier priority before vendor bucket for %p', (objective, models, expected) => {
+    const codingTiers = {
+      'claude-haiku-5-5': { tier: 'lightweight', vendor: 'anthropic' },
+      'gemini-4-argon': { tier: 'premium', vendor: 'google' },
+      'gemini-4-neon': { tier: 'standard', releaseDate: '2026-11-18', vendor: 'google' },
+      'gpt-6-2-astra': { tier: 'premium', vendor: 'openai' },
+      'gpt-6-2-sol': { tier: 'standard', vendor: 'openai' },
+      'mai-code-2': { tier: 'standard', releaseDate: '2026-11-19', vendor: 'microsoft' },
+    };
+    expect(orderTierModels(models, { provider: 'copilot', codingTiers, objective })).toEqual(expected);
+  });
+
+  it('ranks unclassified models by vendor before date and wire ID', () => {
+    const models = ['alpha-other', 'gemini-new', 'gpt-undated', 'claude-dated'];
+    const codingTiers = {
+      'alpha-other': { releaseDate: '2026-11-20', vendor: 'microsoft' },
+      'claude-dated': { releaseDate: '2026-10-20', vendor: 'anthropic' },
+      'gemini-new': { releaseDate: '2026-11-18', vendor: 'google' },
+      'gpt-undated': { vendor: 'openai' },
+    };
+    expect(orderTierModels(models, { provider: 'copilot', codingTiers }))
+      .toEqual(['claude-dated', 'gpt-undated', 'gemini-new', 'alpha-other']);
   });
 
   it('places standard Codex ahead of a newer lightweight nano', () => {

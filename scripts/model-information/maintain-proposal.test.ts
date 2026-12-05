@@ -209,7 +209,11 @@ describe('offline scheduled source maintenance: proposal', () => {
   });
 
   it('selects the trusted PR without loading import tooling or requiring installed dependencies', () => {
-    for (const file of ['maintain.cjs', 'copilot-pricing.cjs', 'coding-tier-maintenance.cjs', 'native-protocol-maintenance.cjs', 'native-reasoning-maintenance.cjs', 'maintenance-sources.json']) {
+    for (const file of [
+      'maintain.cjs', 'maintain-capture.cjs', 'maintain-facts.cjs', 'maintain-effects.cjs',
+      'maintain-report.cjs', 'maintain-shared.cjs', 'copilot-pricing.cjs', 'coding-tier-maintenance.cjs',
+      'native-protocol-maintenance.cjs', 'native-reasoning-maintenance.cjs', 'maintenance-sources.json',
+    ]) {
       write(cwd, `scripts/model-information/${file}`,
         fs.readFileSync(path.join(root, 'scripts/model-information', file)));
     }
@@ -265,8 +269,8 @@ describe('offline scheduled source maintenance: proposal', () => {
       entry.evidence.push({ url, quote });
       write(cwd, tiers.file, json(current));
       const projection = 'containers/api-proxy/model-information.coding-tiers.generated.json';
-      const map = Object.fromEntries(current.entries.map((e: { lookupId: string; codingTier: string; releaseDate: string }) =>
-        [e.lookupId, { tier: e.codingTier, releaseDate: e.releaseDate }]));
+      const map = Object.fromEntries(current.entries.map((e: { lookupId: string; codingTier: string; releaseDate: string; vendor: string }) =>
+        [e.lookupId, { tier: e.codingTier, releaseDate: e.releaseDate, vendor: e.vendor }]));
       write(cwd, projection, json(map));
       write(evidence, 'proposal.json', json({ changes: [{ file: tiers.file, scope: entry.lookupId,
         summary: 'Updated product line positioning', beforeSha256: hash(before), afterSha256: hash(json(current)),

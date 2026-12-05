@@ -201,6 +201,13 @@ function buildModelsSnapshot() {
       cachedModels,
       filteredAliases,
       getRuntimeCatalogSnapshot(),
+      {
+        routingModelMetadata: Object.fromEntries(
+          registeredAdapters.map(adapter => [adapter.name, getRuntimeModels(adapter.name) || []]),
+        ),
+        modelsFetchComplete: isModelFetchComplete(),
+        routingEndpointScope: routing?.getConfiguredEndpointScope?.() ?? null,
+      },
     ),
   };
 }

@@ -7,7 +7,7 @@ const { supportedModelTables, supportedModelNames } = require('./copilot-pricing
 const approvedSources = require('./maintenance-sources.json');
 
 const file = 'shared/model-information/sources/coding-tiers.json';
-const fields = ['codingTier', 'releaseDate'];
+const fields = ['codingTier', 'releaseDate', 'vendor'];
 const agentProtocols = new Set(['responses', 'chat_completions', 'messages', 'generate_content']);
 const exactId = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/i;
 const evidenceSources = new Set(['copilot-models', 'copilot-model-comparison', 'copilot-changelog', 'copilot-pricing',

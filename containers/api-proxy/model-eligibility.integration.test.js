@@ -214,7 +214,7 @@ test('discovery identities are cached per request and rebuilt when its records s
   expect(replacementId).toHaveBeenCalledTimes(1);
 });
 
-test('a rejected default alias is blocked when the request omits its model', () => {
+test('an unverifiable model is blocked before a default alias harness rejection', () => {
   eligibility.proxyEligibilityStore.replaceTrustedEvidence(evidence());
   const req = makeReq('/chat/completions');
   req.awfRequestContext = { purpose: 'routing_classification' };
@@ -230,8 +230,10 @@ test('a rejected default alias is blocked when the request omits its model', () 
     body: Buffer.from('{"messages":[]}'), provider: 'copilot', req, res,
     requestId: 'default-alias-rejection', startTime: Date.now(), span: {}, inboundBytes: 15,
   })).toBe(true);
-  expect(res.writeHead).toHaveBeenCalledWith(400, expect.any(Object));
-  expect(JSON.parse(res.end.mock.calls[0][0]).error.code).toBe('model_harness_incompatible');
+  expect(res.writeHead).toHaveBeenCalledWith(403, expect.any(Object));
+  expect(JSON.parse(res.end.mock.calls[0][0]).error).toMatchObject({
+    type: 'model_policy_violation', reason: 'model_unverifiable',
+  });
 });
 
 test.each([true, false])('real HTTP alias exhaustion cannot become unrelated preflight recovery (harness constrained=%s)', async constrained => {

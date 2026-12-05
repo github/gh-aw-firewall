@@ -44,8 +44,8 @@ describe('offline scheduled source maintenance: evidence', () => {
       lifecycle: { status: 'active' }, availability: [{ scope: { provider: 'copilot', channel: 'copilot-cli' },
         fact: { state: 'supported' } }] }] }));
     expect(tiers.coverage(cwd, evidence, documentText)).toEqual([
-      { lookupId: 'fixture-exact', missing: ['codingTier', 'releaseDate'] },
-      { lookupId: 'new-copilot', missing: ['codingTier', 'releaseDate'] },
+      { lookupId: 'fixture-exact', missing: ['codingTier', 'releaseDate', 'vendor'] },
+      { lookupId: 'new-copilot', missing: ['codingTier', 'releaseDate', 'vendor'] },
     ]);
   });
 
@@ -710,7 +710,7 @@ describe('offline scheduled source maintenance: evidence', () => {
       record('anthropic', 'native-survivor', 'active', 'messages'),
     ] }));
     expect(tiers.coverage(cwd, evidence, documentText)).toEqual([
-      { lookupId: 'exact-native', missing: ['codingTier', 'releaseDate'] },
+      { lookupId: 'exact-native', missing: ['codingTier', 'releaseDate', 'vendor'] },
       { lookupId: 'gpt-6-1-sol', missing: ['releaseDate'] },
       { lookupId: 'native-survivor', missing: ['releaseDate'] },
     ]);
@@ -900,7 +900,7 @@ describe('offline scheduled source maintenance: evidence', () => {
     ]);
     expect(report.codingTierGaps).toContainEqual({
       lookupId: 'gemini-4-krypton',
-      missing: ['codingTier', 'releaseDate'],
+      missing: ['codingTier', 'releaseDate', 'vendor'],
     });
     expect(thinkingCapture.sha256).toMatch(/^[0-9a-f]{64}$/);
 
@@ -980,6 +980,45 @@ describe('offline scheduled source maintenance: evidence', () => {
     entry.evidence = [citation];
     install(receipt);
     expect(() => buildReport(cwd, evidence)).toThrow('preserve previously reviewed');
+  });
+
+  it('validates a vendor receipt when filling an unknown vendor and rejects an uncited vendor change', async () => {
+    const current = JSON.parse(fs.readFileSync(path.join(cwd, tiers.file), 'utf8'));
+    current.entries.push({
+      lookupId: 'kimi-k3',
+      codingTier: 'standard',
+      releaseDate: '2026-08-06',
+      evidence: fixtureEvidence,
+    });
+    current.entries.sort((a: { lookupId: string }, b: { lookupId: string }) => a.lookupId.localeCompare(b.lookupId));
+    write(cwd, tiers.file, json(current));
+    commitBaseline();
+    const source = 'copilot-changelog';
+    const url = sources.find((item: { id: string }) => item.id === source).urls[0];
+    const passage = 'Offline fixture: Kimi K3 from Moonshot AI is now generally available in GitHub Copilot for everyday coding.';
+    await captureSources(evidence, async (address: string) => address === url
+      ? new Response(`<html><body>${passage}</body></html>`) : fakeFetch()(address));
+    const before = fs.readFileSync(path.join(cwd, tiers.file));
+    const after = JSON.parse(before.toString());
+    const entry = after.entries.find((item: { lookupId: string }) => item.lookupId === 'kimi-k3');
+    const citation = { url, quote: passage };
+    entry.vendor = 'moonshot-ai';
+    const install = (receipts: (typeof receipt)[]) => {
+      write(cwd, tiers.file, json(after));
+      write(evidence, 'proposal.json', json({ changes: [{ file: tiers.file, scope: 'kimi-k3',
+        summary: 'Add model vendor', beforeSha256: hash(before), afterSha256: hash(json(after)), evidence: receipts }] }));
+    };
+    const receipt = { ...citation, source, lookupId: 'kimi-k3', field: 'vendor', after: 'moonshot-ai' };
+    install([]);
+    expect(() => buildReport(cwd, evidence)).toThrow('missing source-aware proposal');
+    entry.evidence.push(citation);
+    install([{ ...receipt, field: 'codingTier' }]);
+    expect(() => buildReport(cwd, evidence)).toThrow('bind a changed model field');
+    install([receipt]);
+    const report = buildReport(cwd, evidence);
+    expect(report.pendingCodingTierFacts).toEqual([{ lookupId: 'kimi-k3', field: 'vendor', before: null,
+      after: 'moonshot-ai', evidence: [{ ...citation, source, sha256: expect.stringMatching(/^[a-f0-9]{64}$/) }] }]);
+    expect(report.codingTierGaps).toEqual([]);
   });
 
   it('captures a reviewed announcement page itself as release-date evidence rather than trusting a link to it', async () => {

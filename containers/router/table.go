@@ -97,8 +97,8 @@ func ParseTable(data []byte) (*Table, error) {
 	switch {
 	case doc.Profile == nil:
 		return nil, errors.New("profile: field required")
-	case !slices.Contains(tableProfiles, *doc.Profile):
-		return nil, errors.New("routing table must declare a fixed cost or cost-speed profile")
+	case !slices.Contains(Profiles, *doc.Profile):
+		return nil, errors.New("routing table must declare a fixed cost profile")
 	case doc.Repository == "":
 		return nil, errors.New("repository: must not be empty")
 	case doc.Repository != trimSpace(doc.Repository):

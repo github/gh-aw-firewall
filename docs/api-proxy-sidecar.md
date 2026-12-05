@@ -325,13 +325,18 @@ request for `gpt-5.4`. An omitted allowlist does not restrict models; an
 empty list or invalid `AWF_ALLOWED_MODELS` value prevents the proxy from
 starting rather than silently disabling the policy.
 
-When an allowlist or denylist is configured, JSON inference requests with an
+When an allowlist or denylist is configured, or the default Copilot retired-model
+policy applies, JSON inference requests with an
 unidentifiable model (including malformed JSON, a missing model, or a non-string
 or empty model) return HTTP 403 with `model_policy_violation` and reason
 `model_unverifiable`. Native Gemini, Vertex, and Bedrock model routes use the
 model in the upstream URL, regardless of listener. Requests whose URL cannot
-be classified are also rejected while a model policy is configured.
+be classified are also rejected while a model policy applies.
 Non-inference endpoints, including multipart file uploads, are otherwise unaffected.
+Unresolved Copilot `auto` selectors (including provider-qualified and parameterized
+forms) return HTTP 403 with reason `dynamic_model_unverifiable` under the default
+policy. Selectors resolved locally to a concrete model are checked normally;
+existing explicit allowlist opt-ins remain supported.
 
 For gh-aw workflows, `models.allowed` and `models.blocked` set this request
 policy. On AWF v0.28.33 or later,
@@ -1090,9 +1095,13 @@ model using the configured Copilot credentials:
 - Disabled picker models, retired models, and models excluded by allow/deny
   policy or static preflight guards are omitted. Candidate ordering follows the
   shared coding-tier fallback order (`standard`, then `premium`, then
-  `unclassified`, then `lightweight`, newest release date first) with no
-  Codex-only model-name restriction on Responses (AWF translates `apply_patch`
-  into a standard function tool for any Responses model).
+  `unclassified`, then `lightweight`). Within a tier, buckets come from each
+  model's recorded vendor in AWF's coding-tier facts: OpenAI and Anthropic
+  share the first bucket, followed by Google (Gemini), then all other vendors
+  (models without a recorded vendor sort with other vendors). Each bucket uses
+  newest release date first (undated last), then exact wire model ID. Responses
+  has no Codex-only model-name restriction (AWF translates `apply_patch` into a
+  standard function tool for any Responses model).
 - AWF removes `model_provider` before forwarding. Scoped requests never use the
   global ordered fallback chain or automatic runtime recovery;
   endpoint-blocked retries stay within the eligible ranked candidates and carry
@@ -1271,11 +1280,15 @@ Automatic recovery stays strictly within the same provider, never handles
 generic validation errors, `401`, `403`, `429`, or `5xx`, and makes at most
 three model substitutions per request, including a pre-dispatch replacement.
 Admitted candidates are ranked with AWF's shared coding-tier order (`standard`,
-`premium`, `unclassified`, `lightweight`, `none`, newest `releaseDate` first,
-exact wire ID tie-breaker), matching `apiProxy.routing` fallback and
-`POST /select-model`. Known-retired model suggestions are retained in error
-diagnostics rather than overriding coding-tier order. Existing same-model
-endpoint recovery remains available.
+`premium`, `unclassified`, `lightweight`, `none`), matching `apiProxy.routing`
+fallback and `POST /select-model`. Within a tier, buckets come from each
+model's recorded vendor in AWF's coding-tier facts: OpenAI and Anthropic share
+the first bucket, followed by Google (Gemini), then all other vendors (models
+without a recorded vendor sort with other vendors). Each bucket uses newest
+`releaseDate` first (undated last), then exact wire model ID.
+Known-retired model suggestions are retained in error diagnostics rather than
+overriding coding-tier order. Existing same-model endpoint recovery remains
+available.
 
 Automatic candidates must preserve the client's endpoint/protocol, tools,
 streaming, structured-output and multimodal requirements, explicit reasoning
@@ -1577,6 +1590,13 @@ Fields:
 - `model_selector` — advertises the management-port tier-fallback selection endpoint (`{ endpoint: "/select-model", method: "POST", supported_providers: [...] }`), listing the native/Copilot providers supported on this proxy instance (`copilot`, native `openai` on `api.openai.com`, native `anthropic` on `api.anthropic.com`, and native `gemini` on `generativelanguage.googleapis.com` using a static API key)
 - `models_url` — URL to query for the live model list
 
+The startup `models.json` snapshot also records `models_fetch_complete` and a
+safe `providers.<provider>.routing_models` projection containing model IDs,
+supported endpoints, reasoning efforts, and context windows. Missing capability
+fields are unknown; an empty array is an explicit empty list. The session
+artifact uses this projection rather than inferring routing capabilities from
+the pricing-only `model_metadata`.
+
 ### Model selection endpoint (`POST /select-model`)
 
 The management port (10000) exposes a sandbox-local, read-only `POST /select-model` endpoint backed by the same static-admission, preflight, and deterministic coding-tier fallback core used by `apiProxy.routing` fallback. Non-routed callers can query it at startup to choose a model and endpoint, with or without negotiating a reasoning effort, without starting the router container.
@@ -1624,7 +1644,7 @@ curl -sS -X POST http://172.30.0.30:10000/select-model \
 - `supported_efforts` *(required)*:
   - A non-empty array lists unique efforts the caller can send (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`).
   - `[]` requires verified omission: only models that forbid effort or are verified to allow omitting it are eligible.
-  - `null` selects a model and endpoint without negotiating effort. Models known to require effort are excluded, but unknown omission support does not disqualify a model. Compatible models are ranked by coding tier and release date and the selector returns `effort: null`. This is not a guarantee that the provider accepts omitted effort.
+  - `null` selects a model and endpoint without negotiating effort. Models known to require effort are excluded, but unknown omission support does not disqualify a model. Compatible models follow the shared coding-tier order. Within a tier, buckets come from each model's recorded vendor in AWF's coding-tier facts: OpenAI and Anthropic share the first bucket, followed by Google (Gemini), then all other vendors (models without a recorded vendor sort with other vendors). Within each bucket, the newest release date comes first (undated last), then exact wire model ID breaks ties. The selector returns `effort: null`; this does not guarantee that the provider accepts omitted effort.
 - `endpoints` *(optional)*: `null` (defaults to all supported agent endpoints) or a non-empty array of unique agent endpoints (`"/responses"`, `"/chat/completions"`, `"/v1/messages"`, `"/v1beta/models/:generateContent"`)
 - `candidate_models` *(optional)*: `null` or non-empty array of literal wildcard narrowing patterns (intersected with server `allowedModels` / `disallowedModels`; never widens server policy)
 - `allow_no_effort` *(optional, default `true`)*: when `false`, excludes omitted-effort choices and models that forbid reasoning effort; when `true` and `effort_override` is `null`, effort-optional models (`mode: "optional"`) with no overlap with `supported_efforts` yield a valid omitted-effort (`effort: null`) choice

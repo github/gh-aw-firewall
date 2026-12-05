@@ -527,9 +527,10 @@ describe('log-aggregator', () => {
       expect(githubStats!.denied).toBe(0);
     });
 
-    it('should detect blocked HTTP domains from real log lines', async () => {
+    it('distinguishes upstream HTTP 403 responses from Squid policy denials', async () => {
       const mockLogContent = [
         '1761074374.646 172.30.0.20:39748 example.com:80 93.184.216.34:80 1.1 GET 200 TCP_MISS:HIER_DIRECT http://example.com/ "-"',
+        '1761074374.900 172.30.0.20:39748 example.com:80 93.184.216.34:80 1.1 GET 403 TCP_MISS:HIER_DIRECT http://example.com/private "-"',
         '1761074375.123 172.30.0.20:39749 blocked.com:80 -:- 1.1 GET 403 TCP_DENIED:HIER_NONE http://blocked.com/exfil "-"',
       ].join('\n');
 
@@ -543,14 +544,12 @@ describe('log-aggregator', () => {
 
       const stats = await loadAndAggregate(source);
 
-      expect(stats.totalRequests).toBe(2);
-      expect(stats.allowedRequests).toBe(1);
+      expect(stats.totalRequests).toBe(3);
+      expect(stats.allowedRequests).toBe(2);
       expect(stats.deniedRequests).toBe(1);
 
-      const blockedStats = stats.byDomain.get('blocked.com');
-      expect(blockedStats).toBeDefined();
-      expect(blockedStats!.denied).toBe(1);
-      expect(blockedStats!.allowed).toBe(0);
+      expect(stats.byDomain.get('example.com')).toEqual({ domain: 'example.com', allowed: 2, denied: 0, total: 2 });
+      expect(stats.byDomain.get('blocked.com')).toEqual({ domain: 'blocked.com', allowed: 0, denied: 1, total: 1 });
     });
 
     it('should load and aggregate logs in one call', async () => {

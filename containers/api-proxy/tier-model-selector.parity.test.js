@@ -15,6 +15,64 @@ const {
 describe('shared tier-fallback core and POST /select-model', () => {
   setupTierModelSelectorTests();
 
+  async function assertFallbackSelectModelParity(tc) {
+    const routed = await runRoutingControllerFallback({
+      provider: tc.provider,
+      adapter: tc.adapter,
+      discoveredModels: tc.discoveredModels,
+      runtimeModels: tc.runtimeModels,
+      endpoints: tc.endpoints,
+      supportedEfforts: tc.supportedEfforts,
+      objective: { goal: 'cost', mode: tc.routingMode },
+      ...(tc.codingTiers ? { codingTiers: tc.codingTiers } : {}),
+    });
+    expect(routed.ok).toBe(true);
+    expect(routed.selection.selection_source).toBe('fallback');
+
+    const handlers = makeManagementHandlers({
+      adapters: [tc.adapter],
+      cachedModels: { [tc.provider]: tc.discoveredModels },
+      routingModelMetadata: { [tc.provider]: tc.runtimeModels },
+      discoveryStates: { [tc.provider]: 'ready' },
+      ...(tc.codingTiers ? { codingTiers: tc.codingTiers } : {}),
+    });
+    const srv = await createTestServer(handlers);
+    try {
+      const resp = await sendHttpRequest(srv.port, {
+        body: {
+          provider: tc.provider,
+          endpoints: tc.endpoints,
+          candidate_models: null,
+          supported_efforts: tc.supportedEfforts,
+          allow_no_effort: true,
+          effort_override: null,
+          objective: tc.selectorObjective,
+        },
+      });
+      expect(resp.statusCode).toBe(200);
+      expect(resp.json).toEqual({
+        status: 'selected',
+        selection_source: 'tier_fallback',
+        ...tc.expected,
+      });
+      expect({
+        provider: resp.json.provider,
+        wire_model: resp.json.wire_model,
+        endpoint: resp.json.endpoint,
+        effort: resp.json.effort,
+        tier: resp.json.tier,
+      }).toEqual({
+        provider: routed.selection.provider,
+        wire_model: routed.selection.wire_model,
+        endpoint: routed.selection.endpoint,
+        effort: routed.selection.choice.effort ?? null,
+        tier: routed.selection.fallback_tier,
+      });
+    } finally {
+      await srv.close();
+    }
+  }
+
   describe('parity between routing-controller.js fallback and POST /select-model', () => {
     it('matches across Copilot, native OpenAI, and native Anthropic (including objective modes)', async () => {
       const copilotAdapter = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
@@ -111,59 +169,148 @@ describe('shared tier-fallback core and POST /select-model', () => {
       ];
 
       for (const tc of cases) {
-        const routed = await runRoutingControllerFallback({
-          provider: tc.provider,
-          adapter: tc.adapter,
-          discoveredModels: tc.discoveredModels,
-          runtimeModels: tc.runtimeModels,
-          endpoints: tc.endpoints,
-          supportedEfforts: tc.supportedEfforts,
-          objective: { goal: 'cost', mode: tc.routingMode },
-        });
-        expect(routed.ok).toBe(true);
-        expect(routed.selection.selection_source).toBe('fallback');
+        await assertFallbackSelectModelParity(tc);
+      }
+    });
 
-        const handlers = makeManagementHandlers({
-          adapters: [tc.adapter],
-          cachedModels: { [tc.provider]: tc.discoveredModels },
-          routingModelMetadata: { [tc.provider]: tc.runtimeModels },
-          discoveryStates: { [tc.provider]: 'ready' },
+    it('matches Copilot cross-vendor coding-tier priority across default and robust objectives', async () => {
+      const copilotAdapter = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
+      const endpoints = ['/responses', '/chat/completions'];
+      const efforts = ['low', 'medium', 'high'];
+      const chatRecord = id => ({
+        id,
+        supportedEndpoints: ['/chat/completions'],
+        supportedReasoningEfforts: efforts,
+      });
+      const responsesRecord = id => ({
+        id,
+        supportedEndpoints: ['/responses'],
+        supportedReasoningEfforts: efforts,
+      });
+
+      const cases = [
+        {
+          runtimeModels: [
+            chatRecord('gemini-4-neon'),
+            chatRecord('mai-code-2'),
+            chatRecord('claude-sonnet-5.5'),
+            responsesRecord('gpt-6.2-sol'),
+          ],
+          routingMode: 'balanced',
+          selectorObjective: 'default',
+          expected: { wire_model: 'gpt-6.2-sol', endpoint: '/responses', tier: 'standard' },
+        },
+        {
+          runtimeModels: [chatRecord('mai-code-2'), chatRecord('gemini-4-neon')],
+          routingMode: 'balanced',
+          selectorObjective: 'default',
+          expected: { wire_model: 'gemini-4-neon', endpoint: '/chat/completions', tier: 'standard' },
+        },
+        {
+          // Bundled gemini-4-hydrogen (2026-11-12) is older than mai-code-2-flash (2026-11-17),
+          // so Google only wins via vendor bucket priority.
+          runtimeModels: [chatRecord('mai-code-2-flash'), chatRecord('gemini-4-hydrogen')],
+          routingMode: 'balanced',
+          selectorObjective: 'default',
+          expected: { wire_model: 'gemini-4-hydrogen', endpoint: '/chat/completions', tier: 'lightweight' },
+        },
+        {
+          runtimeModels: [
+            chatRecord('gemini-4-argon'),
+            chatRecord('claude-opus-5.5'),
+            responsesRecord('gpt-6.2-sol'),
+          ],
+          routingMode: 'robust',
+          selectorObjective: 'robust',
+          expected: { wire_model: 'claude-opus-5.5', endpoint: '/chat/completions', tier: 'premium' },
+        },
+        {
+          // Opaque Google-recorded ID beats both newer xai and newer unrecorded gpt-* IDs,
+          // proving recorded vendor (not model-name inference) drives bucketing.
+          runtimeModels: [
+            chatRecord('gpt-unrecorded-premium'),
+            chatRecord('grok-4.7'),
+            chatRecord('opaque-google-premium'),
+          ],
+          routingMode: 'robust',
+          selectorObjective: 'robust',
+          codingTiers: {
+            'opaque-google-premium': { tier: 'premium', releaseDate: '2026-10-01', vendor: 'google' },
+            'grok-4-7': { tier: 'premium', releaseDate: '2026-11-20', vendor: 'xai' },
+            'gpt-unrecorded-premium': { tier: 'premium', releaseDate: '2026-11-21' },
+          },
+          expected: { wire_model: 'opaque-google-premium', endpoint: '/chat/completions', tier: 'premium' },
+        },
+      ];
+
+      for (const tc of cases) {
+        await assertFallbackSelectModelParity({
+          provider: 'copilot',
+          adapter: copilotAdapter,
+          discoveredModels: tc.runtimeModels.map(({ id }) => id),
+          runtimeModels: tc.runtimeModels,
+          endpoints,
+          supportedEfforts: efforts,
+          routingMode: tc.routingMode,
+          selectorObjective: tc.selectorObjective,
+          codingTiers: tc.codingTiers,
+          expected: { provider: 'copilot', effort: 'medium', ...tc.expected },
         });
-        const srv = await createTestServer(handlers);
-        try {
+      }
+    });
+
+    it('applies Copilot vendor priority for effort-unaware Chat Completions selection', async () => {
+      const copilotAdapter = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
+      const models = [
+        'gemini-4-neon',
+        'mai-code-2',
+        'claude-sonnet-5.5',
+        'mai-code-2-flash',
+        'gemini-4-hydrogen',
+      ];
+      const runtimeModels = models.map(id => ({
+        id,
+        supportedEndpoints: ['/chat/completions'],
+        supportedReasoningEfforts: ['low', 'medium', 'high'],
+      }));
+      const handlers = makeManagementHandlers({
+        adapters: [copilotAdapter],
+        cachedModels: { copilot: models },
+        routingModelMetadata: { copilot: runtimeModels },
+        discoveryStates: { copilot: 'ready' },
+      });
+      const srv = await createTestServer(handlers);
+      try {
+        const rows = [
+          [null, 'claude-sonnet-5.5', 'standard'],
+          [['mai-code-2', 'gemini-4-neon'], 'gemini-4-neon', 'standard'],
+          [['mai-code-2-flash', 'gemini-4-hydrogen'], 'gemini-4-hydrogen', 'lightweight'],
+        ];
+        for (const [candidateModels, wireModel, tier] of rows) {
           const resp = await sendHttpRequest(srv.port, {
             body: {
-              provider: tc.provider,
-              endpoints: tc.endpoints,
-              candidate_models: null,
-              supported_efforts: tc.supportedEfforts,
+              provider: 'copilot',
+              endpoints: ['/chat/completions'],
+              candidate_models: candidateModels,
+              supported_efforts: null,
               allow_no_effort: true,
               effort_override: null,
-              objective: tc.selectorObjective,
+              objective: 'default',
             },
           });
           expect(resp.statusCode).toBe(200);
           expect(resp.json).toEqual({
             status: 'selected',
+            provider: 'copilot',
+            wire_model: wireModel,
+            endpoint: '/chat/completions',
+            effort: null,
+            tier,
             selection_source: 'tier_fallback',
-            ...tc.expected,
           });
-          expect({
-            provider: resp.json.provider,
-            wire_model: resp.json.wire_model,
-            endpoint: resp.json.endpoint,
-            effort: resp.json.effort,
-            tier: resp.json.tier,
-          }).toEqual({
-            provider: routed.selection.provider,
-            wire_model: routed.selection.wire_model,
-            endpoint: routed.selection.endpoint,
-            effort: routed.selection.choice.effort ?? null,
-            tier: routed.selection.fallback_tier,
-          });
-        } finally {
-          await srv.close();
         }
+      } finally {
+        await srv.close();
       }
     });
 
