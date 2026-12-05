@@ -444,7 +444,7 @@ describe('shared tier-fallback core and POST /select-model', () => {
             supported_efforts: ['medium'],
           },
         });
-        expect(waitSpy).toHaveBeenCalledWith('gemini', 50);
+        expect(waitSpy).toHaveBeenCalledWith('gemini', 50, expect.any(AbortSignal));
         expect(resp.json).toMatchObject({
           status: 'selected',
           provider: 'gemini',

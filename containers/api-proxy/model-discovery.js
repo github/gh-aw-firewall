@@ -31,6 +31,7 @@ const { TRUSTED_SERVICE } = require('./trusted-service');
 const MODELS_LOG_DIR = process.env.AWF_API_PROXY_LOG_DIR || '/var/log/api-proxy';
 
 const GEMINI_MODEL_NAME_PREFIX = 'models/';
+const MAX_MODELS_RESPONSE_BYTES = 4 * 1024 * 1024;
 
 // ── buildRequest ──────────────────────────────────────────────────────────────
 /**
@@ -122,7 +123,16 @@ function fetchJson(url, opts, timeoutMs) {
     const req = mod.request(reqOpts, (res) => {
       if (res.statusCode < 200 || res.statusCode >= 300) { res.resume(); resolveOnce(null); return; }
       const chunks = [];
-      res.on('data', (chunk) => chunks.push(chunk));
+      let totalBytes = 0;
+      res.on('data', (chunk) => {
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_MODELS_RESPONSE_BYTES) {
+          resolveOnce(null);
+          res.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
       res.on('end', () => {
         try {
           const json = JSON.parse(Buffer.concat(chunks).toString());

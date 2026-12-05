@@ -223,7 +223,7 @@ const { healthResponse, reflectEndpoints, handleManagementEndpoint } = createMan
   ),
   isModelFetchComplete: () => isModelFetchComplete(),
   getProviderDiscoveryState: provider => getProviderDiscoveryState(provider),
-  waitForProviderDiscovery: (provider, timeoutMs) => waitForProviderDiscovery(provider, timeoutMs),
+  waitForProviderDiscovery: (provider, timeoutMs, signal) => waitForProviderDiscovery(provider, timeoutMs, signal),
   waitForPricingCatalogue: () => pricingCatalogueReady,
   getKeyValidationState: () => ({ complete: isKeyValidationComplete(), results: keyValidationResults }),
   getLimiter: () => limiter,

@@ -149,6 +149,9 @@ function createSelectModelHandler({
   eligibilityStore,
 }) {
   return async function handleSelectModel(req, res) {
+    const controller = new AbortController();
+    const onClose = () => controller.abort();
+    res.once('close', onClose);
     try {
       const rawBody = await readBoundedJsonBody(req, selectModelMaxBodyBytes, selectModelBodyReadTimeoutMs);
       const request = validateSelectModelRequest(rawBody);
@@ -157,7 +160,8 @@ function createSelectModelHandler({
         getCachedModels,
         getRoutingModelMetadata,
         getProviderDiscoveryState,
-        waitForProviderDiscovery,
+        waitForProviderDiscovery: (provider, timeoutMs) =>
+          waitForProviderDiscovery(provider, timeoutMs, controller.signal),
         waitForPricingCatalogue,
         modelPolicy,
         discoveryWaitMs: selectModelDiscoveryWaitMs,
@@ -195,6 +199,8 @@ function createSelectModelHandler({
           message: 'Model selection failed',
         },
       });
+    } finally {
+      res.removeListener('close', onClose);
     }
   };
 }
