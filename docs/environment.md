@@ -89,7 +89,8 @@ temporary `--user-data-dir`. No host Chrome configuration or credentials are
 copied. `XDG_CONFIG_HOME` remains unchanged for other tools; Chromium uses the
 more specific `CHROME_CONFIG_HOME`.
 
-An explicit `CHROME_CONFIG_HOME` is preserved, not cleaned up by AWF, and must
+`CHROME_CONFIG_HOME` from `--env` takes precedence over `--env-file`, which
+takes precedence over the host value. A nonempty value is preserved, not cleaned up by AWF, and must
 be an absolute directory writable inside the sandbox. The entrypoint creates
 the directory if needed and checks an actual temporary-directory create/remove
 as the command user; an unusable override fails startup with an actionable

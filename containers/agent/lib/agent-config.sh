@@ -4,6 +4,7 @@
 configure_chromium_config() {
   # Run after privilege drop, in the command's filesystem view. Chromium's
   # Crashpad uses the default config home even with a temporary user-data-dir.
+  local PATH=/usr/bin:/bin
   if [ -z "${CHROME_CONFIG_HOME:-}" ]; then
     CHROME_CONFIG_HOME="$(mktemp -d /tmp/awf-chromium.XXXXXX)" || return 1
     export CHROME_CONFIG_HOME

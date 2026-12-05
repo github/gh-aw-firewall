@@ -52,6 +52,25 @@ describe('agent Chromium configuration', () => {
     expect(fs.readdirSync(root)).toEqual([]);
   });
 
+  it('uses system utilities without changing the command PATH', () => {
+    for (const override of ['', path.join(directory, 'configured')]) {
+      const result = spawnSync('/bin/bash', ['-c', [
+        'source "$1"',
+        'configure_chromium_config || exit 1',
+        'printf "%s\\n%s\\n" "$CHROME_CONFIG_HOME" "$PATH"',
+      ].join('\n'), 'chromium-test', entrypoint], {
+        encoding: 'utf8',
+        env: { ...process.env, PATH: '/nonexistent', CHROME_CONFIG_HOME: override },
+      });
+      expect(result.status).toBe(0);
+      const [root, commandPath] = result.stdout.trim().split('\n');
+      if (!override) privateDirectories.push(root);
+      else expect(root).toBe(override);
+      expect(fs.readdirSync(root)).toEqual([]);
+      expect(commandPath).toBe('/nonexistent');
+    }
+  });
+
   it('uses browser-private storage without redirecting XDG configuration for other tools', () => {
     const result = configure({ XDG_CONFIG_HOME: '/nonexistent/xdg' });
     expect(result.status).toBe(0);
