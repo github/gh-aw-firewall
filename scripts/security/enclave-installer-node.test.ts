@@ -69,8 +69,8 @@ printf '%s\\n' '${metadata}'
   });
 
   it.each([
-    ['linux:x64:20.19.0', true], ['linux:x64:22.0.0', true],
-    ['linux:x64:20.18.9', false], ['linux:x64:18.20.0', false],
+    ['linux:x64:22.0.0', true], ['linux:x64:24.1.0', true],
+    ['linux:x64:21.7.3', false], ['linux:x64:20.19.0', false],
     ['linux:arm64:24.1.0', false], ['darwin:x64:24.1.0', false],
     ['linux:x64:24.1.0-rc.1', false], ['garbage', false],
   ])('checks actual runtime metadata %s', (metadata, accepted) => {
@@ -160,7 +160,7 @@ printf '%s\\n' '${metadata}'
       resolve_node
     `, [install]);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('No trusted compatible Node >=20.19');
+    expect(result.stderr).toContain('No trusted compatible Node >=22');
     expect(result.stdout).toBe('');
   });
 
@@ -195,7 +195,7 @@ printf '  Candidate: 22.0.0-1\\n'
     expect(fs.readFileSync(log, 'utf8')).toBe('update\ninstall -y --no-install-recommends nodejs\n');
   });
 
-  it.each(['(none)', '18.19.0-1'])('uses NodeSource when the authenticated APT candidate is %s', initialCandidate => {
+  it.each(['(none)', '20.19.0-1'])('uses NodeSource when the authenticated APT candidate is %s', initialCandidate => {
     const apt = path.join(temp, 'apt-get');
     const aptCache = path.join(temp, 'apt-cache');
     const aptLog = path.join(temp, 'apt.log');
@@ -251,7 +251,7 @@ fi
       install_node
     `, [apt, aptCache]);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('No compatible Node >=20.19 APT candidate');
+    expect(result.stderr).toContain('No compatible Node >=22 APT candidate');
     expect(fs.readFileSync(log, 'utf8')).toBe('update\n');
   });
 
