@@ -350,6 +350,9 @@ AWFEOF
     printf 'export USER=%q\n' "${CHROOT_USER_OVERRIDE}" >> "/host${SCRIPT_FILE}"
     printf 'export LOGNAME=%q\n' "${CHROOT_USER_OVERRIDE}" >> "/host${SCRIPT_FILE}"
   fi
+  # Initialize browser state as the mapped user, not root against host binds.
+  declare -f configure_chromium_config >> "/host${SCRIPT_FILE}"
+  echo 'configure_chromium_config || exit 1' >> "/host${SCRIPT_FILE}"
   # Append the actual command arguments
   # Docker CMD passes commands as ['/bin/bash', '-c', 'command_string'].
   # Instead of writing the full [bash, -c, cmd] via printf '%q' (which creates

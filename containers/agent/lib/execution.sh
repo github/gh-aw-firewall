@@ -442,10 +442,12 @@ run_non_chroot_command() {
   export LD_PRELOAD=/usr/local/lib/one-shot-token.so
 
   check_host_runtime_ipc || exit 1
+  local browser_setup
+  browser_setup="$(declare -f configure_chromium_config)"$'\n''configure_chromium_config || exit 1; exec "$@"'
   if [ -n "$CAPS_TO_DROP" ]; then
-    run_command_with_stdout run_agent_with_token_protection capsh --drop=$CAPS_TO_DROP -- -c "exec gosu awfuser $(printf '%q ' "$@")"
+    run_command_with_stdout run_agent_with_token_protection capsh --drop=$CAPS_TO_DROP -- -c "exec gosu awfuser /bin/bash -c $(printf '%q ' "$browser_setup" -- "$@")"
   else
     # No capabilities to drop - just switch to unprivileged user
-    run_command_with_stdout run_agent_with_token_protection gosu awfuser "$@"
+    run_command_with_stdout run_agent_with_token_protection gosu awfuser /bin/bash -c "$browser_setup" -- "$@"
   fi
 }

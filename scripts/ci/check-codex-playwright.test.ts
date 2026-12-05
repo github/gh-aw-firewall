@@ -35,12 +35,19 @@ describe('Codex Playwright title check', () => {
 
   it('uses provisioned Chromium, explicit smoke-only sandbox options, and the AWF proxy', () => {
     let configFile!: string;
+    let chromeConfigHome!: string;
     let config: { browser: unknown };
-    spawn.mockImplementation((_command: string, args: string[]) => {
+    const originalChromeConfigHome = process.env.CHROME_CONFIG_HOME;
+    spawn.mockImplementation((_command: string, args: string[], options: { env: NodeJS.ProcessEnv }) => {
       if (args.includes('open')) {
         configFile = args.find(arg => arg.startsWith('--config='))!.slice('--config='.length);
         config = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+        chromeConfigHome = options.env.CHROME_CONFIG_HOME!;
+        expect(path.dirname(chromeConfigHome)).toBe(path.dirname(configFile));
+        expect(fs.statSync(chromeConfigHome).mode & 0o777).toBe(0o700);
       }
+      expect(options.env.CHROME_CONFIG_HOME).toBe(chromeConfigHome);
+      expect(options.env.HTTPS_PROXY).toBe(process.env.HTTPS_PROXY);
       expect(console.log).not.toHaveBeenCalled();
       return { status: 0, stdout: args.includes('eval') ? '"GitHub"' : args.includes('close') ? closeResult(args) : '', stderr: '' };
     });
@@ -61,20 +68,27 @@ describe('Codex Playwright title check', () => {
     expect(spawn.mock.calls[0][2]).toMatchObject({ timeout: 90000 });
     expect(console.log).toHaveBeenCalledWith('Playwright GitHub title check: PASS');
     expect(fs.existsSync(path.dirname(configFile))).toBe(false);
+    expect(fs.existsSync(chromeConfigHome)).toBe(false);
+    expect(process.env.CHROME_CONFIG_HOME).toBe(originalChromeConfigHome);
   });
 
   it.each([
     ['SUID launch failure', 1, 'The SUID sandbox helper binary was found'],
     ['zero-exit launch error', 0, 'Missing Chromium'],
   ])('fails closed on %s even when close also fails', (_name, status, stderr) => {
-    spawn.mockImplementation((_command: string, args: string[]) => ({
-      status: args.includes('open') ? status : 1,
-      stdout: status === 0 && args.includes('open') ? '### Error\nLaunch failed' : '',
-      stderr, signal: null,
-    }));
+    let chromeConfigHome!: string;
+    spawn.mockImplementation((_command: string, args: string[], options: { env: NodeJS.ProcessEnv }) => {
+      if (args.includes('open')) chromeConfigHome = options.env.CHROME_CONFIG_HOME!;
+      return {
+        status: args.includes('open') ? status : 1,
+        stdout: status === 0 && args.includes('open') ? '### Error\nLaunch failed' : '',
+        stderr, signal: null,
+      };
+    });
     expect(runCheck).toThrow(new RegExp(`playwright-cli open failed.*${stderr}`));
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining('cleanup also failed: playwright-cli close failed'));
     expect(console.log).not.toHaveBeenCalled();
+    expect(fs.existsSync(chromeConfigHome)).toBe(false);
   });
 
   it.each([
