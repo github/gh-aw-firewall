@@ -101,6 +101,9 @@ an older merge updated after its merge window closes is refreshed before
 receipts are applied. Incomplete update searches fail without advancing any
 cursor.
 
+Unless a boundary adapter explicitly sets a smaller per-run review cap, use the
+following default; a smaller cap must retain first-time priority, deferred
+rotation, receipts and full backlog visibility.
 Work from `reviewQueue.firstTime` first, up to 50 candidates. Only if fewer than
 50 first-time candidates are available, review up to 10 from the separately
 rotated `reviewQueue.deferred` list, without exceeding 50 total. `pending`
