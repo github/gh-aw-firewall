@@ -44,6 +44,22 @@ describe('parseDnsServers', () => {
   it('accepts mixed IPv4 and IPv6 servers', () => {
     expect(parseDnsServers('8.8.8.8,::1')).toEqual(['8.8.8.8', '::1']);
   });
+
+  it.each([
+    'not:an:ipv6',
+    ':::1',
+    '2001:db8::g',
+    '2001:4860:4860:8888',
+    '2001:db8::1/64',
+    '[::1]',
+  ])('rejects malformed IPv6 address %s with the exact error', (server) => {
+    expect(() => parseDnsServers(server)).toThrow(new Error(`Invalid DNS server IP address: ${server}`));
+  });
+
+  it('rejects a malformed IPv6 entry even when a valid server precedes it', () => {
+    expect(() => parseDnsServers('2001:4860:4860::8888,2001:db8::g'))
+      .toThrow('Invalid DNS server IP address: 2001:db8::g');
+  });
 });
 
 describe('parseDnsOverHttps', () => {

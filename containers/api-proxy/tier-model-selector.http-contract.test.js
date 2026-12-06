@@ -26,6 +26,42 @@ describe('shared tier-fallback core and POST /select-model', () => {
   setupTierModelSelectorTests();
 
   describe('HTTP contract: /reflect discovery, schema bounds, unsupported_provider, and readiness states', () => {
+    it('cancels a discovery wait when the client disconnects', async () => {
+      const state = require('./provider-discovery-state');
+      state.resetModelCacheState();
+      const adapter = createOpenAIAdapter({ OPENAI_API_KEY: 'sk-test' });
+      let notifyWait;
+      const started = new Promise(resolve => { notifyWait = resolve; });
+      let waiting;
+      const handlers = makeManagementHandlers({
+        adapters: [adapter],
+        discoveryStates: { openai: 'pending' },
+        waitForProviderDiscovery: (provider, timeout, signal) => {
+          waiting = state.waitForProviderDiscovery(provider, timeout, signal);
+          notifyWait();
+          return waiting;
+        },
+        selectModelDiscoveryWaitMs: 5_000,
+      });
+      const srv = await createTestServer(handlers);
+      const req = http.request({ hostname: '127.0.0.1', port: srv.port, path: '/select-model', method: 'POST' });
+      req.on('error', () => {});
+      try {
+        req.end(JSON.stringify({ provider: 'openai', supported_efforts: ['medium'] }));
+        await started;
+        req.destroy();
+        const result = await Promise.race([
+          waiting,
+          new Promise(resolve => setTimeout(() => resolve('not_cancelled'), 500)),
+        ]);
+        expect(result).toBe('pending');
+      } finally {
+        req.destroy();
+        state.resetModelCacheState();
+        await srv.close();
+      }
+    });
+
     it('advertises /select-model and only configured native/Copilot providers in /reflect', async () => {
       const copilotNative = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
       const openaiCustom = createOpenAIAdapter({ OPENAI_API_KEY: 'sk-test', OPENAI_API_TARGET: 'custom.openai.example' });
@@ -98,7 +134,7 @@ describe('shared tier-fallback core and POST /select-model', () => {
             },
           });
           await new Promise(resolve => setTimeout(resolve, 20));
-          expect(waitForProviderDiscovery).toHaveBeenCalledWith('openai', 50);
+          expect(waitForProviderDiscovery).toHaveBeenCalledWith('openai', 50, expect.any(AbortSignal));
           expect(waitForPricingCatalogue).toHaveBeenCalledTimes(1);
 
           releasePricingCatalogue();
@@ -251,7 +287,7 @@ describe('shared tier-fallback core and POST /select-model', () => {
           provider: 'openai',
           discovery_state: 'pending',
         });
-        expect(waitSpy).toHaveBeenCalledWith('openai', 25);
+        expect(waitSpy).toHaveBeenCalledWith('openai', 25, expect.any(AbortSignal));
 
         const readyEmptyResp = await sendHttpRequest(srv.port, {
           body: { provider: 'anthropic', supported_efforts: ['medium'] },
