@@ -126,7 +126,7 @@ sudo awf --allow-domains github.com -- curl https://api.github.com
 
 # Credentials are hidden automatically
 sudo awf --allow-domains github.com -- cat ~/.docker/config.json
-# Output: (empty file)
+# Output: No such file or directory (the default mask is pruned; see below)
 ```
 
 ### Custom Mounts
@@ -233,11 +233,13 @@ $ ls ~/
 # Start AWF with a simple command
 sudo awf --allow-domains github.com -- bash -c 'cat ~/.docker/config.json; echo "Exit: $?"'
 
-# Expected output:
-# (empty line)
-# Exit: 0
+# Expected output by default:
+# cat: ...: No such file or directory
+# Exit: 1
 
-# Depending on whether the mask is mountable, the file is empty or absent.
+# In the default layout the ~/.docker/config.json mask has no host source behind
+# the empty chroot home, so AWF prunes it and the file is absent. A kept mask
+# (for example, when the path is reachable through a mounted bind) reads as empty.
 # Do not print credential contents when verifying access.
 ```
 
@@ -319,7 +321,7 @@ awf --mount /etc/custom:/etc/custom:ro --allow-domains github.com -- cat /etc/cu
 5. **Test credential hiding** - Verify credentials are inaccessible:
    ```bash
    sudo awf --allow-domains github.com -- cat ~/.docker/config.json
-   # Should output empty file
+   # Should fail with "No such file or directory" (the file is absent, not empty)
    ```
 
 ## Advanced: How /dev/null Mounting Works
@@ -331,7 +333,7 @@ volumes:
   - /dev/null:/path/to/credential:ro
 ```
 
-**What happens:**
+**What happens when the overlay is retained:**
 1. Docker creates a bind mount from `/dev/null` to the target path
 2. Reads from the target path return empty content (from `/dev/null`)
 3. Writes are blocked (`:ro` mode)
@@ -339,9 +341,10 @@ volumes:
 5. No errors are raised (file "exists" but is empty)
 
 **Why it works:**
-- Prompt injection commands like `cat ~/.docker/config.json` succeed but return no data
-- No "file not found" errors that might alert the agent something is wrong
-- The agent sees a normal file system, just with empty credential files
+- A retained overlay makes reads return no credential data.
+- When a missing target is behind an inspectable bind, AWF prunes the overlay
+  rather than creating a host placeholder. In the default layout,
+  `~/.docker/config.json` is absent, so `cat` reports a file-not-found error.
 
 ## Implementation Details
 
