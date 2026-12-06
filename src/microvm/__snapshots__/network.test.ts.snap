@@ -1,0 +1,85 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`microVM nftables policy preserves the complete TAP ruleset 1`] = `
+"table inet awf_vm_313b765c685c {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    iifname "lo" accept
+    ct state established,related accept
+  }
+  chain output {
+    type filter hook output priority filter; policy drop;
+    oifname "lo" accept
+    ct state established,related accept
+  }
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+    ct state invalid counter drop
+    iifname "vmt313b765c685c" ether saddr != 02:68:5c:db:94:56 counter drop
+    iifname "vmt313b765c685c" ip saddr != 100.109.217.114 counter drop
+    iifname "vmt313b765c685c" ip daddr 169.254.0.0/16 counter drop
+    iifname "vmt313b765c685c" ip daddr 224.0.0.0/4 counter drop
+    iifname "vmt313b765c685c" ip daddr 172.30.0.1 counter drop
+    iifname "vmt313b765c685c" ip daddr 172.30.0.20 counter drop
+    iifname "vmt313b765c685c" udp dport 53 counter drop
+    iifname "vmt313b765c685c" tcp dport 53 counter drop
+    iifname "vmn313b765c685c" oifname "vmt313b765c685c" ip daddr 100.109.217.114 ct state established,related counter accept
+    iifname "vmt313b765c685c" oifname "vmn313b765c685c" ether saddr 02:68:5c:db:94:56 ip saddr 100.109.217.114 ip daddr 172.30.0.10 tcp dport 3128 ct state new,established counter accept
+    iifname "vmt313b765c685c" oifname "vmn313b765c685c" ether saddr 02:68:5c:db:94:56 ip saddr 100.109.217.114 ip daddr 172.30.0.30 tcp dport 10000 ct state new,established counter accept
+    iifname "vmt313b765c685c" oifname "vmn313b765c685c" ether saddr 02:68:5c:db:94:56 ip saddr 100.109.217.114 ip daddr 172.30.0.30 tcp dport 10001 ct state new,established counter accept
+    iifname "vmt313b765c685c" oifname "vmn313b765c685c" ether saddr 02:68:5c:db:94:56 ip saddr 100.109.217.114 ip daddr 172.30.0.30 tcp dport 10002 ct state new,established counter accept
+    iifname "vmt313b765c685c" oifname "vmn313b765c685c" ether saddr 02:68:5c:db:94:56 ip saddr 100.109.217.114 ip daddr 172.30.0.30 tcp dport 10003 ct state new,established counter accept
+    iifname "vmt313b765c685c" oifname "vmn313b765c685c" ether saddr 02:68:5c:db:94:56 ip saddr 100.109.217.114 ip daddr 172.30.0.30 tcp dport 10004 ct state new,established counter accept
+    iifname "vmt313b765c685c" oifname "vmn313b765c685c" ether saddr 02:68:5c:db:94:56 ip saddr 100.109.217.114 ip daddr 172.30.0.30 tcp dport 10005 ct state new,established counter accept
+    iifname "vmt313b765c685c" oifname "vmn313b765c685c" ether saddr 02:68:5c:db:94:56 ip saddr 100.109.217.114 ip daddr 172.30.0.60 tcp dport 8443 ct state new,established counter accept
+  }
+  chain prerouting {
+    type nat hook prerouting priority dstnat; policy accept;
+  }
+  chain postrouting {
+    type nat hook postrouting priority srcnat; policy accept;
+    iifname "vmt313b765c685c" oifname "vmn313b765c685c" ip saddr 100.109.217.114 ip daddr 172.30.0.10 tcp dport 3128 snat to 172.30.0.20
+    iifname "vmt313b765c685c" oifname "vmn313b765c685c" ip saddr 100.109.217.114 ip daddr 172.30.0.30 tcp dport 10000 snat to 172.30.0.20
+    iifname "vmt313b765c685c" oifname "vmn313b765c685c" ip saddr 100.109.217.114 ip daddr 172.30.0.30 tcp dport 10001 snat to 172.30.0.20
+    iifname "vmt313b765c685c" oifname "vmn313b765c685c" ip saddr 100.109.217.114 ip daddr 172.30.0.30 tcp dport 10002 snat to 172.30.0.20
+    iifname "vmt313b765c685c" oifname "vmn313b765c685c" ip saddr 100.109.217.114 ip daddr 172.30.0.30 tcp dport 10003 snat to 172.30.0.20
+    iifname "vmt313b765c685c" oifname "vmn313b765c685c" ip saddr 100.109.217.114 ip daddr 172.30.0.30 tcp dport 10004 snat to 172.30.0.20
+    iifname "vmt313b765c685c" oifname "vmn313b765c685c" ip saddr 100.109.217.114 ip daddr 172.30.0.30 tcp dport 10005 snat to 172.30.0.20
+    iifname "vmt313b765c685c" oifname "vmn313b765c685c" ip saddr 100.109.217.114 ip daddr 172.30.0.60 tcp dport 8443 snat to 172.30.0.20
+  }
+}
+"
+`;
+
+exports[`microVM nftables policy preserves the complete host socket ruleset 1`] = `
+"table inet awf_vm_313b765c685c {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    iifname "lo" accept
+    ct state established,related accept
+  }
+  chain output {
+    type filter hook output priority filter; policy drop;
+    oifname "lo" accept
+    ct state established,related accept
+    oifname "vmn313b765c685c" ip daddr 169.254.0.0/16 counter drop
+    oifname "vmn313b765c685c" ip daddr 224.0.0.0/4 counter drop
+    oifname "vmn313b765c685c" ip daddr 172.30.0.1 counter drop
+    oifname "vmn313b765c685c" ip daddr 172.30.0.20 counter drop
+    oifname "vmn313b765c685c" udp dport 53 counter drop
+    oifname "vmn313b765c685c" tcp dport 53 counter drop
+    oifname "vmn313b765c685c" ip daddr 172.30.0.10 tcp dport 3128 ct state new,established counter accept
+    oifname "vmn313b765c685c" ip daddr 172.30.0.30 tcp dport 10000 ct state new,established counter accept
+    oifname "vmn313b765c685c" ip daddr 172.30.0.30 tcp dport 10001 ct state new,established counter accept
+    oifname "vmn313b765c685c" ip daddr 172.30.0.30 tcp dport 10002 ct state new,established counter accept
+    oifname "vmn313b765c685c" ip daddr 172.30.0.30 tcp dport 10003 ct state new,established counter accept
+    oifname "vmn313b765c685c" ip daddr 172.30.0.30 tcp dport 10004 ct state new,established counter accept
+    oifname "vmn313b765c685c" ip daddr 172.30.0.30 tcp dport 10005 ct state new,established counter accept
+    oifname "vmn313b765c685c" ip daddr 172.30.0.60 tcp dport 8443 ct state new,established counter accept
+  }
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+  }
+}
+"
+`;

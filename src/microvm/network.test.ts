@@ -151,6 +151,18 @@ describe('microVM network planning', () => {
 });
 
 describe('microVM nftables policy', () => {
+  it.each([
+    ['TAP', true],
+    ['host socket', false],
+  ])('preserves the complete %s ruleset', (_mode, createTap) => {
+    const plan = createPlan('golden-rules', {
+      createTap,
+      controlPeer: { ip: '172.30.0.60', ports: [8443] },
+    });
+
+    expect(generateMicrovmNftRuleset(plan)).toMatchSnapshot();
+  });
+
   it('installs default-drop policy with exact endpoint, identity, and return rules', () => {
     const plan = createPlan();
     const ruleset = generateMicrovmNftRuleset(plan);
