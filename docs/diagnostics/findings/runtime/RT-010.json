@@ -1,0 +1,35 @@
+{
+  "$schema": "../../schema.json",
+  "id": "RT-010",
+  "boundary": "runtime",
+  "title": "pnpm from pnpm/action-setup is not visible inside the Compose agent sandbox",
+  "symptoms": [
+    "pnpm: command not found inside the agent after pnpm/action-setup ran in pre-agent steps",
+    "corepack pnpm fails to download pnpm through the sandbox proxy"
+  ],
+  "conditions": [
+    "pnpm/action-setup uses its default install directory (~/setup-pnpm) rather than a runner tool-cache destination",
+    "The agent runs in a Docker or gVisor Compose sandbox with the selective home-directory mount policy, so ~/setup-pnpm is not mounted even when its bin directory is on PATH",
+    "The corepack fallback requires registry access that the firewall does not grant, so it fails with EAI_AGAIN"
+  ],
+  "affects": { "runner": "any", "runtime": "docker", "provider": "any", "authMode": "any" },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "workaround",
+  "rootCause": "pnpm/action-setup installs to ~/setup-pnpm by default, a directory the Compose selective home mount policy does not expose. A $GITHUB_PATH entry is recovered on the sandbox PATH, but the target does not exist inside the sandbox. Installing into ${{ runner.tool_cache }}/pnpm places the install under the RUNNER_TOOL_CACHE directory that AWF already mounts read-only at the same absolute path. The original corepack EAI_AGAIN cause remains unverified; a DNS or proxy failure does not by itself establish an explicit registry policy denial, and no allowlist change is recommended by this record.",
+  "probe": {
+    "command": "sh -c 'p=$(command -v pnpm 2>/dev/null) || p=; if [ -n \"$p\" ]; then echo pnpm-on-path; case \"$p\" in */setup-pnpm/*) echo pnpm-from-home-setup-dir;; *) echo pnpm-from-other-path;; esac; else echo pnpm-not-on-path; fi; if [ -d \"${RUNNER_TOOL_CACHE:-/__no_tool_cache__}\" ]; then echo tool-cache-visible; else echo tool-cache-not-visible; fi'",
+    "expect": "Run inside AWF in place of the failing command, with the same configuration. Workaround-confirming output is pnpm-on-path with pnpm-from-other-path and tool-cache-visible after the dest change. pnpm-from-home-setup-dir or pnpm-not-on-path indicates the default install location is still in use. This read-only check does not prove that a later pnpm invocation succeeds or that the corepack download path works.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Document and use the workaround in the existing pnpm/action-setup step: set with.dest to ${{ runner.tool_cache }}/pnpm, and keep the action pin and other inputs. Do not install or update pnpm inside the read-only tool cache from the agent, and do not mount the host home or ~/setup-pnpm to satisfy the lookup. Do not relax the registry allowlist for corepack without separate evidence that a policy denial, rather than a DNS or proxy failure, is the cause.",
+  "references": [
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/12463", "title": "Document pnpm tool-cache setup and cover sandbox visibility" },
+    { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/12441", "title": "[awf] agent sandbox: pnpm from pnpm/action-setup not visible to agent" },
+    { "kind": "doc", "ref": "docs/troubleshooting.md", "title": "pnpm / Corepack issues: pnpm/action-setup tool-cache workaround" },
+    { "kind": "test", "ref": "src/services/agent-volumes-toolchain.test.ts", "title": "pnpm in the tool cache is exposed without exposing ~/setup-pnpm" }
+  ],
+  "related": ["RT-007"],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2026-12-09"
+}
