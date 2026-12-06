@@ -142,6 +142,68 @@ describe('Cloud Hypervisor enclave artifact manifest', () => {
     },
   );
 
+  it.each([manifest(), legacyManifest(), sharedV2()])(
+    'preserves validated release and compatibility metadata across layouts', contents => {
+      const input = JSON.parse(contents);
+      const parsed = parseCloudHypervisorEnclaveArtifactManifest(contents, releaseTag);
+      expect(parsed.release).toEqual(input.release);
+      expect(parsed.compatibility).toEqual(input.compatibility);
+    },
+  );
+
+  it.each([
+    ['', 'must be a non-empty string'],
+    [null, 'must be a non-empty string'],
+    [123, 'must be a non-empty string'],
+    [['b'.repeat(40)], 'must be a non-empty string'],
+    ['B'.repeat(40), 'must be a lowercase 40-character Git SHA'],
+    ['b'.repeat(39), 'must be a lowercase 40-character Git SHA'],
+    ['b'.repeat(41), 'must be a lowercase 40-character Git SHA'],
+  ])('rejects an invalid source commit %j', (sourceCommit, expected) => {
+    const input = JSON.parse(manifest());
+    input.release.sourceCommit = sourceCommit;
+    expect(() => parseCloudHypervisorEnclaveArtifactManifest(JSON.stringify(input), releaseTag))
+      .toThrow(`manifest.release.sourceCommit ${expected}`);
+  });
+
+  it.each([
+    ['release', 'repository'],
+    ['release', 'workflow'],
+    ['release', 'tag'],
+    ['release', 'sourceCommit'],
+    ['compatibility', 'cloudHypervisorVersion'],
+    ['compatibility', 'kernelVersion'],
+    ['compatibility', 'supervisorVersion'],
+  ])('rejects a missing pin field %s.%s', (section, field) => {
+    const input = JSON.parse(manifest());
+    delete input[section][field];
+    expect(() => parseCloudHypervisorEnclaveArtifactManifest(JSON.stringify(input), releaseTag))
+      .toThrow(`manifest.${section} must contain exactly:`);
+  });
+
+  it.each([
+    ['candidate', 'test-cloud-hypervisor.yml', 'Candidate enclave manifest requires the exact compiled source and shared schema'],
+    ['regression', 'daily-agent-runtime-regression.yml', 'Regression enclave artifacts require the shared rootfs from the compiled main commit'],
+  ])('enforces the %s compiled commit and shared schema pins', (profile, workflowFile, expected) => {
+    const sourceCommit = 'b'.repeat(40);
+    const tag = `v0.0.0-${profile}.${sourceCommit}`;
+    const workflow = `github/gh-aw-firewall/.github/workflows/${workflowFile}`;
+    jest.isolateModules(() => {
+      jest.doMock('./artifact-compatibility.json', () => ({ releaseTag: tag, signerWorkflow: workflow }));
+      try {
+        const pins: typeof import('./enclave-artifact-manifest-pins') =
+          jest.requireActual('./enclave-artifact-manifest-pins');
+        const release = { repository: 'github/gh-aw-firewall', workflow, tag, sourceCommit };
+        expect(pins.parseRelease(release, 2, tag)).toEqual(release);
+        expect(() => pins.parseRelease(release, 1, tag)).toThrow(expected);
+        expect(() => pins.parseRelease({ ...release, sourceCommit: 'c'.repeat(40) }, 2, tag))
+          .toThrow(expected);
+      } finally {
+        jest.dontMock('./artifact-compatibility.json');
+      }
+    });
+  });
+
   it('binds both role entrypoints to the same enclave rootfs', () => {
     const parsed = parseCloudHypervisorEnclaveArtifactManifest(manifest(), releaseTag);
     expect(enclaveRootfsArtifactForRole(parsed, 'script')).toEqual(
