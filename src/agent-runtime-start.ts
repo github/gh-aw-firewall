@@ -1,6 +1,30 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { resolveRunnerVisibleHostPath } from './services/host-path-prefix';
+
+function isPathWithin(parent: string, child: string): boolean {
+  const relative = path.relative(parent, child);
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+}
+
+function isSecureOwnerOnlyDirectory(dirPath: string): boolean {
+  const stats = fs.statSync(dirPath);
+  if (!stats.isDirectory()) return false;
+  const effectiveUid = process.geteuid?.();
+  if (effectiveUid !== undefined && stats.uid !== effectiveUid) return false;
+  return (stats.mode & 0o022) === 0;
+}
+
+function nearestExistingAncestor(targetPath: string): string {
+  let current = path.resolve(targetPath);
+  while (!fs.existsSync(current)) {
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return current;
+}
 
 function resolveAgentRuntimeStartFile(workDir: string, proxyLogsDir?: string, dockerHostPathPrefix?: string): string {
   const logsDir = path.join(proxyLogsDir || workDir, 'api-proxy-logs');
@@ -17,6 +41,12 @@ export function ensureAgentRuntimeStartMarker(
   const markerDir = path.dirname(markerPath);
   let directoryDescriptor: number | undefined;
   try {
+    const tempRoot = path.resolve(os.tmpdir());
+    const resolvedMarkerDir = path.resolve(markerDir);
+    if (isPathWithin(tempRoot, resolvedMarkerDir)) {
+      const existingAncestor = nearestExistingAncestor(resolvedMarkerDir);
+      if (!isSecureOwnerOnlyDirectory(existingAncestor)) return undefined;
+    }
     fs.mkdirSync(markerDir, { recursive: true, mode: 0o700 });
     directoryDescriptor = fs.openSync(markerDir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
     if (fs.fstatSync(directoryDescriptor).uid !== process.geteuid?.()) return undefined;
