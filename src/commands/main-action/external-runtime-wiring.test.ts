@@ -48,6 +48,7 @@ describe('main action runtime wiring', () => {
   }
 
   it('selects Docker harness dependencies and preserves optional capture arguments', async () => {
+    config = { ...config, dockerHostPathPrefix: '/tmp' };
     const probeHarness = jest.fn();
     const releaseHarness = jest.fn();
     jest.mocked(createDockerHarnessObservation).mockReturnValue({ probeHarness, releaseHarness });
@@ -58,12 +59,12 @@ describe('main action runtime wiring', () => {
     expect(dependencies.startContainers).toBe(startContainers);
     await dependencies.runAgentCommand(config.workDir, config.allowedDomains);
     expect(runAgentCommand).toHaveBeenLastCalledWith(
-      config.workDir, config.allowedDomains, undefined, undefined, config.containerRuntime,
+      config.workDir, config.allowedDomains, undefined, undefined, config.containerRuntime, undefined, '/tmp',
     );
     const capture = {} as ProtectedCommandOutputCapture;
     await dependencies.runAgentCommand(config.workDir, config.allowedDomains, '/logs', 3, capture);
     expect(runAgentCommand).toHaveBeenLastCalledWith(
-      config.workDir, config.allowedDomains, '/logs', 3, config.containerRuntime, capture,
+      config.workDir, config.allowedDomains, '/logs', 3, config.containerRuntime, capture, '/tmp',
     );
   });
 

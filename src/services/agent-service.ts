@@ -14,8 +14,6 @@ import { logger } from '../logger';
 import { dockerSensitiveTmpfs } from '../sensitive-paths';
 import { WrapperConfig } from '../types';
 import { NetworkConfig, ImageBuildConfig } from './squid-service';
-import { resolveLogPaths } from '../log-paths';
-import { AGENT_RUNTIME_START_FILE } from '../agent-runtime-start';
 import { withInputPreflight } from '../input-preflight';
 import { harnessContext } from '../harness-observation';
 import {
@@ -113,18 +111,6 @@ function buildAgentSecurityConfig(config: WrapperConfig): any {
  */
 export function buildAgentService(params: AgentServiceParams): any {
   const { config, networkConfig, environment, agentVolumes, dnsServers, imageConfig } = params;
-  const hasAgentRuntimeClock = config.enableApiProxy && config.agentTimeout !== undefined;
-  const agentRuntimeVolumes = hasAgentRuntimeClock
-    ? applyHostPathPrefixToVolumes(
-      [`${path.join(resolveLogPaths(config).apiProxyLogs, 'agent-runtime')}:/run/awf-runtime:rw`],
-      config.dockerHostPathPrefix,
-    )
-    : [];
-  agentVolumes.push(...agentRuntimeVolumes);
-  if (hasAgentRuntimeClock) {
-    environment.AWF_AGENT_RUNTIME_START_FILE = AGENT_RUNTIME_START_FILE;
-  }
-
   // Agent service configuration
   const agentService: any = {
     container_name: AGENT_CONTAINER_NAME,

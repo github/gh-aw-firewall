@@ -2522,7 +2522,9 @@ apiProxy:
   maxAiCredits: 25
 ```
 
-`apiProxy.steering.budget` (default `true`) is the single switch for advisory warnings at 80%, 90%, 95%, and 99% of each budget, plus one "little left" notice per kind (see below); `maxAiCredits` does not enable or disable them. Each kind of notice also needs its own budget: credit notices use `maxAiCredits` or the hard cap, and time notices are sent only when `container.agentTimeout` (CLI: `--agent-timeout`) is set. Credit thresholds use the lower of `maxAiCredits` and the operator-controlled hard cap (10,000 credits by default), or the hard cap alone when no credit budget is configured. Runtime steering uses the actual agent start marker, not the first model request. Host timeout enforcement uses a separate host-controlled deadline and does not trust the agent-writable marker.
+`apiProxy.steering.budget` (default `true`) is the single switch for advisory warnings at 80%, 90%, 95%, and 99% of each budget, plus one "little left" notice per kind (see below); `maxAiCredits` does not enable or disable them. Each kind of notice also needs its own budget: credit notices use `maxAiCredits` or the hard cap, and time notices require `container.agentTimeout` (CLI: `--agent-timeout`) or `apiProxy.steering.deadlineMs`. Credit thresholds use the lower of `maxAiCredits` and the operator-controlled hard cap (10,000 credits by default), or the hard cap alone when no credit budget is configured. For Docker and gVisor, runtime steering uses the host start published when enforcement begins, not an entrypoint marker or the first model request. Enforcement never reads the shared marker.
+
+`apiProxy.steering.deadlineMs` is an optional absolute Unix timestamp in milliseconds for advisory notices, for example an earlier GitHub Actions step deadline. Steering uses the earlier of this timestamp and AWF's hard deadline. It works without a hard timeout and does not change AWF's hard-stop duration. Other runtimes retain their advisory start at the host execution handoff. See [the configuration specification](awf-config-spec.md#101-budget-steering).
 
 To turn notices off, set `apiProxy.steering.budget: false` (CLI: `--no-steering-budget`). Omitting the field leaves them on; `apiProxy.steering.budget: true` (CLI: `--steering-budget`) states the default explicitly. `apiProxy.enableTokenSteering` (CLI: `--enable-token-steering`) remains an alias for `apiProxy.steering.budget`; setting the two to different values is a configuration error. The CLI/config value is the only source of the sidecar's `AWF_ENABLE_TOKEN_STEERING` env var, which is emitted only when steering is enabled.
 
@@ -2575,7 +2577,7 @@ For Messages, Chat Completions and Gemini, requests whose conversation is empty 
 
 Known limitation: on Anthropic models older than Claude Opus 4.5 (for example Sonnet 4.5 and Haiku 4.5) with extended thinking, a text block in the final user message starts a new assistant loop and Anthropic strips earlier thinking blocks, so the notice request misses the message-prefix cache once (no worse than the previous system-prompt placement). The next request is tool-result-only again and reads the cache normally. Claude Opus 4.5 and later keep earlier thinking blocks by default and are unaffected; AWF does not apply model-specific handling.
 
-`/reflect` exposes AI-credit `thresholds_crossed`, `thresholds_pending` (threshold percentages only) and `little_left_triggered`, and runtime deadline state at `time_steering` (`started_at_ms`, `percent_elapsed`, and the same threshold and `little_left_triggered` fields).
+`/reflect` exposes AI-credit `thresholds_crossed`, `thresholds_pending` (threshold percentages only) and `little_left_triggered`, and runtime deadline state at `time_steering` (`started_at_ms`, `deadline_at_ms`, `percent_elapsed`, and the same threshold and `little_left_triggered` fields).
 
 ### Introspection
 

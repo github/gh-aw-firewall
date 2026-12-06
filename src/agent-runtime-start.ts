@@ -1,34 +1,66 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
+import { resolveRunnerVisibleHostPath } from './services/host-path-prefix';
 
-export const AGENT_RUNTIME_START_FILE = '/run/awf-runtime/started-at-ms';
-
-function resolveAgentRuntimeStartFile(workDir: string, proxyLogsDir?: string): string {
-  return path.join(proxyLogsDir || workDir, 'api-proxy-logs', 'agent-runtime', 'started-at-ms');
+function isPathWithin(parent: string, child: string): boolean {
+  const relative = path.relative(parent, child);
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 }
 
-function readAgentRuntimeStartTimeMs(workDir: string, proxyLogsDir?: string): number | undefined {
-  try {
-    const value = Number(fs.readFileSync(resolveAgentRuntimeStartFile(workDir, proxyLogsDir), 'utf8').trim());
-    return Number.isFinite(value) && value > 0 ? value : undefined;
-  } catch {
-    return undefined;
+function isSecureOwnerOnlyDirectory(dirPath: string): boolean {
+  const stats = fs.statSync(dirPath);
+  if (!stats.isDirectory()) return false;
+  const effectiveUid = process.geteuid?.();
+  if (effectiveUid !== undefined && stats.uid !== effectiveUid) return false;
+  return (stats.mode & 0o022) === 0;
+}
+
+function nearestExistingAncestor(targetPath: string): string {
+  let current = path.resolve(targetPath);
+  while (!fs.existsSync(current)) {
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
   }
+  return current;
 }
 
-export function ensureAgentRuntimeStartMarker(workDir: string, proxyLogsDir?: string): number | undefined {
-  const existingStartedAtMs = readAgentRuntimeStartTimeMs(workDir, proxyLogsDir);
-  if (existingStartedAtMs !== undefined) return existingStartedAtMs;
+function resolveAgentRuntimeStartFile(workDir: string, proxyLogsDir?: string, dockerHostPathPrefix?: string): string {
+  const logsDir = path.join(proxyLogsDir || workDir, 'api-proxy-logs');
+  return path.join(resolveRunnerVisibleHostPath(logsDir, dockerHostPathPrefix), 'agent-runtime', 'host-started-at-ms');
+}
 
-  const markerPath = resolveAgentRuntimeStartFile(workDir, proxyLogsDir);
+export function ensureAgentRuntimeStartMarker(
+  workDir: string,
+  proxyLogsDir: string | undefined,
+  startedAtMs: number,
+  dockerHostPathPrefix?: string,
+): number | undefined {
+  const markerPath = resolveAgentRuntimeStartFile(workDir, proxyLogsDir, dockerHostPathPrefix);
   const markerDir = path.dirname(markerPath);
-  const startedAtMs = Date.now();
-  let fileDescriptor: number | undefined;
+  let directoryDescriptor: number | undefined;
   try {
+    const tempRoot = path.resolve(os.tmpdir());
+    const resolvedMarkerDir = path.resolve(markerDir);
+    if (isPathWithin(tempRoot, resolvedMarkerDir)) {
+      const existingAncestor = nearestExistingAncestor(resolvedMarkerDir);
+      if (!isSecureOwnerOnlyDirectory(existingAncestor)) return undefined;
+    }
     fs.mkdirSync(markerDir, { recursive: true, mode: 0o700 });
-    fs.chmodSync(markerDir, 0o700);
-    fileDescriptor = fs.openSync(
-      markerPath,
+    directoryDescriptor = fs.openSync(markerDir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW, 0o700);
+    if (fs.fstatSync(directoryDescriptor).uid !== process.geteuid?.()) return undefined;
+    fs.fchmodSync(directoryDescriptor, 0o700);
+    // Pin the directory across all file operations even if its parent is writable.
+    const pinnedMarkerPath = path.join('/proc/self/fd', String(directoryDescriptor), 'host-started-at-ms');
+    // Replace any stale marker without following a symlink or trusting its value.
+    try {
+      fs.unlinkSync(pinnedMarkerPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    const fileDescriptor = fs.openSync(
+      pinnedMarkerPath,
       fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW,
       0o600,
     );
@@ -36,13 +68,13 @@ export function ensureAgentRuntimeStartMarker(workDir: string, proxyLogsDir?: st
       fs.writeSync(fileDescriptor, `${startedAtMs}\n`);
       fs.fchmodSync(fileDescriptor, 0o444);
     } finally {
-      const openedFileDescriptor = fileDescriptor;
-      fileDescriptor = undefined;
-      fs.closeSync(openedFileDescriptor);
+      fs.closeSync(fileDescriptor);
     }
-    fs.chmodSync(markerDir, 0o555);
+    fs.fchmodSync(directoryDescriptor, 0o755);
     return startedAtMs;
   } catch {
-    return readAgentRuntimeStartTimeMs(workDir, proxyLogsDir);
+    return undefined;
+  } finally {
+    if (directoryDescriptor !== undefined) fs.closeSync(directoryDescriptor);
   }
 }

@@ -151,6 +151,12 @@
             "budget": {
               "type": "boolean",
               "description": "Enable advisory AI-credit and time budget notices. Credit notices use apiProxy.maxAiCredits (or the AI-credit hard cap when unset); time notices use container.agentTimeout. Notices are queued at 80%, 90%, 95%, and 99% of the limit and injected into the next eligible agent request; they do not interrupt running work or guarantee completion. Thresholds, triggers, wording, and placement are fixed. Alias: apiProxy.enableTokenSteering (CLI: --steering-budget / --no-steering-budget, alias --enable-token-steering). Default: true; set to false (CLI: --no-steering-budget) to turn budget notices off."
+            },
+            "deadlineMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "Optional absolute Unix timestamp in milliseconds for advisory time notices, for example an earlier GitHub Actions step deadline. Uses the earlier of this deadline and container.agentTimeout's host deadline. Works without agentTimeout and never changes AWF's hard-stop duration. Config-only."
             }
           }
         },

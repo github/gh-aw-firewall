@@ -113,7 +113,9 @@ describeMainAction(({
         ['github.com'],
         undefined,
         10,
-        'gvisor'
+        'gvisor',
+        undefined,
+        undefined
       );
     });
 

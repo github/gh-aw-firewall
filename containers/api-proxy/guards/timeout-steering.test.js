@@ -32,6 +32,7 @@ describe('timeout steering notices', () => {
   afterEach(() => {
     delete process.env.AWF_AGENT_TIMEOUT_MINUTES;
     delete process.env.AWF_AGENT_RUNTIME_START_FILE;
+    delete process.env.AWF_TIMEOUT_STEERING_DEADLINE_MS;
     resetTimeoutSteeringForTests();
     jest.restoreAllMocks();
     fs.rmSync(runtimeDir, { recursive: true, force: true });
@@ -65,6 +66,67 @@ describe('timeout steering notices', () => {
       thresholds_pending: [90, 95],
       little_left_triggered: true,
     });
+  });
+
+  it('uses the host wait start rather than an earlier entrypoint start', () => {
+    process.env.AWF_AGENT_TIMEOUT_MINUTES = '20';
+    fs.writeFileSync(process.env.AWF_AGENT_RUNTIME_START_FILE, String(START + 2 * MINUTE));
+    at(15);
+    expect(getPendingTimeoutSteeringWarning()).toBeNull();
+    expect(getTimeoutSteeringReflectState()).toMatchObject({
+      started_at_ms: START + 2 * MINUTE,
+      deadline_at_ms: START + 22 * MINUTE,
+      percent_elapsed: 65,
+    });
+    at(17);
+    expect(getPendingTimeoutSteeringWarning().message).toContain(
+      '15 of 20 minutes have passed; about 5 minutes remain.');
+  });
+
+  it('uses an earlier advisory deadline without changing the hard timeout', () => {
+    process.env.AWF_AGENT_TIMEOUT_MINUTES = '20';
+    process.env.AWF_TIMEOUT_STEERING_DEADLINE_MS = String(START + 16 * MINUTE);
+    at(13);
+    expect(getPendingTimeoutSteeringWarning().message).toContain(
+      '13 minutes have passed; about 3 minutes remain.');
+    expect(getTimeoutSteeringReflectState()).toMatchObject({
+      timeout_minutes: 20,
+      deadline_at_ms: START + 16 * MINUTE,
+      percent_elapsed: 81.25,
+    });
+  });
+
+  it('does not let a later advisory deadline obscure the hard deadline', () => {
+    process.env.AWF_AGENT_TIMEOUT_MINUTES = '20';
+    process.env.AWF_TIMEOUT_STEERING_DEADLINE_MS = String(START + 30 * MINUTE);
+    at(16);
+    expect(getPendingTimeoutSteeringWarning().message).toContain(
+      '16 of 20 minutes have passed; about 4 minutes remain.');
+    expect(getTimeoutSteeringReflectState().deadline_at_ms).toBe(START + 20 * MINUTE);
+  });
+
+  it('supports advisory deadlines without a hard timeout', () => {
+    process.env.AWF_TIMEOUT_STEERING_DEADLINE_MS = String(START + 20 * MINUTE);
+    at(16);
+    expect(getPendingTimeoutSteeringWarning().message).toContain(
+      '16 minutes have passed; about 4 minutes remain.');
+    expect(getTimeoutSteeringReflectState()).toMatchObject({ timeout_minutes: null, percent_elapsed: 80 });
+  });
+
+  it('reports an already expired advisory deadline', () => {
+    process.env.AWF_TIMEOUT_STEERING_DEADLINE_MS = String(START - MINUTE);
+    expect(getPendingTimeoutSteeringWarning().message).toContain('less than a minute remains.');
+    expect(getTimeoutSteeringReflectState()).toMatchObject({ timeout_minutes: null, percent_elapsed: 100 });
+  });
+
+  it('waits for the host marker rather than starting a proxy clock', () => {
+    process.env.AWF_AGENT_TIMEOUT_MINUTES = '20';
+    fs.unlinkSync(process.env.AWF_AGENT_RUNTIME_START_FILE);
+    at(19);
+    expect(getPendingTimeoutSteeringWarning()).toBeNull();
+    expect(getTimeoutSteeringReflectState().started_at_ms).toBeNull();
+    fs.writeFileSync(process.env.AWF_AGENT_RUNTIME_START_FILE, String(START));
+    expect(getPendingTimeoutSteeringWarning()).not.toBeNull();
   });
 
   it('fires the "little left" notice only once half the deadline has passed, and once per run', () => {

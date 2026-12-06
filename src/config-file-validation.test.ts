@@ -207,6 +207,13 @@ describe('validateAwfFileConfig', () => {
     expect(validateAwfFileConfig({ apiProxy: { steering: {} } })).toEqual([]);
   });
 
+  it('accepts an independent advisory deadline and rejects invalid timestamps', () => {
+    expect(validateAwfFileConfig({ apiProxy: { steering: { deadlineMs: 1_700_000_000_000 } } })).toEqual([]);
+    for (const deadlineMs of [0, -1, 1.5, '1700000000000', Number.MAX_SAFE_INTEGER + 1]) {
+      expect(validateAwfFileConfig({ apiProxy: { steering: { deadlineMs } } })).not.toEqual([]);
+    }
+  });
+
   it('rejects non-boolean apiProxy.steering.budget', () => {
     expect(validateAwfFileConfig({ apiProxy: { steering: { budget: 'yes' } } })).not.toEqual([]);
   });

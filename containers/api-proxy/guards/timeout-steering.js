@@ -20,10 +20,12 @@ const MS_PER_MINUTE = 60 * 1000;
 /** The "little left" time notice fires once about this many minutes remain. */
 const LITTLE_LEFT_MINUTES = 5;
 
-function createTimeoutSteeringState(configKey = null, startTimeMs = null) {
+function createTimeoutSteeringState(configKey = null, startTimeMs = null, deadlineMs = null, externalDeadline = false) {
   return {
     configKey,
     startTimeMs,
+    deadlineMs,
+    externalDeadline,
     emittedThresholds: new Set(),
     littleLeftRank: null,
     delivery: createSteeringDeliveryState(),
@@ -59,21 +61,29 @@ function readAgentStartTimeMs() {
 }
 
 function getTimeoutSteeringState(timeoutMinutes) {
-  if (!timeoutMinutes) return null;
+  const advisoryDeadlineMs = parsePositiveInteger(process.env.AWF_TIMEOUT_STEERING_DEADLINE_MS);
+  if (!timeoutMinutes && !advisoryDeadlineMs) return null;
   const startTimeMs = readAgentStartTimeMs();
   if (startTimeMs === null) return null;
-  const configKey = `${timeoutMinutes}|${startTimeMs}`;
+  const hardDeadlineMs = timeoutMinutes ? startTimeMs + timeoutMinutes * MS_PER_MINUTE : Infinity;
+  const deadlineMs = Math.min(hardDeadlineMs, advisoryDeadlineMs || Infinity);
+  const externalDeadline = deadlineMs < hardDeadlineMs;
+  const configKey = `${timeoutMinutes}|${startTimeMs}|${deadlineMs}`;
   if (timeoutSteeringState.configKey !== configKey) {
-    timeoutSteeringState = createTimeoutSteeringState(configKey, startTimeMs);
+    timeoutSteeringState = createTimeoutSteeringState(configKey, startTimeMs, deadlineMs, externalDeadline);
   }
   return timeoutSteeringState;
 }
 
-function updateTimeoutSteeringThresholds(state, timeoutMinutes) {
-  if (!state || !timeoutMinutes) return;
-  const elapsedMs = Math.max(0, Date.now() - state.startTimeMs);
-  const timeoutMs = timeoutMinutes * MS_PER_MINUTE;
-  const percentElapsed = (elapsedMs / timeoutMs) * 100;
+function percentElapsedAt(state, now) {
+  const timeoutMs = state.deadlineMs - state.startTimeMs;
+  return timeoutMs <= 0 ? 100 : (Math.max(0, now - state.startTimeMs) / timeoutMs) * 100;
+}
+
+function updateTimeoutSteeringThresholds(state) {
+  if (!state) return;
+  const now = Date.now();
+  const percentElapsed = percentElapsedAt(state, now);
   for (const threshold of BUDGET_WARNING_THRESHOLDS) {
     if (percentElapsed >= threshold && !state.emittedThresholds.has(threshold)) {
       state.emittedThresholds.add(threshold);
@@ -83,7 +93,7 @@ function updateTimeoutSteeringThresholds(state, timeoutMinutes) {
   // "Little left": about five minutes remain, once at least half the deadline
   // has passed; at most once per run.
   if (state.littleLeftRank === null && percentElapsed >= LITTLE_LEFT_MIN_PERCENT &&
-    timeoutMs - elapsedMs <= LITTLE_LEFT_MINUTES * MS_PER_MINUTE) {
+    state.deadlineMs - now <= LITTLE_LEFT_MINUTES * MS_PER_MINUTE) {
     state.littleLeftRank = littleLeftSteeringRank(state.emittedThresholds);
     state.emittedThresholds.add(state.littleLeftRank);
     state.delivery.pending.add(state.littleLeftRank);
@@ -100,13 +110,14 @@ function minutes(count) {
  */
 function buildTimeoutSteeringMessage(state, timeoutMinutes) {
   const elapsedMs = Math.max(0, Date.now() - state.startTimeMs);
-  const remainingMs = Math.max(0, timeoutMinutes * MS_PER_MINUTE - elapsedMs);
-  const elapsedMinutes = Math.min(timeoutMinutes, Math.floor(elapsedMs / MS_PER_MINUTE));
+  const remainingMs = Math.max(0, state.deadlineMs - Date.now());
+  const elapsedMinutes = Math.floor(Math.min(elapsedMs, Math.max(0, state.deadlineMs - state.startTimeMs)) / MS_PER_MINUTE);
   const remainingMinutes = remainingMs < MS_PER_MINUTE ? 0 : Math.round(remainingMs / MS_PER_MINUTE);
   const remaining = remainingMinutes === 0
     ? 'less than a minute remains'
     : `about ${minutes(remainingMinutes)} ${remainingMinutes === 1 ? 'remains' : 'remain'}`;
-  return `[AWF TIME WARNING] ${elapsedMinutes} of ${minutes(timeoutMinutes)} ` +
+  const elapsed = state.externalDeadline ? minutes(elapsedMinutes) : `${elapsedMinutes} of ${minutes(timeoutMinutes)}`;
+  return `[AWF TIME WARNING] ${elapsed} ` +
     `${elapsedMinutes === 1 ? 'has' : 'have'} passed; ${remaining}. ${STEERING_DIRECTIVE}`;
 }
 
@@ -119,7 +130,7 @@ function getPendingTimeoutSteeringWarning(conversation = null) {
   const state = getTimeoutSteeringState(timeoutMinutes);
   if (!state) return null;
 
-  updateTimeoutSteeringThresholds(state, timeoutMinutes);
+  updateTimeoutSteeringThresholds(state);
   const rank = selectSteeringThreshold(state.delivery, state.emittedThresholds, conversation);
   if (rank === null) return null;
   return { ...describeSteeringRank(rank), message: buildTimeoutSteeringMessage(state, timeoutMinutes) };
@@ -134,7 +145,7 @@ function hasCrossedTimeoutSteeringThreshold() {
   const timeoutMinutes = getTimeoutSteeringConfig();
   const state = getTimeoutSteeringState(timeoutMinutes);
   if (!state) return false;
-  updateTimeoutSteeringThresholds(state, timeoutMinutes);
+  updateTimeoutSteeringThresholds(state);
   return state.emittedThresholds.size > 0;
 }
 
@@ -160,22 +171,23 @@ function getTimeoutSteeringReflectState() {
   const state = getTimeoutSteeringState(timeoutMinutes);
   if (!state) {
     return {
-      enabled: Boolean(timeoutMinutes),
+      enabled: Boolean(timeoutMinutes || parsePositiveInteger(process.env.AWF_TIMEOUT_STEERING_DEADLINE_MS)),
       timeout_minutes: timeoutMinutes,
       started_at_ms: null,
+      deadline_at_ms: null,
       percent_elapsed: 0,
       thresholds_crossed: [],
       thresholds_pending: [],
       little_left_triggered: false,
     };
   }
-  updateTimeoutSteeringThresholds(state, timeoutMinutes);
-  const elapsedMs = Math.max(0, Date.now() - state.startTimeMs);
-  const percentElapsed = Math.min(100, (elapsedMs / (timeoutMinutes * MS_PER_MINUTE)) * 100);
+  updateTimeoutSteeringThresholds(state);
+  const percentElapsed = Math.min(100, percentElapsedAt(state, Date.now()));
   return {
     enabled: true,
     timeout_minutes: timeoutMinutes,
     started_at_ms: state.startTimeMs,
+    deadline_at_ms: state.deadlineMs,
     percent_elapsed: Math.round(percentElapsed * 100) / 100,
     thresholds_crossed: steeringThresholdsOnly(state.emittedThresholds),
     thresholds_pending: steeringThresholdsOnly(state.delivery.pending),

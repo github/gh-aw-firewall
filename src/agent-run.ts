@@ -7,6 +7,7 @@ import { isGvisorRuntime } from './container-runtime';
 import { reportSquidBlocks } from './squid-block-report';
 import type { ProtectedCommandOutputCapture, CapturedOutputStream, CommandAttemptOutcome } from './protected-command-output-capture';
 import { CredentialRedactingStream } from './credential-redactor';
+import { ensureAgentRuntimeStartMarker } from './agent-runtime-start';
 
 const GVISOR_RETRYABLE_AGENT_EXIT_CODES = new Set([134, 139]);
 const MAX_GVISOR_AGENT_RETRIES = 1;
@@ -263,16 +264,21 @@ export async function runAgentCommand(
   agentTimeoutMinutes?: number,
   containerRuntime?: string,
   commandOutputCapture?: ProtectedCommandOutputCapture,
+  dockerHostPathPrefix?: string,
 ): Promise<{ exitCode: number; blockedDomains: string[] }> {
   logger.info('Executing agent command...');
 
   try {
-    // Keep timeout enforcement on a host-controlled clock; the agent can write
-    // the shared runtime marker used for advisory API-proxy steering.
+    // Publish this host-controlled clock for steering; never read an agent marker
+    // to determine enforcement. Retries retain the same start and deadline.
     const agentStartTimeMs = Date.now();
     const overallDeadlineMs = agentTimeoutMinutes
       ? agentStartTimeMs + agentTimeoutMinutes * 60 * 1000
       : undefined;
+    if (agentTimeoutMinutes !== undefined &&
+      ensureAgentRuntimeStartMarker(workDir, proxyLogsDir, agentStartTimeMs, dockerHostPathPrefix) === undefined) {
+      logger.warn('Could not publish the host runtime start for timeout steering');
+    }
 
     let attemptNumber = 0;
     const executeAgentAttempt = async (logsSince?: string): Promise<AgentAttemptResult> => {

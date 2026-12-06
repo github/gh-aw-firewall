@@ -1,6 +1,7 @@
 import { WrapperConfig } from './types';
 import { updateEnclaveStartupProgress } from './enclave/startup-progress';
 import { ensureAgentRuntimeStartMarker } from './agent-runtime-start';
+import { runtimeUsesComposeAgent } from './container-runtime';
 import { observeHarness } from './harness-observation';
 import { preparePrivateHostSocketIsolation } from './private-host-sockets';
 import { createWorkflowContext, stageEnclaves } from './workflow-stages/enclave-staging';
@@ -39,8 +40,11 @@ export async function runMainWorkflow(
     await observeHarness(config, dependencies.probeHarness);
     await dependencies.releaseHarness?.();
     updateEnclaveStartupProgress(config, { stage: 'primary-agent' });
-    if (config.enableApiProxy && config.agentTimeout !== undefined) {
-      ensureAgentRuntimeStartMarker(config.workDir, config.proxyLogsDir);
+    // Without a Compose hard timeout, publish the advisory start at the host
+    // execution handoff; otherwise agent-run.ts publishes its enforcement clock.
+    if ((!runtimeUsesComposeAgent(config.containerRuntime) || config.agentTimeout === undefined) &&
+      (config.agentTimeout !== undefined || config.timeoutSteeringDeadlineMs !== undefined)) {
+      ensureAgentRuntimeStartMarker(config.workDir, config.proxyLogsDir, Date.now(), config.dockerHostPathPrefix);
     }
   }
   // The usual wait/log path also collects diagnostics from an exited entrypoint.
