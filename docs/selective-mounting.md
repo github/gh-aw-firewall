@@ -333,7 +333,7 @@ volumes:
   - /dev/null:/path/to/credential:ro
 ```
 
-**What happens:**
+**What happens when the overlay is retained:**
 1. Docker creates a bind mount from `/dev/null` to the target path
 2. Reads from the target path return empty content (from `/dev/null`)
 3. Writes are blocked (`:ro` mode)
@@ -341,9 +341,10 @@ volumes:
 5. No errors are raised (file "exists" but is empty)
 
 **Why it works:**
-- Prompt injection commands like `cat ~/.docker/config.json` succeed but return no data
-- No "file not found" errors that might alert the agent something is wrong
-- The agent sees a normal file system, just with empty credential files
+- A retained overlay makes reads return no credential data.
+- When a missing target is behind an inspectable bind, AWF prunes the overlay
+  rather than creating a host placeholder. In the default layout,
+  `~/.docker/config.json` is absent, so `cat` reports a file-not-found error.
 
 ## Implementation Details
 
