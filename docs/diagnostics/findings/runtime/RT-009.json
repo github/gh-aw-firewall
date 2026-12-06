@@ -1,0 +1,35 @@
+{
+  "$schema": "../../schema.json",
+  "id": "RT-009",
+  "boundary": "runtime",
+  "title": "Root-owned ~/.gradle blocks the Gradle wrapper lock on fresh agent homes",
+  "symptoms": [
+    "Gradle wrapper cannot create its lock file under ~/.gradle/wrapper/dists",
+    "./gradlew --version fails before downloading the Gradle distribution"
+  ],
+  "conditions": [
+    "AWF proxy configuration is enabled so the entrypoint seeds ~/.gradle/gradle.properties for the agent",
+    "The agent home is fresh and has no cached Gradle distribution, so the entrypoint is the component that creates ~/.gradle",
+    "A pre-fix AWF release (for example the v0.29.21 entrypoint) created ~/.gradle as root:root 0755 while chowning only gradle.properties"
+  ],
+  "affects": { "runner": "any", "runtime": "any", "provider": "any", "authMode": "any" },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "fixed",
+  "rootCause": "configure_jvm_proxy() created ${JVM_HOME_PREFIX}/.gradle as root and changed ownership only of gradle.properties, leaving the directory root-owned so awfuser could not create wrapper lock files. The fix chowns the directory to awfuser only when this call created it (mkdir succeeded), then leaves existing directory ownership, permissions and an existing gradle.properties unchanged. The same rule applies in chroot and non-chroot modes. Source is on the default branch via #12469; release scope and live GitHub-hosted acceptance are not verified here.",
+  "probe": {
+    "command": "sh -c 'd=\"${HOME:-/}/.gradle\"; ls -ld \"$d\" 2>/dev/null || echo gradle-dir-absent; if [ -w \"$d\" ] 2>/dev/null; then echo gradle-dir-writable; else echo gradle-dir-not-writable; fi'",
+    "expect": "Run inside the AWF agent in place of ./gradlew --version, with the same workdir and agent identity. On fixed source the directory is owned by awfuser (or left as it was when it already existed) and is writable. A root-owned, non-writable ~/.gradle created by AWF indicates a pre-fix entrypoint. This read-only check does not prove a wrapper download succeeds.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Use AWF source that includes the configure_jvm_proxy() ownership change for newly created ~/.gradle (see containers/agent/lib/agent-config.sh and tests/entrypoint-phase-functions.test.sh). Do not chown or chmod an existing ~/.gradle, overwrite an existing gradle.properties, or mount the host home to satisfy the wrapper. If the wrapper still cannot write on current source, collect the directory listing and the owner of the parent home before asserting a cause.",
+  "references": [
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/12469", "title": "Make newly created Gradle directories writable by the agent" },
+    { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/12415", "title": "AWF creates a root-owned .gradle directory that the agent can't write to" },
+    { "kind": "code", "ref": "containers/agent/lib/agent-config.sh", "title": "configure_jvm_proxy() Gradle directory ownership for newly created ~/.gradle" },
+    { "kind": "test", "ref": "tests/entrypoint-phase-functions.test.sh", "title": "configure_jvm_proxy() owns only new Gradle paths (fresh, existing-dir, existing-config; chroot on and off)" }
+  ],
+  "related": ["RT-005"],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2026-12-09"
+}

@@ -149,6 +149,18 @@ describe('diagnosis registry', () => {
     expect(finding.action).toContain('sandbox.agent.mounts');
   });
 
+  it('routes pnpm visibility failures for both Compose runtimes without requiring corepack', () => {
+    const text = 'pnpm: command not found inside the agent after pnpm/action-setup ran in pre-agent steps';
+    for (const runtime of ['docker', 'gvisor']) {
+      expect(searchFindings(loaded, { text, runtime, boundary: 'runtime' })[0].id).toBe('RT-010');
+    }
+    expect(searchFindings(loaded, { text, runtime: 'kata', boundary: 'runtime' })
+      .map((match) => match.id)).not.toContain('RT-010');
+    const finding = loaded.find((entry) => entry.finding.id === 'RT-010')!.finding;
+    expect(finding.conditions.join(' ')).not.toMatch(/corepack|EAI_AGAIN/i);
+    expect(finding.rootCause).toContain('corepack EAI_AGAIN cause remains unverified');
+  });
+
   it('keeps every probe read-only and secret-safe', () => {
     for (const { finding } of loaded) {
       expect(finding.probe.readOnly).toBe(true);

@@ -125,6 +125,10 @@ Reuse these instead of duplicating their commands:
 | Private host socket isolation could not be established: agent image does not support the pre-PATH chroot gate | RT-008 | runtime | unresolved |
 | Private host socket isolation was not established; agent not started. | RT-008 | runtime | unresolved |
 | The agent container never runs its command while --private-host-socket-dir is set | RT-008 | runtime | unresolved |
+| Gradle wrapper cannot create its lock file under ~/.gradle/wrapper/dists | RT-009 | runtime | fixed |
+| ./gradlew --version fails before downloading the Gradle distribution | RT-009 | runtime | fixed |
+| pnpm: command not found inside the agent after pnpm/action-setup ran in pre-agent steps | RT-010 | runtime | workaround |
+| corepack pnpm fails to download pnpm through the sandbox proxy | RT-010 | runtime | workaround |
 | TCP_DENIED | NET-001 | network | workaround |
 | 403 Forbidden returned by the proxy for an outbound request | NET-001 | network | workaround |
 | curl: (56) Received HTTP code 403 from proxy after CONNECT | NET-001 | network | workaround |
@@ -444,6 +448,34 @@ Reuse these instead of duplicating their commands:
 - **Action:** Match the failure reason to the fail-closed list in docs/mount-policy.md. Keep the private socket directory declaration and use a supported local Linux Docker/runc topology with root host inspection. Confirm the socket directory is an existing absolute private directory on ext4, XFS or tmpfs and does not overlap another mount. Removing the declaration disables AWF's isolation checks; do not remove it to bypass the gate, widen mounts, enable host access, or chmod or bind host socket paths to satisfy the check.
 - **Related:** RT-001, RT-006
 - **Provenance:** pull-request: fix: isolate trusted host socket directories (https://github.com/github/gh-aw-firewall/pull/12181) · issue: Guarantee isolation of host socket directories (https://github.com/github/gh-aw-firewall/issues/12180) · doc: Private host socket isolation: supported and fail-closed topologies (docs/mount-policy.md) · doc: filesystem.privateHostSocketDirs (docs/awf-config-spec.md) · code: Startup gates and topology checks (src/private-host-sockets.ts) · code: Runtime and topology fail-closed assertions (src/private-host-socket-runtime-assertions.ts) · test: Path and topology cases (src/private-host-sockets.test.ts) · test: Live same-UID socket checks (tests/integration/private-host-sockets.test.ts)
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+
+### RT-009 — Root-owned ~/.gradle blocks the Gradle wrapper lock on fresh agent homes
+
+- **Boundary:** runtime · **Status:** fixed
+- **Affects:** runner=any, runtime=any, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** Gradle wrapper cannot create its lock file under ~/.gradle/wrapper/dists · ./gradlew --version fails before downloading the Gradle distribution
+- **Discriminating conditions:** AWF proxy configuration is enabled so the entrypoint seeds ~/.gradle/gradle.properties for the agent · The agent home is fresh and has no cached Gradle distribution, so the entrypoint is the component that creates ~/.gradle · A pre-fix AWF release (for example the v0.29.21 entrypoint) created ~/.gradle as root:root 0755 while chowning only gradle.properties
+- **Root cause:** configure_jvm_proxy() created ${JVM_HOME_PREFIX}/.gradle as root and changed ownership only of gradle.properties, leaving the directory root-owned so awfuser could not create wrapper lock files. The fix chowns the directory to awfuser only when this call created it (mkdir succeeded), then leaves existing directory ownership, permissions and an existing gradle.properties unchanged. The same rule applies in chroot and non-chroot modes. Source is on the default branch via #12469; release scope and live GitHub-hosted acceptance are not verified here.
+- **Safe probe:** `sh -c 'd="${HOME:-/}/.gradle"; ls -ld "$d" 2>/dev/null || echo gradle-dir-absent; if [ -w "$d" ] 2>/dev/null; then echo gradle-dir-writable; else echo gradle-dir-not-writable; fi'` → Run inside the AWF agent in place of ./gradlew --version, with the same workdir and agent identity. On fixed source the directory is owned by awfuser (or left as it was when it already existed) and is writable. A root-owned, non-writable ~/.gradle created by AWF indicates a pre-fix entrypoint. This read-only check does not prove a wrapper download succeeds.
+- **Action:** Use AWF source that includes the configure_jvm_proxy() ownership change for newly created ~/.gradle (see containers/agent/lib/agent-config.sh and tests/entrypoint-phase-functions.test.sh). Do not chown or chmod an existing ~/.gradle, overwrite an existing gradle.properties, or mount the host home to satisfy the wrapper. If the wrapper still cannot write on current source, collect the directory listing and the owner of the parent home before asserting a cause.
+- **Related:** RT-005
+- **Provenance:** pull-request: Make newly created Gradle directories writable by the agent (https://github.com/github/gh-aw-firewall/pull/12469) · issue: AWF creates a root-owned .gradle directory that the agent can't write to (https://github.com/github/gh-aw-firewall/issues/12415) · code: configure_jvm_proxy() Gradle directory ownership for newly created ~/.gradle (containers/agent/lib/agent-config.sh) · test: configure_jvm_proxy() owns only new Gradle paths (fresh, existing-dir, existing-config; chroot on and off) (tests/entrypoint-phase-functions.test.sh)
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+
+### RT-010 — pnpm from pnpm/action-setup is not visible inside the Compose agent sandbox
+
+- **Boundary:** runtime · **Status:** workaround
+- **Affects:** runner=any, runtime=docker|gvisor, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** pnpm: command not found inside the agent after pnpm/action-setup ran in pre-agent steps · corepack pnpm fails to download pnpm through the sandbox proxy
+- **Discriminating conditions:** pnpm/action-setup uses its default install directory (~/setup-pnpm) rather than a runner tool-cache destination · The agent runs in a Docker or gVisor Compose sandbox with the selective home-directory mount policy, so ~/setup-pnpm is not mounted even when its bin directory is on PATH
+- **Root cause:** pnpm/action-setup installs to ~/setup-pnpm by default, a directory the Compose selective home mount policy does not expose. A $GITHUB_PATH entry is recovered on the sandbox PATH, but the target does not exist inside the sandbox. Installing into the runner tool cache's pnpm subdirectory ($RUNNER_TOOL_CACHE/pnpm) places the install under the RUNNER_TOOL_CACHE directory that AWF already mounts read-only at the same absolute path. The original corepack EAI_AGAIN cause remains unverified; a DNS or proxy failure does not by itself establish an explicit registry policy denial, and no allowlist change is recommended by this record.
+- **Safe probe:** `sh -c 'p=$(command -v pnpm 2>/dev/null) || p=; if [ -n "$p" ]; then echo pnpm-on-path; case "$p" in */setup-pnpm/*) echo pnpm-from-home-setup-dir;; *) echo pnpm-from-other-path;; esac; else echo pnpm-not-on-path; fi; if [ -d "${RUNNER_TOOL_CACHE:-/__no_tool_cache__}" ]; then echo tool-cache-visible; else echo tool-cache-not-visible; fi'` → Run inside AWF in place of the failing command, with the same configuration. Workaround-confirming output is pnpm-on-path with pnpm-from-other-path and tool-cache-visible after the dest change. pnpm-from-home-setup-dir or pnpm-not-on-path indicates the default install location is still in use. This read-only check does not prove that a later pnpm invocation succeeds or that the corepack download path works.
+- **Action:** Document and use the workaround in the existing pnpm/action-setup step: set with.dest using the runner.tool_cache expression context with /pnpm appended (see docs/troubleshooting.md for the exact YAML), and keep the action pin and other inputs. Do not install or update pnpm inside the read-only tool cache from the agent, and do not mount the host home or ~/setup-pnpm to satisfy the lookup. Do not relax the registry allowlist for corepack without separate evidence that a policy denial, rather than a DNS or proxy failure, is the cause.
+- **Related:** RT-007
+- **Provenance:** pull-request: Document pnpm tool-cache setup and cover sandbox visibility (https://github.com/github/gh-aw-firewall/pull/12463) · issue: [awf] agent sandbox: pnpm from pnpm/action-setup not visible to agent (https://github.com/github/gh-aw-firewall/issues/12441) · doc: pnpm / Corepack issues: pnpm/action-setup tool-cache workaround (docs/troubleshooting.md) · test: pnpm in the tool cache is exposed without exposing ~/setup-pnpm (src/services/agent-volumes-toolchain.test.ts)
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
 
 ## Boundary: network
