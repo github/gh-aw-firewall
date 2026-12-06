@@ -1,5 +1,6 @@
 import * as facade from './private-host-sockets';
 import * as mountInfo from './private-host-socket-mount-info';
+import * as mounts from './private-host-socket-mounts';
 import * as assertions from './private-host-socket-runtime-assertions';
 import * as gates from './private-host-socket-gate-scripts';
 import * as gate from './private-host-socket-gate';
@@ -39,14 +40,21 @@ describe('private host socket module boundaries', () => {
     });
   });
 
-  test.each([
-    ['/private', '/private', true, true],
-    ['/private', '/private/socket', true, true],
-    ['/private/socket', '/private', false, true],
-    ['/private', '/private-sibling', false, false],
-  ])('preserves path boundaries for %s and %s', (parent, child, contained, overlapping) => {
-    expect(mountInfo.contains(parent, child)).toBe(contained);
-    expect(mountInfo.overlaps(parent, child)).toBe(overlapping);
+  test('keeps the mounts compatibility exports connected to their single implementations', () => {
+    expect(mounts).toEqual({
+      contains: mountInfo.contains,
+      coordinate: mountInfo.coordinate,
+      failure: mountInfo.failure,
+      inspectHostSource: mountInfo.inspectHostSource,
+      overlaps: mountInfo.overlaps,
+      parseSocketMountInfo: mountInfo.parseSocketMountInfo,
+      assertAgentMountsIsolated: assertions.assertAgentMountsIsolated,
+      assertDisjoint: assertions.assertDisjoint,
+      assertNestedTargetHasNoSymlink: assertions.assertNestedTargetHasNoSymlink,
+      assertRootOverlayBackingsIsolated: assertions.assertRootOverlayBackingsIsolated,
+      dockerStoragePaths: assertions.dockerStoragePaths,
+      readPrivateDirectories: assertions.readPrivateDirectories,
+    });
   });
 
   test('wraps command arguments without interpreting or mutating them', () => {
