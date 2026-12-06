@@ -284,6 +284,17 @@ function getWireApiReflectFields(record) {
   return wireApi ? { wire_api: wireApi } : {};
 }
 
+function getVisionReflectFields(record) {
+  const vision = record.capabilities?.supports?.vision;
+  const limits = record.capabilities?.limits?.vision;
+  const capabilities = {
+    ...(typeof vision === 'boolean' ? { supports: { vision } } : {}),
+    ...(limits && typeof limits === 'object' && !Array.isArray(limits)
+      ? { limits: { vision: structuredClone(limits) } } : {}),
+  };
+  return Object.keys(capabilities).length > 0 ? { capabilities } : {};
+}
+
 function findRuntimeModel(provider, model, catalog = runtimeCatalog) {
   const records = catalog[provider];
   if (!records || !model) return null;
@@ -340,6 +351,7 @@ function getRuntimeCatalogSnapshot(options = {}) {
         ...(record.apiVersion ? { api_version: record.apiVersion } : {}),
         ...(record.pricingError ? { pricing_error: 'pricing_resolution_error' } : {}),
         ...getWireApiReflectFields(record),
+        ...getVisionReflectFields(record),
         ...(Array.isArray(record.supportedEndpoints)
           ? { supported_endpoints: [...record.supportedEndpoints] } : {}),
         ...(record.pricing ? {

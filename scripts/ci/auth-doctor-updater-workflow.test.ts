@@ -1,6 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
+import { execFileSync } from 'child_process';
+import * as os from 'os';
 
 const workflowsDir = path.resolve(__dirname, '../../.github/workflows');
 const sourcePath = path.join(workflowsDir, 'auth-doctor-updater.md');
@@ -44,11 +46,102 @@ describe('auth doctor updater workflow config', () => {
 
     expect(source).toContain('/tmp/gh-aw/agent/candidates.json');
     expect(source).toContain('/tmp/gh-aw/cache-memory/diagnosis/receipts.json');
-    expect(source).toContain('reviewQueue.firstTime` first, up to 50 candidates');
+    expect(source).toContain('reviewQueue.firstTime` first, up to 10 candidates');
     expect(source).toContain('reviewQueue.deferred');
-    expect(source).toContain('without exceeding 50 total');
+    expect(source).toContain('without exceeding 10 total');
+    expect(source).toContain('This smaller cap overrides the shared 50-candidate default');
     expect(source).toContain('auth-relevant issues and pull requests updated since that date');
     expect(source).toContain('Do not treat broad keyword-search results as a second exhaustive merged-PR intake.');
+  });
+
+  it('prepares a compact batch after shared intake without fetching filtered PR content', () => {
+    const source = fs.readFileSync(sourcePath, 'utf-8');
+    const config = yaml.load(source.split('---')[1]) as { steps: { name: string; run: string }[] };
+    const step = config.steps[0];
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'auth-review-'));
+    const docs = [
+      'README.md', 'docs/auth-matrix.md', 'docs/authentication-architecture.md',
+      'docs/api-proxy-sidecar.md', 'docs/environment.md', 'docs/awf-config-spec.md',
+      'docs/github_actions.md',
+    ];
+    try {
+      fs.mkdirSync(path.join(directory, 'docs'));
+      for (const doc of docs) {
+        fs.writeFileSync(path.join(directory, doc), '# Auth\nbody not in index\n## OIDC\n');
+      }
+      for (const [firstTimeCount, deferredCount] of [[50, 10], [4, 10], [0, 10], [0, 0]]) {
+        const firstTime = Array.from({ length: firstTimeCount }, (_, i) => ({ number: i + 1 }));
+        const deferred = Array.from({ length: deferredCount }, (_, i) => ({ number: i + 101 }));
+        const intake = {
+          repository: 'github/gh-aw-firewall', since: '2026-12-01', updatedSince: '2026-12-02',
+          historyBefore: '2026-11-01', historyFloor: '2025-01-01',
+          pending: [...firstTime, ...deferred],
+          reviewQueue: { firstTime, deferred, deferredCount },
+        };
+        fs.writeFileSync(path.join(directory, 'candidates.json'), JSON.stringify(intake));
+        execFileSync('bash', ['-e', '-c', step.run.replace(/\/tmp\/gh-aw\/agent/g, directory)], { cwd: directory });
+        const batch = JSON.parse(fs.readFileSync(path.join(directory, 'auth-review.json'), 'utf8'));
+        expect(batch.reviewQueue.firstTime).toEqual(firstTime.slice(0, 10));
+        expect(batch.reviewQueue.deferred).toEqual(deferred.slice(0, Math.max(10 - firstTimeCount, 0)));
+        expect(batch.pendingCount).toBe(firstTimeCount + deferredCount);
+        expect(batch.deferredCount).toBe(deferredCount);
+        expect(batch.historyBefore).toBe(intake.historyBefore);
+        expect(batch.pending).toBeUndefined();
+        expect(JSON.parse(fs.readFileSync(path.join(directory, 'candidates.json'), 'utf8'))).toEqual(intake);
+      }
+      const headings = fs.readFileSync(path.join(directory, 'auth-doc-headings.txt'), 'utf8');
+      const matchingHeadings = headings.split('\n').filter(line => /OIDC/i.test(line));
+      expect(matchingHeadings).toEqual(docs.map(doc => `${doc}:3:## OIDC`));
+      expect(headings).toContain('3:## OIDC');
+      expect(headings).not.toContain('body not in index');
+      expect(step.run).not.toMatch(/(?:^|[;&|])\s*(?:gh|curl)\s/m);
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+    const lock = fs.readFileSync(lockPath, 'utf8');
+    expect(lock.indexOf('Collect merged PR intake and historical catchup'))
+      .toBeLessThan(lock.indexOf(step.name));
+    expect(lock.indexOf(step.name)).toBeLessThan(lock.indexOf('Execute GitHub Copilot CLI'));
+  });
+
+  it('uses targeted reads and persists progress before the integrity-filter stop', () => {
+    const source = fs.readFileSync(sourcePath, 'utf8');
+    expect(source).not.toContain('Read these documentation files in full');
+    expect(source).not.toMatch(/^cat (?:README\.md|docs\/|src\/|containers\/)/m);
+    expect(source).toContain('grep -nEi');
+    expect(source).toContain('bounded surrounding sections');
+    expect(source).toContain('Persist receipts after each attempted candidate');
+    expect(source).toContain('After 3 integrity-filtered reads');
+    expect(source).toContain('including partially filtered responses');
+    expect(source).toContain('immediately stop all evidence reads and supplemental research');
+    expect(source).toContain('Receipt `evidence` must contain structured citations only');
+    expect(source).toContain('Do not mark unattempted candidates reviewed or denied');
+    expect(source).toContain('Untouched backlog alone does not require an incomplete result');
+  });
+
+  it('loads only the GitHub tools needed for candidate evidence and supplemental issues', () => {
+    const source = fs.readFileSync(sourcePath, 'utf8');
+    const config = yaml.load(source.split('---')[1]) as {
+      model: string;
+      tools: { github: { toolsets: string[]; allowed: string[] }; bash: boolean; edit: unknown };
+    };
+    expect(config.model).toBe('router');
+    expect(config.tools.github.toolsets).toEqual(['repos', 'issues', 'pull_requests']);
+    const allowed = ['pull_request_read', 'list_commits', 'get_commit', 'search_pull_requests', 'issue_read', 'search_issues'];
+    expect(config.tools.github.allowed).toEqual(allowed);
+    expect(config.tools.bash).toBe(true);
+    expect(config.tools).toHaveProperty('edit');
+    const lock = fs.readFileSync(lockPath, 'utf8');
+    const manifestLine = lock.split('\n').find(line => line.startsWith('# gh-aw-manifest: '))!;
+    const manifest = JSON.parse(manifestLine.slice('# gh-aw-manifest: '.length));
+    expect(manifest.mcp_servers.find((server: { name: string }) => server.name === 'github').tools.sort())
+      .toEqual([...allowed].sort());
+    const toolsets = [...lock.matchAll(/"GITHUB_TOOLSETS": "([^"]*)"/g)];
+    const tools = [...lock.matchAll(/"GITHUB_TOOLS": "([^"]*)"/g)];
+    expect(toolsets).toHaveLength(1);
+    expect(toolsets[0][1]).toBe('');
+    expect(tools).toHaveLength(1);
+    expect(tools[0][1].split(',').sort()).toEqual([...allowed].sort());
   });
 
   it('allows scoped candidate evidence reads without trusting content or exposing credentials', () => {

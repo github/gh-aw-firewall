@@ -11,12 +11,14 @@ import {
 import type { WrapperConfig } from '../types';
 import { CloudHypervisorUnsupportedHostError } from '../cloud-hypervisor/errors';
 import { initializeEnclaveStartupProgress, updateEnclaveStartupProgress } from '../enclave/startup-progress';
+import * as enclaveStartupProgress from '../enclave/startup-progress';
 import { normalizeEnclavesConfig } from '../parsers/enclave-parser';
 import {
   ENCLAVE_GITHUB_EXECUTOR_CAPABILITY_ENV,
   releaseStaticGithubExecutorCapability,
 } from '../enclave/static-github-handoff';
 import * as enclaveMountPolicy from '../enclave/mount-policy';
+import * as mainActionAudit from './main-action-audit';
 
 const {
   mkdirSync: mockMkdirSync,
@@ -123,6 +125,61 @@ describeMainAction(({
       const action = createMainAction(getOptionValueSource);
       await action(['echo hi'], {});
       expect(mockedSignalHandler.registerSignalHandlers).toHaveBeenCalled();
+    });
+
+    it.each(['sbx', 'cloud-hypervisor'] as const)('keeps startup phase ordering and effective audit for %s', async (runtime) => {
+      const events: string[] = [];
+      const config = {
+        ...MAIN_ACTION_STUB_CONFIG,
+        containerRuntime: runtime,
+        cloudHypervisor: runtime === 'cloud-hypervisor' ? { previewEnabled: true } : undefined,
+      } as WrapperConfig;
+      mockedValidateOptions.validateOptions.mockReturnValueOnce(config);
+      const initialize = jest.spyOn(enclaveStartupProgress, 'initializeEnclaveStartupProgress')
+        .mockImplementationOnce(() => { events.push('startup-progress'); });
+      const audit = jest.spyOn(mainActionAudit, 'persistConfigAuditArtifact')
+        .mockImplementationOnce((candidate, snapshot) => {
+          expect(candidate.containerRuntime).toBe(runtime === 'cloud-hypervisor' ? undefined : runtime);
+          expect(snapshot.containerRuntime).toBe(candidate.containerRuntime);
+          expect(candidate.cloudHypervisor).toBeUndefined();
+          events.push('audit');
+        });
+      mockedDockerManager.setAwfDockerHost.mockImplementationOnce(() => {
+        events.push('docker-host');
+      });
+      mockedDindProbe.probeSplitFilesystem.mockImplementationOnce(async () => {
+        events.push('probe');
+        return { prefix: undefined, splitDetected: false, inconclusive: false };
+      });
+      mockedDindBootstrap.runDindBootstrap.mockImplementationOnce(async () => { events.push('bootstrap'); });
+      mockedExternalRuntimeResolver.resolveExternalRuntimeBackend.mockImplementationOnce(() => {
+        events.push('select-runtime');
+        return {
+          runtime,
+          preflight: jest.fn(async () => {
+            events.push('preflight');
+            if (runtime === 'cloud-hypervisor') {
+              throw new CloudHypervisorUnsupportedHostError('KVM unavailable');
+            }
+          }),
+          start: jest.fn(), exec: jest.fn(), collectDiagnostics: jest.fn(), stop: jest.fn(),
+        };
+      });
+      mockedSignalHandler.registerSignalHandlers.mockImplementationOnce(() => { events.push('signals'); });
+      mockedCliWorkflow.runMainWorkflow.mockImplementationOnce(async () => {
+        events.push('workflow');
+        return 0;
+      });
+      try {
+        await createMainAction(getOptionValueSource)(['echo hi'], {});
+        expect(events).toEqual([
+          'startup-progress', 'docker-host', 'probe', 'bootstrap', 'select-runtime', 'signals', 'preflight', 'audit', 'workflow',
+        ]);
+        expect(audit).toHaveBeenCalled();
+      } finally {
+        initialize.mockRestore();
+        audit.mockRestore();
+      }
     });
 
     it('runs DinD bootstrap before workflow execution', async () => {

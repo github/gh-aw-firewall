@@ -6,7 +6,7 @@ import * as cachePatterns from './cache-memory-patterns';
 import * as session from './session-state';
 import * as concurrency from './concurrency';
 import { configureNpmFeed, installLocalAwf, normalizePreparedImages } from './network-and-install';
-import { gateEngineLifecycle } from './engine-lifecycle';
+import { configureCopilotToolsAndModel, gateEngineLifecycle } from './engine-lifecycle';
 import { excludeAuditorCredentials, excludeAzureCredentials, restrictRecoveryRoots } from './credentials';
 import { hardenCacheMemory, restrictDiagnosisCacheContext } from './cache-memory';
 import { configureEnclaveReadiness, configureEnclaveDiagnostics } from './enclave';
@@ -15,6 +15,7 @@ import type { PatchContext } from './types';
 import { buildScanInjectionStep } from '../workflow-step-builders';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as yaml from 'js-yaml';
 
 const context = (workflowPath: string): PatchContext => ({
   workflowPath, workflowFile: workflowPath.split(/[/\\]/).pop(),
@@ -228,6 +229,52 @@ describe('standalone workflow patch domains', () => {
     expect(hardenCacheMemory(first.content, workflow).content).toBe(first.content);
     expect(hardenCacheMemory(cacheSteps, context('/repo/example.lock.yml')).content)
       .not.toContain('Sanitize diagnosis receipts');
+  });
+
+  it('saves diagnosis receipts after failures only after sanitization and injection scanning', () => {
+    const restore =
+      '      - name: Restore cache-memory file share data\n' +
+      '        id: restore_cache_memory_0\n' +
+      '        uses: actions/cache@abcdef # v6.1.0\n' +
+      '        with:\n' +
+      '          key: memory-unapproved-hash-${{ env.GH_AW_WORKFLOW_ID_SANITIZED }}-${{ github.run_id }}\n' +
+      '          path: /tmp/gh-aw/cache-memory\n' +
+      '          restore-keys: |\n' +
+      '            memory-unapproved-hash-${{ env.GH_AW_WORKFLOW_ID_SANITIZED }}-\n';
+    const input = restore + cacheSteps;
+    {
+      const workflowContext = context('/repo/auth-doctor-updater.lock.yml');
+      const output = hardenCacheMemory(input, workflowContext).content;
+      const steps = yaml.load(output) as { name: string; id?: string; uses?: string; if?: string; with?: Record<string, string> }[];
+      const restoreStep = steps.find(step => step.id === 'restore_cache_memory_0')!;
+      const save = steps.find(step => step.name === 'Save diagnosis cache after attempted reviews')!;
+      expect(restoreStep.uses).toBe('actions/cache/restore@abcdef');
+      expect(save.uses).toBe('actions/cache/save@abcdef');
+      expect(save.with).toEqual({ key: restoreStep.with!.key, path: restoreStep.with!.path });
+      expect(save.if).toBe("always() && steps.sanitize-diagnosis-receipts.outcome == 'success' && steps.scan-diagnosis-cache.outcome == 'success'");
+      expect(steps.find(step => step.id === 'scan-diagnosis-cache')!.if).toBe('always()');
+      expect(steps.findIndex(step => step.id === 'sanitize-diagnosis-receipts'))
+        .toBeLessThan(steps.findIndex(step => step.id === 'scan-diagnosis-cache'));
+      expect(steps.findIndex(step => step.id === 'scan-diagnosis-cache')).toBeLessThan(steps.indexOf(save));
+      expect(output).not.toContain('uses: actions/cache@');
+      expect(hardenCacheMemory(output, workflowContext).content).toBe(output);
+    }
+    expect(hardenCacheMemory(input, context('/repo/example.lock.yml')).content)
+      .not.toContain('actions/cache/save@');
+    expect(hardenCacheMemory(input, context('/repo/network-doctor-updater.lock.yml')).content)
+      .not.toContain('actions/cache/save@');
+  });
+
+  it('filters auth runtime schemas from the manifest allowlist without changing other workflows', () => {
+    const input = '# gh-aw-manifest: {"mcp_servers":[{"name":"github","tools":["issue_read","get_commit"]}]}\n' +
+      '                  "GITHUB_TOOLSETS": "repos,issues,pull_requests"\n';
+    const workflow = context('C:\\repo\\auth-doctor-updater.lock.yml');
+    const output = configureCopilotToolsAndModel(input, workflow).content;
+    expect(output).toContain('"GITHUB_TOOLSETS": "",\n                  "GITHUB_TOOLS": "issue_read,get_commit"');
+    expect(configureCopilotToolsAndModel(output, workflow).content).toBe(output);
+    expect(configureCopilotToolsAndModel(input, context('/repo/network-doctor-updater.lock.yml')).content).toBe(input);
+    expect(() => configureCopilotToolsAndModel('  "GITHUB_TOOLSETS": "repos"\n', workflow))
+      .toThrow('Missing explicit GitHub tool allowlist');
   });
 
   it('keeps concurrency substring matching, per-issue scoping, and diagnostic warnings', () => {

@@ -1,20 +1,23 @@
 import { TextDecoder } from 'util';
-import { CLOUD_HYPERVISOR_RELEASE_VERSION } from '../types/runtime-options';
 import {
-  CLOUD_HYPERVISOR_ARTIFACT_REPOSITORY,
-  CLOUD_HYPERVISOR_ARTIFACT_SIGNER_WORKFLOW,
+  type CLOUD_HYPERVISOR_ARTIFACT_REPOSITORY,
+  type CLOUD_HYPERVISOR_ARTIFACT_SIGNER_WORKFLOW,
   CLOUD_HYPERVISOR_ARTIFACT_RELEASE_TAG,
   CLOUD_HYPERVISOR_CANDIDATE_COMMIT,
   CLOUD_HYPERVISOR_REGRESSION_COMMIT,
 } from './artifact-manifest';
-import { requireObject } from '../json-validation';
+import { requireClosedKeys, requireObject, requireString } from '../json-validation';
+import {
+  parseRelease,
+  parseCompatibility,
+} from './enclave-artifact-manifest-pins';
 import { CLOUD_HYPERVISOR_ENCLAVE_ENTRYPOINTS, CLOUD_HYPERVISOR_ENCLAVE_RESOURCE_PROFILES } from './workload-profile';
 import type { CloudHypervisorEnclaveArtifactPreflightOptions } from './enclave-executor-types';
 import { enclaveArtifactPath } from './enclave-artifact-trust-checks';
 import { markHostPreflightError } from './host-preflight-progress';
 
 export type CloudHypervisorEnclaveRole = 'script' | 'agent';
-export const CLOUD_HYPERVISOR_ENCLAVE_KERNEL_VERSION = '6.1.141';
+export { CLOUD_HYPERVISOR_ENCLAVE_KERNEL_VERSION } from './enclave-artifact-manifest-pins';
 
 const SHARED_ROLE_METADATA = {
   script: {
@@ -83,25 +86,6 @@ export interface CloudHypervisorEnclaveArtifactManifest {
     CloudHypervisorEnclaveRole,
     CloudHypervisorEnclaveRootfsArtifact
   >>;
-}
-
-function requireClosedKeys(
-  value: Record<string, unknown>,
-  expected: readonly string[],
-  label: string,
-): void {
-  const actual = Object.keys(value).sort();
-  const allowed = [...expected].sort();
-  if (actual.length !== allowed.length || actual.some((key, index) => key !== allowed[index])) {
-    throw new Error(`${label} must contain exactly: ${allowed.join(', ')}`);
-  }
-}
-
-function requireString(value: unknown, label: string): string {
-  if (typeof value !== 'string' || value.length === 0) {
-    throw new Error(`${label} must be a non-empty string`);
-  }
-  return value;
 }
 
 function requireDigest(value: unknown, label: string): string {
@@ -253,64 +237,9 @@ export function parseCloudHypervisorEnclaveArtifactManifest(
     throw new Error('Cloud Hypervisor enclave artifact manifest architecture must be x86_64');
   }
 
-  const release = requireObject(manifest.release, 'manifest.release');
-  requireClosedKeys(release, [
-    'repository',
-    'sourceCommit',
-    'tag',
-    'workflow',
-  ], 'manifest.release');
-  if (release.repository !== CLOUD_HYPERVISOR_ARTIFACT_REPOSITORY) {
-    throw new Error(
-      `manifest.release.repository must be ${CLOUD_HYPERVISOR_ARTIFACT_REPOSITORY}`,
-    );
-  }
-  if (release.workflow !== CLOUD_HYPERVISOR_ARTIFACT_SIGNER_WORKFLOW) {
-    throw new Error(
-      `manifest.release.workflow must be ${CLOUD_HYPERVISOR_ARTIFACT_SIGNER_WORKFLOW}`,
-    );
-  }
-  if (release.tag !== expectedReleaseTag) {
-    throw new Error(
-      `Cloud Hypervisor enclave artifact manifest release mismatch: expected ${
-        expectedReleaseTag}, got ${String(release.tag)}`,
-    );
-  }
-  const sourceCommit = requireString(release.sourceCommit, 'manifest.release.sourceCommit');
-  if (!/^[a-f0-9]{40}$/.test(sourceCommit)) {
-    throw new Error('manifest.release.sourceCommit must be a lowercase 40-character Git SHA');
-  }
-  if (CLOUD_HYPERVISOR_REGRESSION_COMMIT !== undefined
-    && (schemaVersion !== 2 || sourceCommit !== CLOUD_HYPERVISOR_REGRESSION_COMMIT)) {
-    throw new Error('Regression enclave artifacts require the shared rootfs from the compiled main commit');
-  }
+  const release = parseRelease(manifest.release, schemaVersion, expectedReleaseTag);
+  const compatibility = parseCompatibility(manifest.compatibility, expectedReleaseTag);
   const candidate = CLOUD_HYPERVISOR_CANDIDATE_COMMIT !== undefined;
-  if (candidate && (schemaVersion !== 2 || sourceCommit !== CLOUD_HYPERVISOR_CANDIDATE_COMMIT)) {
-    throw new Error('Candidate enclave manifest requires the exact compiled source and shared schema');
-  }
-
-  const compatibility = requireObject(manifest.compatibility, 'manifest.compatibility');
-  requireClosedKeys(compatibility, [
-    'cloudHypervisorVersion',
-    'kernelVersion',
-    'supervisorVersion',
-  ], 'manifest.compatibility');
-  if (compatibility.cloudHypervisorVersion !== CLOUD_HYPERVISOR_RELEASE_VERSION) {
-    throw new Error(
-      `manifest compatibility requires Cloud Hypervisor ${
-        CLOUD_HYPERVISOR_RELEASE_VERSION}`,
-    );
-  }
-  if (compatibility.kernelVersion !== CLOUD_HYPERVISOR_ENCLAVE_KERNEL_VERSION) {
-    throw new Error(
-      `manifest compatibility requires kernel ${CLOUD_HYPERVISOR_ENCLAVE_KERNEL_VERSION}`,
-    );
-  }
-  if (compatibility.supervisorVersion !== expectedReleaseTag) {
-    throw new Error(
-      'manifest.compatibility.supervisorVersion must match the expected AWF release tag',
-    );
-  }
 
   const rootfs = requireObject(manifest.rootfs, 'manifest.rootfs');
   requireClosedKeys(rootfs, schemaVersion === 2
@@ -371,17 +300,8 @@ export function parseCloudHypervisorEnclaveArtifactManifest(
     schemaVersion,
     artifactType: 'awf-cloud-hypervisor-enclave-rootfs-set',
     architecture: 'x86_64',
-    release: {
-      repository: CLOUD_HYPERVISOR_ARTIFACT_REPOSITORY,
-      workflow: CLOUD_HYPERVISOR_ARTIFACT_SIGNER_WORKFLOW,
-      tag: expectedReleaseTag,
-      sourceCommit,
-    },
-    compatibility: {
-      cloudHypervisorVersion: CLOUD_HYPERVISOR_RELEASE_VERSION,
-      kernelVersion: CLOUD_HYPERVISOR_ENCLAVE_KERNEL_VERSION,
-      supervisorVersion: expectedReleaseTag,
-    },
+    release,
+    compatibility,
     ...(guestBase ? { guestBase } : {}),
     rootfs: {
       script,

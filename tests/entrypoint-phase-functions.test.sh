@@ -830,6 +830,64 @@ else
   fail "relax_gh_aw_shared_permissions() follows a symlinked gh-aw root"
 fi
 
+# unset_sensitive_tokens() must remove every documented sensitive token from the
+# entrypoint environment, so the agent cannot read them from /proc/1/environ, and
+# must leave unrelated variables intact. The expected list mirrors
+# docs/authentication-architecture.md ("Token unsetting").
+run_unset_sensitive_tokens_fixture() {
+  local tmp_dir
+  tmp_dir="$(mktemp -d)"
+  local fixture_entrypoint="${tmp_dir}/entrypoint-fixture.sh"
+  local expected_tokens=(
+    COPILOT_GITHUB_TOKEN GITHUB_TOKEN GH_TOKEN GITHUB_API_TOKEN GITHUB_PAT
+    GH_ACCESS_TOKEN GITHUB_PERSONAL_ACCESS_TOKEN
+    OPENAI_API_KEY OPENAI_KEY
+    ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_API_KEY CLAUDE_CODE_OAUTH_TOKEN
+    CODEX_API_KEY COPILOT_PROVIDER_API_KEY
+  )
+  write_entrypoint_fixture "${fixture_entrypoint}"
+
+  (
+    set -e
+    local token
+    for token in "${expected_tokens[@]}"; do
+      export "${token}=secret-${token}"
+    done
+    export AWF_TEST_NON_SENSITIVE=keep-me
+    # shellcheck disable=SC1090
+    . "${fixture_entrypoint}"
+
+    env > "${tmp_dir}/before.env"
+    unset_sensitive_tokens 2>/dev/null
+    env > "${tmp_dir}/after.env"
+  )
+
+  local result=0
+  local token
+  for token in "${expected_tokens[@]}"; do
+    if ! grep -q "^${token}=" "${tmp_dir}/before.env"; then
+      echo "   fixture did not export ${token}; cannot validate unsetting" >&2
+      result=1
+    elif grep -q "^${token}=" "${tmp_dir}/after.env"; then
+      echo "   ${token} remains in the environment after unset_sensitive_tokens" >&2
+      result=1
+    fi
+  done
+  if ! grep -qx 'AWF_TEST_NON_SENSITIVE=keep-me' "${tmp_dir}/after.env"; then
+    echo "   non-sensitive variable was removed by unset_sensitive_tokens" >&2
+    result=1
+  fi
+
+  rm -rf "${tmp_dir}"
+  return "${result}"
+}
+
+if run_unset_sensitive_tokens_fixture; then
+  pass "unset_sensitive_tokens() removes every documented sensitive token and keeps other variables"
+else
+  fail "unset_sensitive_tokens() leaves a sensitive token in the environment or removes unrelated variables"
+fi
+
 run_agent_with_token_protection_cleanup_fixture() {
   local tmp_dir
   tmp_dir="$(mktemp -d)"

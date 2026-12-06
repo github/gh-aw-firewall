@@ -13,7 +13,7 @@ interface Step {
   shell?: string;
   if?: string;
   env?: Record<string, string>;
-  with?: Record<string, string | number>;
+  with?: Record<string, string | number | boolean>;
 }
 
 interface Workflow {
@@ -23,6 +23,10 @@ interface Workflow {
     name: string;
     if: string;
     needs?: unknown;
+    strategy?: {
+      'fail-fast': boolean;
+      matrix: { image: string[] };
+    };
     'runs-on': string;
     'timeout-minutes': number;
     steps: Step[];
@@ -56,6 +60,7 @@ const shardPairs: Record<string, string[]> = {
 const testJobs = [
   ...Object.keys(originalPatterns).map(job => `${job}-core`), ...Object.keys(newChecks),
 ];
+const images = ['squid', 'agent', 'api-proxy'];
 
 // Per-file seconds from main run 47036559046's jest-timings-* artifacts.
 const timings: Record<string, number> = {
@@ -90,7 +95,7 @@ describe('integration suite workflow', () => {
     });
     expect(workflow.permissions).toEqual({ contents: 'read' });
     expect(Object.keys(workflow.jobs)).toEqual([
-      'build-images', ...Object.keys(originalPatterns), ...testJobs,
+      'build-image', 'build-images', ...Object.keys(originalPatterns), ...testJobs,
     ]);
     expect(Object.keys(originalPatterns).map(job => workflow.jobs[job].name)).toEqual([
       'Domain Tests', 'Network Tests', 'Protocol & Security Tests',
@@ -102,13 +107,21 @@ describe('integration suite workflow', () => {
     expect(new Set(Object.values(workflow.jobs).map(job => job.name)).size)
       .toBe(Object.keys(workflow.jobs).length);
     expect(workflow.jobs['build-images'].name).toBe('Build integration images');
-    expect(workflow.jobs['build-images'].needs).toBeUndefined();
+    expect(workflow.jobs['build-images'].needs).toBe('build-image');
+    expect(workflow.jobs['build-image'].needs).toBeUndefined();
+    expect(workflow.jobs['build-image'].name).toBe('Build ${{ matrix.image }} integration image');
+    expect(workflow.jobs['build-image'].strategy).toEqual({
+      'fail-fast': false, matrix: { image: images },
+    });
     for (const [id, job] of Object.entries(workflow.jobs)) {
-      if (id !== 'build-images') {
+      if (id !== 'build-image') {
         expect(job.if).toBe(
           "always() && (github.event_name != 'pull_request' || github.event.label.name == 'ready-for-aw')",
         );
-        if (shardPairs[id]) {
+        if (id === 'build-images') {
+          expect(job.steps[0].name).toBe('Fail if any integration image was not built');
+          expect(job.steps[0].env?.BUILD_RESULT).toBe('${{ needs.build-image.result }}');
+        } else if (shardPairs[id]) {
           expect(job.needs).toEqual(shardPairs[id]);
           expect(job.steps).toEqual(workflow.jobs['test-domain'].steps);
           expect(job.steps).toHaveLength(1);
@@ -129,6 +142,17 @@ describe('integration suite workflow', () => {
   });
 
   it.each([
+    ['success', 0], ['failure', 1], ['cancelled', 1], ['skipped', 1], ['', 1],
+  ])('keeps the shared image gate fail-closed for matrix result %s', (result, status) => {
+    const gate = step('build-images', 'Fail if any integration image was not built');
+    const execution = spawnSync('bash', ['-e', '-o', 'pipefail'], {
+      input: gate.run, encoding: 'utf8',
+      env: { ...process.env, BUILD_RESULT: String(result) },
+    });
+    expect(execution.status).toBe(status);
+  });
+
+  it.each([
     ['success,success', 0],
     ['failure,success', 1],
     ['success,failure', 1],
@@ -146,8 +170,8 @@ describe('integration suite workflow', () => {
     expect(Object.values(shardPairs).flat().sort()).toEqual([...testJobs].sort());
   });
 
-  it('configures authenticated Buildx once and only exports cache on main pushes', () => {
-    const job = 'build-images';
+  it('configures authenticated Buildx per image and only exports cache on main pushes', () => {
+    const job = 'build-image';
     const steps = workflow.jobs[job].steps;
     const setup = step(job, 'Set up Docker Buildx');
     expect(setup.uses).toBe('docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069');
@@ -157,6 +181,7 @@ describe('integration suite workflow', () => {
     expect(runtime.with?.script).toContain('core.setSecret(value)');
     expect(runtime.with?.script).toContain('core.exportVariable(name, value)');
     const build = step(job, 'Build local containers');
+    expect(build.env?.BUILD_IMAGE).toBe('${{ matrix.image }}');
     expect(steps.indexOf(setup)).toBeLessThan(steps.indexOf(runtime));
     expect(steps.indexOf(runtime)).toBeLessThan(steps.indexOf(build));
     expect(build.env?.EXPORT_BUILD_CACHE).toBe(
@@ -166,11 +191,46 @@ describe('integration suite workflow', () => {
       .filter(entry => entry.run?.includes('docker buildx build'))).toEqual([build]);
   });
 
+  it('collects uniquely named image artifacts before publishing the shared archive', () => {
+    const buildSteps = workflow.jobs['build-image'].steps;
+    const save = step('build-image', 'Save integration image');
+    const upload = step('build-image', 'Upload integration image');
+    expect(buildSteps.indexOf(step('build-image', 'Build local containers')))
+      .toBeLessThan(buildSteps.indexOf(save));
+    expect(buildSteps.indexOf(save)).toBeLessThan(buildSteps.indexOf(upload));
+    expect(save.env?.BUILD_IMAGE).toBe('${{ matrix.image }}');
+    expect(save.run).toContain('docker save "ghcr.io/github/gh-aw-firewall/${BUILD_IMAGE}:latest"');
+    expect(save.run).toContain('gzip -1 > "$RUNNER_TEMP/integration-image/${BUILD_IMAGE}.tar.gz"');
+    expect(save.run).toContain('test -s "$RUNNER_TEMP/integration-image/${BUILD_IMAGE}.tar.gz"');
+    expect(upload.uses).toBe('actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9');
+    expect(upload.with).toEqual({
+      name: 'integration-image-${{ matrix.image }}',
+      path: '${{ runner.temp }}/integration-image/${{ matrix.image }}.tar.gz',
+      'compression-level': 0, 'retention-days': 1, 'if-no-files-found': 'error',
+    });
+    const steps = workflow.jobs['build-images'].steps;
+    const download = step('build-images', 'Download individual integration images');
+    const load = step('build-images', 'Load individual integration images');
+    expect(download.uses).toBe('actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333');
+    expect(download.with).toEqual({
+      pattern: 'integration-image-*', 'merge-multiple': true,
+      path: '${{ runner.temp }}/integration-image',
+    });
+    expect(steps.indexOf(download)).toBeLessThan(steps.indexOf(load));
+    expect(load.run).toContain('for image in squid agent api-proxy; do');
+    expect(load.run).toContain('test -s "$RUNNER_TEMP/integration-image/${image}.tar.gz"');
+    expect(load.run).toContain('gunzip -c "$RUNNER_TEMP/integration-image/${image}.tar.gz" | docker load');
+    expect(load.run).toContain(
+      'docker image inspect ghcr.io/github/gh-aw-firewall/squid:latest ' +
+      'ghcr.io/github/gh-aw-firewall/agent:latest ghcr.io/github/gh-aw-firewall/api-proxy:latest',
+    );
+  });
+
   it('saves all shared source-built tags in a single short-lived, already-compressed artifact', () => {
     const steps = workflow.jobs['build-images'].steps;
     const save = step('build-images', 'Save integration images');
     const upload = step('build-images', 'Upload integration images');
-    expect(steps.indexOf(step('build-images', 'Build local containers'))).toBeLessThan(steps.indexOf(save));
+    expect(steps.indexOf(step('build-images', 'Load individual integration images'))).toBeLessThan(steps.indexOf(save));
     expect(steps.indexOf(save)).toBeLessThan(steps.indexOf(upload));
     expect(save.run).toContain(
       'docker save ghcr.io/github/gh-aw-firewall/squid:latest \\\n' +
@@ -366,12 +426,12 @@ describe('integration suite workflow', () => {
     }
   });
 
-  it.each([
-    { exportCache: 'false', failures: 0, expectedBuilds: 3, status: 0 },
-    { exportCache: 'true', failures: 0, expectedBuilds: 3, status: 0 },
-    { exportCache: 'false', failures: 2, expectedBuilds: 5, status: 0 },
-    { exportCache: 'false', failures: 3, expectedBuilds: 3, status: 1 },
-  ])('builds images with bounded retries, pipeline failure propagation, and cache summaries: %j', scenario => {
+  it.each(images.flatMap(image => [
+    { image, exportCache: 'false', failures: 0, expectedBuilds: 1, status: 0 },
+    { image, exportCache: 'true', failures: 0, expectedBuilds: 1, status: 0 },
+    { image, exportCache: 'false', failures: 2, expectedBuilds: 3, status: 0 },
+    { image, exportCache: 'false', failures: 3, expectedBuilds: 3, status: 1 },
+  ]))('builds images with bounded retries, pipeline failure propagation, and cache summaries: %j', scenario => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'integration-workflow-'));
     const calls = path.join(dir, 'calls');
     try {
@@ -379,6 +439,7 @@ describe('integration suite workflow', () => {
         encoding: 'utf8',
         env: {
           ...process.env,
+          BUILD_IMAGE: scenario.image,
           EXPORT_BUILD_CACHE: scenario.exportCache,
           BUILD_CALLS: calls,
           FAIL_BUILDS: String(scenario.failures),
@@ -395,7 +456,7 @@ describe('integration suite workflow', () => {
             [ "$calls" -gt "$FAIL_BUILDS" ]
           }
           sleep() { printf 'sleep %s\\n' "$*" >> "$BUILD_CALLS"; }
-          ${step('build-images', 'Build local containers').run}
+          ${step('build-image', 'Build local containers').run}
         `,
       });
       expect(result.error).toBeUndefined();
@@ -404,8 +465,7 @@ describe('integration suite workflow', () => {
       const builds = lines.filter(line => line.startsWith('buildx build'));
       expect(builds).toHaveLength(scenario.expectedBuilds);
       for (const build of builds) {
-        const image = build.includes('containers/squid/') ? 'squid' :
-          build.includes('containers/agent/') ? 'agent' : 'api-proxy';
+        const image = scenario.image;
         expect(build).toContain('--load');
         expect(build).toContain('--progress=plain');
         expect(build).toContain(`--cache-from type=gha,version=2,scope=it-${image}`);
@@ -417,9 +477,6 @@ describe('integration suite workflow', () => {
           expect(build).not.toContain('--cache-to');
         }
       }
-      if (scenario.status === 0) {
-        expect(builds[builds.length - 1]).toContain('containers/api-proxy/');
-      }
       expect(lines.filter(line => line.startsWith('sleep'))).toEqual(
         scenario.failures === 0 ? [] : ['sleep 10', 'sleep 20'],
       );
@@ -430,7 +487,7 @@ describe('integration suite workflow', () => {
       expect(summary).toContain(`Cache exports: ${count}`);
       expect(summary).toContain(`exit status: ${scenario.status}`);
       expect(summary.match(/### /g)).toHaveLength(scenario.expectedBuilds);
-      expect(step('build-images', 'Build local containers').shell).toBe('bash');
+      expect(step('build-image', 'Build local containers').shell).toBe('bash');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -472,6 +529,7 @@ describe('integration suite workflow', () => {
         encoding: 'utf8',
         env: {
           ...process.env,
+          BUILD_IMAGE: 'agent',
           EXPORT_BUILD_CACHE: 'true',
           CACHE_LOG: scenario.log,
           RUNNER_TEMP: dir,
@@ -479,18 +537,16 @@ describe('integration suite workflow', () => {
         },
         input: `
           docker() { printf '%b\\n' "$CACHE_LOG"; }
-          ${step('build-images', 'Build local containers').run}
+          ${step('build-image', 'Build local containers').run}
         `,
       });
       expect(result.status).toBe(0);
       expect(result.stdout.includes('::warning::')).toBe(scenario.warning);
       const summary = fs.readFileSync(path.join(dir, 'summary'), 'utf8');
       expect(summary).toContain('Cache scope: it-agent; mode: max');
-      expect(summary).toContain('Cache scope: it-squid; mode: max');
-      expect(summary).toContain('Cache scope: it-api-proxy; mode: min');
       if (scenario.log.includes('12.34MB')) expect(summary).toContain('12.34MB');
       if (scenario.log.includes('layer-104')) {
-        expect(summary.match(/writing layer/g)).toHaveLength(300);
+        expect(summary.match(/writing layer/g)).toHaveLength(100);
         expect(summary).toContain('layer-99 ');
         expect(summary).not.toContain('layer-100 ');
       }
@@ -504,18 +560,21 @@ describe('integration suite workflow', () => {
     { saveStatus: 1, loadStatus: 0, inspectStatus: 0 },
     { saveStatus: 0, loadStatus: 1, inspectStatus: 0 },
     { saveStatus: 0, loadStatus: 0, inspectStatus: 1 },
-  ])('round-trips the compressed archive and fails closed on Docker errors: %j', scenario => {
+  ].flatMap(scenario =>
+    ['individual', 'shared'].map(stage => ({ ...scenario, stage })),
+  ))('collects image archives into the shared artifact and fails closed on Docker errors: %j', scenario => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'integration-workflow-'));
     try {
-      const run = (script: string, inspectStatus = 0) => spawnSync('bash', ['-e', '-o', 'pipefail'], {
+      const run = (script: string, inspectStatus = 0, image = '', injectErrors = true) => spawnSync('bash', ['-e', '-o', 'pipefail'], {
         encoding: 'utf8',
         env: {
           ...process.env,
+          BUILD_IMAGE: image,
           RUNNER_TEMP: dir,
           GITHUB_STEP_SUMMARY: path.join(dir, 'summary'),
-          SAVE_STATUS: String(scenario.saveStatus),
-          LOAD_STATUS: String(scenario.loadStatus),
-          INSPECT_STATUS: String(inspectStatus),
+          SAVE_STATUS: String(injectErrors ? scenario.saveStatus : 0),
+          LOAD_STATUS: String(injectErrors ? scenario.loadStatus : 0),
+          INSPECT_STATUS: String(injectErrors ? inspectStatus : 0),
         },
         input: `
           docker() {
@@ -530,6 +589,16 @@ describe('integration suite workflow', () => {
           ${script}
         `,
       });
+      const individual = scenario.stage === 'individual';
+      for (const image of images) {
+        const saveImage = run(step('build-image', 'Save integration image').run!, 0, image, individual);
+        expect(saveImage.status).toBe(individual ? scenario.saveStatus : 0);
+        if (saveImage.status !== 0) return;
+        expect(fs.statSync(path.join(dir, `integration-image/${image}.tar.gz`)).size).toBeGreaterThan(0);
+      }
+      const collect = run(step('build-images', 'Load individual integration images').run!, scenario.inspectStatus, '', individual);
+      expect(collect.status).toBe(individual ? scenario.loadStatus || scenario.inspectStatus : 0);
+      if (collect.status !== 0) return;
       const save = run(step('build-images', 'Save integration images').run!);
       expect(save.status).toBe(scenario.saveStatus);
       if (save.status !== 0) return;
@@ -543,12 +612,28 @@ describe('integration suite workflow', () => {
     }
   });
 
-  it.each(['missing', 'empty', 'corrupt'])('rejects a %s image archive', archive => {
+  it.each([
+    ...['missing', 'empty', 'corrupt'].map(archive => ({
+      job: 'test-domain-core', archive, directory: 'integration-images', filename: 'images.tar.gz',
+    })),
+    ...images.flatMap(image => ['missing', 'empty', 'corrupt'].map(archive => ({
+      job: 'build-images', archive, directory: 'integration-image', filename: `${image}.tar.gz`,
+    }))),
+  ])('rejects invalid shared or individual image archives: %j', ({ job, archive, directory, filename }) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'integration-workflow-'));
     try {
-      fs.mkdirSync(path.join(dir, 'integration-images'));
+      fs.mkdirSync(path.join(dir, directory));
+      if (job === 'build-images') {
+        const gzip = spawnSync('gzip', ['-c'], { input: 'image archive fixture' });
+        expect(gzip.status).toBe(0);
+        for (const image of images) {
+          if (`${image}.tar.gz` !== filename) {
+            fs.writeFileSync(path.join(dir, directory, `${image}.tar.gz`), gzip.stdout);
+          }
+        }
+      }
       if (archive !== 'missing') {
-        fs.writeFileSync(path.join(dir, 'integration-images/images.tar.gz'), archive === 'empty' ? '' : 'not gzip');
+        fs.writeFileSync(path.join(dir, directory, filename), archive === 'empty' ? '' : 'not gzip');
       }
       const result = spawnSync('bash', ['-e', '-o', 'pipefail'], {
         encoding: 'utf8',
@@ -557,7 +642,7 @@ describe('integration suite workflow', () => {
           docker() {
             if [ "$1" = load ]; then cat > /dev/null; else touch "$RUNNER_TEMP/inspected"; fi
           }
-          ${step('test-domain-core', 'Load integration images').run}
+          ${step(job, job === 'build-images' ? 'Load individual integration images' : 'Load integration images').run}
         `,
       });
       expect(result.status).not.toBe(0);

@@ -90,8 +90,10 @@ cursors manually. Changed candidates are requeued when `updated_at` differs;
 historical window has been traversed.
 
 For a deferred candidate whose PR-content read was attempted (including denied
-or filtered reads), a receipt may also include `deferredAttemptedAt`, a fresh
-UTC ISO-8601 timestamp. The collector uses the latest such attempt to rotate the deferred queue;
+or filtered reads), the receipt must include `deferredAttemptedAt`, a fresh
+UTC ISO-8601 timestamp for every actual deferred attempt, even when the disposition
+remains `needs-evidence`. Replace any previous attempt timestamp; never copy it
+from an earlier receipt. The collector uses the latest such attempt to rotate the deferred queue;
 deferred rotation is by actual attempts, not the offered batch; do not set it merely because a candidate was offered.
 
 The `diagnosis-intake` artifact makes unclassified/deferred changes and all
@@ -101,6 +103,9 @@ an older merge updated after its merge window closes is refreshed before
 receipts are applied. Incomplete update searches fail without advancing any
 cursor.
 
+Unless a boundary adapter explicitly sets a smaller per-run review cap, use the
+following default; a smaller cap must retain first-time priority, deferred
+rotation, receipts and full backlog visibility.
 Work from `reviewQueue.firstTime` first, up to 50 candidates. Only if fewer than
 50 first-time candidates are available, review up to 10 from the separately
 rotated `reviewQueue.deferred` list, without exceeding 50 total. `pending`

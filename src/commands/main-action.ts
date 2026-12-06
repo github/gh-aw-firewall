@@ -3,28 +3,16 @@ import * as os from 'os';
 import * as path from 'path';
 import { logger } from '../logger';
 import { assertPersistentDebugArtifactsIsolated } from '../enclave/mount-policy';
-import { startContainers, setAwfDockerHost } from '../docker-manager';
-import { privateSocketDockerHost } from '../private-host-sockets';
 import { runMainWorkflow } from '../cli-workflow';
 import { applyConfigFilePrecedence } from './preflight';
 import { validateOptions } from './validate-options';
-import { probeSplitFilesystem } from '../dind-probe';
-import { runDindBootstrap } from '../dind-bootstrap';
-import { resolveExternalRuntimeBackend } from '../external-runtime-backend-resolver';
-import { takeStaticGithubExecutorCapability } from '../enclave/static-github-handoff';
 import { withEarlyStartupDiagnostics } from '../logs/early-startup-diagnostics';
-import { HostPreflightReporter } from '../cloud-hypervisor/host-preflight-progress';
-import {
-  initializeEnclaveStartupProgress,
-  updateEnclaveStartupProgress,
-} from '../enclave/startup-progress';
 import { prepareProtectedCommandOutputCapture } from '../protected-command-output-capture';
 import { clearSessionArtifactDiscovery } from '../session-artifact';
-import {
-  formatCloudHypervisorDockerFallbackWarning,
-  isCloudHypervisorUnsupportedHostError,
-} from '../cloud-hypervisor/errors';
 import { assembleAgentCommand } from './main-action/agent-command';
+import { initializeStartupProgress } from './main-action/startup-progress';
+import { setupDockerHost } from './main-action/docker-host-setup';
+import { initializeRuntimePreflight, runRuntimePreflight } from './main-action/runtime-preflight';
 import { createWorkflowDependencies, registerRuntimeSignalHandlers } from './main-action/external-runtime-wiring';
 import { handleFatalExit, handleWorkflowExit, type MainActionLifecycleState } from './main-action/exit-handling';
 import { persistConfigAuditArtifact, redactConfigForLogging } from './main-action-audit';
@@ -91,42 +79,8 @@ export function createMainAction(getOptionValueSource: OptionSourceResolver) {
     };
 
     try {
-      if (config.enclaves?.enabled) {
-        takeStaticGithubExecutorCapability(config, process.env);
-      }
-      initializeEnclaveStartupProgress(config, () => {
-        const outcome = writeStartupFailureDiagnostic(
-          config, new Error('Enclave startup in progress'), 'enclave-startup-progress',
-          reason => {
-            state.startupExitState.firstProgressWriteFailure ??= reason;
-            state.startupExitState.lastProgressWriteFailure = reason;
-          },
-        );
-        state.startupExitState.lastProgressWrite = outcome;
-        if (outcome !== 'written') {
-          state.startupExitState.progressWriteFailures = Math.min(state.startupExitState.progressWriteFailures + 1, 999999);
-        }
-      });
-      // Apply --docker-host override for AWF's own container operations.
-      // This must be called before startContainers/stopContainers/runAgentCommand.
-      setAwfDockerHost(privateSocketDockerHost(config) ?? config.awfDockerHost);
-
-      // Auto-detect split filesystem in DinD environments when no explicit prefix is set.
-      // This probe runs a lightweight container to check if the daemon can see runner paths.
-      if (!config.dockerHostPathPrefix) {
-        const probeResult = await probeSplitFilesystem(config.workDir);
-        if (probeResult.prefix) {
-          config.dockerHostPathPrefix = probeResult.prefix;
-          logger.info(`Auto-applied --docker-host-path-prefix ${probeResult.prefix} (DinD split filesystem detected)`);
-        } else if (probeResult.splitDetected) {
-          logger.warn(
-            '⚠️  Split runner/daemon filesystem detected but no known prefix worked. ' +
-            'Set --docker-host-path-prefix manually if bind mounts fail.',
-          );
-        }
-
-        await runDindBootstrap(config);
-      }
+      initializeStartupProgress(config, state);
+      await setupDockerHost(config);
       assertPersistentDebugArtifactsIsolated(config);
       state.commandOutputCapture = prepareProtectedCommandOutputCapture(config);
       if (state.commandOutputCapture) {
@@ -147,48 +101,12 @@ export function createMainAction(getOptionValueSource: OptionSourceResolver) {
       }
       logger.debug(`DNS servers: ${(config.dnsServers ?? []).join(', ')}`);
 
-      updateEnclaveStartupProgress(config, { stage: 'runtime-preflight' });
-      state.externalRuntimeBackend = resolveExternalRuntimeBackend(config, startContainers);
-      state.performCleanup = buildCleanupFn(
-        config,
-        () => state.containersStarted,
-        () => state.hostIptablesSetup,
-        state.externalRuntimeBackend,
-      );
+      initializeRuntimePreflight(config, state);
 
       // Register signal handlers for graceful shutdown
       registerRuntimeSignalHandlers(config, state);
 
-      if (state.externalRuntimeBackend) {
-        try {
-          if (config.enclaves?.enabled && state.externalRuntimeBackend.runtime === 'cloud-hypervisor') {
-            const checks = new HostPreflightReporter('enclave-runtime', (hostPreflight) =>
-              updateEnclaveStartupProgress(config, { hostPreflight }));
-            await checks.check('primary-runtime', () => state.externalRuntimeBackend!.preflight());
-            state.cloudHypervisorPrimaryPreflightPassed = true;
-          } else {
-            await state.externalRuntimeBackend.preflight();
-          }
-        } catch (error) {
-          if (
-            state.externalRuntimeBackend.runtime === 'cloud-hypervisor' &&
-            !config.enclaves?.enabled &&
-            isCloudHypervisorUnsupportedHostError(error)
-          ) {
-            logger.warn(formatCloudHypervisorDockerFallbackWarning(error));
-            config.containerRuntime = undefined;
-            config.cloudHypervisor = undefined;
-            state.externalRuntimeBackend = undefined;
-            state.performCleanup = buildCleanupFn(
-              config,
-              () => state.containersStarted,
-              () => state.hostIptablesSetup,
-            );
-          } else {
-            throw error;
-          }
-        }
-      }
+      await runRuntimePreflight(config, state);
 
       // Persist only after preflight so the audit artifact records the effective
       // runtime when an unsupported Cloud Hypervisor host falls back to Docker.

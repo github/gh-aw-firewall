@@ -229,7 +229,9 @@ describe('diagnosis updater cache persistence and diagnostics', () => {
       '      - name: Compute cache-memory TTL date key',
       '        run: echo "CACHE_MEMORY_DATE=$(date -u +%Y%m%d)" >> "$GITHUB_ENV"',
       '      - name: Restore cache-memory file share data',
+      '        uses: actions/cache@abcdef',
       '        with:',
+      '          path: /tmp/gh-aw/cache-memory',
       '          key: memory-none-nopolicy-${{ env.GH_AW_WORKFLOW_ID_SANITIZED }}-${{ env.CACHE_MEMORY_DATE }}-${{ github.run_id }}',
       '          restore-keys: |',
       '            memory-none-nopolicy-${{ env.GH_AW_WORKFLOW_ID_SANITIZED }}-${{ env.CACHE_MEMORY_DATE }}-',
@@ -250,7 +252,7 @@ describe('diagnosis updater cache persistence and diagnostics', () => {
     expect(first.content).not.toContain('CACHE_MEMORY_DATE');
     expect(first.content).not.toContain('Compute cache-memory TTL date key');
     expect(first.content.match(/memory-none-nopolicy-\$\{\{ env\.GH_AW_WORKFLOW_ID_SANITIZED \}\}-\$\{\{ github\.run_id \}\}/g))
-      .toHaveLength(2);
+      .toHaveLength(workflow === 'auth-doctor-updater.lock.yml' ? 3 : 2);
     expect(first.content).toContain(
       'memory-none-nopolicy-${{ env.GH_AW_WORKFLOW_ID_SANITIZED }}-\n'
     );

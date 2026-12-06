@@ -1,0 +1,29 @@
+import type { WrapperConfig } from '../../types';
+import { logger } from '../../logger';
+import { setAwfDockerHost } from '../../docker-manager';
+import { privateSocketDockerHost } from '../../private-host-sockets';
+import { probeSplitFilesystem } from '../../dind-probe';
+import { runDindBootstrap } from '../../dind-bootstrap';
+
+export async function setupDockerHost(config: WrapperConfig): Promise<void> {
+  // Apply --docker-host override for AWF's own container operations.
+  // This must be called before startContainers/stopContainers/runAgentCommand.
+  setAwfDockerHost(privateSocketDockerHost(config) ?? config.awfDockerHost);
+
+  // Auto-detect split filesystem in DinD environments when no explicit prefix is set.
+  // This probe runs a lightweight container to check if the daemon can see runner paths.
+  if (!config.dockerHostPathPrefix) {
+    const probeResult = await probeSplitFilesystem(config.workDir);
+    if (probeResult.prefix) {
+      config.dockerHostPathPrefix = probeResult.prefix;
+      logger.info(`Auto-applied --docker-host-path-prefix ${probeResult.prefix} (DinD split filesystem detected)`);
+    } else if (probeResult.splitDetected) {
+      logger.warn(
+        '⚠️  Split runner/daemon filesystem detected but no known prefix worked. ' +
+        'Set --docker-host-path-prefix manually if bind mounts fail.',
+      );
+    }
+
+    await runDindBootstrap(config);
+  }
+}

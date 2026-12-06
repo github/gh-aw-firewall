@@ -41,10 +41,22 @@ describe.each(['copilot', 'openai'])('%s Responses multimodal passthrough', prov
   let createCopilotAdapter;
   let createOpenAIAdapter;
   let clearRuntimeModels;
+  let fetchJson;
   let proxy;
   let upstream;
   let requests;
   let logs;
+  const modelList = { data: [{
+    id: 'claude-sonnet-5.5',
+    capabilities: {
+      type: 'chat',
+      supports: { vision: true, tool_calls: true },
+      limits: {
+        max_context_window_tokens: 200_000,
+        vision: { max_prompt_images: 5, max_prompt_image_size: 3_145_728 },
+      },
+    },
+  }] };
 
   setupServerTestEnv(() => {
     delete process.env.HTTP_PROXY;
@@ -53,6 +65,7 @@ describe.each(['copilot', 'openai'])('%s Responses multimodal passthrough', prov
     ({ createCopilotAdapter } = require('./providers/copilot'));
     ({ createOpenAIAdapter } = require('./providers/openai'));
     ({ clearRuntimeModels } = require('./runtime-model-catalog'));
+    ({ fetchJson } = require('./model-discovery'));
   });
 
   afterAll(() => {
@@ -69,6 +82,11 @@ describe.each(['copilot', 'openai'])('%s Responses multimodal passthrough', prov
     requests = [];
     logs = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
     upstream = http.createServer((req, res) => {
+      if (req.method === 'GET' && req.url === '/models') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(modelList));
+        return;
+      }
       const chunks = [];
       req.on('data', chunk => chunks.push(chunk));
       req.on('end', () => {
@@ -104,6 +122,16 @@ describe.each(['copilot', 'openai'])('%s Responses multimodal passthrough', prov
     }
     clearRuntimeModels();
     jest.restoreAllMocks();
+  });
+
+  test('preserves the full upstream capabilities object on GET /models', async () => {
+    const response = await fetchJson(`http://127.0.0.1:${proxy.address().port}/models`, {
+      method: 'GET',
+      headers: {},
+    }, 5000);
+    expect(response).toEqual(modelList);
+    expect(response.data[0].capabilities.supports.vision).toBe(true);
+    expect(response.data[0].capabilities.limits.vision).toEqual(modelList.data[0].capabilities.limits.vision);
   });
 
   function post(body, path = '/responses', chunked = false, server = proxy, contentType = 'application/json') {
