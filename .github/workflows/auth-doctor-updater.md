@@ -54,8 +54,7 @@ steps:
         }
       }' /tmp/gh-aw/agent/candidates.json > /tmp/gh-aw/agent/auth-review.json
       for doc in README.md docs/auth-matrix.md docs/authentication-architecture.md docs/api-proxy-sidecar.md docs/environment.md docs/awf-config-spec.md docs/github_actions.md; do
-        printf '\n%s\n' "$doc"
-        grep -n '^#' "$doc"
+        grep -nH '^#' "$doc"
       done > /tmp/gh-aw/agent/auth-doc-headings.txt
 safe-outputs:
   threat-detection:
@@ -98,7 +97,7 @@ Use the prepared `auth-review.json` queue: at most 10 reviews, first-time candid
 - Prefer the smallest evidence-backed correction and preserve valid existing guidance.
 - Fail closed: if a claim cannot be verified safely, classify it as unverified rather than guessing.
 
-Persist receipts after each attempted candidate, preserving previous receipts and exact `updated_at`. Receipt `evidence` must contain structured citations only; use the candidate's PR URL for missing evidence and put the precise gap and safe follow-up in the final report, not receipt prose. Set `deferredAttemptedAt` only for deferred candidates actually attempted. Do not mark unattempted candidates reviewed or denied.
+Persist receipts after each attempted candidate, preserving previous receipts and exact `updated_at`. Receipt `evidence` must contain structured citations only; use the candidate's PR URL for missing evidence and put the precise gap and safe follow-up in the final report, not receipt prose. Set a fresh `deferredAttemptedAt` for every deferred candidate actually attempted, including denied or filtered reads. Do not mark unattempted candidates reviewed or denied.
 
 After 3 integrity-filtered reads in this batch (including partially filtered responses), immediately stop all evidence reads and supplemental research. Do not retry a blocked candidate with other methods or page sizes to evade the filter. Save receipts for completed and attempted reviews, leave the rest pending, then call `report-incomplete` with the failed tool/method, coverage, cursors, backlog, and smallest safe follow-up. Do not continue documentation edits or validation loops after this stop condition, or substitute `noop`.
 

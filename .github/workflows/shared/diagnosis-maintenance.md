@@ -90,8 +90,10 @@ cursors manually. Changed candidates are requeued when `updated_at` differs;
 historical window has been traversed.
 
 For a deferred candidate whose PR-content read was attempted (including denied
-or filtered reads), a receipt may also include `deferredAttemptedAt`, a fresh
-UTC ISO-8601 timestamp. The collector uses the latest such attempt to rotate the deferred queue;
+or filtered reads), the receipt must include `deferredAttemptedAt`, a fresh
+UTC ISO-8601 timestamp for every actual deferred attempt, even when the disposition
+remains `needs-evidence`. Replace any previous attempt timestamp; never copy it
+from an earlier receipt. The collector uses the latest such attempt to rotate the deferred queue;
 deferred rotation is by actual attempts, not the offered batch; do not set it merely because a candidate was offered.
 
 The `diagnosis-intake` artifact makes unclassified/deferred changes and all

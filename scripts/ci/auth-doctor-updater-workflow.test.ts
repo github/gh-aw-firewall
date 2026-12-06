@@ -90,7 +90,8 @@ describe('auth doctor updater workflow config', () => {
         expect(JSON.parse(fs.readFileSync(path.join(directory, 'candidates.json'), 'utf8'))).toEqual(intake);
       }
       const headings = fs.readFileSync(path.join(directory, 'auth-doc-headings.txt'), 'utf8');
-      for (const doc of docs) expect(headings).toContain(doc);
+      const matchingHeadings = headings.split('\n').filter(line => /OIDC/i.test(line));
+      expect(matchingHeadings).toEqual(docs.map(doc => `${doc}:3:## OIDC`));
       expect(headings).toContain('3:## OIDC');
       expect(headings).not.toContain('body not in index');
       expect(step.run).not.toMatch(/(?:^|[;&|])\s*(?:gh|curl)\s/m);
@@ -135,6 +136,12 @@ describe('auth doctor updater workflow config', () => {
     const manifest = JSON.parse(manifestLine.slice('# gh-aw-manifest: '.length));
     expect(manifest.mcp_servers.find((server: { name: string }) => server.name === 'github').tools.sort())
       .toEqual([...allowed].sort());
+    const toolsets = [...lock.matchAll(/"GITHUB_TOOLSETS": "([^"]*)"/g)];
+    const tools = [...lock.matchAll(/"GITHUB_TOOLS": "([^"]*)"/g)];
+    expect(toolsets).toHaveLength(1);
+    expect(toolsets[0][1]).toBe('');
+    expect(tools).toHaveLength(1);
+    expect(tools[0][1].split(',').sort()).toEqual([...allowed].sort());
   });
 
   it('allows scoped candidate evidence reads without trusting content or exposing credentials', () => {

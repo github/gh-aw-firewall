@@ -42,6 +42,31 @@ function buildDiagnosisReceiptSanitizerStep(indent: string): string {
     `${indent}  run: npx tsx scripts/diagnostics/intake.ts --sanitize-receipts /tmp/gh-aw/cache-memory/diagnosis\n`;
 }
 
+function persistDiagnosisCacheAfterFailure(content: string): string {
+  const restore = /^([ \t]+)- name: (?:Cache|Restore) cache-memory file share data\n((?:\1[ \t]+[^\n]*\n)+)/m.exec(content);
+  if (!restore) return content;
+  const indent = restore[1];
+  const action = /^[ \t]+uses: actions\/cache(?:\/restore)?@([^\n]+)/m.exec(restore[2]);
+  const key = /^[ \t]+key: ([^\n]+)/m.exec(restore[2]);
+  const cachePath = /^[ \t]+path: ([^\n]+)/m.exec(restore[2]);
+  if (!action || !key || !cachePath) {
+    throw new Error('Could not split diagnosis cache restore and failure-safe save');
+  }
+  content = content.replace(restore[0], restore[0].replace('uses: actions/cache@', 'uses: actions/cache/restore@'));
+  if (!content.includes('- name: Save diagnosis cache after attempted reviews')) {
+    const commit = content.match(cacheMemoryCommitStepRegex);
+    if (!commit) throw new Error('Missing diagnosis cache commit before failure-safe save');
+    const save = `${indent}- name: Save diagnosis cache after attempted reviews\n` +
+      `${indent}  if: always() && steps.sanitize-diagnosis-receipts.outcome == 'success' && steps.scan-diagnosis-cache.outcome == 'success'\n` +
+      `${indent}  uses: actions/cache/save@${action[1]}\n` +
+      `${indent}  with:\n` +
+      `${indent}    key: ${key[1]}\n` +
+      `${indent}    path: ${cachePath[1]}\n`;
+    content = content.replace(cacheMemoryCommitStepRegex, match => match + save);
+  }
+  return content;
+}
+
 function guardStepOnReceiptSanitization(content: string, stepName: string, required: boolean): string {
   const guard = "steps.sanitize-diagnosis-receipts.outcome == 'success'";
   const output: string[] = [];
@@ -166,6 +191,12 @@ export function hardenCacheMemory(content: string, { workflowFile }: PatchContex
     }
 
     if (content.includes(diagnosisReceiptSanitizerStepName)) {
+      if (workflowFile === 'auth-doctor-updater.lock.yml') {
+        content = content.replace(
+          /^([ \t]+)- name: Scan cache-memory for instruction-injection content\n(?!\1 {2}id: scan-diagnosis-cache\n)/m,
+          '$1- name: Scan cache-memory for instruction-injection content\n$1  id: scan-diagnosis-cache\n',
+        );
+      }
       const beforeCommitGuard = content;
       content = guardStepOnReceiptSanitization(content, 'Commit cache-memory changes', true);
       if (content !== beforeCommitGuard) {
@@ -176,6 +207,11 @@ export function hardenCacheMemory(content: string, { workflowFile }: PatchContex
       content = guardStepOnReceiptSanitization(content, 'Upload cache-memory data as artifact', false);
       if (content !== beforeArtifactGuard) {
         messages.push(`  Guarded diagnosis cache artifact on receipt sanitization`);
+      }
+      if (workflowFile === 'auth-doctor-updater.lock.yml') {
+        const beforeSave = content;
+        content = persistDiagnosisCacheAfterFailure(content);
+        if (content !== beforeSave) messages.push('  Added failure-safe sanitized diagnosis cache persistence');
       }
     }
   }

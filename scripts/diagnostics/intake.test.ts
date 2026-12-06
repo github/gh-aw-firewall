@@ -198,6 +198,9 @@ describe('diagnosis merged intake', () => {
       [6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
     );
     expect(afterPartialBatch.deferredCursor).toBe(5);
+    const noNewAttempts = await collectIntake(afterPartialBatch, partiallyAttempted, async () => [], now);
+    expect(noNewAttempts.deferredCursor).toBe(5);
+    expect(noNewAttempts.reviewQueue.deferred).toEqual(afterPartialBatch.reviewQueue.deferred);
 
     const deniedEarly = partiallyAttempted.map((receipt) =>
       receipt.number === 6

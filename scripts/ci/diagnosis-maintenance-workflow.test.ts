@@ -70,6 +70,15 @@ describe('shared diagnosis-maintenance contract', () => {
     expect(shared).toContain('publication-pending');
     expect(shared).toContain('not an\nevidence gap');
     expect(shared).toContain('`deferredAttemptedAt`');
+    expect(shared).toContain('the receipt must include `deferredAttemptedAt`, a fresh');
+    expect(shared).toContain('for every actual deferred attempt');
+    expect(shared).toContain('never copy it\nfrom an earlier receipt');
+    for (const workflow of [
+      'auth', 'ci-integration', 'network', 'runtime-enclave', 'self-hosted-runner',
+    ]) {
+      const lock = read(`.github/workflows/${workflow}-doctor-updater.lock.yml`);
+      expect(lock).toContain('{{#runtime-import .github/workflows/shared/diagnosis-maintenance.md}}');
+    }
     expect(shared).toContain('latest such attempt to rotate the deferred queue');
     expect(shared).toContain('do not set it merely because a candidate was offered');
     expect(shared).toContain('npm run diagnostics:freshness');
