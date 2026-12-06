@@ -265,6 +265,8 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | RT-006 | runtime | ARC DinD agent startup aborts on an inherited NODE_EXTRA_CA_CERTS path absent from the chroot | fixed | [`findings/runtime/RT-006.json`](./findings/runtime/RT-006.json) |
 | RT-007 | runtime | Host TMPDIR is filtered when forwarding the environment into the sandbox | workaround | [`findings/runtime/RT-007.json`](./findings/runtime/RT-007.json) |
 | RT-008 | runtime | Private host socket isolation fails closed on unsupported runtime topology | unresolved | [`findings/runtime/RT-008.json`](./findings/runtime/RT-008.json) |
+| RT-009 | runtime | Root-owned ~/.gradle blocks the Gradle wrapper lock on fresh agent homes | fixed | [`findings/runtime/RT-009.json`](./findings/runtime/RT-009.json) |
+| RT-010 | runtime | pnpm from pnpm/action-setup is not visible inside the Compose agent sandbox | workaround | [`findings/runtime/RT-010.json`](./findings/runtime/RT-010.json) |
 | NET-001 | network | Squid denies a request because the domain is not in the allowlist | workaround | [`findings/network/NET-001.json`](./findings/network/NET-001.json) |
 | NET-002 | network | DNS resolution fails because the resolver is not in the trusted DNS server list | workaround | [`findings/network/NET-002.json`](./findings/network/NET-002.json) |
 | NET-003 | network | Custom provider upstream port is lost or rejected by Squid | fixed | [`findings/network/NET-003.json`](./findings/network/NET-003.json) |
@@ -349,6 +351,10 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | Private host socket isolation could not be established: agent image does not support the pre-PATH chroot gate | RT-008 | runtime | unresolved |
 | Private host socket isolation was not established; agent not started. | RT-008 | runtime | unresolved |
 | The agent container never runs its command while --private-host-socket-dir is set | RT-008 | runtime | unresolved |
+| Gradle wrapper cannot create its lock file under ~/.gradle/wrapper/dists | RT-009 | runtime | fixed |
+| ./gradlew --version fails before downloading the Gradle distribution | RT-009 | runtime | fixed |
+| pnpm: command not found inside the agent after pnpm/action-setup ran in pre-agent steps | RT-010 | runtime | workaround |
+| corepack pnpm fails to download pnpm through the sandbox proxy | RT-010 | runtime | workaround |
 | TCP_DENIED | NET-001 | network | workaround |
 | 403 Forbidden returned by the proxy for an outbound request | NET-001 | network | workaround |
 | curl: (56) Received HTTP code 403 from proxy after CONNECT | NET-001 | network | workaround |
