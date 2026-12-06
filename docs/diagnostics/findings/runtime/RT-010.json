@@ -9,10 +9,9 @@
   ],
   "conditions": [
     "pnpm/action-setup uses its default install directory (~/setup-pnpm) rather than a runner tool-cache destination",
-    "The agent runs in a Docker or gVisor Compose sandbox with the selective home-directory mount policy, so ~/setup-pnpm is not mounted even when its bin directory is on PATH",
-    "The corepack fallback requires registry access that the firewall does not grant, so it fails with EAI_AGAIN"
+    "The agent runs in a Docker or gVisor Compose sandbox with the selective home-directory mount policy, so ~/setup-pnpm is not mounted even when its bin directory is on PATH"
   ],
-  "affects": { "runner": "any", "runtime": "docker", "provider": "any", "authMode": "any" },
+  "affects": { "runner": "any", "runtime": "docker|gvisor", "provider": "any", "authMode": "any" },
   "versions": { "introduced": "unknown", "fixed": "unknown" },
   "status": "workaround",
   "rootCause": "pnpm/action-setup installs to ~/setup-pnpm by default, a directory the Compose selective home mount policy does not expose. A $GITHUB_PATH entry is recovered on the sandbox PATH, but the target does not exist inside the sandbox. Installing into ${{ runner.tool_cache }}/pnpm places the install under the RUNNER_TOOL_CACHE directory that AWF already mounts read-only at the same absolute path. The original corepack EAI_AGAIN cause remains unverified; a DNS or proxy failure does not by itself establish an explicit registry policy denial, and no allowlist change is recommended by this record.",
