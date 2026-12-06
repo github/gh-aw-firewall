@@ -48,7 +48,7 @@ export function ensureAgentRuntimeStartMarker(
       if (!isSecureOwnerOnlyDirectory(existingAncestor)) return undefined;
     }
     fs.mkdirSync(markerDir, { recursive: true, mode: 0o700 });
-    directoryDescriptor = fs.openSync(markerDir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+    directoryDescriptor = fs.openSync(markerDir, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW, 0o700);
     if (fs.fstatSync(directoryDescriptor).uid !== process.geteuid?.()) return undefined;
     fs.fchmodSync(directoryDescriptor, 0o700);
     // Pin the directory across all file operations even if its parent is writable.
