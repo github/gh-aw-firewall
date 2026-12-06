@@ -11,7 +11,7 @@ name: Build Test Suite (Network Isolation)
 engine: copilot
 runtimes:
   node:
-    version: "20"
+    version: "22"
   go:
     version: "1.22"
   rust:
