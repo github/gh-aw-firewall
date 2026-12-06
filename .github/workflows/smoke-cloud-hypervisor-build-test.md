@@ -23,7 +23,7 @@ engine:
     - --allow-url=https://example.com
 runtimes:
   node:
-    version: "20"
+    version: "22"
   go:
     version: "1.22"
 network:

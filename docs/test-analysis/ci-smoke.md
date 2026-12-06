@@ -76,7 +76,7 @@ Key detail: Containers are built locally (`docker build`), so source changes to 
 | **Triggers** | Push to main, PR to main (ignoring .md files) |
 | **Timeout** | 15 minutes |
 | **Real-world mapping** | Ensures PRs don't reduce test coverage — guards against "add feature, skip tests" PRs |
-| **Gaps** | Only covers unit tests (src/*.test.ts), not integration tests. Node.js 20 only (build.yml tests 20+22). |
+| **Gaps** | Covers unit tests on Node.js 22, not integration tests. |
 | **Integration test relationship** | Only measures coverage of unit tests. Integration test coverage is not tracked. |
 
 **Notable features:**
@@ -129,11 +129,11 @@ Key detail: Containers are built locally (`docker build`), so source changes to 
 
 | Attribute | Value |
 |-----------|-------|
-| **What it tests** | Builds TypeScript project and runs linter across Node.js 20 and 22 matrix |
+| **What it tests** | Builds the TypeScript project, runs lint, and runs targeted tests on Node.js 22 |
 | **Triggers** | Push to main, PR to main, manual dispatch |
 | **Timeout** | 10 minutes |
-| **Real-world mapping** | Ensures the project builds successfully on supported Node.js versions |
-| **Gaps** | No Node.js 18 testing (though `pkg` in release uses node18 targets). No test execution. |
+| **Real-world mapping** | Verifies the build on Node.js 22, the project's minimum supported version |
+| **Gaps** | Does not run the full integration suite. |
 | **Integration test relationship** | Prerequisite — if build fails, nothing else runs. No direct test overlap. |
 
 ### 7. `lint.yml` — ESLint
@@ -276,7 +276,7 @@ All build tests are combined into a single `build-test.lock.yml` workflow:
 | Attribute | Value |
 |-----------|-------|
 | **What it tests** | All 8 ecosystems in a single workflow: Bun (elysia, hono), C++ (fmt, json), Deno (oak, std), .NET (hello-world, json-parse), Go (color, env, uuid), Java (gson, caffeine), Node.js (clsx, execa, p-limit), Rust (fd, zoxide) |
-| **Runtimes** | node 20, go 1.22, rust stable, java 21, dotnet 8.0 |
+| **Runtimes** | node 22, go 1.22, rust stable, java 21, dotnet 8.0 |
 | **Network** | defaults, github, node, go, rust, crates.io, java, dotnet, bun.sh, deno.land, jsr.io, dl.deno.land |
 | **Timeout** | 45 minutes |
 | **Real-world mapping** | Validates AWF allows language-specific package managers, runtime installations, and build/test execution across all supported ecosystems |
@@ -370,7 +370,7 @@ All build tests are combined into a single `build-test.lock.yml` workflow:
 | `build-test.lock.yml` | `chroot-package-managers.test.ts` | **Complementary** — build-test uses real projects; integration uses minimal packages |
 | `smoke-{claude,copilot,codex,gemini}.lock.yml` | None | **Unique** — only place that tests actual AI agents through AWF |
 | `test-action.yml` | None | **Unique** — only place that tests the setup action |
-| `build.yml` | None | **Prerequisite** — validates build on Node 20+22 |
+| `build.yml` | None | **Prerequisite** — validates the build on Node 22 |
 
 ---
 

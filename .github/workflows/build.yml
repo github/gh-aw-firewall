@@ -17,23 +17,18 @@ env:
 
 jobs:
   build:
-    name: Build and Lint (Node ${{ matrix.node-version }})
+    name: Build and Lint (Node 22)
     runs-on: ubuntu-latest
     timeout-minutes: 10
-
-    strategy:
-      fail-fast: false
-      matrix:
-        node-version: ['22']
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
 
-      - name: Setup Node.js ${{ matrix.node-version }}
+      - name: Setup Node.js 22
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: '22'
           cache: 'npm'
 
       - name: Install dependencies
@@ -49,7 +44,6 @@ jobs:
         run: npm run models:check
 
       - name: Test privileged audit publication
-        if: matrix.node-version == '22'
         run: sudo "$(command -v node)" node_modules/jest/bin/jest.js --runInBand src/resolved-config-artifact-linux.test.ts
 
       - name: Verify build output
@@ -76,11 +70,9 @@ jobs:
           npm test
 
       - name: Check reflect smoke fixture and grader without providers
-        if: matrix.node-version == '22'
         run: npm run test:reflect-smoke
 
       - name: Check Codex OIDC startup against real API proxy reflection
-        if: matrix.node-version == '22'
         run: |
           set -euo pipefail
           test_dir="$(mktemp -d "$RUNNER_TEMP/codex-oidc-XXXXXX")"
@@ -110,7 +102,6 @@ jobs:
           npm test
 
       - name: Run shell unit tests
-        if: matrix.node-version == '22'
         run: |
           bash tests/setup-iptables-port-spec.test.sh
           bash tests/cli-proxy-probe-classify.test.sh
