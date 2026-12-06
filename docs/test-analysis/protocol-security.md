@@ -239,8 +239,7 @@ The entrypoint.sh runs the agent in the background, waits 5 seconds for initiali
 | Gap | Impact | Recommendation |
 |-----|--------|----------------|
 | **Fixed 7s sleep is fragile** | If agent startup takes longer (or shorter), tests may be flaky. | Use a more robust synchronization mechanism (e.g., signal file). |
-| **No test for COPILOT_GITHUB_TOKEN** | Listed in `unset_sensitive_tokens()` but not tested here. | Add test for `COPILOT_GITHUB_TOKEN`. |
-| **No test for all tokens in sensitive list** | `unset_sensitive_tokens()` lists 16 tokens. Only 3 are tested end-to-end. | Unit-level coverage now runs the real function over all 16 documented tokens in `tests/entrypoint-phase-functions.test.sh`. Integration tests for `GH_TOKEN`, `GITHUB_API_TOKEN`, `GITHUB_PAT`, `CLAUDE_API_KEY`, etc. remain open. |
+| **Incomplete container coverage for sensitive tokens** | `unset_sensitive_tokens()` lists 15 tokens. `tests/entrypoint-phase-functions.test.sh` exercises the function for all 15, including `COPILOT_GITHUB_TOKEN`, but does not check container `/proc` behavior. | Add container `/proc` coverage for the remaining tokens, such as `GH_TOKEN`, `GITHUB_API_TOKEN`, `GITHUB_PAT`, and `CLAUDE_API_KEY`. |
 | **No test for /proc/self/environ** | Tests check `/proc/1/environ` (PID 1) but not `/proc/self/environ` of child processes. | Add test reading `/proc/self/environ` from a child process. |
 | **No test for timing race** | What if agent reads `/proc/1/environ` before the 5s unsetting delay? | Add test that reads immediately (before sleep) and after, showing the transition. |
 | **No test for token values in /proc/*/cmdline** | Tokens passed via `--env` might appear in cmdline. | Verify token values don't appear in `/proc/*/cmdline`. |
