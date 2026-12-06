@@ -2,8 +2,13 @@ import * as facade from './private-host-sockets';
 import * as mountInfo from './private-host-socket-mount-info';
 import * as assertions from './private-host-socket-runtime-assertions';
 import * as gates from './private-host-socket-gate-scripts';
+import * as gate from './private-host-socket-gate';
 
 describe('private host socket module boundaries', () => {
+  test.each(Object.keys(gate) as Array<keyof typeof gate>)('shares the canonical gate export %s', name => {
+    expect(gates[name]).toBe(gate[name]);
+  });
+
   test('preserves the facade public exports', () => {
     expect(Object.keys(facade).sort()).toEqual([
       'assertPrivateHostSocketRuntime',
