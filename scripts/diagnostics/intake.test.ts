@@ -159,7 +159,13 @@ describe('diagnosis merged intake', () => {
     expect(first.reviewQueue.deferredCount).toBe(15);
     expect(first.pending).toHaveLength(17);
 
-    const next = await collectIntake(first, receipts, async () => [], now);
+    const unattempted = await collectIntake(first, receipts, async () => [], now);
+    expect(unattempted.deferredCursor).toBe(5);
+    expect(unattempted.reviewQueue.deferred).toEqual(first.reviewQueue.deferred);
+
+    const attempted = receipts.map((receipt) => receipt.number === 15
+      ? { ...receipt, deferredAttemptedAt: now } : receipt);
+    const next = await collectIntake(unattempted, attempted, async () => [], now);
     expect(next.reviewQueue.deferred.map(({ number }) => number)).toEqual(
       [16, 17, 3, 4, 5, 6, 7, 8, 9, 10],
     );
@@ -177,7 +183,7 @@ describe('diagnosis merged intake', () => {
     expect(offered.reviewQueue.deferred.map(({ number }) => number)).toEqual(
       [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
     );
-    expect(offered.deferredCursor).toBe(10);
+    expect(offered.deferredCursor).toBeUndefined();
 
     const partiallyAttempted = receipts.map((receipt) => {
       const attemptedIndex = receipt.number - 1;
@@ -204,6 +210,22 @@ describe('diagnosis merged intake', () => {
       [7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
     );
     expect(afterEarlyDenial.deferredCursor).toBe(6);
+  });
+
+  it('does not rotate deferred offers when ten first-time reviews fill the auth batch', async () => {
+    const state = checkpoint();
+    state.pending = Array.from({ length: 25 }, (_, i) => candidate(i + 1));
+    const receipts: Receipt[] = state.pending.slice(10).map(({ number, updated_at }) => ({
+      number, updatedAt: updated_at, disposition: 'needs-evidence',
+      evidence: `https://github.com/${repository}/pull/${number}`,
+    }));
+    const first = await collectIntake(state, receipts, async () => [], now);
+    expect(first.reviewQueue.firstTime).toHaveLength(10);
+    expect(first.reviewQueue.deferred).toHaveLength(10);
+    expect(first.deferredCursor).toBeUndefined();
+    const next = await collectIntake(first, receipts, async () => [], now);
+    expect(next.reviewQueue.deferred).toEqual(first.reviewQueue.deferred);
+    expect(next.pending).toEqual(first.pending);
   });
 
   it('refreshes an older merge by update time before applying an exact-revision receipt', async () => {
