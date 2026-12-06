@@ -1581,7 +1581,8 @@ curl http://172.30.0.30:10000/reflect
 Fields:
 - `configured` — `true` if an API key for this provider was found at startup
 - `models` — list of model IDs fetched from the provider at startup; `null` if the provider is not configured or model fetch failed
-- `model_metadata` — sanitized provider metadata, including pricing and provenance when the provider supplies it; currently Copilot supplies runtime pricing
+- `model_metadata` — sanitized provider metadata, including vision capabilities, pricing, and provenance when the provider supplies it; currently Copilot supplies runtime pricing
+- `model_metadata[].capabilities` — preserves upstream `supports.vision` (including explicit `false`) and `limits.vision` when provided. Other capability fields remain private. Both `/reflect` and the startup `models.json` snapshot include this vision metadata
 - `routing_models` — per-discovered-model endpoint, reasoning-effort, and context metadata used by task routing. `source` identifies provider-supplied or maintained fields; `candidate_metadata_complete: false` means the model cannot be offered as a route. `candidate_metadata_reason` explains known exclusions, such as a Copilot model not enabled in the model picker
 - `routing_models[].automatic_selection_eligible` — AWF's shared provider-metadata decision for automatic model selection. It is `false` for Copilot models explicitly disabled in the picker, models whose live `capabilities.type` is not `chat`, models reporting `capabilities.supports.tool_calls: false`, or models whose advertised endpoints include none of Chat Completions, Responses, or Messages (including an empty endpoint list). Missing metadata remains eligible. `automatic_selection_reason`, when present, gives the provider evidence (`model_picker_disabled`, `non_chat_model`, `tool_calls_unsupported`, or `no_agent_endpoint`). This decision uses the run's provider metadata, not model-name exclusions or maintained endpoint guesses. Explicit IDs and literal alias entries remain selectable even when it is `false`. Consumers that resolve `auto` before calling AWF, including gh-aw's Copilot harness, must use this field instead of independently inferring eligibility. A `true` value does not replace request-specific endpoint, capability, policy, or harness checks; it is independent of `candidate_metadata_complete`. See [the configuration spec](awf-config-spec.md#128-automatic-selection-is-restricted-to-models-that-can-serve-an-agent).
 - `copilot_native_auto` — Copilot-only CLI launch compatibility diagnostic, separate from API-level `automatic_model_selection`; currently `supported: false`. See [native Auto limitations](#copilot-cli-native-auto-routing-not-supported)
@@ -1595,7 +1596,10 @@ safe `providers.<provider>.routing_models` projection containing model IDs,
 supported endpoints, reasoning efforts, and context windows. Missing capability
 fields are unknown; an empty array is an explicit empty list. The session
 artifact uses this projection rather than inferring routing capabilities from
-the pricing-only `model_metadata`.
+`model_metadata`.
+
+Live `GET /models` responses are separate from these snapshots: the proxy forwards
+the upstream model list, including its full `capabilities` objects, unchanged.
 
 ### Model selection endpoint (`POST /select-model`)
 

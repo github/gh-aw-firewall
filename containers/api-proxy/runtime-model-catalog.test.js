@@ -79,6 +79,41 @@ describe('runtime model catalog', () => {
     expect(getRuntimeCatalogSnapshot().copilot.find(record => record.id === 'unknown-endpoint')).not.toHaveProperty('wire_api');
   });
 
+  it.each([true, false])('preserves explicit vision support (%s) and limits in public metadata', vision => {
+    const visionLimits = { max_prompt_images: 5, max_prompt_image_size: 3_145_728 };
+    const records = parseProviderModelMetadata('copilot', {
+      data: [{
+        id: 'claude-sonnet-5.5',
+        capabilities: {
+          supports: { vision, tool_calls: true },
+          limits: { vision: visionLimits, max_context_window_tokens: 200_000 },
+          private: 'PRIVATE',
+        },
+      }, { id: 'unknown' }],
+    });
+    replaceRuntimeModels('copilot', records);
+
+    const snapshot = getRuntimeCatalogSnapshot().copilot;
+    const capabilities = snapshot.find(record => record.id === 'claude-sonnet-5.5').capabilities;
+    expect(capabilities).toEqual({
+      supports: { vision },
+      limits: { vision: visionLimits },
+    });
+    expect(snapshot.find(record => record.id === 'unknown')).not.toHaveProperty('capabilities');
+    capabilities.limits.vision.max_prompt_images = 0;
+    expect(getRuntimeModels('copilot')[0].capabilities.limits.vision.max_prompt_images).toBe(5);
+  });
+
+  it.each([
+    { supports: { vision: true } },
+    { limits: { vision: { max_prompt_images: 1 } } },
+  ])('preserves partial vision capabilities without inventing missing fields: %j', capabilities => {
+    replaceRuntimeModels('copilot', parseProviderModelMetadata('copilot', {
+      data: [{ id: 'vision-model', capabilities }],
+    }));
+    expect(getRuntimeCatalogSnapshot().copilot[0].capabilities).toEqual(capabilities);
+  });
+
   it('normalizes current Copilot tiered pricing into dollars per million tokens', () => {
     const records = parseProviderModelMetadata('copilot', {
       data: [{
