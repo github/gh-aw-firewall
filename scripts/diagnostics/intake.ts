@@ -314,8 +314,7 @@ export async function collectIntake(
   const deferredReview = rotatedDeferred.slice(0, DEFERRED_REVIEW_LIMIT);
   return {
     ...state, since, updatedSince, historyBefore,
-    deferredCursor: latestDeferredAttempt?.number ??
-      (deferredReview.length > 0 ? deferredReview[deferredReview.length - 1].number : state.deferredCursor),
+    deferredCursor: latestDeferredAttempt?.number ?? state.deferredCursor,
     pending: allPending,
     reviewQueue: {
       firstTime,
