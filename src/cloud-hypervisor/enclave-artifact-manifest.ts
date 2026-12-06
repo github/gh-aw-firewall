@@ -6,12 +6,10 @@ import {
   CLOUD_HYPERVISOR_CANDIDATE_COMMIT,
   CLOUD_HYPERVISOR_REGRESSION_COMMIT,
 } from './artifact-manifest';
-import { requireObject } from '../json-validation';
+import { requireClosedKeys, requireObject, requireString } from '../json-validation';
 import {
   parseRelease,
   parseCompatibility,
-  requireClosedKeys,
-  requireString,
 } from './enclave-artifact-manifest-pins';
 import { CLOUD_HYPERVISOR_ENCLAVE_ENTRYPOINTS, CLOUD_HYPERVISOR_ENCLAVE_RESOURCE_PROFILES } from './workload-profile';
 import type { CloudHypervisorEnclaveArtifactPreflightOptions } from './enclave-executor-types';

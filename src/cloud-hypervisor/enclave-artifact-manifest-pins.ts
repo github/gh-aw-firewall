@@ -1,4 +1,4 @@
-import { requireObject } from '../json-validation';
+import { requireClosedKeys, requireObject, requireString } from '../json-validation';
 import { CLOUD_HYPERVISOR_RELEASE_VERSION } from '../types/runtime-options';
 import {
   CLOUD_HYPERVISOR_ARTIFACT_REPOSITORY,
@@ -9,25 +9,6 @@ import {
 import type { CloudHypervisorEnclaveArtifactManifest } from './enclave-artifact-manifest';
 
 export const CLOUD_HYPERVISOR_ENCLAVE_KERNEL_VERSION = '6.1.141';
-
-export function requireClosedKeys(
-  value: Record<string, unknown>,
-  expected: readonly string[],
-  label: string,
-): void {
-  const actual = Object.keys(value).sort();
-  const allowed = [...expected].sort();
-  if (actual.length !== allowed.length || actual.some((key, index) => key !== allowed[index])) {
-    throw new Error(`${label} must contain exactly: ${allowed.join(', ')}`);
-  }
-}
-
-export function requireString(value: unknown, label: string): string {
-  if (typeof value !== 'string' || value.length === 0) {
-    throw new Error(`${label} must be a non-empty string`);
-  }
-  return value;
-}
 
 export function parseRelease(
   value: unknown,
