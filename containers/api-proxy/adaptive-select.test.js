@@ -59,6 +59,21 @@ describe('adaptive selection oracle vectors', () => {
     expect([...used].sort()).toEqual([...ADAPTIVE_REASONS].sort());
     expect(Object.keys(vectors.reasons).sort()).toEqual([...ADAPTIVE_REASONS].sort());
   });
+
+  it('advances a live challenger test budget across consecutive timeline steps', () => {
+    for (const timeline of vectors.timelines) {
+      if (timeline.mode !== 'live') continue;
+      for (let i = 0; i + 1 < timeline.steps.length; i += 1) {
+        const current = timeline.steps[i];
+        const next = timeline.steps[i + 1];
+        if (current.receipt.role !== 'test' || next.summary.generation !== current.summary.generation) continue;
+        const pair = current.receipt.selected;
+        const before = current.summary.pairs.find(entry => entry.pair === pair)?.tests ?? 0;
+        const after = next.summary.pairs.find(entry => entry.pair === pair)?.tests ?? 0;
+        expect(after).toBe(before + 1);
+      }
+    }
+  });
 });
 
 describe('selectAdaptive input handling', () => {
@@ -198,24 +213,7 @@ describe('cost estimate guards', () => {
 });
 
 describe('sibling-effort selection', () => {
-  const probeDueVector = vectors.cases.find(c => c.name === 'probe-due');
-  const job = probeDueVector.job;
   const price = priceFrom(vectors.tariffs);
-  const incumbentPair = 'github-copilot/model-b@high';
-  const suspendedEntry = (pair, probeDue = true) => ({
-    ...probeDueVector.summary.pairs.find(entry => entry.suspended !== null),
-    pair,
-    suspended: { pending: 3, probe_due: probeDue },
-  });
-  const incumbentEntry = () => ({
-    ...probeDueVector.summary.pairs.find(entry => entry.pair === incumbentPair),
-  });
-  const makeSummary = (pairs, overrides = {}) => ({
-    ...probeDueVector.summary,
-    incumbent: incumbentPair,
-    pairs,
-    ...overrides,
-  });
 
   it('switches to a better sibling without testing another effort of the same base', () => {
     const switchCase = vectors.cases.find(c => c.name === 'switch');
@@ -232,130 +230,51 @@ describe('sibling-effort selection', () => {
       reason: 'incumbent_switched',
     });
   });
-
-  it('probes the highest-ranked eligible sibling effort when the suspended effort left the rank', () => {
-    const summary = makeSummary([incumbentEntry(), suspendedEntry('github-copilot/model-a@low')]);
-    const rank = [
-      'github-copilot/model-a@medium',
-      'github-copilot/model-a@high',
-      incumbentPair,
-    ];
-
-    const receipt = selectAdaptive({ summary, rank, job, price });
-    expect(receipt).toMatchObject({
-      role: 'probe',
-      selected: 'github-copilot/model-a@medium',
-      ordinary: 'github-copilot/model-a@medium',
-      incumbent: { before: incumbentPair, after: incumbentPair },
-      concurrency: { turn: true, in_flight: 0, capacity: 1 },
-      reason: 'probe_due',
-    });
-  });
-
-  it('prefers the exact suspended effort over a higher-ranked sibling when both are in the rank', () => {
-    const summary = makeSummary([incumbentEntry(), suspendedEntry('github-copilot/model-a@low')]);
-    const rank = [
-      'github-copilot/model-a@high',
-      'github-copilot/model-a@low',
-      incumbentPair,
-    ];
-
-    const receipt = selectAdaptive({ summary, rank, job, price });
-    expect(receipt).toMatchObject({
-      role: 'probe',
-      selected: 'github-copilot/model-a@low',
-      concurrency: { capacity: 1 },
-      reason: 'probe_due',
-    });
-  });
-
-  it('prefers another exact due pair of the same base over sibling fallback', () => {
-    const summary = makeSummary([
-      incumbentEntry(),
-      suspendedEntry('github-copilot/model-a@low'),
-      suspendedEntry('github-copilot/model-a@medium'),
-    ]);
-    const rank = [
-      'github-copilot/model-a@high',
-      'github-copilot/model-a@medium',
-      incumbentPair,
-    ];
-
-    const receipt = selectAdaptive({ summary, rank, job, price });
-    expect(receipt).toMatchObject({
-      role: 'probe',
-      selected: 'github-copilot/model-a@medium',
-      concurrency: { capacity: 1 },
-      reason: 'probe_due',
-    });
-  });
-
-  it('orders sibling-fallback probes alongside other due probes by target rank position', () => {
-    const summary = makeSummary([
-      incumbentEntry(),
-      suspendedEntry('github-copilot/model-a@low'),
-      suspendedEntry('github-copilot/model-c@high'),
-    ]);
-
-    const siblingFirst = selectAdaptive({
-      summary,
-      rank: ['github-copilot/model-a@high', 'github-copilot/model-c@high', incumbentPair],
-      job,
-      price,
-    });
-    expect(siblingFirst).toMatchObject({
-      role: 'probe',
-      selected: 'github-copilot/model-a@high',
-      reason: 'probe_due',
-    });
-
-    const exactFirst = selectAdaptive({
-      summary,
-      rank: ['github-copilot/model-c@high', 'github-copilot/model-a@high', incumbentPair],
-      job,
-      price,
-    });
-    expect(exactFirst).toMatchObject({
-      role: 'probe',
-      selected: 'github-copilot/model-c@high',
-      reason: 'probe_due',
-    });
-  });
-
-  it('schedules no probe when no effort of the suspended base is in the rank', () => {
-    const summary = makeSummary([incumbentEntry(), suspendedEntry('github-copilot/model-a@low')]);
-    const rank = [incumbentPair, 'github-copilot/model-c@high'];
-
-    const receipt = selectAdaptive({ summary, rank, job, price });
-    expect(receipt.role).not.toBe('probe');
-    expect(receipt.reason).not.toBe('probe_due');
-    expect(receipt.selected).toBe(incumbentPair);
-  });
-
-  it('blocks sibling efforts but counts them as one base toward the hold', () => {
-    const summary = makeSummary([
-      incumbentEntry(),
-      suspendedEntry('github-copilot/model-a@low', false),
-      suspendedEntry('github-copilot/model-a@medium', false),
-      suspendedEntry('github-copilot/model-c@high', false),
-    ]);
-    const rank = ['github-copilot/model-a@high', 'github-copilot/model-c@high', incumbentPair];
-
-    const receipt = selectAdaptive({ summary, rank, job, price });
-    expect(receipt).toMatchObject({
-      role: 'serve',
-      selected: incumbentPair,
-      reason: 'no_challenger',
-    });
-  });
 });
 
-describe('fixed concurrency cap and explicit workflow hold', () => {
+describe('simplified selector and last_ok incumbent guard', () => {
   const cheaperCase = vectors.cases.find(c => c.name === 'cheaper-test');
-  const probeCase = vectors.cases.find(c => c.name === 'probe-due');
+  const switchCase = vectors.cases.find(c => c.name === 'switch');
   const job = cheaperCase.job;
   const price = priceFrom(vectors.tariffs);
+  const tokens = cheaperCase.summary.pairs[0].tokens;
   const stripLegacy = pairs => pairs.map(({ streak: _s, suspended: _u, ...rest }) => rest);
+
+  const minimalExplore = (overrides = {}) => ({
+    allowed: true,
+    reason: 'clear',
+    mode: 'queued',
+    turn: true,
+    in_flight: 0,
+    ...overrides,
+  });
+
+  const minimalPair = (pair, overrides = {}) => ({
+    pair,
+    wins: 0,
+    losses: 0,
+    runs: 0,
+    credits: null,
+    model_credits: null,
+    bills: 0,
+    tokens: null,
+    tests: 0,
+    ...overrides,
+  });
+
+  const minimalSummary = (overrides = {}) => ({
+    v: 2,
+    workflow: job.workflow,
+    run: { id: job.run_id, number: 812, attempt: 1 },
+    generation: '9f2c41d0',
+    mode: 'live',
+    scope: 'copilot/cost/shared',
+    level: 'balanced',
+    explore: minimalExplore(),
+    incumbent: 'github-copilot/model-b@high',
+    pairs: [],
+    ...overrides,
+  });
 
   it('enforces the 20-test allowance cleanly when in_flight is 0', () => {
     const base = vectors.cases.find(c => c.name === 'allowance-19-tests');
@@ -382,114 +301,40 @@ describe('fixed concurrency cap and explicit workflow hold', () => {
     });
   });
 
-  it('keeps the legacy streak limit when old outcomes age out, without applying it in explicit mode', () => {
-    const aged = vectors.cases.find(c => c.name === 'capacity-streak');
-    const challenger = aged.rank[0];
+  it('accepts and ignores legacy held, share, streak, and suspended fields without blocking or probing', () => {
+    const inc = stripLegacy(cheaperCase.summary.pairs)[0];
     const summary = {
-      ...aged.summary,
-      pairs: aged.summary.pairs.map(entry => entry.pair === challenger ? { ...entry, streak: 3 } : entry),
-    };
-    const input = { rank: aged.rank, job: aged.job, price };
-
-    expect(selectAdaptive({ ...input, summary })).toMatchObject({
-      role: 'serve',
-      selected: summary.incumbent,
-      concurrency: { turn: true, in_flight: 0, capacity: 1 },
-      reason: 'no_turn',
-    });
-    expect(selectAdaptive({ ...input, summary: { ...summary, held: false } })).toMatchObject({
-      role: 'test',
-      selected: challenger,
-      reason: 'challenger_hopeful_clears_need',
-    });
-  });
-
-  it('serves the highest expected-rate eligible pair (breaking ties by rank) when held is true', () => {
-    const tokens = cheaperCase.summary.pairs[0].tokens;
-    const minimalPair = (pair, wins, losses, runs) => ({
-      pair, wins, losses, runs, credits: 20, model_credits: 20, bills: runs, tokens, tests: 0,
-    });
-    const summary = {
-      ...cheaperCase.summary,
+      ...minimalSummary({
+        explore: { ...minimalExplore(), share: false },
+        pairs: [
+          { ...inc, streak: 5, suspended: { pending: 5, probe_due: false } },
+          {
+            ...minimalPair('github-copilot/model-a@high', { wins: 0, losses: 0, runs: 0, tests: 0 }),
+            streak: 3,
+            suspended: { pending: 3, probe_due: true },
+          },
+          {
+            ...minimalPair('github-copilot/model-c@high', { wins: 0, losses: 3, runs: 3, tests: 3 }),
+            streak: 3,
+            suspended: { pending: 3, probe_due: false },
+          },
+          {
+            ...minimalPair('github-copilot/model-d@high', { wins: 0, losses: 3, runs: 3, tests: 3 }),
+            streak: 3,
+            suspended: { pending: 3, probe_due: false },
+          },
+        ],
+      }),
       held: true,
-      incumbent: 'github-copilot/model-c@high',
-      pairs: [
-        minimalPair('github-copilot/model-d@high', 30, 0, 30), // off-rank: must be ignored
-        minimalPair('github-copilot/model-a@high', 1, 2, 3),
-        minimalPair('github-copilot/model-b@high', 10, 0, 10),
-        minimalPair('github-copilot/model-c@high', 10, 0, 10), // tied rate: rank order breaks tie
-      ],
     };
-    const rank = ['github-copilot/model-a@high', 'github-copilot/model-b@high', 'github-copilot/model-c@high'];
 
     expect(validSummary(summary, job)).toBe(true);
-    expect(selectAdaptive({ summary, rank, job, price })).toMatchObject({
-      role: 'serve',
-      selected: 'github-copilot/model-b@high',
-      ordinary: 'github-copilot/model-a@high',
-      incumbent: { before: 'github-copilot/model-c@high', after: 'github-copilot/model-c@high' },
-      costs: {},
-      concurrency: { turn: true, in_flight: 0, capacity: null },
-      reason: 'all_suspended',
-    });
-  });
-
-  it('serves the ordinary pick when explicit hold has only a zero-run eligible record', () => {
-    const ordinary = 'github-copilot/model-a@high';
-    const rival = 'github-copilot/model-b@high';
-    const summary = {
-      ...cheaperCase.summary,
-      held: true,
-      pairs: [
-        { pair: rival, wins: 0, losses: 0, runs: 0, credits: null, model_credits: null, bills: 0, tokens: null, tests: 0 },
-      ],
-    };
-
-    expect(selectAdaptive({ summary, rank: [ordinary, rival], job, price })).toMatchObject({
-      role: 'serve',
-      selected: ordinary,
-      reason: 'all_suspended',
-    });
-  });
-
-  it('still considers a zero-run eligible record in a legacy hold', () => {
-    const legacy = vectors.cases.find(c => c.name === 'hold-three-suspended');
-    const [candidate, ...suspended] = legacy.summary.pairs;
-    const summary = {
-      ...legacy.summary,
-      pairs: [
-        { ...candidate, wins: 0, runs: 0, credits: null, model_credits: null, bills: 0, tokens: null },
-        ...suspended,
-      ],
-    };
-
-    expect(selectAdaptive({ summary, rank: legacy.rank, job: legacy.job, price })).toMatchObject({
-      role: 'serve',
-      selected: candidate.pair,
-      reason: 'all_suspended',
-    });
-  });
-
-  it('never blocks models, enters legacy hold, or schedules probes when held is false', () => {
-    const incumbent = probeCase.summary.pairs.find(entry => entry.pair === 'github-copilot/model-b@high');
-    const withLegacySuspensions = {
-      ...probeCase.summary,
-      held: false,
-      incumbent: 'github-copilot/model-b@high',
-      pairs: [
-        { ...incumbent, streak: 5, suspended: { pending: 5, probe_due: false } },
-        { ...incumbent, pair: 'github-copilot/model-a@high', wins: 0, losses: 0, runs: 0, credits: null, model_credits: null, bills: 0, tokens: null, streak: 3, tests: 0, suspended: { pending: 3, probe_due: true } },
-        { ...incumbent, pair: 'github-copilot/model-c@high', wins: 0, losses: 3, runs: 3, credits: null, model_credits: null, bills: 0, tokens: null, streak: 3, tests: 3, suspended: { pending: 3, probe_due: false } },
-        { ...incumbent, pair: 'github-copilot/model-d@high', wins: 0, losses: 3, runs: 3, credits: null, model_credits: null, bills: 0, tokens: null, streak: 3, tests: 3, suspended: { pending: 3, probe_due: false } },
-      ],
-    };
-    const receipt = selectAdaptive({
-      summary: withLegacySuspensions,
+    expect(selectAdaptive({
+      summary,
       rank: ['github-copilot/model-a@high', 'github-copilot/model-b@high', 'github-copilot/model-c@high'],
-      job: probeCase.job,
+      job,
       price,
-    });
-    expect(receipt).toMatchObject({
+    })).toMatchObject({
       role: 'test',
       selected: 'github-copilot/model-a@high',
       incumbent: { before: 'github-copilot/model-b@high', after: 'github-copilot/model-b@high' },
@@ -499,29 +344,230 @@ describe('fixed concurrency cap and explicit workflow hold', () => {
   });
 
   it.each([
-    ['null held', { ...cheaperCase.summary, held: null }],
-    ['string held', { ...cheaperCase.summary, held: 'false' }],
-    ['numeric held', { ...cheaperCase.summary, held: 0 }],
-    ['undefined own held', { ...cheaperCase.summary, held: undefined }],
-    ['malformed optional streak when held is present', {
-      ...cheaperCase.summary,
-      held: false,
-      pairs: [{ ...stripLegacy(cheaperCase.summary.pairs)[0], streak: -1 }],
-    }],
-    ['malformed optional suspended when held is present', {
-      ...cheaperCase.summary,
-      held: false,
-      pairs: [{ ...stripLegacy(cheaperCase.summary.pairs)[0], suspended: { pending: 1, probe_due: 'yes' } }],
-    }],
-    ['omitted streak when held is omitted', {
-      ...cheaperCase.summary,
-      pairs: cheaperCase.summary.pairs.map(({ streak: _s, ...rest }) => rest),
-    }],
-    ['omitted suspended when held is omitted', {
-      ...cheaperCase.summary,
-      pairs: cheaperCase.summary.pairs.map(({ suspended: _u, ...rest }) => rest),
-    }],
-  ])('rejects %s as invalid_evidence', (_label, summary) => {
+    ['omitted', {}],
+    ['true', { last_ok: true }],
+    ['null', { last_ok: null }],
+  ])('allows takeover when rival last_ok is %s', (_label, lastOkOverride) => {
+    const [inc, rival] = stripLegacy(switchCase.summary.pairs);
+    const summary = minimalSummary({
+      level: switchCase.summary.level,
+      incumbent: inc.pair,
+      pairs: [inc, { ...rival, ...lastOkOverride }],
+    });
+
+    expect(validSummary(summary, switchCase.job)).toBe(true);
+    expect(selectAdaptive({ summary, rank: switchCase.rank, job: switchCase.job, price })).toMatchObject({
+      role: 'serve',
+      selected: rival.pair,
+      incumbent: { before: inc.pair, after: rival.pair },
+      reason: 'incumbent_switched',
+    });
+  });
+
+  it('does not let a cheaper last_ok: false rival shadow another qualifying takeover candidate', () => {
+    const [inc, rival] = stripLegacy(switchCase.summary.pairs);
+    const cheaperBlocked = { ...rival, credits: 8, model_credits: 8, tests: 20, last_ok: false };
+    const secondRival = { ...rival, pair: 'github-copilot/model-h@high', last_ok: true };
+    const skipToQualifying = minimalSummary({
+      level: switchCase.summary.level,
+      incumbent: inc.pair,
+      pairs: [
+        { ...inc, last_ok: true },
+        cheaperBlocked,
+        secondRival,
+      ],
+    });
+    expect(selectAdaptive({
+      summary: skipToQualifying,
+      rank: [rival.pair, secondRival.pair, inc.pair],
+      job: switchCase.job,
+      price,
+    })).toMatchObject({
+      role: 'serve',
+      selected: secondRival.pair,
+      incumbent: { before: inc.pair, after: secondRival.pair },
+      reason: 'incumbent_switched',
+    });
+  });
+
+  it('keeps an existing usable incumbent sticky even when its own last_ok is false', () => {
+    const inc = { ...stripLegacy(cheaperCase.summary.pairs)[0], last_ok: false };
+    const summary = minimalSummary({
+      incumbent: inc.pair,
+      pairs: [
+        inc,
+        minimalPair('github-copilot/model-c@high', {
+          wins: 10, losses: 0, runs: 10, credits: 60, model_credits: 60, bills: 10, tokens, tests: 1, last_ok: true,
+        }),
+      ],
+    });
+
+    expect(selectAdaptive({
+      summary,
+      rank: ['github-copilot/model-b@high', 'github-copilot/model-c@high'],
+      job,
+      price,
+    })).toMatchObject({
+      role: 'serve',
+      selected: inc.pair,
+      incumbent: { before: inc.pair, after: inc.pair },
+      reason: 'no_challenger',
+    });
+  });
+
+  it('skips last_ok: false candidates when installing a replacement incumbent', () => {
+    const summary = minimalSummary({
+      incumbent: 'github-copilot/model-e@high', // off-rank
+      pairs: [
+        minimalPair('github-copilot/model-a@high', {
+          wins: 5, losses: 1, runs: 6, credits: 12, model_credits: 12, bills: 6, tokens, tests: 20, last_ok: false,
+        }),
+        minimalPair('github-copilot/model-c@high', {
+          wins: 5, losses: 0, runs: 5, credits: 40, model_credits: 40, bills: 5, tokens, tests: 1, last_ok: true,
+        }),
+      ],
+    });
+
+    expect(selectAdaptive({
+      summary,
+      rank: ['github-copilot/model-a@high', 'github-copilot/model-c@high'],
+      job,
+      price,
+    })).toMatchObject({
+      role: 'serve',
+      selected: 'github-copilot/model-c@high',
+      incumbent: { before: 'github-copilot/model-e@high', after: 'github-copilot/model-c@high' },
+      reason: 'incumbent_chosen',
+    });
+  });
+
+  it('uses rank[0] as a priced provisional baseline without installing an incumbent when all ranked pairs have last_ok: false', () => {
+    const rank = ['github-copilot/model-b@high', 'github-copilot/model-a@high'];
+    const pairs = [
+      minimalPair('github-copilot/model-b@high', {
+        wins: 0, losses: 3, runs: 3, credits: 28, model_credits: 28, bills: 3, tokens, tests: 1, last_ok: false,
+      }),
+      minimalPair('github-copilot/model-a@high', {
+        wins: 0, losses: 1, runs: 1, credits: 12, model_credits: 12, bills: 1, tokens, tests: 1, last_ok: false,
+      }),
+    ];
+
+    // Off-rank incumbent stays unchanged (not installed/reset), challenger tests on open turn
+    expect(selectAdaptive({
+      summary: minimalSummary({ incumbent: 'github-copilot/model-e@high', pairs }),
+      rank,
+      job,
+      price,
+    })).toMatchObject({
+      role: 'test',
+      selected: 'github-copilot/model-a@high',
+      incumbent: { before: 'github-copilot/model-e@high', after: 'github-copilot/model-e@high' },
+      concurrency: { turn: true, in_flight: 0, capacity: 1 },
+      reason: 'challenger_hopeful_clears_need',
+    });
+
+    // Without turn, serves provisional baseline with no_turn and keeps incumbent unchanged
+    expect(selectAdaptive({
+      summary: minimalSummary({ incumbent: null, explore: minimalExplore({ turn: false }), pairs }),
+      rank,
+      job,
+      price,
+    })).toMatchObject({
+      role: 'serve',
+      selected: 'github-copilot/model-b@high',
+      incumbent: { before: null, after: null },
+      concurrency: { turn: false, in_flight: 0, capacity: 1 },
+      reason: 'no_turn',
+    });
+
+    // When rival is at 20-test cap, serves provisional baseline with no_challenger (not incumbent_chosen)
+    expect(selectAdaptive({
+      summary: minimalSummary({
+        incumbent: null,
+        pairs: [pairs[0], { ...pairs[1], tests: 20 }],
+      }),
+      rank,
+      job,
+      price,
+    })).toMatchObject({
+      role: 'serve',
+      selected: 'github-copilot/model-b@high',
+      incumbent: { before: null, after: null },
+      concurrency: { turn: true, in_flight: 0, capacity: null },
+      reason: 'no_challenger',
+    });
+  });
+
+  it('tests the next eligible distinct shortlist pair without promotion when an unpriceable provisional baseline has last_ok: false', () => {
+    const rank = [
+      'github-copilot/model-a@high',
+      'github-copilot/model-a@low',
+      'github-copilot/model-b@high',
+      'github-copilot/model-c@high',
+    ];
+    const makeAllFailed = (bTests, cTests = 0) => minimalSummary({
+      incumbent: null,
+      pairs: [
+        minimalPair('github-copilot/model-a@high', { wins: 0, losses: 1, runs: 1, tests: 1, last_ok: false }),
+        minimalPair('github-copilot/model-a@low', { wins: 0, losses: 1, runs: 1, tests: 0, last_ok: false }),
+        minimalPair('github-copilot/model-b@high', { wins: 0, losses: 1, runs: 1, tests: bTests, last_ok: false }),
+        minimalPair('github-copilot/model-c@high', { wins: 0, losses: 1, runs: 1, tests: cTests, last_ok: false }),
+      ],
+    });
+
+    // Skips same-base sibling model-a@low and tests model-b@high without promoting it
+    expect(selectAdaptive({ summary: makeAllFailed(1), rank, job, price })).toMatchObject({
+      role: 'test',
+      selected: 'github-copilot/model-b@high',
+      incumbent: { before: null, after: null },
+      costs: {},
+      concurrency: { turn: true, in_flight: 0, capacity: 1 },
+      reason: 'challenger_hopeful_clears_need',
+    });
+
+    // When model-b@high has exhausted its 20-test budget, moves to next eligible shortlist pair model-c@high
+    expect(selectAdaptive({ summary: makeAllFailed(20, 5), rank, job, price })).toMatchObject({
+      role: 'test',
+      selected: 'github-copilot/model-c@high',
+      incumbent: { before: null, after: null },
+      concurrency: { turn: true, in_flight: 0, capacity: 1 },
+      reason: 'challenger_hopeful_clears_need',
+    });
+
+    // Respects turn / concurrency cap on unpriceable provisional baseline
+    expect(selectAdaptive({
+      summary: { ...makeAllFailed(1), explore: minimalExplore({ in_flight: 1 }) },
+      rank,
+      job,
+      price,
+    })).toMatchObject({
+      role: 'serve',
+      selected: 'github-copilot/model-a@high',
+      incumbent: { before: null, after: null },
+      concurrency: { turn: true, in_flight: 1, capacity: 1 },
+      reason: 'no_turn',
+    });
+
+    // When all shortlist rivals have exhausted their 20-test budget, serves provisional baseline with no_challenger
+    expect(selectAdaptive({ summary: makeAllFailed(20, 20), rank, job, price })).toMatchObject({
+      role: 'serve',
+      selected: 'github-copilot/model-a@high',
+      incumbent: { before: null, after: null },
+      concurrency: { turn: true, in_flight: 0, capacity: null },
+      reason: 'no_challenger',
+    });
+  });
+
+  it.each([
+    ['string last_ok', 'false'],
+    ['numeric last_ok', 0],
+    ['object last_ok', {}],
+    ['array last_ok', [false]],
+    ['undefined own last_ok', undefined],
+  ])('rejects %s as invalid_evidence', (_label, badLastOk) => {
+    const summary = minimalSummary({
+      pairs: [{ ...stripLegacy(cheaperCase.summary.pairs)[0], last_ok: badLastOk }],
+    });
     expect(validSummary(summary, job)).toBe(false);
     expect(selectAdaptive({ summary, rank: cheaperCase.rank, job, price })).toMatchObject({
       role: 'ordinary',

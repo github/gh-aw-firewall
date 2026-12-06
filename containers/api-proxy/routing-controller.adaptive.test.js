@@ -274,7 +274,7 @@ describe('routing controller', () => {
       expect(lastGuardCall).toBeLessThan(writeAdaptiveReceipt.mock.invocationCallOrder[0]);
     });
 
-    it('serves a guard-passing choice with all_suspended when rank #0 fails AWF_MAX_MODEL_MULTIPLIER', async () => {
+    it('serves a guard-passing provisional baseline when rank #0 fails AWF_MAX_MODEL_MULTIPLIER', async () => {
       const env = jest.replaceProperty(process, 'env', {
         ...process.env, AWF_MAX_MODEL_MULTIPLIER: '1', AWF_DEFAULT_MODEL_MULTIPLIER: '1',
         AWF_MODEL_MULTIPLIERS: JSON.stringify({ 'model-a': 3, 'model-b': 1, 'model-c': 0.33 }),
@@ -283,22 +283,21 @@ describe('routing controller', () => {
         const { checkBeforePrimary } = require('./routing-provider-executor').createRoutingProviderExecutor({
           getAdapter: jest.fn(), proxyRequest: jest.fn(), checkRateLimit: jest.fn(),
         });
-        const suspended = summary({
+        const allFailed = summary({
           incumbent: null,
+          explore: { allowed: true, reason: 'clear', mode: 'queued', turn: false, in_flight: 0 },
           pairs: [
             {
-              pair: 'github-copilot/model-b@low', wins: 0, losses: 3, runs: 3, credits: null,
-              model_credits: null, bills: 0, tokens: null, streak: 3, tests: 0,
-              suspended: { pending: 3, probe_due: false },
+              pair: 'github-copilot/model-b@high', wins: 0, losses: 3, runs: 3, credits: null,
+              model_credits: null, bills: 0, tokens: null, tests: 1, last_ok: false,
             },
             {
-              pair: 'github-copilot/model-c@low', wins: 0, losses: 3, runs: 3, credits: null,
-              model_credits: null, bills: 0, tokens: null, streak: 3, tests: 0,
-              suspended: { pending: 3, probe_due: false },
+              pair: 'github-copilot/model-c@medium', wins: 0, losses: 3, runs: 3, credits: null,
+              model_credits: null, bills: 0, tokens: null, tests: 1, last_ok: false,
             },
           ],
         });
-        const { controller, writeAdaptiveReceipt } = run(suspended, { config: { topK: 2 }, checkBeforePrimary });
+        const { controller, writeAdaptiveReceipt } = run(allFailed, { config: { topK: 2 }, checkBeforePrimary });
         const result = await controller.run();
         expect(result.ok).toBe(true);
         expect(result.selection).toMatchObject({ wire_model: 'model-b', selection_source: 'router' });
@@ -315,35 +314,36 @@ describe('routing controller', () => {
           selected: 'github-copilot/model-b@high',
           ordinary: 'github-copilot/model-b@high',
           would: null,
-          reason: 'all_suspended',
+          incumbent: { before: null, after: null },
+          concurrency: { turn: false, in_flight: 0, capacity: 1 },
+          reason: 'no_turn',
         });
       } finally {
         env.restore();
       }
     });
 
-    it('serves a guard-passing choice with all_suspended when rank #0 fails a non-cap guard', async () => {
+    it('uses only guard-passing choices for provisional baseline and challenger tests when rank #0 fails a non-cap guard', async () => {
       const checkBeforePrimary = ({ selection }) => {
         if (selection.wire_model === 'model-a') {
           throw createRoutingError('retired_model', 'The selected model is retired');
         }
       };
-      const siblingSuspended = summary({
+      const noTurnProvisional = summary({
         incumbent: null,
+        explore: { allowed: true, reason: 'clear', mode: 'queued', turn: false, in_flight: 0 },
         pairs: [
           {
-            pair: 'github-copilot/model-b@low', wins: 0, losses: 3, runs: 3, credits: null,
-            model_credits: null, bills: 0, tokens: null, streak: 3, tests: 0,
-            suspended: { pending: 3, probe_due: false },
+            pair: 'github-copilot/model-b@high', wins: 0, losses: 3, runs: 3, credits: null,
+            model_credits: null, bills: 0, tokens: null, tests: 1, last_ok: false,
           },
           {
-            pair: 'github-copilot/model-c@low', wins: 0, losses: 3, runs: 3, credits: null,
-            model_credits: null, bills: 0, tokens: null, streak: 3, tests: 0,
-            suspended: { pending: 3, probe_due: false },
+            pair: 'github-copilot/model-c@medium', wins: 0, losses: 3, runs: 3, credits: null,
+            model_credits: null, bills: 0, tokens: null, tests: 1, last_ok: false,
           },
         ],
       });
-      const fallbackToOrdinary = await run(siblingSuspended, { checkBeforePrimary }).controller.run();
+      const fallbackToOrdinary = await run(noTurnProvisional, { checkBeforePrimary }).controller.run();
       expect(fallbackToOrdinary.ok).toBe(true);
       expect(fallbackToOrdinary.selection).toMatchObject({ wire_model: 'model-b', selection_source: 'router' });
       expect(fallbackToOrdinary.adaptiveReceipt).toMatchObject({
@@ -351,39 +351,39 @@ describe('routing controller', () => {
         selected: 'github-copilot/model-b@high',
         ordinary: 'github-copilot/model-b@high',
         would: null,
-        reason: 'all_suspended',
+        incumbent: { before: null, after: null },
+        reason: 'no_turn',
       });
 
-      const heldByOffRankSuspensions = summary({
-        incumbent: 'github-copilot/model-c@medium',
+      const openTurnProvisional = summary({
+        incumbent: 'github-copilot/model-a@low',
+        explore: { allowed: true, reason: 'clear', mode: 'queued', turn: true, in_flight: 0 },
         pairs: [
           {
-            pair: 'github-copilot/model-a@low', wins: 10, losses: 3, runs: 13, credits: null,
-            model_credits: null, bills: 0, tokens: null, streak: 3, tests: 0,
-            suspended: { pending: 3, probe_due: false },
+            pair: 'github-copilot/model-a@low', wins: 10, losses: 0, runs: 10, credits: 20,
+            model_credits: 20, bills: 10, tokens, tests: 0, last_ok: true,
           },
           {
-            pair: 'github-copilot/model-b@high', wins: 1, losses: 3, runs: 4, credits: null,
-            model_credits: null, bills: 0, tokens: null, streak: 3, tests: 0,
-            suspended: { pending: 3, probe_due: false },
+            pair: 'github-copilot/model-b@high', wins: 0, losses: 3, runs: 3, credits: null,
+            model_credits: null, bills: 0, tokens: null, tests: 1, last_ok: false,
           },
           {
-            pair: 'github-copilot/model-d@high', wins: 0, losses: 3, runs: 3, credits: null,
-            model_credits: null, bills: 0, tokens: null, streak: 3, tests: 0,
-            suspended: { pending: 3, probe_due: false },
+            pair: 'github-copilot/model-c@medium', wins: 0, losses: 3, runs: 3, credits: null,
+            model_credits: null, bills: 0, tokens: null, tests: 1, last_ok: false,
           },
         ],
       });
-      const bestPassing = await run(heldByOffRankSuspensions, { checkBeforePrimary }).controller.run();
-      expect(bestPassing.ok).toBe(true);
-      expect(bestPassing.selection).toMatchObject({ wire_model: 'model-b', selection_source: 'router' });
-      expect(bestPassing.adaptiveReceipt).toMatchObject({
-        role: 'serve',
-        selected: 'github-copilot/model-b@high',
+      const testedNextPassing = await run(openTurnProvisional, { checkBeforePrimary }).controller.run();
+      expect(testedNextPassing.ok).toBe(true);
+      expect(testedNextPassing.selection).toMatchObject({ wire_model: 'model-c', selection_source: 'router' });
+      expect(testedNextPassing.adaptiveReceipt).toMatchObject({
+        role: 'test',
+        selected: 'github-copilot/model-c@medium',
         ordinary: 'github-copilot/model-b@high',
         would: null,
-        incumbent: { before: 'github-copilot/model-c@medium', after: 'github-copilot/model-c@medium' },
-        reason: 'all_suspended',
+        incumbent: { before: 'github-copilot/model-a@low', after: 'github-copilot/model-a@low' },
+        concurrency: { turn: true, in_flight: 0, capacity: 1 },
+        reason: 'challenger_hopeful_clears_need',
       });
     });
 

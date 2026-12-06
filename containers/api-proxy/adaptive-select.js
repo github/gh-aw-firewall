@@ -5,13 +5,12 @@
  *
  * gh-aw's prepare step summarizes the workflow's routing history (the evidence summary,
  * `v: 2`) and AWF passes it here with the router's full eligible rank. The selector keeps a
- * reliable incumbent, switches to a rival whose own record clears its need, and tests a
- * promising rival when it holds a turn with no earlier turn-holder in flight. Summaries with
- * an explicit boolean `held` flag use workflow-level holds directly without per-model
- * suspension or probes; legacy summaries that omit `held` keep per-model suspension, hold,
- * and probe handling under the same single-test concurrency cap. It returns the selection
- * receipt AWF records before the primary starts. The function is pure: costs it has not
- * measured come from `price`.
+ * usable incumbent, switches to a qualifying rival whose own record clears its need, and
+ * tests a promising rival when it holds a turn with no earlier turn-holder in flight. Models
+ * whose most recent counted outcome failed (`last_ok: false`) cannot take over or be
+ * installed as a replacement incumbent, though they remain eligible for challenger tests
+ * within their 20-test cap. It returns the selection receipt AWF records before the primary
+ * starts. The function is pure: costs it has not measured come from `price`.
  *
  * The oracle vectors in fixtures/adaptive/fw2-selector.json pin every decision and reason.
  */
@@ -22,22 +21,19 @@ const PRIOR_LOSSES = 0.5;
 const CAP = 0.999;
 const TEST_RUNS = 20;
 const SHORTLIST = 3;
-const LEGACY_PROVEN_RUNS = 20;
-const LEGACY_STREAK_NEW = 3;
-const LEGACY_STREAK_PROVEN = 5;
 const MAX_SUMMARY_PAIRS = 32;
 const MAX_SUMMARY_BYTES = 16 * 1024;
 
 const ADAPTIVE_REASONS = Object.freeze([
   'summary_missing', 'invalid_evidence',
-  'incumbent_chosen', 'incumbent_switched', 'no_challenger', 'all_suspended',
-  'explore_denied', 'attempt_not_first', 'share_taken', 'no_turn',
-  'probe_due', 'challenger_hopeful_clears_need',
+  'incumbent_chosen', 'incumbent_switched', 'no_challenger',
+  'explore_denied', 'attempt_not_first', 'no_turn',
+  'challenger_hopeful_clears_need',
 ]);
 
 const PAIR_PATTERN = /^[^\s/@]+\/[^\s@]+@[^\s@]+$/;
 
-/** The base model of a pair: everything before `@`. A suspension covers every effort of its base. */
+/** The base model of a pair: everything before `@`. */
 function baseOf(pair) {
   return pair.slice(0, pair.lastIndexOf('@'));
 }
@@ -65,21 +61,16 @@ function validTokens(tokens) {
     (tokens.reasoning === null || isAmount(tokens.reasoning));
 }
 
-function validSuspended(value) {
-  return value === null ||
-    (isRecord(value) && isCount(value.pending) && typeof value.probe_due === 'boolean');
-}
-
-function validPair(entry, explicitHold = false) {
+function validPair(entry) {
   if (!isRecord(entry)) return false;
-  const streakOk = Object.hasOwn(entry, 'streak') ? isCount(entry.streak) : explicitHold;
-  const suspendedOk = Object.hasOwn(entry, 'suspended') ? validSuspended(entry.suspended) : explicitHold;
+  const lastOkValid = !Object.hasOwn(entry, 'last_ok') ||
+    entry.last_ok === null || typeof entry.last_ok === 'boolean';
   return typeof entry.pair === 'string' && PAIR_PATTERN.test(entry.pair) &&
     isAmount(entry.wins) && isAmount(entry.losses) && isCount(entry.runs) &&
     (entry.credits === null || isAmount(entry.credits)) &&
     (entry.model_credits === null || isAmount(entry.model_credits)) &&
-    isCount(entry.bills) && validTokens(entry.tokens) && streakOk && isCount(entry.tests) &&
-    suspendedOk;
+    isCount(entry.bills) && validTokens(entry.tokens) && isCount(entry.tests) &&
+    lastOkValid;
 }
 
 /**
@@ -95,16 +86,14 @@ function validSummary(summary, job, resolvedLevel) {
   if (!['live', 'observe'].includes(summary.mode) ||
       typeof level !== 'string' || !Object.hasOwn(PRICE, level)) return false;
   if (typeof summary.generation !== 'string' || typeof summary.scope !== 'string') return false;
-  const explicitHold = Object.hasOwn(summary, 'held');
-  if (explicitHold && typeof summary.held !== 'boolean') return false;
   if (summary.incumbent !== null && (typeof summary.incumbent !== 'string' || !PAIR_PATTERN.test(summary.incumbent))) {
     return false;
   }
   const explore = summary.explore;
-  if (!isRecord(explore) || typeof explore.allowed !== 'boolean' || typeof explore.share !== 'boolean' ||
+  if (!isRecord(explore) || typeof explore.allowed !== 'boolean' ||
       typeof explore.turn !== 'boolean' || !isCount(explore.in_flight)) return false;
   if (!Array.isArray(summary.pairs) || summary.pairs.length > MAX_SUMMARY_PAIRS ||
-      !summary.pairs.every(entry => validPair(entry, explicitHold))) {
+      !summary.pairs.every(validPair)) {
     return false;
   }
   if (new Set(summary.pairs.map(entry => entry.pair)).size !== summary.pairs.length) return false;
@@ -177,18 +166,8 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
 
   const { mode, explore } = summary;
   const failurePrice = PRICE[level === undefined ? summary.level : level];
-  const explicitHold = Object.hasOwn(summary, 'held');
   const records = new Map(summary.pairs.map(entry => [entry.pair, entry]));
-  const blocked = explicitHold
-    ? new Set()
-    : new Set(summary.pairs.filter(entry => entry.suspended !== null).map(entry => baseOf(entry.pair)));
-  const usable = rank.filter(pair => !blocked.has(baseOf(pair)));
-  const held = explicitHold
-    ? summary.held
-    : usable.length === 0 || new Set(
-      summary.pairs.filter(entry => entry.suspended?.probe_due === false).map(entry => baseOf(entry.pair)),
-    ).size >= SHORTLIST;
-  const position = new Map(usable.map((pair, index) => [pair, index]));
+  const position = new Map(rank.map((pair, index) => [pair, index]));
   const incumbentBefore = summary.incumbent;
   const allowed = explore.allowed === true && job.attempt === 1;
   const concurrency = { turn: explore.turn, in_flight: explore.in_flight, capacity: null };
@@ -200,6 +179,7 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
   });
 
   const runsOf = pair => records.get(pair)?.runs ?? 0;
+  const canBeIncumbent = pair => records.get(pair)?.last_ok !== false;
   const ratesOf = pair => {
     const entry = records.get(pair);
     const wins = entry ? entry.wins : 0;
@@ -226,135 +206,118 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
     return Object.assign(receipt, { costs: costRecord, concurrency, reason });
   };
 
-  if (held) {
-    let pick = ordinary;
-    let best;
-    for (const pair of rank) {
-      if (!records.has(pair) || (explicitHold && runsOf(pair) === 0)) continue;
-      const expected = ratesOf(pair)[0];
-      if (best === undefined || expected > best) {
-        best = expected;
-        pick = pair;
-      }
-    }
-    return finish('serve', pick, 'all_suspended', incumbentBefore, new Map());
-  }
-
   const measured = pair => {
     const credits = records.get(pair)?.credits;
     return credits === null || credits === undefined ? null : [credits, 'measured'];
   };
-  // A pair without a measured cost is priced from the incumbent's own tokens at the pair's
-  // tariff; only the incumbent model's share of the cost is repriced.
-  const costWith = (pair, incumbent) => {
+  // A pair without a measured cost is priced from the baseline's own tokens at the pair's
+  // tariff; only the baseline model's share of the cost is repriced.
+  const costWith = (pair, baseline) => {
     const known = measured(pair);
     if (known) return known;
-    const incumbentRecord = incumbent ? records.get(incumbent) : undefined;
-    if (!incumbentRecord || incumbentRecord.tokens === null) return null;
-    const pairPrice = price(pair, incumbentRecord.tokens);
-    const incumbentPrice = price(incumbent, incumbentRecord.tokens);
-    if (!isAmount(pairPrice) || !isAmount(incumbentPrice) || incumbentPrice === 0) return null;
-    const incumbentCost = measured(incumbent);
-    if (!incumbentCost) return [pairPrice, 'estimated'];
-    const modelCredits = incumbentRecord.model_credits ?? incumbentCost[0];
-    if (modelCredits > incumbentCost[0]) return null;
-    const estimate = incumbentCost[0] + modelCredits * (pairPrice / incumbentPrice - 1);
+    const baselineRecord = baseline ? records.get(baseline) : undefined;
+    if (!baselineRecord || baselineRecord.tokens === null) return null;
+    const pairPrice = price(pair, baselineRecord.tokens);
+    const baselinePrice = price(baseline, baselineRecord.tokens);
+    if (!isAmount(pairPrice) || !isAmount(baselinePrice) || baselinePrice === 0) return null;
+    const baselineCost = measured(baseline);
+    if (!baselineCost) return [pairPrice, 'estimated'];
+    const modelCredits = baselineRecord.model_credits ?? baselineCost[0];
+    if (modelCredits > baselineCost[0]) return null;
+    const estimate = baselineCost[0] + modelCredits * (pairPrice / baselinePrice - 1);
     if (!Number.isFinite(estimate) || estimate < 0) return null;
     return [estimate, 'estimated'];
   };
 
-  let incumbent = usable.includes(incumbentBefore) ? incumbentBefore : null;
-  if (incumbent === null) {
-    const succeeded = usable.filter(pair => records.has(pair) && records.get(pair).wins > 0);
-    const priced = succeeded.filter(pair => measured(pair));
-    incumbent = priced.length > 0
-      ? argmin(priced, pair => keyOf(pair, measured(pair)[0], false))
-      : (succeeded[0] ?? usable[0]);
+  let baseline = rank.includes(incumbentBefore) ? incumbentBefore : null;
+  let provisional = false;
+  if (baseline === null) {
+    const promotable = rank.filter(canBeIncumbent);
+    if (promotable.length > 0) {
+      const succeeded = promotable.filter(pair => records.has(pair) && records.get(pair).wins > 0);
+      const priced = succeeded.filter(pair => measured(pair));
+      baseline = priced.length > 0
+        ? argmin(priced, pair => keyOf(pair, measured(pair)[0], false))
+        : (succeeded[0] ?? promotable[0]);
+    } else {
+      baseline = rank[0];
+      provisional = true;
+    }
   }
 
   let switched = false;
   const costs = new Map();
-  let incumbentCost = costWith(incumbent, incumbent);
-  if (incumbentCost) {
-    costs.set(incumbent, incumbentCost);
+  let baselineCost = costWith(baseline, baseline);
+  if (baselineCost) {
+    costs.set(baseline, baselineCost);
     const tried = new Map();
-    for (const pair of usable) {
-      if (pair === incumbent || runsOf(pair) === 0) continue;
-      const cost = costWith(pair, incumbent);
+    for (const pair of rank) {
+      if (pair === baseline || runsOf(pair) === 0 || !canBeIncumbent(pair)) continue;
+      const cost = costWith(pair, baseline);
       if (cost) tried.set(pair, cost);
     }
     for (const [pair, cost] of tried) costs.set(pair, cost);
     if (tried.size > 0) {
       const best = argmin(tried.keys(), pair => keyOf(pair, tried.get(pair)[0], false));
-      if (keyOf(best, tried.get(best)[0], false)[0] < keyOf(incumbent, incumbentCost[0], true)[0]) {
-        incumbent = best;
+      if (keyOf(best, tried.get(best)[0], false)[0] < keyOf(baseline, baselineCost[0], true)[0]) {
+        baseline = best;
         switched = true;
+        provisional = false;
         // A pair that won on an estimate but cannot price itself keeps the estimate it won with.
-        incumbentCost = costWith(incumbent, incumbent) ?? tried.get(best);
-        costs.set(incumbent, incumbentCost);
+        baselineCost = costWith(baseline, baseline) ?? tried.get(best);
+        costs.set(baseline, baselineCost);
       }
     }
   }
 
+  const incumbentAfter = provisional ? incumbentBefore : baseline;
+
   let want = null;
-  if (!explicitHold) {
-    const dueEntries = summary.pairs.filter(entry => entry.suspended?.probe_due);
-    if (dueEntries.length > 0) {
-      const exactDue = new Set(dueEntries.map(entry => entry.pair));
-      const exactDueBases = new Set(rank.filter(pair => exactDue.has(pair)).map(baseOf));
-      const fallbackBases = new Set(
-        dueEntries.map(entry => baseOf(entry.pair)).filter(base => !exactDueBases.has(base)),
-      );
-      const target = rank.find(pair => exactDue.has(pair) || fallbackBases.has(baseOf(pair)));
-      if (target !== undefined) want = ['probe', target];
-    }
-  }
-  if (want === null && incumbentCost) {
-    const incumbentBase = baseOf(incumbent);
+  if (baseline !== undefined && (baselineCost || provisional)) {
+    const baselineBase = baseOf(baseline);
     const seen = new Set();
     const shortlist = [];
-    for (const pair of usable) {
+    for (const pair of rank) {
       if (shortlist.length === SHORTLIST) break;
       const base = baseOf(pair);
       if (seen.has(base)) continue;
       seen.add(base);
-      shortlist.push(base === incumbentBase ? incumbent : pair);
+      shortlist.push(base === baselineBase ? baseline : pair);
     }
-    const rivals = new Map();
-    for (const pair of shortlist) {
-      if (pair === incumbent || (records.get(pair)?.tests ?? 0) >= TEST_RUNS) continue;
-      const cost = costWith(pair, incumbent);
-      if (cost) rivals.set(pair, cost);
-    }
-    for (const [pair, cost] of rivals) costs.set(pair, cost);
-    if (rivals.size > 0) {
-      const challenger = argmin(rivals.keys(), pair => keyOf(pair, rivals.get(pair)[0], true));
-      const incumbentHope = keyOf(incumbent, incumbentCost[0], true)[0];
-      if (keyOf(challenger, rivals.get(challenger)[0], true)[0] < incumbentHope) {
-        want = ['test', challenger];
+    if (baselineCost) {
+      const rivals = new Map();
+      for (const pair of shortlist) {
+        if (pair === baseline || (records.get(pair)?.tests ?? 0) >= TEST_RUNS) continue;
+        const cost = costWith(pair, baseline);
+        if (cost) rivals.set(pair, cost);
       }
+      for (const [pair, cost] of rivals) costs.set(pair, cost);
+      if (rivals.size > 0) {
+        const challenger = argmin(rivals.keys(), pair => keyOf(pair, rivals.get(pair)[0], true));
+        const baselineHope = keyOf(baseline, baselineCost[0], true)[0];
+        if (keyOf(challenger, rivals.get(challenger)[0], true)[0] < baselineHope) {
+          want = challenger;
+        }
+      }
+    } else {
+      // Unpriceable provisional baseline (every ranked pair has last_ok: false): test the
+      // next eligible shortlist rival so the scope cannot stall on a broken first-ranked pair.
+      want = shortlist.find(pair => pair !== baseline && (records.get(pair)?.tests ?? 0) < TEST_RUNS) ?? null;
     }
   }
 
   if (want === null) {
-    const reason = switched ? 'incumbent_switched' : incumbent !== incumbentBefore ? 'incumbent_chosen' : 'no_challenger';
-    return finish('serve', incumbent, reason, incumbent, costs);
+    const reason = switched ? 'incumbent_switched' : incumbentAfter !== incumbentBefore ? 'incumbent_chosen' : 'no_challenger';
+    return finish('serve', baseline, reason, incumbentAfter, costs);
   }
-  const [kind, target] = want;
   concurrency.capacity = 1;
-  const targetRecord = records.get(target);
-  // Legacy history can age below the proven threshold before the producer marks a suspension.
-  const legacyStreakBlocksTest = !explicitHold && kind === 'test' && targetRecord &&
-    targetRecord.streak >= (targetRecord.runs <= LEGACY_PROVEN_RUNS ? LEGACY_STREAK_NEW : LEGACY_STREAK_PROVEN);
   // Observe mode reports what live mode would run, so its denial counts as permission here.
   const permitted = allowed || (mode === 'observe' && explore.reason === 'observe' && job.attempt === 1);
   let blockedReason = null;
   if (!permitted) blockedReason = job.attempt === 1 ? 'explore_denied' : 'attempt_not_first';
-  else if (!explore.share) blockedReason = 'share_taken';
-  else if (!explore.turn || explore.in_flight !== 0 || legacyStreakBlocksTest) blockedReason = 'no_turn';
-  if (blockedReason !== null) return finish('serve', incumbent, blockedReason, incumbent, costs);
-  if (kind === 'probe') return finish('probe', target, 'probe_due', incumbent, costs);
-  return finish('test', target, 'challenger_hopeful_clears_need', incumbent, costs);
+  else if (!explore.turn || explore.in_flight !== 0) blockedReason = 'no_turn';
+  if (blockedReason !== null) return finish('serve', baseline, blockedReason, incumbentAfter, costs);
+  return finish('test', want, 'challenger_hopeful_clears_need', incumbentAfter, costs);
 }
 
 module.exports = {
