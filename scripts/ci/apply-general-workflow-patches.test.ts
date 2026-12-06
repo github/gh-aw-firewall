@@ -466,6 +466,21 @@ describe('applyGeneralWorkflowPatches published AWF maintenance workflows', () =
     expect(content).not.toContain('--image-tag 0.28.2 --skip-pull');
   });
 
+  it('updates existing post-processed Node setup steps with the action lock', () => {
+    const previous =
+      'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0';
+    const current =
+      'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0';
+    const { content, log } = applyGeneralWorkflowPatches(
+      `${compilerOutput}\n      - name: Setup Node.js\n        uses: ${previous}\n`,
+      '/tmp/workflows/smoke-copilot.lock.yml'
+    );
+
+    expect(content).toContain(current);
+    expect(content).not.toContain(previous);
+    expect(log).toContain('  Updated post-processed Setup Node.js steps to v7.2.0');
+  });
+
   it('allows verified release artifacts with Cloud Hypervisor local builds', () => {
     const cloudHypervisorOutput =
       compilerOutput.replace(
