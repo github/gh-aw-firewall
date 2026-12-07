@@ -14,7 +14,7 @@ permissions:
   copilot-requests: write
 checkout:
   ref: main
-  fetch-depth: 1
+  fetch-depth: 0
 sandbox:
   agent:
     id: awf
