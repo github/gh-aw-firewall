@@ -35,6 +35,8 @@ function responseFinish(data) {
   if (!data || typeof data !== 'object') return undefined;
   const response = data.response || data;
   if (response.status === 'incomplete' && response.incomplete_details?.reason === 'max_output_tokens') return 'incomplete';
+  if (Array.isArray(response.candidates) &&
+      response.candidates.some(candidate => candidate?.finishReason === 'MAX_TOKENS')) return 'max_tokens';
   const reasons = [
     ...(Array.isArray(response.choices) ? response.choices.map(choice => choice.finish_reason) : []),
     response.stop_reason, data.delta?.stop_reason,

@@ -79,6 +79,7 @@ test.each([
   ['chat null at cap', { usage: { prompt_tokens: 1, completion_tokens: 100 }, choices: [{ finish_reason: null }] }],
   ['messages max_tokens', { usage: { input_tokens: 1, output_tokens: 2 }, stop_reason: 'max_tokens' }],
   ['responses incomplete', { usage: { input_tokens: 1, output_tokens: 2 }, status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' } }],
+  ['Gemini max tokens', { usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 2 }, candidates: [{ finishReason: 'MAX_TOKENS' }] }],
 ])('detects hard hit from %s', (_name, response) => {
   deliver(JSON.stringify(response));
   expect(inject().steering).toMatchObject({ type: 'token', trigger: 'hit', threshold: null });
@@ -108,6 +109,7 @@ test.each([
   ['chat', 'data: {"choices":[{"finish_reason":"length"}]}\n\ndata: {"usage":{"prompt_tokens":1,"completion_tokens":100}}\n\n'],
   ['messages', 'data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":100}}\n\n'],
   ['responses', 'data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":1,"output_tokens":100}}}'],
+  ['Gemini', 'data: {"candidates":[{"finishReason":"MAX_TOKENS"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":100}}\n\n'],
 ])('tracks %s streamed finish events, including the final partial line', (_name, response) => {
   deliver(response, { streaming: true });
   const warning = inject();
