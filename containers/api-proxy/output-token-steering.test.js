@@ -13,8 +13,13 @@ jest.mock('./guards/ai-credits-guard', () => ({
   getPendingAiCreditSteeringWarning: jest.fn(() => null),
   claimAiCreditSteeringWarning: jest.fn(),
 }));
+jest.mock('./logging', () => ({
+  ...jest.requireActual('./logging'),
+  logRequest: jest.fn(),
+}));
 
 const guard = require('./guards/output-token-steering');
+const { logRequest } = require('./logging');
 const timeout = require('./guards/timeout-steering');
 const credits = require('./guards/ai-credits-guard');
 const { injectRequestSteering } = require('./steering-injection');
@@ -36,7 +41,7 @@ function deliver(response, { input = initial, purpose, streaming = false, provid
   setupTokenTracking(upstream, body(input), {
     requestId: 'source', provider, req, startTime: Date.now(),
     trackTokenUsage: (stream, opts) => trackTokenUsage(stream, { ...opts, onUsage: undefined, onSpanEnd: undefined }),
-    sanitizeForLog: value => value, metrics: {}, otel: {}, logRequest: jest.fn(),
+    sanitizeForLog: value => value, metrics: { increment: jest.fn() }, otel: {}, logRequest: jest.fn(),
   });
   upstream.emit('data', Buffer.from(response));
   upstream.emit('end');
@@ -117,6 +122,20 @@ test.each([
   expect(warning.body.toString()).toContain('100 of 100 output tokens');
 });
 
+test.each([
+  ['stop', true, 'threshold'],
+  ['tool_calls', false, 'threshold'],
+  ['stop', false, 'hit'],
+])('tracks terminal %s (newline=%s) without losing earlier limit hits', (finish, newline, trigger) => {
+  const firstFinish = trigger === 'hit' ? 'length' : null;
+  const sse = value => `data: ${JSON.stringify(value)}`;
+  deliver([
+    sse({ choices: [{ finish_reason: firstFinish }] }),
+    sse({ choices: [{ finish_reason: null }, { finish_reason: finish }], usage: { prompt_tokens: 1, completion_tokens: 100 } }),
+  ].join('\n\n') + (newline ? '\n\n' : ''), { streaming: true });
+  expect(inject().steering).toMatchObject({ type: 'token', trigger, threshold: trigger === 'hit' ? null : 75 });
+});
+
 test('classification and disabled steering neither create nor receive warnings', () => {
   deliver(JSON.stringify({ usage: { prompt_tokens: 1, completion_tokens: 75 } }), { purpose: 'routing_classification' });
   expect(inject().steering).toBeNull();
@@ -129,16 +148,46 @@ test('classification and disabled steering neither create nor receive warnings',
   expect(inject().steering.type).toBe('token');
 });
 
-test('ranks hard hits above timeout and credit notices, but near misses below them', () => {
+test.each(['timeout', 'ai_credit'])('ranks a %s little-left notice between hard hits and near misses', type => {
   const delivery = { acknowledge: () => true, release: () => {}, legacyThreshold: () => null };
-  timeout.getPendingTimeoutSteeringWarning.mockReturnValue({ rank: 90, trigger: 'threshold', threshold: 90, message: 'time' });
+  const notice = { rank: 0.5, trigger: 'little_left', threshold: null, message: 'little left' };
   timeout.claimTimeoutSteeringWarning.mockReturnValue(delivery);
-  credits.getPendingAiCreditSteeringWarning.mockReturnValue({ rank: 95, trigger: 'threshold', threshold: 95, message: 'credits' });
   credits.claimAiCreditSteeringWarning.mockReturnValue(delivery);
+  const [pending, claim] = type === 'timeout'
+    ? [timeout.getPendingTimeoutSteeringWarning, timeout.claimTimeoutSteeringWarning]
+    : [credits.getPendingAiCreditSteeringWarning, credits.claimAiCreditSteeringWarning];
+  pending.mockReturnValue(notice);
   deliver(JSON.stringify({ usage: { prompt_tokens: 1, completion_tokens: 75 } }));
-  expect(inject().steering.type).toBe('ai_credit');
+  expect(inject().steering.type).toBe(type);
+  expect(claim).toHaveBeenCalledWith(0.5, expect.any(String));
   deliver(JSON.stringify({ usage: { prompt_tokens: 1, completion_tokens: 100 }, choices: [{ finish_reason: null }] }));
   expect(inject().steering.type).toBe('token');
+});
+
+test('audits output notices once per acknowledged delivery, including later conversations', () => {
+  const usage = JSON.stringify({ usage: { prompt_tokens: 1, completion_tokens: 75 } });
+  const audit = () => logRequest.mock.calls.filter(([, event]) => event === 'token_steering');
+  deliver(usage);
+  const failed = inject().req.awfSteeringDelivery;
+  expect(audit()).toHaveLength(0);
+  failed.release();
+  failed.acknowledge();
+  expect(audit()).toHaveLength(0);
+
+  const retry = inject();
+  retry.req.awfSteeringDelivery.acknowledge();
+  retry.req.awfSteeringDelivery.acknowledge();
+  expect(retry.steering.first).toBe(true);
+  expect(audit()).toEqual([['info', 'token_steering', expect.objectContaining({
+    request_id: 'next', trigger: 'threshold', threshold: 75, output_tokens: 75, output_cap: 100,
+  })]]);
+
+  const otherOpening = { ...opening, content: 'Another task' };
+  deliver(usage, { input: { ...initial, messages: [otherOpening] } });
+  const other = inject({ ...toolBody, messages: [otherOpening, ...toolBody.messages.slice(1)] });
+  other.req.awfSteeringDelivery.acknowledge();
+  expect(other.steering.first).toBe(false);
+  expect(audit()).toHaveLength(2);
 });
 
 test('requires a valid explicit cap for a near miss, and accepts all request cap names', () => {
@@ -147,6 +196,34 @@ test('requires a valid explicit cap for a near miss, and accepts all request cap
   }
   deliver(JSON.stringify({ usage: { prompt_tokens: 1, completion_tokens: 100 } }), { input: { ...initial, max_tokens: undefined } });
   expect(inject().steering).toBeNull();
+});
+
+test.each([50, 75])('uses the native Gemini output cap for a %i%% warning', output => {
+  const url = '/v1beta/models/m:generateContent';
+  const input = { generationConfig: { maxOutputTokens: 100 }, contents: [{ role: 'user', parts: [{ text: 'Work on this task' }] }] };
+  const next = { ...input, contents: [...input.contents,
+    { role: 'model', parts: [{ functionCall: { name: 'read', args: {} } }] },
+    { role: 'user', parts: [{ functionResponse: { name: 'read', response: {} } }] },
+  ] };
+  deliver(JSON.stringify({ usageMetadata: { promptTokenCount: 1, candidatesTokenCount: output }, candidates: [{ finishReason: 'STOP' }] }),
+    { input, provider: 'gemini', url });
+  const result = inject(next, undefined, 'gemini', url);
+  expect(result.steering).toMatchObject({ type: 'token', trigger: 'threshold', threshold: output });
+  expect(result.body.toString()).toContain(`${output} of 100 output tokens`);
+});
+
+test('links a string-input Responses request to its tool-result continuation', () => {
+  const url = '/v1/responses';
+  deliver(JSON.stringify({
+    id: 'resp-string',
+    status: 'incomplete',
+    incomplete_details: { reason: 'max_output_tokens' },
+    usage: { input_tokens: 1, output_tokens: 100 },
+  }), { url, input: { input: opening.content, max_output_tokens: 100 } });
+  const next = { input: [{ type: 'function_call_output', call_id: 'call-1', output: 'result' }] };
+  expect(inject({ ...next, previous_response_id: 'unrelated' }, undefined, 'openai', url).steering).toBeNull();
+  expect(inject({ ...next, previous_response_id: 'resp-string' }, undefined, 'openai', url).steering)
+    .toMatchObject({ type: 'token', trigger: 'hit' });
 });
 
 test('links known stored Responses continuations without sharing warnings with unrelated ones', () => {

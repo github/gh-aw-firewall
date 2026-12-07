@@ -18,6 +18,8 @@ const { outputConversation, getPendingOutputTokenWarning, claimOutputTokenWarnin
 /** When false, token-budget warnings are never injected into request bodies. */
 const isSteeringEnabled = () => process.env.AWF_ENABLE_TOKEN_STEERING === 'true';
 
+const warningTier = ({ type, warning }) => type === 'token' ? (warning.trigger === 'hit' ? 2 : 0) : 1;
+
 /**
  * Select, inject, and claim the highest-ranked eligible conversation notice.
  *
@@ -65,13 +67,12 @@ function injectRequestSteering(body, provider, req, requestId) {
         claim: rank => claimOutputTokenWarning(rank, tokenConversation),
       },
     ];
-    // Ranks order notices: a threshold notice ranks as its percentage, the
-    // "little left" notice just above the highest threshold crossed when it
-    // fired (see littleLeftSteeringRank()).
+    // Hard output hits come first, followed by budget notices in their
+    // existing rank order, then output near misses. Claims use the raw rank.
     const nextWarning = steeringMessages
       .filter(candidate => candidate.warning)
       .sort((a, b) =>
-        b.warning.rank - a.warning.rank || b.priority - a.priority
+        warningTier(b) - warningTier(a) || b.warning.rank - a.warning.rank || b.priority - a.priority
       )[0];
     if (nextWarning) {
       const steered = injectSteeringMessage(body, provider, nextWarning.warning.message, req.url);
@@ -104,15 +105,7 @@ function injectRequestSteering(body, provider, req, requestId) {
         // conversation is recorded as having heard it only on acknowledge.
         const delivery = nextWarning.claim(nextWarning.warning.rank, conversation);
         const steeringRecord = steering;
-        req.awfSteeringDelivery = Object.freeze({
-          acknowledge: () => {
-            if (delivery.acknowledge()) steeringRecord.first = true;
-            const legacyThreshold = delivery.legacyThreshold();
-            if (legacyThreshold !== null) steeringRecord.legacyThreshold = legacyThreshold;
-          },
-          release: delivery.release,
-        });
-        logRequest('info', `${nextWarning.type}_steering`, {
+        const auditDelivery = () => logRequest('info', `${nextWarning.type}_steering`, {
           request_id: requestId,
           provider,
           trigger: nextWarning.warning.trigger,
@@ -124,6 +117,23 @@ function injectRequestSteering(body, provider, req, requestId) {
             output_cap: nextWarning.warning.outputCap,
           } : {}),
         });
+        let settled = false;
+        req.awfSteeringDelivery = Object.freeze({
+          acknowledge: () => {
+            if (settled) return;
+            settled = true;
+            if (delivery.acknowledge()) steeringRecord.first = true;
+            const legacyThreshold = delivery.legacyThreshold();
+            if (legacyThreshold !== null) steeringRecord.legacyThreshold = legacyThreshold;
+            if (nextWarning.type === 'token') auditDelivery();
+          },
+          release: () => {
+            if (settled) return;
+            settled = true;
+            delivery.release();
+          },
+        });
+        if (nextWarning.type !== 'token') auditDelivery();
       }
     }
   }

@@ -7,6 +7,7 @@ const {
 
 const THRESHOLDS = [50, 75];
 const HIT_RANK = 100;
+const isLimitFinish = reason => ['length', 'max_tokens', 'incomplete'].includes(reason);
 const conversations = new Map();
 const responseConversations = new Map();
 const recorded = new Set();
@@ -24,8 +25,11 @@ function outputConversation(target, body) {
 function requestOutputCap(body) {
   try {
     const request = JSON.parse(body);
-    for (const key of ['max_completion_tokens', 'max_output_tokens', 'max_tokens']) {
-      if (Number.isSafeInteger(request[key]) && request[key] > 0) return request[key];
+    for (const cap of [
+      request.max_completion_tokens, request.max_output_tokens, request.max_tokens,
+      request.generationConfig?.maxOutputTokens,
+    ]) {
+      if (Number.isSafeInteger(cap) && cap > 0) return cap;
     }
   } catch { /* An unparseable request has no known cap. */ }
   return null;
@@ -38,11 +42,18 @@ function responseFinish(data) {
   if (Array.isArray(response.candidates) &&
       response.candidates.some(candidate => candidate?.finishReason === 'MAX_TOKENS')) return 'max_tokens';
   const reasons = [
-    ...(Array.isArray(response.choices) ? response.choices.map(choice => choice.finish_reason) : []),
+    ...(Array.isArray(response.choices) ? response.choices.map(choice => choice?.finish_reason) : []),
+    ...(Array.isArray(response.candidates) ? response.candidates.map(candidate => candidate?.finishReason) : []),
     response.stop_reason, data.delta?.stop_reason,
   ];
-  return reasons.find(reason => ['length', 'max_tokens', 'incomplete'].includes(reason)) ??
+  return reasons.find(isLimitFinish) ?? reasons.find(reason => typeof reason === 'string' && reason.length > 0) ??
     (reasons.includes(null) ? null : undefined);
+}
+
+function mergeOutputFinish(previous, next) {
+  // Limit finishes are sticky across choices and chunks. A terminal reason
+  // replaces a provisional null, but usage-only chunks cannot erase it.
+  return isLimitFinish(previous) || (previous !== undefined && next == null) ? previous : next;
 }
 
 function recordOutputUsage(conversation, cap, output, finish, responseId) {
@@ -55,7 +66,7 @@ function recordOutputUsage(conversation, cap, output, finish, responseId) {
     }
   }
   const validOutput = Number.isSafeInteger(output) && output >= 0;
-  const hit = ['length', 'max_tokens', 'incomplete'].includes(finish) ||
+  const hit = isLimitFinish(finish) ||
     (finish === null && cap && validOutput && output >= cap);
   const threshold = cap && validOutput
     ? THRESHOLDS.filter(value => output / cap >= value / 100).pop() : undefined;
@@ -102,6 +113,6 @@ function resetOutputTokenSteeringForTests() {
 }
 
 module.exports = {
-  requestOutputCap, responseFinish, outputConversation, recordOutputUsage, getPendingOutputTokenWarning,
+  requestOutputCap, responseFinish, mergeOutputFinish, outputConversation, recordOutputUsage, getPendingOutputTokenWarning,
   claimOutputTokenWarning, resetOutputTokenSteeringForTests,
 };

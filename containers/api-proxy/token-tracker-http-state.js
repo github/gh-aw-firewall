@@ -29,7 +29,7 @@ const {
   normalizeUsage,
 } = require('./token-parsers');
 const { diag, auditTrack } = require('./token-persistence');
-const { responseFinish } = require('./guards/output-token-steering');
+const { responseFinish, mergeOutputFinish } = require('./guards/output-token-steering');
 const {
   finalizeHttpTracking,
   finalizeUnsupportedEncoding,
@@ -100,8 +100,7 @@ function createChunkHandler(state, { requestId, provider, onSseData }) {
           if (typeof onSseData === 'function') onSseData(line);
           try {
             const event = JSON.parse(line);
-            const finish = responseFinish(event);
-            if (finish !== undefined && (state.outputFinish === undefined || finish !== null)) state.outputFinish = finish;
+            state.outputFinish = mergeOutputFinish(state.outputFinish, responseFinish(event));
             if (event.response?.id) state.outputResponseId = event.response.id;
           } catch { /* Ignore non-JSON SSE events. */ }
           const { usage, model } = extractUsageFromSseLine(line);
@@ -324,8 +323,7 @@ function trackTokenUsage(proxyRes, opts) {
           if (typeof opts.onSseData === 'function') opts.onSseData(line);
           try {
             const event = JSON.parse(line);
-            const finish = responseFinish(event);
-            if (finish !== undefined && (state.outputFinish === undefined || finish !== null)) state.outputFinish = finish;
+            state.outputFinish = mergeOutputFinish(state.outputFinish, responseFinish(event));
             if (event.response?.id) state.outputResponseId = event.response.id;
           } catch { /* Ignore non-JSON SSE events. */ }
         }
