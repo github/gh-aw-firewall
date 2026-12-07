@@ -242,6 +242,7 @@ for shell and GitHub Actions examples.
 - `apiProxy.caCert` → `--api-proxy-ca-cert <path>` *(mounts an additional CA certificate into the api-proxy sidecar and sets `NODE_EXTRA_CA_CERTS` for upstream TLS verification)*
 - `apiProxy.steering.budget` → `--steering-budget` / `--no-steering-budget` *(maps to `AWF_ENABLE_TOKEN_STEERING`; AI-credit and time budget notices are on by default; set to `false` to turn them off; see [§10.1](#101-budget-steering))*
 - `apiProxy.enableTokenSteering` → `--enable-token-steering` *(alias for `apiProxy.steering.budget`; setting both to different values is a configuration error)*
+- `apiProxy.steering.deadlineMs` → *(config-only; maps to `AWF_TIMEOUT_STEERING_DEADLINE_MS` — absolute Unix timestamp in milliseconds for an earlier advisory time-notice deadline; never changes AWF's hard-stop duration; see [§10.1](#101-budget-steering))*
 - `apiProxy.anthropicAutoCache` → `--anthropic-auto-cache`
 - `apiProxy.anthropicCacheTailTtl` → `--anthropic-cache-tail-ttl <5m|1h>`
 - `apiProxy.hostedWeb.claude` → *(config-only; maps to `AWF_CLAUDE_HOSTED_WEB_POLICY` — AWF-owned domain policy for Anthropic-hosted `web_search_*`/`web_fetch_*` server tools; see [§9.8 Claude Hosted Web Search and Fetch](#98-claude-hosted-web-search-and-fetch))*
