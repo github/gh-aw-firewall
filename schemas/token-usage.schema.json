@@ -159,8 +159,6 @@
         "threshold": {
           "type": "integer",
           "enum": [
-            50,
-            75,
             80,
             90,
             95,

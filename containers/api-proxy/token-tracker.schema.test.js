@@ -234,6 +234,7 @@ describe('shared token usage helpers', () => {
       expect(outputNotice.steering_delivery).toEqual({
         type: 'token', trigger, threshold, conversation: 'abcdef012345', first: true,
       });
+      expect(outputNotice.steering).toBeUndefined();
       expect(validateTokenUsageRecord(outputNotice)).toBe(true);
     }
     const schema = JSON.parse(fs.readFileSync(require('path').join(__dirname, '..', '..', 'schemas', 'token-usage.schema.json'), 'utf8'));
@@ -241,7 +242,7 @@ describe('shared token usage helpers', () => {
     expect(deliverySchema.required).toContain('trigger');
     expect(deliverySchema.properties.trigger.enum).toEqual(['threshold', 'little_left', 'hit']);
     expect(deliverySchema.properties.threshold.enum).toContain(null);
-    expect(schema.properties.steering.properties.threshold.enum).toEqual([50, 75, 80, 90, 95, 99]);
+    expect(schema.properties.steering.properties.threshold.enum).toEqual([80, 90, 95, 99]);
 
     const none = buildTokenUsageRecord(usage, base);
     expect(none.steering).toBeUndefined();
