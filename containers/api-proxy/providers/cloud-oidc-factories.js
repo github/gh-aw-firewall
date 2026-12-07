@@ -97,7 +97,9 @@ function createDatabricksOidcProvider(env) {
 }
 
 function createCloudOidcProvider(authProvider, env, { allowOpenAiWif = false } = {}) {
-  const factory = CLOUD_OIDC_PROVIDER_FACTORIES[authProvider];
+  const factory = Object.hasOwn(CLOUD_OIDC_PROVIDER_FACTORIES, authProvider)
+    ? CLOUD_OIDC_PROVIDER_FACTORIES[authProvider]
+    : null;
   if (!factory || authProvider === 'databricks') return null;
   const requestUrl = env.ACTIONS_ID_TOKEN_REQUEST_URL;
   const requestToken = env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
