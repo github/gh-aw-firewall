@@ -199,11 +199,13 @@ describe('setup-iptables DNS allowlist (behavioral)', () => {
     });
     const filterCalls = calls.filter((call) => call.startsWith('iptables -A OUTPUT'));
 
-    expect(filterCalls.filter((call) => call.includes('--dport 53 -j ACCEPT'))).toEqual([
+    expect(filterCalls.filter((call) => call.endsWith(' -j ACCEPT'))).toEqual([
+      'iptables -A OUTPUT -o lo -j ACCEPT',
       'iptables -A OUTPUT -p udp -d 1.1.1.1 --dport 53 -j ACCEPT',
       'iptables -A OUTPUT -p tcp -d 1.1.1.1 --dport 53 -j ACCEPT',
       'iptables -A OUTPUT -p udp -d 127.0.0.11 --dport 53 -j ACCEPT',
       'iptables -A OUTPUT -p tcp -d 127.0.0.11 --dport 53 -j ACCEPT',
+      'iptables -A OUTPUT -p tcp -d 172.30.0.10 -j ACCEPT',
     ]);
     expect(filterCalls[filterCalls.length - 1]).toBe('iptables -A OUTPUT -p udp -j DROP');
   });
