@@ -33,6 +33,7 @@
     { "kind": "doc", "ref": "docs/mount-policy.md", "title": "Private host socket isolation: supported and fail-closed topologies" },
     { "kind": "doc", "ref": "docs/awf-config-spec.md", "title": "filesystem.privateHostSocketDirs" },
     { "kind": "code", "ref": "src/private-host-sockets.ts", "title": "Startup gates and topology checks" },
+    { "kind": "code", "ref": "src/private-host-socket-gate.ts", "title": "Bootstrap and command gate scripts (fail-closed 'not established' exit; split by #12400/#12468)" },
     { "kind": "code", "ref": "src/private-host-socket-runtime-assertions.ts", "title": "Runtime and topology fail-closed assertions" },
     { "kind": "test", "ref": "src/private-host-sockets.test.ts", "title": "Path and topology cases" },
     { "kind": "test", "ref": "tests/integration/private-host-sockets.test.ts", "title": "Live same-UID socket checks" }
