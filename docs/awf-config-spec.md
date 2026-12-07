@@ -3175,28 +3175,33 @@ The selector uses these rules:
 
 - **Incumbent.** It keeps the summary's incumbent while it is eligible,
   regardless of its own `last_ok` value. Otherwise it chooses among eligible
-  pairs whose `last_ok` is not `false` (`true`, `null`, or omitted): the pair
-  with the lowest expected cost per success among those that have succeeded here
-  and have a measured cost, else the highest-ranked pair that has succeeded
-  here, else the first qualifying eligible pair. If no usable incumbent exists
-  and every eligible ranked pair has `last_ok: false`, the selector uses the
-  first eligible ranked pair as a provisional scoring baseline without
-  installing an incumbent (`incumbent.after` stays equal to `incumbent.before`,
-  so no pair's test budget resets).
-- **Switch.** A rival with its own record and `last_ok !== false` takes over
-  when its expected success rate exceeds its need, the rate at which it would
-  cost no more per success than the incumbent's optimistic rate. Switching needs
-  no permission to explore. A rival that won on an estimate and cannot price
-  itself keeps that estimate.
+  pairs that have at least one counted win (`wins > 0`) and whose `last_ok` is
+  not `false` (`true`, `null`, or omitted): the pair with the lowest expected
+  cost per success among those with a measured cost, else the highest-ranked
+  such pair. If no usable incumbent exists and no eligible ranked pair qualifies
+  for promotion, the selector uses the first eligible ranked pair as a
+  provisional scoring baseline without installing an incumbent
+  (`incumbent.after` stays equal to `incumbent.before`, so no pair's test budget
+  resets) and without running direct takeover comparisons against it.
+- **Switch.** Against an established or promoted incumbent (never a provisional
+  baseline), a rival with its own record, at least one counted win (`wins > 0`),
+  and `last_ok !== false` takes over when its expected success rate exceeds its
+  need, the rate at which it would cost no more per success than the incumbent's
+  optimistic rate. Switching needs no permission to explore. A rival that won on
+  an estimate and cannot price itself keeps that estimate.
 - **Test.** The shortlist is the first effort of up to three distinct base models
   in rank order, with the incumbent (or provisional baseline) representing its
-  own base if that base is on the shortlist. The rival with the best optimistic
-  score is tested if its optimistic rate exceeds its need and it has fewer than
-  20 tests; a rival with `last_ok: false` remains eligible for challenger tests
-  within its 20-test cap. When using an unpriceable provisional baseline (no
-  measurable cost or tokens and `last_ok: false`), the selector instead targets
-  the next eligible distinct ranked shortlist pair with fewer than 20 tests
-  without promoting it.
+  own base if that base is on the shortlist. When the incumbent or provisional
+  baseline has a measured cost or priceable token evidence, the rival with the
+  best optimistic score is tested if its optimistic rate exceeds its need and it
+  has fewer than 20 tests; a rival with `last_ok: false` or zero wins remains
+  eligible for challenger tests within its 20-test cap. On an untried
+  provisional baseline with no cost or token evidence and no counted failure,
+  the selector serves the first eligible ranked pair directly so the opening run
+  establishes baseline evidence. When a provisional baseline has failed without
+  measurable cost or priceable tokens (`last_ok: false` or `losses > 0`), the
+  selector instead targets the next eligible distinct ranked shortlist pair with
+  fewer than 20 tests without promoting it.
 - **Permission.** A test needs `explore.allowed`, attempt 1, a test turn
   (`explore.turn`), and zero earlier turn-holders in flight
   (`explore.in_flight === 0`), with a fixed recorded concurrency `capacity` of

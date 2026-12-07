@@ -6,11 +6,14 @@
  * gh-aw's prepare step summarizes the workflow's routing history (the evidence summary,
  * `v: 2`) and AWF passes it here with the router's full eligible rank. The selector keeps a
  * usable incumbent, switches to a qualifying rival whose own record clears its need, and
- * tests a promising rival when it holds a turn with no earlier turn-holder in flight. Models
- * whose most recent counted outcome failed (`last_ok: false`) cannot take over or be
- * installed as a replacement incumbent, though they remain eligible for challenger tests
- * within their 20-test cap. It returns the selection receipt AWF records before the primary
- * starts. The function is pure: costs it has not measured come from `price`.
+ * tests a promising rival when it holds a turn with no earlier turn-holder in flight. Only
+ * a model with at least one counted win and whose most recent counted outcome did not fail
+ * (`last_ok !== false`) can take over or be installed as a replacement incumbent, though
+ * other models remain eligible for challenger tests within their 20-test cap. Without a
+ * usable incumbent or any promotable winner, the first ranked pair acts as a provisional
+ * baseline without installing an incumbent or running direct takeover checks. It returns
+ * the selection receipt AWF records before the primary starts. The function is pure: costs
+ * it has not measured come from `price`.
  *
  * The oracle vectors in fixtures/adaptive/fw2-selector.json pin every decision and reason.
  */
@@ -179,7 +182,10 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
   });
 
   const runsOf = pair => records.get(pair)?.runs ?? 0;
-  const canBeIncumbent = pair => records.get(pair)?.last_ok !== false;
+  const canBeIncumbent = pair => {
+    const entry = records.get(pair);
+    return Boolean(entry && entry.wins > 0 && entry.last_ok !== false);
+  };
   const ratesOf = pair => {
     const entry = records.get(pair);
     const wins = entry ? entry.wins : 0;
@@ -219,9 +225,10 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
     if (!baselineRecord || baselineRecord.tokens === null) return null;
     const pairPrice = price(pair, baselineRecord.tokens);
     const baselinePrice = price(baseline, baselineRecord.tokens);
-    if (!isAmount(pairPrice) || !isAmount(baselinePrice) || baselinePrice === 0) return null;
+    if (!isAmount(pairPrice) || !isAmount(baselinePrice)) return null;
     const baselineCost = measured(baseline);
     if (!baselineCost) return [pairPrice, 'estimated'];
+    if (baselinePrice === 0) return null;
     const modelCredits = baselineRecord.model_credits ?? baselineCost[0];
     if (modelCredits > baselineCost[0]) return null;
     const estimate = baselineCost[0] + modelCredits * (pairPrice / baselinePrice - 1);
@@ -234,11 +241,10 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
   if (baseline === null) {
     const promotable = rank.filter(canBeIncumbent);
     if (promotable.length > 0) {
-      const succeeded = promotable.filter(pair => records.has(pair) && records.get(pair).wins > 0);
-      const priced = succeeded.filter(pair => measured(pair));
+      const priced = promotable.filter(pair => measured(pair));
       baseline = priced.length > 0
         ? argmin(priced, pair => keyOf(pair, measured(pair)[0], false))
-        : (succeeded[0] ?? promotable[0]);
+        : promotable[0];
     } else {
       baseline = rank[0];
       provisional = true;
@@ -250,30 +256,35 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
   let baselineCost = costWith(baseline, baseline);
   if (baselineCost) {
     costs.set(baseline, baselineCost);
-    const tried = new Map();
-    for (const pair of rank) {
-      if (pair === baseline || runsOf(pair) === 0 || !canBeIncumbent(pair)) continue;
-      const cost = costWith(pair, baseline);
-      if (cost) tried.set(pair, cost);
-    }
-    for (const [pair, cost] of tried) costs.set(pair, cost);
-    if (tried.size > 0) {
-      const best = argmin(tried.keys(), pair => keyOf(pair, tried.get(pair)[0], false));
-      if (keyOf(best, tried.get(best)[0], false)[0] < keyOf(baseline, baselineCost[0], true)[0]) {
-        baseline = best;
-        switched = true;
-        provisional = false;
-        // A pair that won on an estimate but cannot price itself keeps the estimate it won with.
-        baselineCost = costWith(baseline, baseline) ?? tried.get(best);
-        costs.set(baseline, baselineCost);
+    if (!provisional) {
+      const tried = new Map();
+      for (const pair of rank) {
+        if (pair === baseline || runsOf(pair) === 0 || !canBeIncumbent(pair)) continue;
+        const cost = costWith(pair, baseline);
+        if (cost) tried.set(pair, cost);
+      }
+      for (const [pair, cost] of tried) costs.set(pair, cost);
+      if (tried.size > 0) {
+        const best = argmin(tried.keys(), pair => keyOf(pair, tried.get(pair)[0], false));
+        if (keyOf(best, tried.get(best)[0], false)[0] < keyOf(baseline, baselineCost[0], true)[0]) {
+          baseline = best;
+          switched = true;
+          // A pair that won on an estimate but cannot price itself keeps the estimate it won with.
+          baselineCost = costWith(baseline, baseline) ?? tried.get(best);
+          costs.set(baseline, baselineCost);
+        }
       }
     }
   }
 
   const incumbentAfter = provisional ? incumbentBefore : baseline;
 
+  const baselineRecord = baseline === undefined ? undefined : records.get(baseline);
+  const failedUnpriceableProvisional = provisional && !baselineCost &&
+    Boolean(baselineRecord && (baselineRecord.last_ok === false || baselineRecord.losses > 0));
+
   let want = null;
-  if (baseline !== undefined && (baselineCost || provisional)) {
+  if (baseline !== undefined && (baselineCost || failedUnpriceableProvisional)) {
     const baselineBase = baseOf(baseline);
     const seen = new Set();
     const shortlist = [];
@@ -300,7 +311,7 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
         }
       }
     } else {
-      // Unpriceable provisional baseline (every ranked pair has last_ok: false): test the
+      // Unpriceable provisional baseline that failed without measurable cost: test the
       // next eligible shortlist rival so the scope cannot stall on a broken first-ranked pair.
       want = shortlist.find(pair => pair !== baseline && (records.get(pair)?.tests ?? 0) < TEST_RUNS) ?? null;
     }
