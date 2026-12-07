@@ -1,83 +1,22 @@
 'use strict';
 
-const { OidcTokenProvider } = require('../oidc-token-provider');
 const {
   createOidcRuntimeAdapterMethods,
   resolveAuthHeadersWithFallback,
 } = require('../oidc-adapter-utils');
-const { getTargetHostname } = require('../proxy-utils');
 const { logRequest } = require('../logging');
+const {
+  matchesTargetOrigin,
+  hasSelectedCloudOidcTarget,
+  isCloudOidcTargetAllowed,
+} = require('./cloud-oidc-target');
+const { decideCloudOidcPermit } = require('./cloud-oidc-permit');
+const {
+  createDatabricksOidcProvider,
+  createCloudOidcProvider,
+} = require('./cloud-oidc-factories');
 
 const CLOUD_OIDC_PROVIDERS = new Set(['azure', 'aws', 'gcp', 'databricks']);
-
-function targetOrigin(target) {
-  if (typeof target !== 'string' || !target.trim()) return null;
-  const value = target.trim();
-  try {
-    const url = new URL(/^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(value) ? value : `https://${value}`);
-    if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password) return null;
-    return url.origin;
-  } catch {
-    return null;
-  }
-}
-
-function matchesTargetOrigin(target, configuredTarget) {
-  const origin = targetOrigin(target);
-  return !!origin && origin === targetOrigin(configuredTarget);
-}
-
-function explicitCloudOidcTargets(env) {
-  return [
-    env.OPENAI_API_TARGET,
-    env.ANTHROPIC_API_TARGET,
-    env.COPILOT_API_TARGET,
-    env.GEMINI_API_TARGET,
-    env.VERTEX_API_TARGET,
-  ].filter(value => typeof value === 'string' && value.trim());
-}
-
-function hasSelectedCloudOidcTarget(env) {
-  return !!(env.COPILOT_PROVIDER_BASE_URL || '').trim() || explicitCloudOidcTargets(env).length > 0;
-}
-
-function isSelectedCloudOidcTarget(env, targetHost) {
-  const byokTarget = (env.COPILOT_PROVIDER_BASE_URL || '').trim();
-  if (byokTarget) return matchesTargetOrigin(targetHost, byokTarget);
-
-  const targets = explicitCloudOidcTargets(env);
-  if (!targets.length) return true;
-  const origins = targets.map(targetOrigin);
-  return origins.every(origin => origin && origin === origins[0])
-    && matchesTargetOrigin(targetHost, targets[0]);
-}
-
-/**
- * Hosts operated by first-party model providers that never accept
- * cloud-issued (Azure/AWS/GCP) workload identity tokens.
- */
-const CLOUD_OIDC_DENIED_HOSTS = new Set([
-  'api.openai.com',
-  'api.anthropic.com',
-  'githubcopilot.com',
-]);
-
-/**
- * Return true when a cloud-issued OIDC token may be attached to requests for
- * `targetHost`. First-party OpenAI, Anthropic and GitHub Copilot hosts are
- * rejected; unparseable or empty targets are rejected (fail closed).
- *
- * @param {string|undefined} targetHost
- * @returns {boolean}
- */
-function isCloudOidcTargetAllowed(targetHost) {
-  const hostname = (getTargetHostname(targetHost) || '').toLowerCase().replace(/\.$/, '');
-  if (!hostname) return false;
-  if (CLOUD_OIDC_DENIED_HOSTS.has(hostname)) return false;
-  if (hostname.endsWith('.githubcopilot.com')) return false;
-  if (hostname.startsWith('copilot-api.') && hostname.endsWith('.ghe.com')) return false;
-  return true;
-}
 
 /**
  * @typedef {object} OidcAuthProvider
@@ -112,118 +51,36 @@ function resolveCloudOidcProviders(env, options = {}) {
 
   let databricksConfig, databricksProvider;
   if (authType === 'github-oidc' && authProvider === 'databricks' && !skipWhen) {
-    const { DatabricksOidcTokenProvider } = require('../databricks-oidc-token-provider');
-    databricksConfig = {
-      host: env.AWF_AUTH_DATABRICKS_HOST,
-      clientId: env.AWF_AUTH_DATABRICKS_CLIENT_ID,
-      oidcAudience: env.AWF_AUTH_OIDC_AUDIENCE,
-      requestUrl: env.ACTIONS_ID_TOKEN_REQUEST_URL,
-      requestToken: env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
-    };
+    ({ config: databricksConfig, provider: databricksProvider } = createDatabricksOidcProvider(env));
     // Validate even on unbound adapters: incomplete configuration must not fall back to static auth.
-    databricksProvider = new DatabricksOidcTokenProvider(databricksConfig);
   }
 
   let cloudOidcPermitted = true;
   if (authType === 'github-oidc' && !skipWhen && CLOUD_OIDC_PROVIDERS.has(authProvider)) {
-    if (!allowCloudOidc) {
-      cloudOidcPermitted = false;
-      logRequest('info', 'cloud_oidc_not_bound', {
-        message: `${authProvider} OIDC is not bound to this adapter; upstream is not the configured cloud target`,
-        adapter: adapterName,
-        target: databricksConfig ? undefined : targetHost,
-      });
-    } else if (!isCloudOidcTargetAllowed(targetHost)) {
-      cloudOidcPermitted = false;
-      logRequest('warn', 'cloud_oidc_target_refused', {
-        message: `Refusing to attach ${authProvider} OIDC token to a non-${authProvider} upstream`,
-        adapter: adapterName,
-        target: databricksConfig ? undefined : targetHost,
-      });
-    } else if (!isSelectedCloudOidcTarget(env, targetHost)) {
-      cloudOidcPermitted = false;
-      logRequest('info', 'cloud_oidc_not_bound', {
-        message: `${authProvider} OIDC is not bound to this adapter; upstream is not the configured cloud target`,
-        adapter: adapterName,
-        target: databricksConfig ? undefined : targetHost,
-      });
-    }
-    const databricksTargets = databricksConfig
-      ? [...explicitCloudOidcTargets(env), env.COPILOT_PROVIDER_BASE_URL]
-        .filter(value => typeof value === 'string' && value.trim())
-      : [];
-    if (cloudOidcPermitted && databricksConfig
-      && (!databricksTargets.length
-        || !databricksTargets.every(target => matchesTargetOrigin(target, databricksConfig.host))
-        || !matchesTargetOrigin(targetHost, databricksConfig.host))) {
-      cloudOidcPermitted = false;
-      logRequest('warn', 'cloud_oidc_target_refused', {
-        message: 'Databricks OIDC requires an explicit target matching the workspace origin',
-        adapter: adapterName,
-      });
+    const decision = decideCloudOidcPermit({
+      env,
+      authProvider,
+      allowCloudOidc,
+      targetHost,
+      adapterName,
+      databricksConfig,
+    });
+    cloudOidcPermitted = decision.permitted;
+    if (decision.logEvent) {
+      const { level, event, details } = decision.logEvent;
+      logRequest(level, event, details);
     }
   }
 
   if (authType === 'github-oidc' && !skipWhen && cloudOidcPermitted) {
-    const requestUrl = env.ACTIONS_ID_TOKEN_REQUEST_URL;
-    const requestToken = env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
-
-    if (requestUrl && requestToken) {
+    if (env.ACTIONS_ID_TOKEN_REQUEST_URL && env.ACTIONS_ID_TOKEN_REQUEST_TOKEN) {
       if (authProvider === 'databricks') {
         oidcProvider = databricksProvider;
-      } else if (authProvider === 'aws') {
-        const roleArn = env.AWF_AUTH_AWS_ROLE_ARN;
-        const region = env.AWF_AUTH_AWS_REGION;
-        if (roleArn && region) {
-          const { AwsOidcTokenProvider } = require('../aws-oidc-token-provider');
-          awsOidcProvider = new AwsOidcTokenProvider({
-            requestUrl,
-            requestToken,
-            roleArn,
-            region,
-            roleSessionName: env.AWF_AUTH_AWS_ROLE_SESSION_NAME,
-            oidcAudience: env.AWF_AUTH_OIDC_AUDIENCE,
-          });
-        }
-      } else if (authProvider === 'gcp') {
-        const workloadIdentityProvider = env.AWF_AUTH_GCP_WORKLOAD_IDENTITY_PROVIDER;
-        if (workloadIdentityProvider) {
-          const { GcpOidcTokenProvider } = require('../gcp-oidc-token-provider');
-          oidcProvider = new GcpOidcTokenProvider({
-            requestUrl,
-            requestToken,
-            workloadIdentityProvider,
-            serviceAccount: env.AWF_AUTH_GCP_SERVICE_ACCOUNT,
-            oidcAudience: env.AWF_AUTH_OIDC_AUDIENCE,
-            scope: env.AWF_AUTH_GCP_SCOPE,
-          });
-        }
-      } else if (authProvider === 'openai' && allowOpenAiWif) {
-        const identityProviderId = env.AWF_AUTH_OPENAI_IDENTITY_PROVIDER_ID;
-        const serviceAccountId = env.AWF_AUTH_OPENAI_SERVICE_ACCOUNT_ID;
-        if (identityProviderId && serviceAccountId) {
-          const { OpenAIOidcTokenProvider } = require('../openai-oidc-token-provider');
-          oidcProvider = new OpenAIOidcTokenProvider({
-            requestUrl,
-            requestToken,
-            identityProviderId,
-            serviceAccountId,
-            oidcAudience: env.AWF_AUTH_OIDC_AUDIENCE,
-          });
-        }
-      } else if (authProvider === 'azure') {
-        const tenantId = env.AWF_AUTH_AZURE_TENANT_ID;
-        const clientId = env.AWF_AUTH_AZURE_CLIENT_ID;
-        if (tenantId && clientId) {
-          oidcProvider = new OidcTokenProvider({
-            requestUrl,
-            requestToken,
-            tenantId,
-            clientId,
-            oidcAudience: env.AWF_AUTH_OIDC_AUDIENCE || 'api://AzureADTokenExchange',
-            azureScope: env.AWF_AUTH_AZURE_SCOPE || 'https://cognitiveservices.azure.com/.default',
-            azureCloud: env.AWF_AUTH_AZURE_CLOUD,
-          });
+      } else {
+        const created = createCloudOidcProvider(authProvider, env, { allowOpenAiWif });
+        if (created) {
+          oidcProvider = created.oidcProvider || null;
+          awsOidcProvider = created.awsOidcProvider || null;
         }
       }
     }
