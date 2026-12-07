@@ -159,6 +159,8 @@
         "threshold": {
           "type": "integer",
           "enum": [
+            50,
+            75,
             80,
             90,
             95,
@@ -184,7 +186,8 @@
           "type": "string",
           "enum": [
             "timeout",
-            "ai_credit"
+            "ai_credit",
+            "token"
           ],
           "description": "Kind of advisory steering notice delivered with this request."
         },
@@ -192,9 +195,10 @@
           "type": "string",
           "enum": [
             "threshold",
-            "little_left"
+            "little_left",
+            "hit"
           ],
-          "description": "Why the notice was sent: \"threshold\" when a percent threshold (80, 90, 95 or 99) was crossed; \"little_left\" when about five model requests' worth of AI credits (ai_credit), or about five minutes (timeout), remained once at least half the budget or deadline was used. The little_left notice fires at most once per run per kind, and has a null threshold here; its record carries steering for the highest unrecorded crossed threshold of the same type it supersedes, if any."
+          "description": "\"threshold\" when a percentage is crossed; \"little_left\" when little time or credit remains; \"hit\" when a response reaches its output-token limit."
         },
         "threshold": {
           "type": [
@@ -202,13 +206,15 @@
             "null"
           ],
           "enum": [
+            50,
+            75,
             80,
             90,
             95,
             99,
             null
           ],
-          "description": "Percent threshold of the delivered notice; null exactly when trigger is \"little_left\"."
+          "description": "Percent threshold of the delivered notice; null for \"little_left\" or \"hit\"."
         },
         "conversation": {
           "type": [
@@ -228,7 +234,7 @@
           "if": {
             "properties": {
               "trigger": {
-                "const": "little_left"
+                "enum": ["little_left", "hit"]
               }
             }
           },
@@ -249,7 +255,7 @@
         }
       ],
       "additionalProperties": false,
-      "description": "Present on every request that delivered an advisory steering notice. Each conversation in the run receives each current notice once."
+      "description": "Present on every request that delivered an advisory steering notice. Each conversation in the run receives each current notice once; output-token notices use thresholds 50 and 75, or a hit with null threshold."
     },
     "model_fallback": {
       "type": "object",

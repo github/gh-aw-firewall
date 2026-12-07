@@ -23,6 +23,20 @@ describe('logging', () => {
   });
 
   describe('durable native-session metadata', () => {
+    it('persists output-cap steering metadata without the notice text', () => {
+      logRequest('info', 'token_steering', {
+        request_id: 'request-1', trigger: 'hit', threshold: null,
+        conversation: '0123456789ab', output_tokens: 100, output_cap: 100, message: 'PRIVATE',
+      });
+      const contents = fs.readFileSync(path.join(directory, 'proxy-events.jsonl'), 'utf8');
+      expect(JSON.parse(contents)).toEqual({
+        timestamp: expect.any(String), event: 'token_steering', level: 'info',
+        request_id: 'request-1', trigger: 'hit', threshold: null,
+        conversation: '0123456789ab', output_tokens: 100, output_cap: 100,
+      });
+      expect(contents).not.toContain('PRIVATE');
+    });
+
     it('persists console-only steering without changing stdout or retaining diagnostics', () => {
       logRequest('info', 'timeout_steering', {
         request_id: 'request-1', trigger: 'little_left', threshold: null,

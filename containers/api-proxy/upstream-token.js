@@ -4,6 +4,7 @@ const { computeTokenBudgetUsage } = require('./token-budget-log');
 const { getPricingEndpoint, DECISIONS_PATH } = require('./proxy-utils');
 const { getReasoningScope } = require('./model-reasoning');
 const { extractRequestModel } = require('./upstream-error-logging');
+const { requestOutputCap, recordOutputUsage } = require('./guards/output-token-steering');
 
 function setupTokenTracking(proxyRes, body, {
   requestId, provider, req, res, targetHost, targetScheme = 'https', upstreamPath, startTime, billingInfo,
@@ -28,6 +29,10 @@ function setupTokenTracking(proxyRes, body, {
     requestId, provider, path: canonicalDecision ? DECISIONS_PATH : sanitizeForLog(nonOpenAiUpstreamPath || req.url),
     pathSource: canonicalDecision ? 'canonical_endpoint' : nonOpenAiUpstreamPath ? undefined : 'logical_request',
     res, startTime, metrics, billingInfo, initiatorSent, requestModel, automaticDecision, purpose, steering,
+    ...(purpose !== 'routing_classification' && req.awfOutputSteeringConversation ? {
+      onOutputResponse: (output, finish, responseId) => recordOutputUsage(
+        req.awfOutputSteeringConversation, requestOutputCap(body), output, finish, responseId),
+    } : {}),
     isDecisionEndpoint: endpoint === 'decisions',
     caller: req.awfCaller || null,
     ...(requestedEndpoint ? { requestedEndpoint, upstreamEndpoint } : {}),

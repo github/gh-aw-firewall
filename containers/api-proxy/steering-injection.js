@@ -13,6 +13,7 @@ const {
   claimAiCreditSteeringWarning,
 } = require('./guards/ai-credits-guard');
 const { STORED_RESPONSE_CONVERSATION } = require('./guards/steering-thresholds');
+const { outputConversation, getPendingOutputTokenWarning, claimOutputTokenWarning } = require('./guards/output-token-steering');
 
 /** When false, token-budget warnings are never injected into request bodies. */
 const isSteeringEnabled = () => process.env.AWF_ENABLE_TOKEN_STEERING === 'true';
@@ -32,13 +33,16 @@ function injectRequestSteering(body, provider, req, requestId) {
   // A notice goes only on a request that ends with tool results, the kind a
   // working agent makes, so harness housekeeping requests (e.g. a request to
   // summarize the conversation) are skipped. Every conversation hears each
-  // notice once, on its own next such request. Until a threshold of either
-  // kind is crossed no notice can be selected, so the body is not inspected;
-  // both guards are asked so each updates its crossed thresholds.
-  const target = allowSteering && isSteeringEnabled() && (req.method === 'POST' || req.method === 'PUT') &&
-    [hasCrossedTimeoutSteeringThreshold(), hasCrossedAiCreditSteeringThreshold()].includes(true)
-    ? describeSteeringConversation(body, provider, req.url)
-    : null;
+  // notice once, on its own next such request. Both budget guards update
+  // their thresholds even when this particular request cannot carry a notice.
+  const enabled = allowSteering && isSteeringEnabled() && (req.method === 'POST' || req.method === 'PUT');
+  if (enabled) {
+    hasCrossedTimeoutSteeringThreshold();
+    hasCrossedAiCreditSteeringThreshold();
+  }
+  const target = enabled ? describeSteeringConversation(body, provider, req.url) : null;
+  const tokenConversation = outputConversation(target, body);
+  if (tokenConversation) req.awfOutputSteeringConversation = tokenConversation;
   if (target?.endsWithToolResult) {
     const { conversation } = target;
     const steeringMessages = [
@@ -53,6 +57,12 @@ function injectRequestSteering(body, provider, req, requestId) {
         priority: 2,
         warning: getPendingAiCreditSteeringWarning(conversation),
         claim: claimAiCreditSteeringWarning,
+      },
+      {
+        type: 'token',
+        priority: 1,
+        warning: getPendingOutputTokenWarning(tokenConversation),
+        claim: rank => claimOutputTokenWarning(rank, tokenConversation),
       },
     ];
     // Ranks order notices: a threshold notice ranks as its percentage, the
@@ -72,8 +82,9 @@ function injectRequestSteering(body, provider, req, requestId) {
         // that continues a stored response, which shares one entry and
         // receives each notice once per run; (b) an eligible request whose
         // opening cannot be keyed, which uses run-level state.
-        const shortConversation = conversation && conversation !== STORED_RESPONSE_CONVERSATION
-          ? conversation.slice(0, 12)
+        const noticeConversation = nextWarning.type === 'token' ? tokenConversation : conversation;
+        const shortConversation = noticeConversation && noticeConversation !== STORED_RESPONSE_CONVERSATION
+          ? noticeConversation.slice(0, 12)
           : null;
         // `first` is set when this turns out to be the run's first delivery
         // of the notice; only that record of a threshold notice carries the
@@ -108,6 +119,10 @@ function injectRequestSteering(body, provider, req, requestId) {
           threshold: nextWarning.warning.threshold,
           conversation: shortConversation,
           message: nextWarning.warning.message,
+          ...(nextWarning.type === 'token' ? {
+            output_tokens: nextWarning.warning.outputTokens,
+            output_cap: nextWarning.warning.outputCap,
+          } : {}),
         });
       }
     }

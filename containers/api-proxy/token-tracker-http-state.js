@@ -29,6 +29,7 @@ const {
   normalizeUsage,
 } = require('./token-parsers');
 const { diag, auditTrack } = require('./token-persistence');
+const { responseFinish } = require('./guards/output-token-steering');
 const {
   finalizeHttpTracking,
   finalizeUnsupportedEncoding,
@@ -63,6 +64,8 @@ function initHttpState({ streaming, compressed, contentType, contentEncoding }) 
     streamingModel: null,
     observedCacheReadTokens: 0,
     partialLine: '',
+    outputFinish: undefined,
+    outputResponseId: undefined,
   };
 }
 
@@ -95,6 +98,12 @@ function createChunkHandler(state, { requestId, provider, onSseData }) {
         const dataLines = parseSseDataLines(complete);
         for (const line of dataLines) {
           if (typeof onSseData === 'function') onSseData(line);
+          try {
+            const event = JSON.parse(line);
+            const finish = responseFinish(event);
+            if (finish !== undefined && (state.outputFinish === undefined || finish !== null)) state.outputFinish = finish;
+            if (event.response?.id) state.outputResponseId = event.response.id;
+          } catch { /* Ignore non-JSON SSE events. */ }
           const { usage, model } = extractUsageFromSseLine(line);
           if (model && !state.streamingModel) state.streamingModel = model;
           if (usage) {
@@ -313,6 +322,12 @@ function trackTokenUsage(proxyRes, opts) {
       if (streaming && state.partialLine.trim()) {
         for (const line of parseSseDataLines(state.partialLine)) {
           if (typeof opts.onSseData === 'function') opts.onSseData(line);
+          try {
+            const event = JSON.parse(line);
+            const finish = responseFinish(event);
+            if (finish !== undefined && (state.outputFinish === undefined || finish !== null)) state.outputFinish = finish;
+            if (event.response?.id) state.outputResponseId = event.response.id;
+          } catch { /* Ignore non-JSON SSE events. */ }
         }
       }
       finalizeHttpTracking(state, proxyRes, opts);

@@ -11,6 +11,7 @@ const {
 } = require('./token-persistence');
 const { warnCacheReadRollupMismatch, mergeBudgetFields } = require('./token-tracker-shared');
 const { isDecisionEndpointRejection, parseUpstreamRejection } = require('./upstream-error-classification');
+const { responseFinish } = require('./guards/output-token-steering');
 const {
   extractUsageFromTrackedState,
   hasCompleteModelUsage,
@@ -222,6 +223,18 @@ function finalizeHttpTracking(state, proxyRes, opts) {
     diag('HTTP_TRACK_END', { request_id: requestId, provider, streaming, total_bytes: state.totalBytes, overflow: state.overflow, has_usage: !!usage, usage_keys: usage ? Object.keys(usage) : [], model, compressed, content_encoding: contentEncoding });
 
     const normalized = normalizeUsage(usage);
+    if (status >= 200 && status < 300 && typeof opts.onOutputResponse === 'function') {
+      let finish = state.outputFinish;
+      let responseId = state.outputResponseId;
+      if (!streaming && !state.overflow && state.chunks.length) {
+        try {
+          const response = JSON.parse(Buffer.concat(state.chunks).toString('utf8'));
+          finish = responseFinish(response);
+          responseId = response.response?.id ?? response.id;
+        } catch { /* Ignore invalid JSON. */ }
+      }
+      notifyObserver(opts.onOutputResponse, normalized?.output_tokens, finish, responseId);
+    }
     if (!normalized) {
       missingUsageAfterSpan = handleMissingUsage(state, proxyRes, opts);
     } else {
