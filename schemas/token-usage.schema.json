@@ -61,6 +61,14 @@
       "type": "string",
       "description": "API endpoint path for this request (e.g. '/v1/messages', '/v1/chat/completions')."
     },
+    "path_source": {
+      "type": "string",
+      "enum": [
+        "logical_request",
+        "canonical_endpoint"
+      ],
+      "description": "How 'path' was derived. \"logical_request\" means the path is the client-facing request URL; \"canonical_endpoint\" means AWF recorded the canonical decisions endpoint ('/v1/decisions') for a routing-classification call. Omitted when the path is the upstream path of a non-OpenAI automatic decision request."
+    },
     "requested_endpoint": {
       "type": "string",
       "enum": [
@@ -106,6 +114,10 @@
       "type": "integer",
       "minimum": 0,
       "description": "Number of tokens written to the provider's prompt cache (Anthropic cache_creation_input_tokens)."
+    },
+    "input_tokens_include_cache": {
+      "type": "boolean",
+      "description": "Whether 'input_tokens' already includes cached tokens (OpenAI-style usage) rather than reporting them separately (Anthropic-style). Present only when the provider usage payload or cache accounting establishes it."
     },
     "duration_ms": {
       "type": "number",
