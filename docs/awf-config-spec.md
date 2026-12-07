@@ -3218,7 +3218,9 @@ at the pair's own tariff and scales only the incumbent model's share of the cost
 If the incumbent has a measured total `credits` and `model_credits` exceeds
 `credits`, or if a computed estimate is negative or non-finite, the selector
 refuses the estimate (returning no cost for that rival) without invalidating the
-summary. Prices use the meter's semantics at the default tier and list price,
+summary. A zero baseline tariff permits token-only estimates for an unmeasured
+provisional baseline, but not for an incumbent or for repricing measured cost.
+Prices use the meter's semantics at the default tier and list price,
 with one cross-family adjustment for `cache_write` tokens: when the incumbent
 has non-zero `cache_write` tokens and a challenger's verified tariff has an
 explicit `cacheWrite` rate, `cache_write` tokens are priced at that rate; when

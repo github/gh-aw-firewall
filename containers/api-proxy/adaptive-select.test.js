@@ -702,6 +702,29 @@ describe('simplified selector and last_ok incumbent guard', () => {
     });
   });
 
+  it('keeps an unmeasured zero-tariff incumbent when exploration is paused', () => {
+    const incumbent = 'github-copilot/model-a@high';
+    const rival = 'github-copilot/model-b@high';
+    expect(selectAdaptive({
+      summary: minimalSummary({
+        incumbent,
+        explore: minimalExplore({ allowed: false, reason: 'unexplained_runs' }),
+        pairs: [
+          minimalPair(incumbent, { wins: 1, losses: 5, runs: 6, tokens }),
+          minimalPair(rival, { wins: 2, runs: 2, credits: 1, bills: 1 }),
+        ],
+      }),
+      rank: [incumbent, rival],
+      job,
+      price: pair => pair === incumbent ? 0 : 1,
+    })).toMatchObject({
+      role: 'serve',
+      selected: incumbent,
+      incumbent: { before: incumbent, after: incumbent },
+      reason: 'no_challenger',
+    });
+  });
+
   it('skips direct takeover on a provisional baseline and promotes once a candidate earns a counted win', () => {
     const rank = [
       'github-copilot/model-b@high',

@@ -218,7 +218,7 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
   };
   // A pair without a measured cost is priced from the baseline's own tokens at the pair's
   // tariff; only the baseline model's share of the cost is repriced.
-  const costWith = (pair, baseline) => {
+  const costWith = (pair, baseline, provisional = false) => {
     const known = measured(pair);
     if (known) return known;
     const baselineRecord = baseline ? records.get(baseline) : undefined;
@@ -227,8 +227,8 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
     const baselinePrice = price(baseline, baselineRecord.tokens);
     if (!isAmount(pairPrice) || !isAmount(baselinePrice)) return null;
     const baselineCost = measured(baseline);
+    if (baselinePrice === 0 && (!provisional || baselineCost)) return null;
     if (!baselineCost) return [pairPrice, 'estimated'];
-    if (baselinePrice === 0) return null;
     const modelCredits = baselineRecord.model_credits ?? baselineCost[0];
     if (modelCredits > baselineCost[0]) return null;
     const estimate = baselineCost[0] + modelCredits * (pairPrice / baselinePrice - 1);
@@ -253,7 +253,7 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
 
   let switched = false;
   const costs = new Map();
-  let baselineCost = costWith(baseline, baseline);
+  let baselineCost = costWith(baseline, baseline, provisional);
   if (baselineCost) {
     costs.set(baseline, baselineCost);
     if (!provisional) {
@@ -299,7 +299,7 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
       const rivals = new Map();
       for (const pair of shortlist) {
         if (pair === baseline || (records.get(pair)?.tests ?? 0) >= TEST_RUNS) continue;
-        const cost = costWith(pair, baseline);
+        const cost = costWith(pair, baseline, provisional);
         if (cost) rivals.set(pair, cost);
       }
       for (const [pair, cost] of rivals) costs.set(pair, cost);
