@@ -13,9 +13,12 @@ const {
   claimAiCreditSteeringWarning,
 } = require('./guards/ai-credits-guard');
 const { STORED_RESPONSE_CONVERSATION } = require('./guards/steering-thresholds');
+const { outputConversation, getPendingOutputTokenWarning, claimOutputTokenWarning } = require('./guards/output-token-steering');
 
 /** When false, token-budget warnings are never injected into request bodies. */
 const isSteeringEnabled = () => process.env.AWF_ENABLE_TOKEN_STEERING === 'true';
+
+const warningTier = ({ type, warning }) => type === 'token' ? (warning.trigger === 'hit' ? 2 : 0) : 1;
 
 /**
  * Select, inject, and claim the highest-ranked eligible conversation notice.
@@ -32,13 +35,16 @@ function injectRequestSteering(body, provider, req, requestId) {
   // A notice goes only on a request that ends with tool results, the kind a
   // working agent makes, so harness housekeeping requests (e.g. a request to
   // summarize the conversation) are skipped. Every conversation hears each
-  // notice once, on its own next such request. Until a threshold of either
-  // kind is crossed no notice can be selected, so the body is not inspected;
-  // both guards are asked so each updates its crossed thresholds.
-  const target = allowSteering && isSteeringEnabled() && (req.method === 'POST' || req.method === 'PUT') &&
-    [hasCrossedTimeoutSteeringThreshold(), hasCrossedAiCreditSteeringThreshold()].includes(true)
-    ? describeSteeringConversation(body, provider, req.url)
-    : null;
+  // notice once, on its own next such request. Both budget guards update
+  // their thresholds even when this particular request cannot carry a notice.
+  const enabled = allowSteering && isSteeringEnabled() && (req.method === 'POST' || req.method === 'PUT');
+  if (enabled) {
+    hasCrossedTimeoutSteeringThreshold();
+    hasCrossedAiCreditSteeringThreshold();
+  }
+  const target = enabled ? describeSteeringConversation(body, provider, req.url) : null;
+  const tokenConversation = outputConversation(target, body);
+  if (tokenConversation) req.awfOutputSteeringConversation = tokenConversation;
   if (target?.endsWithToolResult) {
     const { conversation } = target;
     const steeringMessages = [
@@ -54,14 +60,19 @@ function injectRequestSteering(body, provider, req, requestId) {
         warning: getPendingAiCreditSteeringWarning(conversation),
         claim: claimAiCreditSteeringWarning,
       },
+      {
+        type: 'token',
+        priority: 1,
+        warning: getPendingOutputTokenWarning(tokenConversation),
+        claim: rank => claimOutputTokenWarning(rank, tokenConversation),
+      },
     ];
-    // Ranks order notices: a threshold notice ranks as its percentage, the
-    // "little left" notice just above the highest threshold crossed when it
-    // fired (see littleLeftSteeringRank()).
+    // Hard output hits come first, followed by budget notices in their
+    // existing rank order, then output near misses. Claims use the raw rank.
     const nextWarning = steeringMessages
       .filter(candidate => candidate.warning)
       .sort((a, b) =>
-        b.warning.rank - a.warning.rank || b.priority - a.priority
+        warningTier(b) - warningTier(a) || b.warning.rank - a.warning.rank || b.priority - a.priority
       )[0];
     if (nextWarning) {
       const steered = injectSteeringMessage(body, provider, nextWarning.warning.message, req.url);
@@ -72,8 +83,9 @@ function injectRequestSteering(body, provider, req, requestId) {
         // that continues a stored response, which shares one entry and
         // receives each notice once per run; (b) an eligible request whose
         // opening cannot be keyed, which uses run-level state.
-        const shortConversation = conversation && conversation !== STORED_RESPONSE_CONVERSATION
-          ? conversation.slice(0, 12)
+        const noticeConversation = nextWarning.type === 'token' ? tokenConversation : conversation;
+        const shortConversation = noticeConversation && noticeConversation !== STORED_RESPONSE_CONVERSATION
+          ? noticeConversation.slice(0, 12)
           : null;
         // `first` is set when this turns out to be the run's first delivery
         // of the notice; only that record of a threshold notice carries the
@@ -93,22 +105,34 @@ function injectRequestSteering(body, provider, req, requestId) {
         // conversation is recorded as having heard it only on acknowledge.
         const delivery = nextWarning.claim(nextWarning.warning.rank, conversation);
         const steeringRecord = steering;
-        req.awfSteeringDelivery = Object.freeze({
-          acknowledge: () => {
-            if (delivery.acknowledge()) steeringRecord.first = true;
-            const legacyThreshold = delivery.legacyThreshold();
-            if (legacyThreshold !== null) steeringRecord.legacyThreshold = legacyThreshold;
-          },
-          release: delivery.release,
-        });
-        logRequest('info', `${nextWarning.type}_steering`, {
+        const auditDelivery = () => logRequest('info', `${nextWarning.type}_steering`, {
           request_id: requestId,
           provider,
           trigger: nextWarning.warning.trigger,
           threshold: nextWarning.warning.threshold,
           conversation: shortConversation,
           message: nextWarning.warning.message,
+          ...(nextWarning.type === 'token' ? {
+            output_tokens: nextWarning.warning.outputTokens,
+            output_cap: nextWarning.warning.outputCap,
+          } : {}),
         });
+        let settled = false;
+        req.awfSteeringDelivery = Object.freeze({
+          acknowledge: () => {
+            if (settled) return;
+            settled = true;
+            if (delivery.acknowledge()) steeringRecord.first = true;
+            const legacyThreshold = delivery.legacyThreshold();
+            if (legacyThreshold !== null) steeringRecord.legacyThreshold = legacyThreshold;
+            if (nextWarning.type === 'token') auditDelivery();
+          },
+          release: () => {
+            settled = true;
+            delivery.release();
+          },
+        });
+        if (nextWarning.type !== 'token') auditDelivery();
       }
     }
   }

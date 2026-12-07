@@ -445,7 +445,7 @@ function extractUsageFromSseLine(line) {
     }
 
     // OpenAI Responses API: usage in response object on completion events
-    if ((json.type === 'response.completed' || json.type === 'response.done')
+    if ((json.type === 'response.completed' || json.type === 'response.done' || json.type === 'response.incomplete')
       && json.response && json.response.usage && typeof json.response.usage === 'object') {
       result.usage = buildResponseCompletionUsage(json.response.usage);
       result.model = json.response.model || result.model;

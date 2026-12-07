@@ -256,8 +256,8 @@ function validateTokenUsageRecord(record) {
  * crossed threshold of the same kind it supersedes that was not yet recorded
  * (`legacyThreshold`), if any, since the notice states the actual amount used
  * and so conveys that threshold. `steering_delivery` is
- * written for every delivery and adds `trigger` ("threshold", or
- * "little_left" with `threshold: null`), a short conversation key (an opaque per-run identifier that does not reveal
+ * written for every delivery and adds `trigger` ("threshold", "little_left",
+ * or an output-token "hit"), a short conversation key (an opaque per-run identifier that does not reveal
  * prompt content; null either for a Responses request that continues a
  * stored response, which shares one entry and receives each notice once per
  * run, or for an eligible request whose opening cannot be keyed, which uses
@@ -268,7 +268,7 @@ function steeringRecordFields(steering) {
   const { type } = steering;
   const trigger = steering.trigger ?? STEERING_TRIGGER_THRESHOLD;
   const threshold = trigger === STEERING_TRIGGER_THRESHOLD ? steering.threshold : null;
-  const legacyThreshold = trigger === STEERING_TRIGGER_THRESHOLD
+  const legacyThreshold = type === 'token' ? null : trigger === STEERING_TRIGGER_THRESHOLD
     ? (steering.first ? threshold : null)
     : (Number.isInteger(steering.legacyThreshold) ? steering.legacyThreshold : null);
   return {

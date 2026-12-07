@@ -315,7 +315,9 @@ function describeSteeringConversation(body, provider, requestPath = '') {
     opening = leadingItems(contents, content =>
       (content.role === undefined || content.role === 'user') && !hasGeminiFunctionResponse(content));
   } else {
-    const input = Array.isArray(parsed.input) ? parsed.input : [];
+    const input = typeof parsed.input === 'string'
+      ? [{ role: 'user', content: parsed.input }]
+      : Array.isArray(parsed.input) ? parsed.input : [];
     const last = input[input.length - 1];
     endsWithToolResult = typeof last?.type === 'string' && last.type.endsWith('_call_output');
     system = parsed.instructions;

@@ -1529,6 +1529,12 @@ Budget steering is **on by default**. When `apiProxy.steering.budget` is
 turns notices off; thresholds remain observable but no warning messages are
 injected.
 
+The switch also enables per-response output-token notices at 50% and 75% of an
+explicit request output cap and on a provider-reported output-limit hit. They
+are conversation-scoped and use the same tool-result delivery and claim rules.
+See [output-token steering](api-proxy-sidecar.md#runtime-and-ai-credit-steering)
+for cap detection, ranking, and audit details.
+
 ```yaml
 apiProxy:
   maxAiCredits: 300

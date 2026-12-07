@@ -565,7 +565,7 @@ describe('transformRequestBody Codex custom-tool translation routing', () => {
       expect(mainNext.result.steering).toEqual(deliveredLittleLeft('ai_credit'));
     });
 
-    test('inspects the conversation only once a threshold has been crossed', async () => {
+    test('inspects the conversation for output tracking even before a budget threshold is crossed', async () => {
       await jest.isolateModulesAsync(async () => {
         const bodyTransform = require('./body-transform');
         const inspect = jest.spyOn(bodyTransform, 'describeSteeringConversation');
@@ -578,17 +578,18 @@ describe('transformRequestBody Codex custom-tool translation routing', () => {
           return { req, result };
         };
 
-        // Below every threshold, no request inspects the body.
+        // Track the opening before any response usage is known.
         credits.applyAiCreditsUsage({ input_tokens: 4 }, 'gpt-5-mini', 'copilot');
         const early = await send('early', 'Research the papers.');
         expect(early.result.steering).toBeNull();
-        expect(inspect).not.toHaveBeenCalled();
+        expect(inspect).toHaveBeenCalledTimes(1);
+        expect(early.req.awfOutputSteeringConversation).toEqual(expect.any(String));
 
-        // Once a threshold is crossed, inspection resumes and the notice is
+        // Once a threshold is crossed, the notice is
         // delivered (here "little left", which fires with the 80% threshold).
         credits.applyAiCreditsUsage({ input_tokens: 28 }, 'gpt-5-mini', 'copilot');
         const first = await send('first', 'Research the papers.');
-        expect(inspect).toHaveBeenCalledTimes(1);
+        expect(inspect).toHaveBeenCalledTimes(2);
         expect(first.result.steering).toEqual(deliveredLittleLeft('ai_credit'));
         first.req.awfSteeringDelivery.acknowledge();
         expect(credits.getPendingAiCreditSteeringWarning()).toBeNull();
@@ -596,7 +597,7 @@ describe('transformRequestBody Codex custom-tool translation routing', () => {
         // With no run-level notice pending, another conversation is still
         // inspected and hears the notice.
         const second = await send('second', 'Screen this batch.');
-        expect(inspect).toHaveBeenCalledTimes(2);
+        expect(inspect).toHaveBeenCalledTimes(3);
         expect(second.result.steering).toEqual(deliveredLittleLeft('ai_credit'));
         inspect.mockRestore();
       });

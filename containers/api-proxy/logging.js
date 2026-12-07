@@ -154,8 +154,11 @@ function persistSessionEvent(line) {
     if (incompleteDirectory === directory) return;
     if (['debug', 'info', 'warn', 'error', 'trace'].includes(line.level)) projected.level = line.level;
     if (Number.isInteger(line.status) && line.status >= 100 && line.status <= 599) projected.status = line.status;
-    if ([80, 90, 95, 99, null].includes(line.threshold)) projected.threshold = line.threshold;
-    if (['threshold', 'little_left'].includes(line.trigger)) projected.trigger = line.trigger;
+    if ([50, 75, 80, 90, 95, 99, null].includes(line.threshold)) projected.threshold = line.threshold;
+    if (['threshold', 'little_left', 'hit'].includes(line.trigger)) projected.trigger = line.trigger;
+    for (const key of ['output_tokens', 'output_cap']) {
+      if (Number.isSafeInteger(line[key]) && line[key] >= 0) projected[key] = line[key];
+    }
     if (line.conversation === null ||
         typeof line.conversation === 'string' && /^[a-f0-9]{12}$/.test(line.conversation)) {
       projected.conversation = line.conversation;

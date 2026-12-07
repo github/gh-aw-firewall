@@ -359,8 +359,8 @@ function proxy(source: Fields): SessionEvent[] {
   }
   if (source.event === 'ai_credit_steering' || source.event === 'timeout_steering' || source.event === 'token_steering') {
     Object.assign(data, fields(source, [
-      ['threshold', 'threshold', oneOf(80, 90, 95, 99, null)],
-      ['trigger', 'trigger', oneOf('threshold', 'little_left')],
+      ['threshold', 'threshold', oneOf(50, 75, 80, 90, 95, 99, null)],
+      ['trigger', 'trigger', oneOf('threshold', 'little_left', 'hit')],
       ['conversation', 'conversation', value =>
         value === null || typeof value === 'string' && /^[a-f0-9]{12}$/.test(value) ? value : undefined],
     ]));

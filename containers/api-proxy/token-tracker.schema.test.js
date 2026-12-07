@@ -226,10 +226,21 @@ describe('shared token usage helpers', () => {
       type: 'timeout', trigger: 'little_left', threshold: null, conversation: 'abcdef012345', first: true,
     });
     expect(validateTokenUsageRecord(littleLeft)).toBe(true);
+    for (const [trigger, threshold] of [['threshold', 50], ['hit', null]]) {
+      const outputNotice = buildTokenUsageRecord(usage, {
+        ...base,
+        steering: { type: 'token', trigger, threshold, conversation: 'abcdef012345', first: true },
+      });
+      expect(outputNotice.steering_delivery).toEqual({
+        type: 'token', trigger, threshold, conversation: 'abcdef012345', first: true,
+      });
+      expect(outputNotice.steering).toBeUndefined();
+      expect(validateTokenUsageRecord(outputNotice)).toBe(true);
+    }
     const schema = JSON.parse(fs.readFileSync(require('path').join(__dirname, '..', '..', 'schemas', 'token-usage.schema.json'), 'utf8'));
     const deliverySchema = schema.properties.steering_delivery;
     expect(deliverySchema.required).toContain('trigger');
-    expect(deliverySchema.properties.trigger.enum).toEqual(['threshold', 'little_left']);
+    expect(deliverySchema.properties.trigger.enum).toEqual(['threshold', 'little_left', 'hit']);
     expect(deliverySchema.properties.threshold.enum).toContain(null);
     expect(schema.properties.steering.properties.threshold.enum).toEqual([80, 90, 95, 99]);
 

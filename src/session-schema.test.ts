@@ -57,6 +57,14 @@ const examples: Array<[SessionEvidenceKind, unknown, string]> = [
     event: 'ai_credit_steering', level: 'info', request_id: 'request-1', threshold: null,
     trigger: 'little_left', conversation: '0123456789ab',
   }, 'firewall.steering'],
+  ['proxy', {
+    event: 'token_steering', level: 'info', request_id: 'request-2', threshold: 50,
+    trigger: 'threshold', conversation: '0123456789ab', output_tokens: 9133, output_cap: 16000,
+  }, 'firewall.steering'],
+  ['proxy', {
+    event: 'token_steering', level: 'info', request_id: 'request-3', threshold: null,
+    trigger: 'hit', conversation: '0123456789ab',
+  }, 'firewall.steering'],
   ['proxy', { event: 'TRACK_END', level: 'info', status: 200, rid: 'request-1' }, 'firewall.event'],
   ['outcome', { status: 'completed', wire_model: 'gpt-5', effective_endpoint: '/responses', effort: null }, 'model_routing.outcome'],
   ['inventory', {
