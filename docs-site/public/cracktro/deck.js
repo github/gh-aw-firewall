@@ -4,7 +4,6 @@
 // Keep the slide list (slides.md: Id, Summary, Keywords, Captions) in step with every slide added, moved or reworded here.
 // Measured figures come from git (first-parent commits on main) and GitHub releases, snapshot 6 Dec 2026.
 (() => {
-  const TITLE = "AWF: a history";
   const W = 1920,
     H = 1080;
 

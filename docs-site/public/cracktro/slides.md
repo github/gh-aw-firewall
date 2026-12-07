@@ -1,4 +1,4 @@
-# Cracktro slide list
+## Cracktro slide list
 
 Ordered slides of this deck, linked by stable Id (`#<id>`), never by position. Format: one `###` section
 `<Heading> {#<id>}` per slide, then `####` fields Notes (optional: `illustrative`), Summary, Keywords, Captions,
