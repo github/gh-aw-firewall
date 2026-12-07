@@ -1,6 +1,7 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 
 const setupIptablesPath = path.resolve(__dirname, '../../containers/agent/setup-iptables.sh');
 const functionDefinitionRegex = (name: string) => new RegExp(`^\\s*(?:function\\s+)?${name}(?:\\s*\\(\\s*\\))?\\s*\\{`, 'm');
@@ -70,5 +71,140 @@ describe('setup-iptables phase functions', () => {
 
   it('passes bash syntax check', () => {
     expect(() => execFileSync('bash', ['-n', setupIptablesPath])).not.toThrow();
+  });
+});
+
+// Runs real setup-iptables.sh functions in order against stub iptables/ip6tables
+// binaries that record their argument lists, so assertions cover emitted rules.
+function runSetupFunctions(
+  functions: string[],
+  env: Record<string, string>,
+  ip6tablesAvailable = false,
+): string[] {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-setup-iptables-'));
+  try {
+    const binDir = path.join(tmp, 'bin');
+    fs.mkdirSync(binDir);
+    for (const name of ['iptables', 'ip6tables']) {
+      const stub = path.join(binDir, name);
+      fs.writeFileSync(stub, '#!/bin/sh\necho "${0##*/} $*" >> "$AWF_TEST_IPTABLES_LOG"\n');
+      fs.chmodSync(stub, 0o755);
+    }
+    // Drop the trailing `main "$@"` so only the function definitions are sourced.
+    const functionsOnly = fs
+      .readFileSync(setupIptablesPath, 'utf-8')
+      .replace(/^main "\$@"\s*$/m, '');
+    const sourcePath = path.join(tmp, 'setup-iptables-functions.sh');
+    fs.writeFileSync(sourcePath, functionsOnly);
+    const logFile = path.join(tmp, 'calls.log');
+
+    const result = spawnSync(
+      'bash',
+      [
+        '-c',
+        [
+          'set -e',
+          '. "$1"',
+          'shift',
+          'IP6TABLES_AVAILABLE="$AWF_TEST_IP6TABLES_AVAILABLE"',
+          'SQUID_IP=172.30.0.10',
+          'SQUID_PORT=3128',
+          'for fn in "$@"; do "$fn" >/dev/null; done',
+        ].join('\n'),
+        '_',
+        sourcePath,
+        ...functions,
+      ],
+      {
+        encoding: 'utf-8',
+        env: {
+          PATH: `${binDir}:${process.env.PATH ?? ''}`,
+          AWF_TEST_IPTABLES_LOG: logFile,
+          AWF_TEST_IP6TABLES_AVAILABLE: ip6tablesAvailable ? 'true' : 'false',
+          ...env,
+        },
+      },
+    );
+    if (result.status !== 0) {
+      throw new Error(`setup-iptables functions failed (${result.status}): ${result.stderr}`);
+    }
+    return fs.existsSync(logFile)
+      ? fs.readFileSync(logFile, 'utf-8').trimEnd().split('\n')
+      : [];
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+const natDnsReturn = (dest: string) => [
+  `iptables -t nat -A OUTPUT -p udp -d ${dest} --dport 53 -j RETURN`,
+  `iptables -t nat -A OUTPUT -p tcp -d ${dest} --dport 53 -j RETURN`,
+];
+
+describe('setup-iptables DNS allowlist (behavioral)', () => {
+  it('NAT: default allowlist exempts only Google DNS and Docker embedded DNS from DNAT', () => {
+    const calls = runSetupFunctions(['configure_dns_nat_rules'], {});
+
+    expect(calls).toEqual([
+      ...natDnsReturn('8.8.8.8'),
+      ...natDnsReturn('8.8.4.4'),
+      ...natDnsReturn('127.0.0.11'),
+    ]);
+  });
+
+  it('NAT: AWF_DNS_SERVERS replaces the defaults and trims whitespace', () => {
+    const calls = runSetupFunctions(['configure_dns_nat_rules'], {
+      AWF_DNS_SERVERS: '1.1.1.1, 9.9.9.9',
+    });
+
+    expect(calls).toEqual([
+      ...natDnsReturn('1.1.1.1'),
+      ...natDnsReturn('9.9.9.9'),
+      ...natDnsReturn('127.0.0.11'),
+    ]);
+  });
+
+  it('NAT: IPv6 DNS servers are only exempted through ip6tables when it is available', () => {
+    const servers = { AWF_DNS_SERVERS: '2606:4700:4700::1111,1.1.1.1' };
+
+    expect(runSetupFunctions(['configure_dns_nat_rules'], servers, false)).toEqual([
+      ...natDnsReturn('1.1.1.1'),
+      ...natDnsReturn('127.0.0.11'),
+    ]);
+    expect(runSetupFunctions(['configure_dns_nat_rules'], servers, true)).toEqual([
+      'ip6tables -t nat -A OUTPUT -p udp -d 2606:4700:4700::1111 --dport 53 -j RETURN',
+      'ip6tables -t nat -A OUTPUT -p tcp -d 2606:4700:4700::1111 --dport 53 -j RETURN',
+      ...natDnsReturn('1.1.1.1'),
+      ...natDnsReturn('127.0.0.11'),
+    ]);
+  });
+
+  it('NAT: DoH mode exempts only the DoH proxy and Docker embedded DNS', () => {
+    const calls = runSetupFunctions(['configure_dns_nat_rules'], {
+      AWF_DOH_ENABLED: 'true',
+      AWF_DOH_PROXY_IP: '172.30.0.40',
+      AWF_DNS_SERVERS: '8.8.8.8',
+    });
+
+    expect(calls).toEqual([
+      ...natDnsReturn('172.30.0.40'),
+      ...natDnsReturn('127.0.0.11'),
+      'iptables -t nat -A OUTPUT -d 172.30.0.40 -j RETURN',
+    ]);
+  });
+
+  it('filter: only trusted DNS destinations are accepted, and default-deny UDP drop comes last', () => {
+    const calls = runSetupFunctions(['configure_dns_nat_rules', 'configure_filter_chain'], {
+      AWF_DNS_SERVERS: '1.1.1.1',
+    });
+    const filterCalls = calls.filter((call) => call.startsWith('iptables -A OUTPUT'));
+
+    expect(filterCalls.filter((call) => call.includes('--dport 53 -j ACCEPT'))).toEqual([
+      'iptables -A OUTPUT -p udp -d 1.1.1.1 --dport 53 -j ACCEPT',
+      'iptables -A OUTPUT -p tcp -d 1.1.1.1 --dport 53 -j ACCEPT',
+      'iptables -A OUTPUT -p udp -d 127.0.0.11 --dport 53 -j ACCEPT',
+      'iptables -A OUTPUT -p tcp -d 127.0.0.11 --dport 53 -j ACCEPT',
+    ]);
+    expect(filterCalls[filterCalls.length - 1]).toBe('iptables -A OUTPUT -p udp -j DROP');
   });
 });
