@@ -14,7 +14,7 @@ permissions:
   copilot-requests: write
 checkout:
   ref: main
-  fetch-depth: 1
+  fetch-depth: 0
 sandbox:
   agent:
     id: awf
@@ -51,6 +51,19 @@ steps:
     run: |
       mkdir -p /tmp/gh-aw/mount-docs
       git rev-parse HEAD > /tmp/gh-aw/mount-docs/main-sha.txt
+  - name: Build mount evidence bundle
+    run: |
+      OUT=/tmp/gh-aw/mount-docs/evidence.md
+      {
+        for f in README.md docs/mount-policy.md docs/selective-mounting.md docs/chroot-mode.md docs/arc-dind.md docs/sbx-integration.md docs/gvisor-integration.md docs/cloud-hypervisor-foundation.md docs/architecture.md docs/sandbox-design.md docs/environment.md docs/usage.md docs/awf-config-spec.md; do
+          echo "### $f"
+          grep -n -i -E 'mount|/tmp|[$]HOME|credential|chroot' "$f" | head -40 || true
+        done
+        echo "## Non-test callers of mount-policy and agent-volumes modules"
+        grep -rln -E 'sandbox-mount-policy|agent-volumes|mount-policy' src --include='*.ts' | grep -v '[.]test[.]' || true
+        echo "## Recent history of mount docs"
+        git log --oneline -12 -- docs/mount-policy.md docs/selective-mounting.md || true
+      } > "$OUT"
 ---
 
 # Mount Documentation Maintainer
@@ -61,6 +74,15 @@ old discrepancies and changes missed during a skipped run are still in scope.
 Manual runs also inspect `main`, regardless of the dispatch ref.
 
 ## Evidence and scope
+
+Read `/tmp/gh-aw/mount-docs/evidence.md` first. It is an index of matching
+documentation lines, candidate production callers, and recent mount-doc history;
+verify every factual claim against production implementation and relevant tests.
+Do not broad-grep or cat the allowed documentation files. Read each allowed doc
+at most once, using targeted line ranges that do not repeat ranges already shown
+in the bundle. After reading the bundle, make at most 15 additional read calls;
+then either create a focused pull request or call `noop`. If the evidence is
+insufficient within that budget, call `noop` and state the limitation.
 
 Read repository contribution instructions, then inspect these sources:
 

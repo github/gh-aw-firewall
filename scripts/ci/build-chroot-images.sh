@@ -61,7 +61,7 @@ for image in "${images[@]}"; do
     status=0
     docker buildx build --load --pull --progress=plain \
       --cache-from "type=gha,version=2,scope=${scope}" \
-      --cache-to "type=gha,version=2,mode=max,scope=${scope}" \
+      --cache-to "type=gha,version=2,mode=max,scope=${scope},ignore-error=true" \
       --tag "$tag" "containers/${image}/" || status=$?
     if (( status == 0 )); then
       docker image inspect "$tag" >/dev/null || status=$?
@@ -87,14 +87,14 @@ for index in "${!images[@]}"; do
   if (( cancel_status != 0 )); then cancel_builds "$cancel_status"; fi
   if (( replay_status != 0 )); then exit "$replay_status"; fi
   if (( status != 0 )); then
-    echo "::error::Chroot image build/cache export/inspection failed for ${image} (exit ${status})" >&2
+    echo "::error::Chroot image build or inspection failed for ${image} (exit ${status})" >&2
     failed_images+=("$tag")
     if (( result == 0 )); then result=$status; fi
   fi
 done
 
 if (( result != 0 )); then
-  # Wait for all builds before cleanup; export can fail after --load creates a tag.
+  # Wait for all builds before removing any failed image tags.
   for tag in "${failed_images[@]}"; do
     docker image rm --force "$tag" >/dev/null 2>&1 || true
   done

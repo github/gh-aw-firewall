@@ -34,7 +34,7 @@ describe('mount documentation maintainer workflow', () => {
           max: 1,
         },
       },
-      checkout: { ref: 'main' },
+      checkout: { ref: 'main', 'fetch-depth': 0 },
       permissions: {
         contents: 'read',
         'pull-requests': 'read',
@@ -68,7 +68,7 @@ describe('mount documentation maintainer workflow', () => {
             'copilot-requests': 'write',
           },
           steps: expect.arrayContaining([
-            expect.objectContaining({ with: expect.objectContaining({ ref: 'main' }) }),
+            expect.objectContaining({ with: expect.objectContaining({ ref: 'main', 'fetch-depth': 0 }) }),
           ]),
         },
       },
@@ -83,6 +83,29 @@ describe('mount documentation maintainer workflow', () => {
     }
     expect(lock).toContain('install_awf_binary.sh');
     expect(lock).not.toContain('--build-local');
+  });
+
+  it('preserves pinned runtime actions and postprocessed install settings', () => {
+    const workflow = yaml.load(lock) as {
+      env: Record<string, string>;
+      jobs: Record<string, { steps: { uses?: string; run?: string; with?: { repository?: string; ref?: string } }[] }>;
+    };
+    expect(workflow.env.NPM_CONFIG_REGISTRY).toBe('https://packagefeedproxy.microsoft.io/npm/');
+    for (const job of Object.values(workflow.jobs)) {
+      for (const step of job.steps) {
+        expect(step.uses).not.toBe('./actions/setup');
+        if (step.uses?.startsWith('github/gh-aw-actions/setup@')) {
+          expect(step.uses).toMatch(/^github\/gh-aw-actions\/setup@[a-f0-9]{40}$/);
+        }
+        if (step.with?.repository === 'github/gh-aw') {
+          expect(step.with.ref).toMatch(/^[a-f0-9]{40}$/);
+        }
+        if (step.run?.includes('install_copilot_cli.sh')) {
+          expect(step.run).toContain('--cooldown-days 3');
+        }
+      }
+    }
+    expect(lock).toContain('uses: github/gh-aw-actions/setup@');
   });
 
   it('requires production evidence, a full-state audit, and explicit no-op behavior', () => {
