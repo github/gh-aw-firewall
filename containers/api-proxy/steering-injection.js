@@ -128,7 +128,6 @@ function injectRequestSteering(body, provider, req, requestId) {
             if (nextWarning.type === 'token') auditDelivery();
           },
           release: () => {
-            if (settled) return;
             settled = true;
             delivery.release();
           },
