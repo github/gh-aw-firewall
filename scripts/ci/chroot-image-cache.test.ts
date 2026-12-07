@@ -189,6 +189,11 @@ if [[ "$*" == "buildx build"* ]]; then
     exit 96
   fi
   touch "$MOCK_STATE/finished-$image"
+  if [[ "$image" == agent && "\${FAILURE:-}" == cache-export ]]; then
+    echo '#35 exporting to GitHub Actions Cache'
+    echo '#35 ERROR: error writing layer blob: BlobNotFound'
+    [[ "$*" == *",ignore-error=true "* ]] || exit 1
+  fi
 fi
 if [[ "$*" == "buildx build"* && "$*" == *"/agent:latest"* && "\${FAILURE:-}" == build ]]; then exit 17; fi
 if [[ "$*" == "image inspect"* && "\${FAILURE:-}" == inspect ]]; then exit 18; fi
@@ -252,14 +257,23 @@ printf '%s\\n' "$FIXTURE_DAY"
       expect(calls).toContain(
         'buildx build --load --pull --progress=plain '
         + `--cache-from type=gha,version=2,scope=${scope} `
-        + `--cache-to type=gha,version=2,mode=max,scope=${scope} `
+        + `--cache-to type=gha,version=2,mode=max,scope=${scope},ignore-error=true `
         + `--tag ghcr.io/github/gh-aw-firewall/${image}:latest containers/${image}/`,
       );
       expect(calls).toContain(`image inspect ghcr.io/github/gh-aw-firewall/${image}:latest`);
       expect(result.stdout).toMatch(new RegExp(`Chroot image ${image} wall time: \\d+ s \\(exit 0\\)`));
     });
     expect(calls[calls.length - 1]).toBe('builder prune --all --force');
-    expect(calls.join('\n')).not.toMatch(/image rm|image prune|system prune|ignore-error/);
+    expect(calls.join('\n')).not.toMatch(/image rm|image prune|system prune/);
+  });
+
+  it('keeps verified local images when remote cache export fails', () => {
+    const result = run({ FAILURE: 'cache-export', CHROOT_BROWSER: 'true' });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('BlobNotFound');
+    expect(trace()).toContain('image inspect ghcr.io/github/gh-aw-firewall/agent:latest');
+    expect(trace().slice(-1)).toEqual(['builder prune --all --force']);
+    expect(trace().join('\n')).not.toContain('image rm');
   });
 
   it('includes the browser API proxy but no other unrelated images', () => {
@@ -301,7 +315,7 @@ printf '%s\\n' "$FIXTURE_DAY"
     expect(calls).toContain('image inspect ghcr.io/github/gh-aw-firewall/api-proxy:latest');
     expect(calls.filter(call => call === 'builder prune --all --force')).toHaveLength(1);
     if (failure === 'build') {
-      expect(result.stderr).toContain('::error::Chroot image build/cache export/inspection failed for agent');
+      expect(result.stderr).toContain('::error::Chroot image build or inspection failed for agent');
       expect(calls.slice(-2)).toEqual([
         'image rm --force ghcr.io/github/gh-aw-firewall/agent:latest', 'builder prune --all --force',
       ]);

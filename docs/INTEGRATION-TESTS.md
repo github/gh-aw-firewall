@@ -121,8 +121,8 @@ GitHub Actions v2 cache policy. Its scopes are separate by image, job, runner
 variant, and architecture to avoid concurrent matrix writers colliding; no
 previous-day scopes are imported. It verifies loaded images and prunes only
 intermediate build cache after export, keeping the images needed by tests.
-Build, cache export, inspection, and pruning errors fail preparation rather than
-running tests against incomplete images. Existing suites, runner matrix, cleanup,
+Remote cache export is best-effort; build, image inspection, and pruning errors
+still fail preparation. Existing suites, runner matrix, cleanup,
 network isolation, and job/test timeout limits are unchanged.
 
 The agent's token-compiler and runtime stages now retain their base image's apt
