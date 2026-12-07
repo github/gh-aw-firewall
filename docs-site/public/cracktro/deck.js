@@ -543,7 +543,7 @@
         id: "scale-road",
         group: "scale",
         notes:
-          "What: A timeline of fourteen milestones from the first commit (16 Oct 2025) to the session artifact (4 Dec 2026), ending at the 6 Dec snapshot, synchronised with a grid of first-parent commits to main per day over the same window. Measured from git; snapshot 6 Dec 2026, 3,090 commits over 417 days.\nWhy: The grid shows the shift from bursts of work in late 2025 to steady daily delivery from spring 2026.\nWhen: Press → to move milestone by milestone, or A to autoplay; the grid fills as the date moves.",
+          "What: A timeline of fifteen stops: fourteen milestones from the first commit (16 Oct 2025) to the session artifact (4 Dec 2026), then the 6 Dec 2026 snapshot (v0.29.24) as the final stop, synchronised with a grid of first-parent commits to main per day over the same window. Measured from git; snapshot 6 Dec 2026, 3,090 commits over 417 days.\nWhy: The grid shows the shift from bursts of work in late 2025 to steady daily delivery from spring 2026.\nWhen: Press → to move milestone by milestone, or A to autoplay; the grid fills as the date moves.",
         el,
         enter: d => hist.reset(d),
         tick: t => hist.tick(t),
