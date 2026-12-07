@@ -98,14 +98,14 @@ function observeFailure(res, state, recordsRoutingFailure) {
   const chunks = [];
   let bytes = 0;
   function collect(chunk, encoding) {
-    if (res.statusCode < 400 || !chunk || bytes > 16_384) {
+    if (res.statusCode < 400 || !chunk || bytes > MAX_ERROR_INSPECTION_BYTES) {
       return;
     }
     const buffer = Buffer.isBuffer(chunk)
       ? chunk
       : Buffer.from(chunk, typeof encoding === 'string' ? encoding : 'utf8');
     bytes += buffer.length;
-    if (bytes <= 16_384) {
+    if (bytes <= MAX_ERROR_INSPECTION_BYTES) {
       chunks.push(buffer);
     }
   }
@@ -118,7 +118,7 @@ function observeFailure(res, state, recordsRoutingFailure) {
     if (res.statusCode >= 400) {
       let parsed = null;
       try {
-        parsed = bytes <= 16_384 ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
+        parsed = bytes <= MAX_ERROR_INSPECTION_BYTES ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
       } catch {}
       try {
         // The client receives the bytes unchanged; a compressed upstream
