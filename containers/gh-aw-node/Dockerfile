@@ -6,7 +6,7 @@
 #
 # Security patches applied in this build:
 #
-#   libcrypto3/libssl3 >= 3.5.7: resolved by using node:26.13.1-alpine3.24
+#   libcrypto3/libssl3 >= 3.5.7: resolved by using node:26.14.0-alpine3.24
 #     and running `apk upgrade --no-cache` to pull in the latest Alpine 3.24
 #     security-patched builds of openssl.
 #
@@ -34,7 +34,7 @@ RUN apk upgrade --no-cache && \
 # npm, npx, and corepack instead of shipping npm's bundled dependencies.
 RUN rm -rf /usr/local/lib/node_modules/npm \
     && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
-    && node --version | grep -qE '^v26\.13\.1'
+    && node --version | grep -qE '^v26\.14\.0'
 
 LABEL org.opencontainers.image.source="https://github.com/github/gh-aw-firewall"
 LABEL org.opencontainers.image.description="Minimal Node.js Alpine image for gh-aw safeoutputs MCP server"
