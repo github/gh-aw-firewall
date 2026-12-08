@@ -56,6 +56,7 @@ describe('host executor runner admission races', () => {
     const pending = hostRunner.runInvocation(invocation(controller.signal, 1000));
 
     controller.abort();
+    expect(client.cancel).not.toHaveBeenCalled();
     finishInvoke({ ok: true, state: 'running', cancelGeneration: 0 });
     await jest.advanceTimersByTimeAsync(10);
 
