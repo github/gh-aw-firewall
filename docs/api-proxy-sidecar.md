@@ -1883,6 +1883,12 @@ unchanged, and only an unrecovered failure publishes the terminal private result
 and primary `stage: "failure"` record. Independent nonzero harness exits remain
 nonzero.
 
+The host reads private routing JSON from a validated file descriptor.
+Conversation (1 MiB) and proxy result (16 KiB) reads stop at the size reported
+by the descriptor. Adaptive summary staging rejects files over its 32 KiB
+limit, including those that grow past it during the read. The proxy
+separately enforces its 16 KiB limit on the serialized evidence.
+
 ### Task classification
 
 When a v3 router table lists decision classifiers, the proxy can try Copilot's
