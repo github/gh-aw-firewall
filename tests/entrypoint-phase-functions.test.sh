@@ -34,6 +34,7 @@ required_functions=(
   configure_ssl_certs
   wait_for_iptables
   check_service_health
+  copy_claude_key_helper
   configure_claude_api_key
   configure_jvm_proxy
   warn_codex_auto_model
@@ -97,6 +98,7 @@ required_calls=(
   'configure_ssl_certs'
   'wait_for_iptables'
   'check_service_health'
+  'copy_claude_key_helper'
   'configure_claude_api_key'
   'configure_jvm_proxy'
   'warn_codex_auto_model'
@@ -545,6 +547,67 @@ for chroot_enabled in false true; do
       fail "configure_claude_api_key() failed to secure ${claude_mode} config (chroot=${chroot_enabled})"
     fi
   done
+done
+
+run_claude_chroot_helper_fixture() {
+  local mode="$1" tmp_dir result=0
+  tmp_dir="$(mktemp -d)"
+  local host_root="${tmp_dir}/host-root" home="/home/ec2-user"
+  local fake_home="${host_root}${home}" helper="${tmp_dir}/get-claude-key.sh"
+  mkdir -p "${fake_home}" "${host_root}/run"
+  printf '#!/bin/sh\nprintf "fixture-key\\n"\n' > "${helper}"
+  chmod 755 "${helper}"
+  if [ "${mode}" = "existing" ]; then
+    mkdir "${fake_home}/.claude"
+    printf '%s\n' '{"apiKeyHelper":"/usr/local/bin/get-claude-key.sh","other":true}' > "${fake_home}/.claude.json"
+    cp "${fake_home}/.claude.json" "${fake_home}/.claude/settings.json"
+  elif [ "${mode}" = "missing" ]; then
+    rm "${helper}"
+  elif [ "${mode}" = "unwritable" ]; then
+    touch "${host_root}/run/awf-lib"
+  fi
+  write_entrypoint_fixture "${tmp_dir}/entrypoint.sh"
+  HOME="${home}" AWF_CHROOT_ENABLED=true AWF_TEST_HOST_ROOT="${host_root}" \
+    AWF_USER_UID=1000 AWF_USER_GID=1000 AWF_CLI_PROXY_URL="" \
+    CLAUDE_CODE_API_KEY_HELPER="${helper}" bash -ec '
+      . "$1"
+      chown() { :; }
+      copy_claude_key_helper
+      configure_claude_api_key
+      copy_agent_helper_scripts
+      if [ "$3" = missing ] || [ "$3" = unwritable ]; then
+        [ -z "$CHROOT_KEY_HELPER" ]
+        [ "$CLAUDE_CODE_API_KEY_HELPER" = "$4" ]
+      else
+        [ "$CHROOT_KEY_HELPER" = /run/awf-lib/get-claude-key.sh ]
+        [ "$CLAUDE_CODE_API_KEY_HELPER" = "$CHROOT_KEY_HELPER" ]
+        [ "$("$2/run/awf-lib/get-claude-key.sh")" = fixture-key ]
+      fi
+      for file in "$2$HOME/.claude.json" "$2$HOME/.claude/settings.json"; do
+        AWF_FILE="$file" AWF_EXPECTED="$CLAUDE_CODE_API_KEY_HELPER" AWF_MODE="$3" node -e "
+          const c = require(process.env.AWF_FILE);
+          if (c.apiKeyHelper !== process.env.AWF_EXPECTED) process.exit(1);
+          if (process.env.AWF_MODE === \"existing\" && c.other !== true) process.exit(1);
+        "
+        [ "$(stat -c %a "$file")" = 600 ]
+      done
+    ' _ "${tmp_dir}/entrypoint.sh" "${host_root}" "${mode}" "${helper}" > "${tmp_dir}/log" 2>&1 || result=$?
+  if [ "${mode}" = "missing" ] || [ "${mode}" = "unwritable" ]; then
+    grep -q '\[entrypoint\]\[WARN\] Could not copy Claude Code API key helper' "${tmp_dir}/log" || result=1
+  else
+    if grep -q '\[entrypoint\]\[WARN\]' "${tmp_dir}/log"; then result=1; fi
+  fi
+  if [ "${result}" -ne 0 ]; then cat "${tmp_dir}/log"; fi
+  rm -rf "${tmp_dir}"
+  return "${result}"
+}
+
+for claude_helper_mode in fresh existing missing unwritable; do
+  if run_claude_chroot_helper_fixture "${claude_helper_mode}"; then
+    pass "Claude chroot helper staging and config: ${claude_helper_mode}"
+  else
+    fail "Claude chroot helper staging and config: ${claude_helper_mode}"
+  fi
 done
 
 run_configure_jvm_proxy_gradle_fixture() {
