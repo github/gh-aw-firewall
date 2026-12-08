@@ -199,25 +199,29 @@ run_mount_host_cgroupfs_fixture() {
     mount_host_cgroupfs
   ) > "${tmp_dir}/output" 2>&1 || result=$?
 
-  case "${mode}" in
-    ro-ok)
-      [ "${result}" -eq 0 ] || return 1
-      grep -qx "mount -o remount,ro,bind ${host_root}/sys/fs/cgroup" "${tmp_dir}/calls" || return 1
-      ! grep -q '^umount ' "${tmp_dir}/calls" || return 1
-      grep -q 'Bind-mounted container cgroup subtree' "${tmp_dir}/output" || return 1
-      ;;
-    ro-fail-umount-ok)
-      [ "${result}" -eq 0 ] || return 1
-      grep -qx "umount ${host_root}/sys/fs/cgroup" "${tmp_dir}/calls" || return 1
-      grep -q 'will not be visible inside the sandbox' "${tmp_dir}/output" || return 1
-      ;;
-    ro-fail-umount-fail)
-      # Must refuse to continue: a writable cgroup mount may not be left in place.
-      [ "${result}" -eq 1 ] || return 1
-      grep -q 'refusing to start sandbox command' "${tmp_dir}/output" || return 1
-      ;;
-  esac
-  return 0
+  local assertion_result=0
+  (
+    case "${mode}" in
+      ro-ok)
+        [ "${result}" -eq 0 ] || return 1
+        grep -qx "mount -o remount,ro,bind ${host_root}/sys/fs/cgroup" "${tmp_dir}/calls" || return 1
+        ! grep -q '^umount ' "${tmp_dir}/calls" || return 1
+        grep -q 'Bind-mounted container cgroup subtree' "${tmp_dir}/output" || return 1
+        ;;
+      ro-fail-umount-ok)
+        [ "${result}" -eq 0 ] || return 1
+        grep -qx "umount ${host_root}/sys/fs/cgroup" "${tmp_dir}/calls" || return 1
+        grep -q 'will not be visible inside the sandbox' "${tmp_dir}/output" || return 1
+        ;;
+      ro-fail-umount-fail)
+        # Must refuse to continue: a writable cgroup mount may not be left in place.
+        [ "${result}" -eq 1 ] || return 1
+        grep -q 'refusing to start sandbox command' "${tmp_dir}/output" || return 1
+        ;;
+    esac
+  ) || assertion_result=$?
+  rm -rf "${tmp_dir}"
+  return "${assertion_result}"
 }
 
 for mode in ro-ok ro-fail-umount-ok ro-fail-umount-fail; do
