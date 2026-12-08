@@ -9,8 +9,10 @@ import sys
 # and tar releases, remove this exception, and rescan at the expiry.
 EXPIRES = datetime.datetime(2026, 12, 10, 18, tzinfo=datetime.timezone.utc)
 ADVISORIES = (
+    "GHSA-343g-5v7x-x325",
     "GHSA-3wwj-8j6r-q339",
     "GHSA-4pf9-5fpx-xmr6",
+    "GHSA-5qxq-cgm8-6j7r",
     "GHSA-6wwr-g865-f46r",
     "GHSA-72fp-85cc-g945",
     "GHSA-7c32-79xj-j3jp",
