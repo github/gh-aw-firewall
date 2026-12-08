@@ -17,7 +17,6 @@ describe('AWS SigV4 signing', () => {
     const headers = signAwsRequest({
       credentials,
       region: 'us-east-1',
-      service: 'bedrock-runtime',
       method: 'POST',
       path: '/model/anthropic.claude-v2/invoke?z=last&a=hello%20world&a=first',
       headers: { 'content-type': 'application/json' },
@@ -33,9 +32,9 @@ describe('AWS SigV4 signing', () => {
       'x-amz-date': '20240102T030405Z',
       'x-amz-security-token': 'session-token-example',
       Authorization:
-        'AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20240102/us-east-1/bedrock-runtime/aws4_request, ' +
+        'AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20240102/us-east-1/bedrock/aws4_request, ' +
         'SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token, ' +
-        'Signature=839d2e015ef6dbda647df1efb61512a3ac993e86d592d92d465980ceba0aa9a4',
+        'Signature=a3e40fa25f1d4fa4d12f0dff2b418321de5ff9cd56356db8f8873787ccb5b8e0',
     });
   });
 
