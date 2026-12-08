@@ -131,49 +131,26 @@ name:${lib##*/}
   fi
 }
 
-copy_agent_helper_scripts() {
-  # Copy get-claude-key.sh and gh CLI proxy wrapper to chroot-accessible paths.
-  # Both scripts are baked into the Docker image but shadowed by host bind mounts
-  # inside chroot. They are copied to /run/awf-lib/ -- on the container's own
-  # writable rootfs, not the host-bound /tmp which filesystem.allowWrite may
-  # narrow to read-only -- so they remain accessible after the chroot activates.
-  # Sets CHROOT_KEY_HELPER; may update AWF_HOST_PATH.
-
-  # Copy get-claude-key.sh to chroot-accessible path
-  # The script is baked into the Docker image at /usr/local/bin/, but the chroot
-  # bind-mounts the host's /usr (read-only), shadowing the container's copy.
-  # We must copy it to /run/awf-lib/ (container rootfs) before the chroot activates.
+copy_claude_key_helper() {
+  # Stage before writing Claude's config: its files are owned by the chroot
+  # user and may not be writable by the entrypoint after ownership is set.
   CHROOT_KEY_HELPER=""
-  if [ -n "$CLAUDE_CODE_API_KEY_HELPER" ] && [ -f "$CLAUDE_CODE_API_KEY_HELPER" ]; then
-    if mkdir -p /host/run/awf-lib 2>/dev/null; then
-      CHROOT_KEY_HELPER="/run/awf-lib/$(basename "$CLAUDE_CODE_API_KEY_HELPER")"
-      if cp "$CLAUDE_CODE_API_KEY_HELPER" "/host${CHROOT_KEY_HELPER}" 2>/dev/null && \
-         chmod +x "/host${CHROOT_KEY_HELPER}" 2>/dev/null; then
-        echo "[entrypoint] Claude key helper copied to chroot at ${CHROOT_KEY_HELPER}"
-        # Update apiKeyHelper in config files to use the chroot-accessible path
-        for cfg in "/host$HOME/.claude.json" "/host$HOME/.claude/settings.json"; do
-          if [ -f "$cfg" ] && grep -q '"apiKeyHelper"' "$cfg" 2>/dev/null; then
-            if AWF_CFG="$cfg" AWF_NEW="$CHROOT_KEY_HELPER" \
-               node -e "
-                 const fs = require('fs');
-                 const f = process.env.AWF_CFG;
-                 const obj = JSON.parse(fs.readFileSync(f, 'utf8'));
-                 obj.apiKeyHelper = process.env.AWF_NEW;
-                 fs.writeFileSync(f, JSON.stringify(obj) + '\n');
-               " 2>/dev/null; then
-              echo "[entrypoint] ✓ Updated apiKeyHelper path in $cfg"
-            fi
-          fi
-        done
-        CLAUDE_CODE_API_KEY_HELPER="$CHROOT_KEY_HELPER"
-      else
-        echo "[entrypoint][WARN] Could not copy get-claude-key.sh to chroot"
-        echo "[entrypoint][WARN] Claude Code API key helper may not work in chroot mode"
-        CHROOT_KEY_HELPER=""
-      fi
+  if [ -n "${CLAUDE_CODE_API_KEY_HELPER:-}" ]; then
+    local staged_helper="/run/awf-lib/$(basename "$CLAUDE_CODE_API_KEY_HELPER")"
+    if [ -f "$CLAUDE_CODE_API_KEY_HELPER" ] && \
+       mkdir -p /host/run/awf-lib 2>/dev/null && \
+       cp "$CLAUDE_CODE_API_KEY_HELPER" "/host${staged_helper}" 2>/dev/null && \
+       chmod +x "/host${staged_helper}" 2>/dev/null; then
+      CHROOT_KEY_HELPER="$staged_helper"
+      CLAUDE_CODE_API_KEY_HELPER="$CHROOT_KEY_HELPER"
+      echo "[entrypoint] Claude key helper copied to chroot at ${CHROOT_KEY_HELPER}"
+    else
+      echo "[entrypoint][WARN] Could not copy Claude Code API key helper to chroot; authentication may fail" >&2
     fi
   fi
+}
 
+copy_agent_helper_scripts() {
   # Activate gh CLI proxy wrapper when CLI proxy sidecar is enabled.
   # The wrapper at /usr/local/bin/gh-cli-proxy-wrapper.sh (baked into the image)
   # is copied to /run/awf-lib/gh so it is accessible inside the chroot at a

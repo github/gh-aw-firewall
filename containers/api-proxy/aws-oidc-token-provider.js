@@ -112,7 +112,7 @@ class AwsOidcTokenProvider extends BaseOidcTokenProvider {
       ...request,
       credentials,
       region: this._region,
-      service: 'bedrock-runtime',
+      service: 'bedrock',
     });
   }
 

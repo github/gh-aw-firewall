@@ -1,15 +1,97 @@
 'use strict';
 
 const { PURPOSE } = require('./routing-controller');
+const { proxyEligibilityStore } = require('./model-eligibility');
+const { createRoutingError } = require('./routing-errors');
 const {
   CONVERSATION,
   VALID_CLASSIFICATION,
+  classifierBody,
   createHarness,
   rankFixture,
   replayRank,
+  snapshot,
 } = require('./routing-controller.helpers');
 
 describe('routing controller', () => {
+  it('pins eligibility, plans, guards, persists the receipt, then records selection', async () => {
+    const events = [];
+    const models = [{ id: 'gpt-test', efforts: ['low'], protocols: ['responses'], contextWindow: 128_000 }];
+    const { controller } = createHarness({
+      models,
+      loadConversation: async () => { events.push('conversation'); return CONVERSATION; },
+      planner: {
+        health: async () => { events.push('health'); return 204; },
+        capabilities: async () => {
+          events.push('capabilities');
+          return {
+            name: 'gh-aw-router', version: '1.0.0',
+            routing_profiles: [{ goal: 'cost', mode: 'balanced' }],
+            execution_catalogue: { models: [] },
+          };
+        },
+      },
+      classifyResponse: request => {
+        events.push('classify');
+        return { system_prompt: 'classify', prompt: 'task', ranked_choices: request.models };
+      },
+      executeResult: () => {
+        events.push('execute');
+        return { statusCode: 200, body: classifierBody(JSON.stringify(VALID_CLASSIFICATION)) };
+      },
+      routeResponse: request => {
+        events.push('route');
+        const { id, model, effort } = request.models[0];
+        return { ranked_choices: [{ id, model, effort }] };
+      },
+      checkBeforePrimary: () => { events.push('guard'); },
+      dependencies: {
+        eligibilityStore: { pin: () => { events.push('pin'); return proxyEligibilityStore.pin(); } },
+        catalogue: { getSnapshot: async () => { events.push('catalogue'); return snapshot(models); } },
+        observer: { record: record => events.push(record.stage) },
+        adaptive: { job: { workflow: 'test', run_id: '1', attempt: 1 }, summary: null },
+        writeAdaptiveReceipt: () => { events.push('persist'); },
+      },
+    });
+
+    expect((await controller.run()).ok).toBe(true);
+    expect(events).toEqual([
+      'pin', 'catalogue', 'conversation', 'health', 'capabilities', 'classify',
+      'classification', 'execute', 'route', 'guard', 'persist', 'selection',
+    ]);
+  });
+
+  it('records a guard failure after classification without persisting or recording a selection', async () => {
+    const events = [];
+    const { controller } = createHarness({
+      checkBeforePrimary: () => {
+        events.push('guard');
+        throw createRoutingError('ai_credits_limit_exceeded', 'Budget exhausted');
+      },
+      dependencies: {
+        observer: { record: record => events.push(record.stage) },
+        adaptive: { job: { workflow: 'test', run_id: '1', attempt: 1 }, summary: null },
+        writeAdaptiveReceipt: () => { events.push('persist'); },
+      },
+    });
+    await expect(controller.run()).resolves.toMatchObject({ ok: false, failure: { code: 'ai_credits_limit_exceeded' } });
+    expect(events).toEqual(['classification', 'guard', 'failure']);
+  });
+
+  it('records a persistence exception as a failure, not a selection', async () => {
+    const events = [];
+    const { controller } = createHarness({
+      checkBeforePrimary: () => { events.push('guard'); },
+      dependencies: {
+        observer: { record: record => events.push(record.stage) },
+        adaptive: { job: { workflow: 'test', run_id: '1', attempt: 1 }, summary: null },
+        writeAdaptiveReceipt: () => { events.push('persist'); throw new Error('write failed'); },
+      },
+    });
+    await expect(controller.run()).resolves.toMatchObject({ ok: false, failure: { code: 'routing_configuration_error' } });
+    expect(events).toEqual(['classification', 'guard', 'persist', 'failure']);
+  });
+
   it('replays the ordinary route without opt-in: same pick, calls, planning bodies and log shape', async () => {
     const { controller, calls, records } = replayRank();
     const result = await controller.run();

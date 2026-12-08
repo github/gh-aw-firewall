@@ -1,91 +1,41 @@
-import { createHash } from 'crypto';
-import { createReadStream, promises as fs, type Stats } from 'fs';
+import { promises as fs } from 'fs';
 import * as path from 'path';
-import execa from 'execa';
 import {
-  CREDENTIAL_ENTRIES,
-  HOME_TOOL_PATHS,
-} from '../config/mount-policy';
-import { MicrovmRootfsPreparer } from './rootfs';
+  defaultMicrovmWorkspaceImageDependencies,
+  prepareMicrovmWorkspaceImage,
+  type MicrovmWorkspaceHostTools,
+  type MicrovmWorkspaceImageConfig,
+  type MicrovmWorkspaceImageDependencies,
+  type MicrovmWorkspacePreparation,
+} from './workspace-image';
+import {
+  assertDebugfsOperand,
+  assertSafeRunId,
+} from './workspace-guards';
+import {
+  assertExactWorkspaceManifest,
+  assertNoWorkspaceConflicts,
+  buildMicrovmWorkspaceManifest,
+  type MicrovmWorkspaceManifest,
+} from './workspace-manifest';
 
-const MIB = 1024 * 1024;
-export const MICROVM_MIN_WORKSPACE_IMAGE_BYTES = 256 * MIB;
-export const MICROVM_DEFAULT_MAX_WORKSPACE_IMAGE_BYTES = 8 * 1024 * MIB;
-const WORKSPACE_IMAGE_HEADROOM_BYTES = 128 * MIB;
-const WORKSPACE_BLOCK_BYTES = 4096;
-const E2FSCK_REPAIR_EXIT_CODE = 1;
+export {
+  MICROVM_DEFAULT_MAX_WORKSPACE_IMAGE_BYTES,
+  MICROVM_MIN_WORKSPACE_IMAGE_BYTES,
+  calculateMicrovmWorkspaceImageBytes,
+  type MicrovmWorkspaceHostTools,
+  type MicrovmWorkspaceImageConfig,
+  type MicrovmWorkspaceImageDependencies,
+  type MicrovmWorkspacePreparation,
+} from './workspace-image';
+export {
+  assertNoWorkspaceConflicts,
+  buildMicrovmWorkspaceManifest,
+  type MicrovmWorkspaceManifest,
+  type MicrovmWorkspaceManifestEntry,
+} from './workspace-manifest';
 
-/** Minimal host tool paths this module needs; a structural subset so callers
- * can pass richer tool-path records without this module depending on them. */
-export interface MicrovmWorkspaceHostTools {
-  readonly mke2fs: string;
-  readonly debugfs: string;
-  readonly e2fsck: string;
-  readonly rsync: string;
-}
-
-export interface MicrovmWorkspaceImageConfig {
-  readonly runId: string;
-  readonly workDir: string;
-  readonly workspacePath: string;
-  readonly homePath: string;
-  readonly baseRootfsPath: string;
-  readonly supervisorBinaryPath: string;
-  readonly supervisorSha256: string;
-  readonly supervisorGuestPath?: string;
-  readonly maxImageBytes?: number;
-  readonly uid: number;
-  readonly gid: number;
-}
-
-export interface MicrovmWorkspaceManifestEntry {
-  readonly type: 'file' | 'directory' | 'symlink';
-  readonly mode: number;
-  readonly uid: number;
-  readonly gid: number;
-  readonly size: number;
-  readonly digest?: string;
-  readonly target?: string;
-}
-
-export type MicrovmWorkspaceManifest = ReadonlyMap<
-  string,
-  MicrovmWorkspaceManifestEntry
->;
-
-export interface MicrovmWorkspaceImageDependencies {
-  runTool(command: string, args: readonly string[]): Promise<void>;
-}
-
-const defaultDependencies: MicrovmWorkspaceImageDependencies = {
-  runTool: async (command, args) => {
-    const result = await execa(command, [...args], {
-      reject: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 120_000,
-    });
-    if (result.exitCode === 0) return;
-    if (
-      (command === 'e2fsck' || command.endsWith('/e2fsck')) &&
-      result.exitCode === E2FSCK_REPAIR_EXIT_CODE
-    ) return;
-    throw new Error(
-      `${command} exited with code ${result.exitCode}: ` +
-      `${result.stderr.trim() || result.stdout.trim()}`,
-    );
-  },
-};
-
-export interface MicrovmWorkspacePreparation {
-  readonly workspaceImagePath: string;
-  readonly rootfsImagePath: string;
-  readonly imageBytes: number;
-  readonly originalManifest: MicrovmWorkspaceManifest;
-}
-
-/**
- * Owns the host-only population and post-stop extraction of one writable image.
- */
+/** Orchestrates host-side image preparation, post-stop extraction, and cleanup. */
 export class MicrovmWorkspaceImage {
   readonly runDirectory: string;
   readonly stagingDirectory: string;
@@ -99,7 +49,8 @@ export class MicrovmWorkspaceImage {
 
   constructor(
     private readonly config: MicrovmWorkspaceImageConfig,
-    private readonly dependencies: MicrovmWorkspaceImageDependencies = defaultDependencies,
+    private readonly dependencies: MicrovmWorkspaceImageDependencies =
+      defaultMicrovmWorkspaceImageDependencies,
     private readonly tools?: MicrovmWorkspaceHostTools,
   ) {
     assertSafeRunId(config.runId);
@@ -123,87 +74,21 @@ export class MicrovmWorkspaceImage {
 
   async prepare(): Promise<MicrovmWorkspacePreparation> {
     if (this.prepared) throw new Error('microVM workspace image is already prepared');
-    await fs.mkdir(path.join(this.stagingDirectory, 'workspace'), {
-      recursive: true,
-      mode: 0o700,
-    });
-    await fs.mkdir(path.join(this.stagingDirectory, 'workspace', '.awf-home'), {
-      recursive: true,
-      mode: 0o700,
-    });
-    await applySafeOwnership(
-      path.join(this.stagingDirectory, 'workspace'),
-      this.config.uid,
-      this.config.gid,
-    );
-    await applySafeOwnership(
-      path.join(this.stagingDirectory, 'workspace', '.awf-home'),
-      this.config.uid,
-      this.config.gid,
-    );
-    try {
-      await fs.lstat(path.join(this.config.workspacePath, '.awf-home'));
-      throw new Error(
-        'Workspace contains reserved microVM guest home path: .awf-home',
-      );
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
-    await copySafeTree(
-      this.config.workspacePath,
-      path.join(this.stagingDirectory, 'workspace'),
-      this.config.workspacePath,
-      this.config.uid,
-      this.config.gid,
-    );
-    await this.copyAllowedHomeState();
-    this.originalManifest = await buildMicrovmWorkspaceManifest(this.config.workspacePath);
-
-    const imageRoot = path.join(this.stagingDirectory, 'workspace');
-    const stagingUsage = await calculateTreeUsage(imageRoot);
-    const imageBytes = calculateMicrovmWorkspaceImageBytes(
-      stagingUsage.bytes + stagingUsage.entries * WORKSPACE_BLOCK_BYTES,
-      this.config.maxImageBytes,
-    );
-    const inodeCount = Math.max(8192, Math.ceil(stagingUsage.entries * 1.25) + 1024);
-    const workspaceImage = await fs.open(this.workspaceImagePath, 'wx', 0o600);
-    try {
-      await workspaceImage.truncate(imageBytes);
-    } finally {
-      await workspaceImage.close();
-    }
-    await this.runTool('mke2fs', [
-      '-t', 'ext4',
-      '-F',
-      '-q',
-      '-b', String(WORKSPACE_BLOCK_BYTES),
-      '-N', String(inodeCount),
-      '-d', imageRoot,
-      // mke2fs -d populates file/subdirectory contents (and their own
-      // metadata) from imageRoot, but the *filesystem's own root
-      // directory inode* is not one of those copied entries -- per
-      // mke2fs's own docs, its ownership defaults to whichever user
-      // actually runs mke2fs (root here, since this CLI is invoked via
-      // sudo), regardless of imageRoot's own mode/ownership. Left at
-      // that default (root:root, mode 0755), the non-root guest agent
-      // identity (config.uid/gid) can read but never write directly
-      // into the workspace mount root -- e.g. `printf x > .hidden`
-      // inside the guest's workspace fails with EACCES even though
-      // every file *inside* the image is correctly owned. Explicitly
-      // matching the guest agent's own identity here is what actually
-      // lets it write there.
-      '-E', `root_owner=${this.config.uid}:${this.config.gid}`,
+    const prepared = await prepareMicrovmWorkspaceImage(
+      this.config,
+      this.runDirectory,
+      this.stagingDirectory,
       this.workspaceImagePath,
-      String(imageBytes / WORKSPACE_BLOCK_BYTES),
-    ]);
-
-    await this.prepareRootfs();
+      this.dependencies,
+      this.tools,
+    );
+    this.originalManifest = prepared.originalManifest;
     this.prepared = true;
     return {
       workspaceImagePath: this.workspaceImagePath,
       rootfsImagePath: this.rootfsImagePath,
-      imageBytes,
-      originalManifest: this.originalManifest,
+      imageBytes: prepared.imageBytes,
+      originalManifest: prepared.originalManifest,
     };
   }
 
@@ -233,11 +118,10 @@ export class MicrovmWorkspaceImage {
         recursive: true,
         force: true,
       });
-      const guestWorkspace = extractionDirectory;
-      const guestManifest = await buildMicrovmWorkspaceManifest(guestWorkspace);
+      const guestManifest = await buildMicrovmWorkspaceManifest(extractionDirectory);
       const currentManifest = await buildMicrovmWorkspaceManifest(this.config.workspacePath);
       assertNoWorkspaceConflicts(this.originalManifest, guestManifest, currentManifest);
-      await this.applyWorkspaceUpdateAtomically(guestWorkspace, guestManifest);
+      await this.applyWorkspaceUpdateAtomically(extractionDirectory, guestManifest);
       this.extractionSucceeded = true;
     } catch (error) {
       await this.preserveRecoveryImage(changedImagePath);
@@ -258,65 +142,6 @@ export class MicrovmWorkspaceImage {
       return;
     }
     await fs.rm(this.runDirectory, { recursive: true, force: true });
-  }
-
-  private async copyAllowedHomeState(): Promise<void> {
-    const excluded = CREDENTIAL_ENTRIES.map((entry) => normalizeRelative(entry.path));
-    const homeDestinationRoot = path.join(
-      this.stagingDirectory,
-      'workspace',
-      '.awf-home',
-    );
-    await fs.mkdir(homeDestinationRoot, { recursive: true, mode: 0o700 });
-    await applySafeOwnership(homeDestinationRoot, this.config.uid, this.config.gid);
-
-    for (const toolPath of HOME_TOOL_PATHS) {
-      const source = path.join(this.config.homePath, toolPath);
-      let stat;
-      try {
-        stat = await fs.lstat(source);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
-        throw error;
-      }
-      if (!stat.isDirectory() || stat.isSymbolicLink()) {
-        throw new Error(`Allowed home state must be a real directory: ${source}`);
-      }
-      let destination = homeDestinationRoot;
-      for (const segment of toolPath.split('/')) {
-        destination = path.join(destination, segment);
-        await fs.mkdir(destination, { recursive: true, mode: 0o700 });
-        await applySafeOwnership(destination, this.config.uid, this.config.gid);
-      }
-      await copySafeTree(
-        source,
-        destination,
-        this.config.homePath,
-        this.config.uid,
-        this.config.gid,
-        (relativeHomePath) => excluded.some((credentialPath) => (
-          relativeHomePath === credentialPath ||
-          relativeHomePath.startsWith(`${credentialPath}/`)
-        )),
-      );
-    }
-  }
-
-  private async prepareRootfs(): Promise<void> {
-    const preparer = new MicrovmRootfsPreparer({
-      runDirectory: this.runDirectory,
-      baseRootfsPath: this.config.baseRootfsPath,
-      supervisorBinaryPath: this.config.supervisorBinaryPath,
-      supervisorSha256: this.config.supervisorSha256,
-      supervisorGuestPath: this.config.supervisorGuestPath,
-    }, {
-      runTool: (command, args) => this.dependencies.runTool(
-        this.tools?.[command as keyof MicrovmWorkspaceHostTools] ?? command,
-        args,
-      ),
-      copyRootfs: fs.copyFile,
-    });
-    await preparer.prepare();
   }
 
   private async preserveRecoveryImage(changedImagePath: string): Promise<void> {
@@ -384,265 +209,6 @@ export class MicrovmWorkspaceImage {
       }
     }
   }
-}
-
-export function calculateMicrovmWorkspaceImageBytes(
-  contentBytes: number,
-  maximumBytes = MICROVM_DEFAULT_MAX_WORKSPACE_IMAGE_BYTES,
-): number {
-  if (!Number.isSafeInteger(contentBytes) || contentBytes < 0) {
-    throw new Error(`Invalid microVM workspace content size: ${contentBytes}`);
-  }
-  if (
-    !Number.isSafeInteger(maximumBytes) ||
-    maximumBytes < MICROVM_MIN_WORKSPACE_IMAGE_BYTES
-  ) {
-    throw new Error(
-      `microVM workspace image cap must be at least ` +
-      `${MICROVM_MIN_WORKSPACE_IMAGE_BYTES} bytes`,
-    );
-  }
-  const withHeadroom = Math.ceil(contentBytes * 1.25) +
-    WORKSPACE_IMAGE_HEADROOM_BYTES;
-  const requested = Math.max(MICROVM_MIN_WORKSPACE_IMAGE_BYTES, withHeadroom);
-  const aligned = Math.ceil(requested / WORKSPACE_BLOCK_BYTES) *
-    WORKSPACE_BLOCK_BYTES;
-  if (aligned > maximumBytes) {
-    throw new Error(
-      `microVM workspace requires ${aligned} bytes, exceeding cap ${maximumBytes}`,
-    );
-  }
-  return aligned;
-}
-
-export async function buildMicrovmWorkspaceManifest(
-  root: string,
-): Promise<MicrovmWorkspaceManifest> {
-  const manifest = new Map<string, MicrovmWorkspaceManifestEntry>();
-  await walkSafeTree(root, root, async (absolutePath, relativePath, stat) => {
-    if (relativePath === '') return;
-    const mode = stat.mode & 0o7777;
-    if (stat.isDirectory()) {
-      manifest.set(relativePath, {
-        type: 'directory',
-        mode,
-        uid: stat.uid,
-        gid: stat.gid,
-        size: 0,
-      });
-    } else if (stat.isFile()) {
-      manifest.set(relativePath, {
-        type: 'file',
-        mode,
-        uid: stat.uid,
-        gid: stat.gid,
-        size: stat.size,
-        digest: await sha256File(absolutePath),
-      });
-    } else if (stat.isSymbolicLink()) {
-      manifest.set(relativePath, {
-        type: 'symlink',
-        mode,
-        uid: stat.uid,
-        gid: stat.gid,
-        size: stat.size,
-        target: await fs.readlink(absolutePath),
-      });
-    }
-  });
-  return manifest;
-}
-
-export function assertNoWorkspaceConflicts(
-  original: MicrovmWorkspaceManifest,
-  guest: MicrovmWorkspaceManifest,
-  current: MicrovmWorkspaceManifest,
-): void {
-  const paths = new Set([...original.keys(), ...guest.keys(), ...current.keys()]);
-  const conflicts: string[] = [];
-  for (const relativePath of paths) {
-    const before = original.get(relativePath);
-    const after = guest.get(relativePath);
-    const live = current.get(relativePath);
-    if (entriesEqual(before, after)) {
-      if (!entriesEqual(before, live)) conflicts.push(relativePath);
-      continue;
-    }
-    if (!entriesEqual(before, live) && !entriesEqual(after, live)) conflicts.push(relativePath);
-  }
-  if (conflicts.length > 0) {
-    throw new Error(
-      `Workspace changed concurrently at ${conflicts.slice(0, 20).join(', ')}` +
-      (conflicts.length > 20 ? ` and ${conflicts.length - 20} more paths` : ''),
-    );
-  }
-}
-
-async function copySafeTree(
-  source: string,
-  destination: string,
-  safetyRoot: string,
-  uid: number,
-  gid: number,
-  exclude: (relativeToSafetyRoot: string) => boolean = () => false,
-): Promise<void> {
-  await walkSafeTree(source, safetyRoot, async (absolutePath, relativePath, stat) => {
-    if (relativePath === '') return;
-    if (exclude(relativePath)) return 'skip';
-    const relativeToSource = path.relative(source, absolutePath);
-    const target = path.join(destination, relativeToSource);
-    assertContained(destination, target, 'workspace staging destination');
-    if (stat.isDirectory()) {
-      await fs.mkdir(target, { recursive: true, mode: stat.mode & 0o7777 });
-      await fs.chmod(target, stat.mode & 0o7777);
-      await applySafeOwnership(target, uid, gid);
-    } else if (stat.isFile()) {
-      await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
-      await fs.copyFile(absolutePath, target);
-      await fs.chmod(target, stat.mode & 0o7777);
-      await applySafeOwnership(target, uid, gid);
-      await fs.utimes(target, stat.atime, stat.mtime);
-    } else if (stat.isSymbolicLink()) {
-      const linkTarget = await fs.readlink(absolutePath);
-      await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
-      await fs.symlink(linkTarget, target);
-      await applySafeOwnership(target, uid, gid, true);
-    }
-  });
-}
-
-type WalkResult = void | 'skip';
-
-async function walkSafeTree(
-  root: string,
-  safetyRoot: string,
-  visitor: (
-    absolutePath: string,
-    relativePath: string,
-    stat: Stats,
-  ) => Promise<WalkResult>,
-): Promise<void> {
-  const resolvedRoot = path.resolve(root);
-  const resolvedSafetyRoot = path.resolve(safetyRoot);
-  assertContained(resolvedSafetyRoot, resolvedRoot, 'tree root');
-  const walk = async (current: string): Promise<void> => {
-    const stat = await fs.lstat(current);
-    const relativePath = normalizeRelative(path.relative(resolvedSafetyRoot, current));
-    if (stat.isSymbolicLink()) {
-      const target = await fs.readlink(current);
-      if (path.isAbsolute(target)) {
-        throw new Error(`Absolute symlink is not safe for microVM workspace: ${current}`);
-      }
-      assertContained(
-        resolvedSafetyRoot,
-        path.resolve(path.dirname(current), target),
-        `symlink target for ${current}`,
-      );
-    } else if (!stat.isFile() && !stat.isDirectory()) {
-      throw new Error(`Special filesystem entry is not safe for microVM workspace: ${current}`);
-    }
-    const result = await visitor(current, relativePath, stat);
-    if (!stat.isDirectory() || result === 'skip') return;
-    const entries = await fs.readdir(current);
-    entries.sort();
-    for (const entry of entries) await walk(path.join(current, entry));
-  };
-  await walk(resolvedRoot);
-}
-
-async function calculateTreeUsage(root: string): Promise<{ bytes: number; entries: number }> {
-  let bytes = 0;
-  let entries = 0;
-  await walkSafeTree(root, root, async (_absolutePath, relativePath, stat) => {
-    if (!relativePath) return;
-    entries += 1;
-    if (stat.isFile()) bytes += stat.size;
-  });
-  return { bytes, entries };
-}
-
-function entriesEqual(
-  left: MicrovmWorkspaceManifestEntry | undefined,
-  right: MicrovmWorkspaceManifestEntry | undefined,
-): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
-}
-
-function assertExactWorkspaceManifest(
-  expected: MicrovmWorkspaceManifest,
-  actual: MicrovmWorkspaceManifest,
-  label: string,
-): void {
-  const mismatches: string[] = [];
-  const paths = new Set([...expected.keys(), ...actual.keys()]);
-  for (const relativePath of paths) {
-    if (!entriesEqual(expected.get(relativePath), actual.get(relativePath))) {
-      mismatches.push(relativePath);
-    }
-  }
-  if (mismatches.length > 0) {
-    throw new Error(
-      `microVM ${label} diverged during staging at ${mismatches.slice(0, 20).join(', ')}` +
-      (mismatches.length > 20 ? ` and ${mismatches.length - 20} more paths` : ''),
-    );
-  }
-}
-
-function normalizeRelative(value: string): string {
-  return value.split(path.sep).join('/');
-}
-
-function assertContained(root: string, candidate: string, label: string): void {
-  const relative = path.relative(path.resolve(root), path.resolve(candidate));
-  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
-    throw new Error(`${label} escapes ${root}: ${candidate}`);
-  }
-}
-
-function assertSafeRunId(runId: string): void {
-  if (!/^[A-Za-z0-9-]{1,64}$/.test(runId)) {
-    throw new Error(`Unsafe microVM workspace run id: ${runId}`);
-  }
-}
-
-function assertDebugfsOperand(value: string, label: string): void {
-  if (/[\s"'\\;`\r\n]/.test(value)) {
-    throw new Error(`microVM ${label} is unsafe for debugfs commands: ${value}`);
-  }
-}
-
-async function applySafeOwnership(
-  target: string,
-  uid: number,
-  gid: number,
-  symbolicLink = false,
-): Promise<void> {
-  if (
-    !Number.isInteger(uid) ||
-    uid <= 0 ||
-    !Number.isInteger(gid) ||
-    gid <= 0 ||
-    uid > 0xffff_ffff ||
-    gid > 0xffff_ffff
-  ) {
-    throw new Error(`Invalid microVM workspace identity: ${uid}:${gid}`);
-  }
-  const currentUid = process.getuid?.();
-  const currentGid = process.getgid?.();
-  if (currentUid !== 0 && (currentUid !== uid || currentGid !== gid)) {
-    throw new Error(
-      `Cannot map microVM workspace ownership to ${uid}:${gid} as ` +
-      `${String(currentUid)}:${String(currentGid)}`,
-    );
-  }
-  if (symbolicLink) await fs.lchown(target, uid, gid);
-  else await fs.chown(target, uid, gid);
-}
-
-async function sha256File(filePath: string): Promise<string> {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(filePath)) hash.update(chunk as Buffer);
-  return hash.digest('hex');
 }
 
 function formatError(error: unknown): string {
