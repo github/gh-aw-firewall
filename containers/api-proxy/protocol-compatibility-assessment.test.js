@@ -86,7 +86,7 @@ describe('actual automatic fallback request assessment', () => {
       'hosted_tools', 'tool_choice', 'parallel_tool_calls', 'structured_output', 'token_limits',
       'streaming', 'unknown_fields', 'stateful_fields',
     ]],
-  ])('mixed feature rules retain ordered results for $source to $target', (request, reasons, features) => {
+  ])('mixed feature rules retain ordered results (case %#)', (request, reasons, features) => {
     const result = assessRequestCompatibility(request);
     expect(result.status).toBe('incompatible');
     expect(result.reasons.map(({ feature, code }) => `${feature}:${code}`)).toEqual(reasons);
