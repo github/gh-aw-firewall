@@ -35,6 +35,65 @@ const functionTool = () => ({
 
 describe('actual automatic fallback request assessment', () => {
   test.each([
+    [{
+      source: 'chat_completions', target: 'anthropic_messages',
+      body: { model: 'test', messages: [
+        { role: 'user', content: [
+          { type: 'text', text: '', cache_control: true },
+          { type: 'image_url', image_url: { url: 'http://example.test/x', detail: 'low', extra: 1 } },
+        ], extra: true },
+        { role: 'assistant', content: null, tool_calls: [
+          { type: 'function', id: '', function: { name: 'lookup', arguments: '[]' } },
+        ] },
+      ], tools: [{ type: 'function', function: { name: '', parameters: {} } }],
+      tool_choice: 'required', parallel_tool_calls: true, response_format: { type: 'json_object' },
+      max_tokens: 0, stream: 'yes', stream_options: { extra: true }, reasoning_effort: 4,
+      unknown: true, n: 2, logprobs: true },
+    }, [
+      'reasoning_fields:reasoning_automatic_requires_known_support', 'message_roles:unknown_nested_field',
+      'cache_controls:cache_controls_unverified', 'message_text:content_loss',
+      'image_input:unknown_nested_field', 'image_input:image_fields_lost', 'image_input:condition_unverified',
+      'function_tools:tool_shape_invalid', 'parallel_tool_calls:parallel_enablement_unverified',
+      'structured_output:translator_rejected', 'token_limits:token_limit_invalid',
+      'streaming:condition_unverified', 'transport_fields:stream_options_invalid',
+      'reasoning_fields:reasoning_unsupported', 'unknown_fields:translator_rejected',
+      'transport_fields:translator_rejected',
+    ], [
+      'reasoning_fields', 'message_roles', 'message_text', 'cache_controls', 'image_input',
+      'function_tools', 'tool_choice', 'parallel_tool_calls', 'structured_output', 'token_limits',
+      'streaming', 'transport_fields', 'unknown_fields',
+    ]],
+    [{
+      source: 'responses', target: 'chat_completions',
+      body: { model: 'test', input: [
+        { type: 'function_call', call_id: '', name: '', arguments: '' },
+        { type: 'message', role: 'user', content: [
+          { type: 'input_image', image_url: '', detail: 'bad' }, { type: 'input_text', text: 4 },
+        ] },
+      ], tools: [{ type: 'web_search' }], tool_choice: { type: 'function', name: '' },
+      parallel_tool_calls: 'yes', text: { format: { type: 'json_object', extra: 1 } },
+      max_output_tokens: 0, stream: 'yes', reasoning: { effort: 4 }, metadata: {}, store: true, unknown: true },
+    }, [
+      'reasoning_fields:reasoning_automatic_requires_known_support', 'function_tools:tool_shape_invalid',
+      'image_input:request_shape_unverified', 'image_input:condition_unverified',
+      'message_text:request_shape_unverified', 'hosted_tools:translator_rejected',
+      'tool_choice:tool_choice_invalid', 'parallel_tool_calls:condition_unverified',
+      'structured_output:structured_output_invalid', 'token_limits:token_limit_invalid',
+      'streaming:condition_unverified', 'reasoning_fields:reasoning_unsupported',
+      'unknown_fields:translator_rejected', 'stateful_fields:stateful_unsupported',
+    ], [
+      'reasoning_fields', 'message_roles', 'function_tools', 'message_text', 'image_input',
+      'hosted_tools', 'tool_choice', 'parallel_tool_calls', 'structured_output', 'token_limits',
+      'streaming', 'unknown_fields', 'stateful_fields',
+    ]],
+  ])('mixed feature rules retain ordered results for $source to $target', (request, reasons, features) => {
+    const result = assessRequestCompatibility(request);
+    expect(result.status).toBe('incompatible');
+    expect(result.reasons.map(({ feature, code }) => `${feature}:${code}`)).toEqual(reasons);
+    expect(result.features).toEqual(features);
+  });
+
+  test.each([
     ['chat-to-responses', chat(), 'chat_completions', 'responses', 'chat-to-responses-request'],
     ['responses-to-chat', responses(), 'responses', 'chat_completions', 'responses-to-chat-request'],
     ['chat-to-messages', chat(), 'chat_completions', 'anthropic_messages', 'chat-to-messages-request'],
