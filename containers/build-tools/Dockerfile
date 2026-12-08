@@ -54,7 +54,7 @@ RUN wget -q "https://github.com/cli/cli/archive/refs/tags/v${GH_VERSION}.tar.gz"
          '$1 == "dep" && $2 == "github.com/klauspost/compress" && $3 == version { found=1 } END { exit !found }' \
     && /tmp/cli-${GH_VERSION}/bin/gh --version
 
-FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 
 LABEL org.opencontainers.image.source="https://github.com/github/gh-aw-firewall"
 LABEL org.opencontainers.image.description="Build-tools sysroot for ARC/DinD agent containers"

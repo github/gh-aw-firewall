@@ -1,26 +1,18 @@
 import { randomBytes } from 'crypto';
 import * as net from 'net';
-import { constants as osConstants } from 'os';
 import type { Writable } from 'stream';
 import {
   GUEST_PROTOCOL_VERSION,
   GUEST_MAX_STREAM_CHUNK_BYTES,
-  GuestFrameDecoder,
   GuestProtocolError,
-  encodeGuestFrame,
-  type GuestErrorFrame,
   type GuestExecuteFrame,
   type GuestProtocolFrame,
   type GuestReadyFrame,
-  type GuestResultFrame,
 } from './guest-protocol';
-import { WorkflowCommandFilter } from './workflow-command-filter';
-import { writeWithBackpressure } from '../stream-utils';
-import {
-  GuestTransportError, classifyGuestRejection, type GuestExecutionDiagnostics, type GuestExecutionFailureReason,
-} from './execution-diagnostics';
-
-const GUEST_VSOCK_HANDSHAKE_LIMIT = 128;
+import { GuestTransportError, type GuestExecutionDiagnostics } from './execution-diagnostics';
+import { VsockFrameIO } from './vsock-frame-io';
+import { GuestExecutionError, VsockPendingExecution } from './vsock-pending-execution';
+export { GuestExecutionError, guestExecutionFailureReason } from './vsock-pending-execution';
 
 export interface MicrovmVsockClientOptions {
   readonly socketPath: string;
@@ -56,38 +48,6 @@ export interface GuestExecutionResult {
   readonly timedOut: boolean;
 }
 
-interface PendingExecution {
-  readonly requestId: string;
-  readonly stdout?: Writable;
-  readonly stderr?: Writable;
-  readonly rawStdout?: Writable;
-  readonly rawStderr?: Writable;
-  readonly stdoutFilter?: WorkflowCommandFilter;
-  readonly stderrFilter?: WorkflowCommandFilter;
-  readonly resolve: (result: GuestExecutionResult) => void;
-  readonly reject: (error: Error) => void;
-  hostTimedOut: boolean;
-  timeout?: NodeJS.Timeout;
-  cancellation?: NodeJS.Timeout;
-  readonly startedAt: number;
-  readonly diagnostics: GuestExecutionDiagnostics;
-  readonly onDiagnostics?: (value: GuestExecutionDiagnostics) => void;
-}
-
-export class GuestExecutionError extends Error {
-  constructor(readonly frame: GuestErrorFrame) {
-    super(`guest ${frame.code}: ${frame.message}`);
-    this.name = 'GuestExecutionError';
-  }
-}
-
-export function guestExecutionFailureReason(error: unknown): GuestExecutionFailureReason | undefined {
-  if (error instanceof GuestTransportError) return error.reason;
-  if (error instanceof GuestExecutionError) return 'guest-rejected';
-  if (error instanceof GuestProtocolError) return 'guest-protocol-error';
-  return undefined;
-}
-
 function socketFailure(error: NodeJS.ErrnoException): GuestTransportError {
   const code = error.code;
   return new GuestTransportError('guest-socket-error', 'guest socket failed',
@@ -106,13 +66,10 @@ export class MicrovmVsockClient {
   private readonly readTimeoutMs: number;
   private readonly writeTimeoutMs: number;
   private readonly cancellationGraceMs: number;
-  private readonly decoder = new GuestFrameDecoder();
+  private frameIO: VsockFrameIO | undefined;
   private socket: net.Socket | undefined;
   private ready: GuestReadyFrame | undefined;
-  private pending: PendingExecution | undefined;
-  private handshakeComplete = false;
-  private handshakeBuffer = Buffer.alloc(0);
-  private processing = Promise.resolve();
+  private readonly pending: VsockPendingExecution;
   private readyWaiter: {
     resolve: (frame: GuestReadyFrame) => void;
     reject: (error: Error) => void;
@@ -121,8 +78,6 @@ export class MicrovmVsockClient {
     resolve: () => void;
     reject: (error: Error) => void;
   } | undefined;
-  private frameReadTimeout: NodeJS.Timeout | undefined;
-
   constructor(private readonly options: MicrovmVsockClientOptions) {
     if (!Number.isInteger(options.guestPort) || options.guestPort < 1 || options.guestPort > 65_535) {
       throw new Error(`guest vsock port must be in 1-65535: ${options.guestPort}`);
@@ -131,15 +86,31 @@ export class MicrovmVsockClient {
     this.readTimeoutMs = options.readTimeoutMs ?? 30_000;
     this.writeTimeoutMs = options.writeTimeoutMs ?? 5_000;
     this.cancellationGraceMs = options.cancellationGraceMs ?? 2_000;
+    this.pending = new VsockPendingExecution({
+      pendingFrameBytes: () => this.frameIO?.pendingBytes ?? 0,
+      send: (frame) => this.send(frame),
+      fail: (error) => this.fail(error),
+      destroy: () => this.socket?.destroy(),
+      cancellationGraceMs: this.cancellationGraceMs,
+    });
   }
 
   async connect(): Promise<GuestReadyFrame> {
     if (this.socket) throw new Error('guest vsock client is already connected');
     const socket = net.createConnection({ path: this.options.socketPath });
     this.socket = socket;
-    socket.on('data', (chunk: Buffer) => this.onData(chunk));
-    socket.on('error', (error) => this.fail(socketFailure(error)));
-    socket.on('close', () => this.onClose());
+    this.frameIO = new VsockFrameIO(socket, this.readTimeoutMs, this.writeTimeoutMs, {
+      onFrame: (frame) => this.handleFrame(frame),
+      onError: (error) => this.fail(error),
+      onClose: () => this.onClose(),
+      socketError: socketFailure,
+      readTimeout: () => new GuestTransportError('guest-read-timeout',
+        `guest frame read timed out after ${this.readTimeoutMs}ms`),
+      writeTimeout: () => new GuestTransportError('guest-write-timeout',
+        `guest write timed out after ${this.writeTimeoutMs}ms`),
+      notWritable: () => new GuestTransportError('guest-not-writable', 'guest connection is not writable'),
+      isConnected: () => this.socket === socket,
+    });
     await withTimeout(
       new Promise<void>((resolve, reject) => {
         socket.once('connect', resolve);
@@ -148,7 +119,7 @@ export class MicrovmVsockClient {
       this.connectTimeoutMs,
       `guest vsock UDS connect timed out after ${this.connectTimeoutMs}ms`,
     );
-    await this.writeRaw(Buffer.from(`CONNECT ${this.options.guestPort}\n`, 'ascii'));
+    await this.frameIO.writeRaw(Buffer.from(`CONNECT ${this.options.guestPort}\n`, 'ascii'));
 
     return withTimeout(
       new Promise<GuestReadyFrame>((resolve, reject) => {
@@ -167,7 +138,7 @@ export class MicrovmVsockClient {
     if (!this.ready || !this.socket) {
       return Promise.reject(new Error('guest supervisor is not ready'));
     }
-    if (this.pending) {
+    if (this.pending.active) {
       return Promise.reject(new Error(
         `guest request ${this.pending.requestId} is still running`,
       ));
@@ -190,57 +161,10 @@ export class MicrovmVsockClient {
       ...(request.timeoutMs === undefined ? {} : { timeoutMs: request.timeoutMs }),
     };
 
-    return new Promise<GuestExecutionResult>((resolve, reject) => {
-      const pending: PendingExecution = {
-        requestId,
-        stdout: request.stdout,
-        stderr: request.stderr,
-        rawStdout: request.rawStdout,
-        rawStderr: request.rawStderr,
-        stdoutFilter: request.filterWorkflowCommands && request.stdout
-          ? new WorkflowCommandFilter()
-          : undefined,
-        stderrFilter: request.filterWorkflowCommands && request.stderr
-          ? new WorkflowCommandFilter()
-          : undefined,
-        resolve,
-        reject,
-        hostTimedOut: false,
-        startedAt: performance.now(),
-        onDiagnostics: request.onDiagnostics,
-        diagnostics: {
-          phase: 'sending', elapsedMs: 0, framesReceived: 0, stdoutBytes: 0,
-          stderrBytes: 0, pendingFrameBytes: 0, resultReceived: false,
-        },
-      };
-      this.pending = pending;
-      this.publishExecution(pending, 'sending');
-      if (request.timeoutMs !== undefined) {
-        pending.timeout = setTimeout(() => {
-          pending.hostTimedOut = true;
-          pending.diagnostics.timedOut = true;
-          this.publishExecution(pending, 'host-timeout');
-          void this.send({
-            version: GUEST_PROTOCOL_VERSION,
-            type: 'cancel',
-            requestId,
-            reason: `host timeout after ${request.timeoutMs}ms`,
-          }).catch((error) => this.fail(toError(error)));
-          pending.cancellation = setTimeout(() => {
-            if (this.pending !== pending) return;
-            void this.completeTimedOutPending(pending);
-          }, this.cancellationGraceMs);
-        }, request.timeoutMs);
-      }
-      void this.send(frame).then(() => {
-        if (this.pending !== pending) return;
-        pending.diagnostics.sendCompletedMs = Math.max(0, Math.round(performance.now() - pending.startedAt));
-        this.publishExecution(pending, 'sent');
-      }).catch((error) => this.fail(toError(error)));
-    });
+    return this.pending.start(request, requestId, frame);
   }
 
-  async writeStdin(data: Buffer, requestId = this.pending?.requestId): Promise<void> {
+  async writeStdin(data: Buffer, requestId = this.pending.requestId): Promise<void> {
     if (!requestId) throw new Error('No active guest request');
     for (let offset = 0; offset < data.length; offset += GUEST_MAX_STREAM_CHUNK_BYTES) {
       await this.send({
@@ -253,7 +177,7 @@ export class MicrovmVsockClient {
     }
   }
 
-  endStdin(requestId = this.pending?.requestId): Promise<void> {
+  endStdin(requestId = this.pending.requestId): Promise<void> {
     if (!requestId) return Promise.reject(new Error('No active guest request'));
     return this.send({
       version: GUEST_PROTOCOL_VERSION,
@@ -263,9 +187,9 @@ export class MicrovmVsockClient {
     });
   }
 
-  cancel(reason = 'host cancellation', requestId = this.pending?.requestId): Promise<void> {
+  cancel(reason = 'host cancellation', requestId = this.pending.requestId): Promise<void> {
     if (!requestId) return Promise.reject(new Error('No active guest request'));
-    if (this.pending?.requestId === requestId) this.publishExecution(this.pending, 'cancel');
+    this.pending.noteCancel(requestId);
     return this.send({
       version: GUEST_PROTOCOL_VERSION,
       type: 'cancel',
@@ -274,7 +198,7 @@ export class MicrovmVsockClient {
     });
   }
 
-  resize(columns: number, rows: number, requestId = this.pending?.requestId): Promise<void> {
+  resize(columns: number, rows: number, requestId = this.pending.requestId): Promise<void> {
     if (!requestId) return Promise.reject(new Error('No active guest request'));
     if (!this.ready?.capabilities.resize) {
       return Promise.reject(new Error('guest supervisor does not support TTY resize'));
@@ -290,7 +214,7 @@ export class MicrovmVsockClient {
 
   async shutdown(): Promise<void> {
     if (!this.socket) return;
-    if (this.pending) throw new Error('Cannot shut down guest while a request is running');
+    if (this.pending.active) throw new Error('Cannot shut down guest while a request is running');
     const requestId = 'shutdown';
     const acknowledgment = withTimeout(
       new Promise<void>((resolve, reject) => {
@@ -314,48 +238,8 @@ export class MicrovmVsockClient {
     this.socket = undefined;
   }
 
-  private onData(chunk: Buffer): void {
-    this.processing = this.processing.then(async () => {
-      let protocolData = chunk;
-      if (!this.handshakeComplete) {
-        this.handshakeBuffer = Buffer.concat([this.handshakeBuffer, chunk]);
-        if (this.handshakeBuffer.length > GUEST_VSOCK_HANDSHAKE_LIMIT) {
-          throw new Error('vsock CONNECT response exceeded 128 bytes');
-        }
-        const newline = this.handshakeBuffer.indexOf(0x0a);
-        if (newline === -1) return;
-        const response = this.handshakeBuffer.subarray(0, newline).toString('ascii');
-        if (!/^OK(?: \d+)?$/.test(response)) {
-          throw new Error(`vsock CONNECT failed: ${response}`);
-        }
-        this.handshakeComplete = true;
-        protocolData = this.handshakeBuffer.subarray(newline + 1);
-        this.handshakeBuffer = Buffer.alloc(0);
-      }
-      for (const frame of this.decoder.push(protocolData)) {
-        await this.handleFrame(frame);
-      }
-      clearTimeout(this.frameReadTimeout);
-      this.frameReadTimeout = undefined;
-      if (this.decoder.pendingBytes > 0) {
-        this.frameReadTimeout = setTimeout(() => {
-          this.fail(new GuestTransportError('guest-read-timeout',
-            `guest frame read timed out after ${this.readTimeoutMs}ms`));
-        }, this.readTimeoutMs);
-      }
-    }).catch((error) => this.fail(toError(error)));
-  }
-
   private async handleFrame(frame: GuestProtocolFrame): Promise<void> {
-    const pending = this.pending;
-    if (pending) {
-      pending.diagnostics.framesReceived += 1;
-      pending.diagnostics.lastFrameType = frame.type;
-      if (pending.diagnostics.firstResponseMs === undefined) {
-        pending.diagnostics.firstResponseMs = Math.max(0, Math.round(performance.now() - pending.startedAt));
-        this.publishExecution(pending, 'first-response');
-      }
-    }
+    this.pending.noteFrame(frame);
     if (frame.type === 'ready') {
       if (this.ready) throw new GuestProtocolError('invalid_frame', 'Duplicate ready frame');
       this.ready = frame;
@@ -365,40 +249,19 @@ export class MicrovmVsockClient {
     }
     if (frame.type === 'error') {
       const error = new GuestExecutionError(frame);
-      if (this.pending?.requestId === frame.requestId) {
-        this.rejectPending(error);
+      if (this.pending.requestId === frame.requestId) {
+        this.pending.reject(error);
       } else {
         this.fail(error);
       }
       return;
     }
     if (frame.type === 'stdout' || frame.type === 'stderr') {
-      const pending = this.requirePending(frame.requestId);
-      const data = Buffer.from(frame.data, 'base64');
-      pending.diagnostics[frame.type === 'stdout' ? 'stdoutBytes' : 'stderrBytes'] += data.length;
-      const destination = frame.type === 'stdout' ? pending.stdout : pending.stderr;
-      const rawDestination = frame.type === 'stdout' ? pending.rawStdout : pending.rawStderr;
-      const filter = frame.type === 'stdout' ? pending.stdoutFilter : pending.stderrFilter;
-      try {
-        if (rawDestination) await writeWithBackpressure(rawDestination, data);
-        if (destination) {
-          const presented = filter?.push(data) ?? data;
-          if (presented.length > 0) await writeWithBackpressure(destination, presented);
-        }
-      } catch {
-        throw new GuestTransportError('guest-output-failed', 'guest output failed');
-      }
+      await this.pending.output(frame);
       return;
     }
     if (frame.type === 'result') {
-      const pending = this.requirePending(frame.requestId);
-      pending.diagnostics.resultReceived = true;
-      pending.diagnostics.exitCode = frame.exitCode;
-      pending.diagnostics.signal = frame.signal === null || Object.prototype.hasOwnProperty.call(osConstants.signals, frame.signal)
-        || /^SIG(?:[1-9]|[1-5][0-9]|6[0-4])$/.test(frame.signal) ? frame.signal : null;
-      pending.diagnostics.timedOut = frame.timedOut;
-      await this.flushPendingOutput(pending);
-      this.completePending(frame);
+      await this.pending.result(frame);
       return;
     }
     if (frame.type === 'shutting_down') {
@@ -412,148 +275,26 @@ export class MicrovmVsockClient {
     );
   }
 
-  private requirePending(requestId: string): PendingExecution {
-    if (!this.pending || this.pending.requestId !== requestId) {
-      throw new GuestProtocolError(
-        'request_not_found',
-        `Unexpected guest request id: ${requestId}`,
-      );
-    }
-    return this.pending;
-  }
-
-  private completePending(frame: GuestResultFrame): void {
-    const pending = this.requirePending(frame.requestId);
-    if (pending.hostTimedOut) pending.diagnostics.timedOut = true;
-    this.publishExecution(pending, 'result');
-    clearTimeout(pending.timeout);
-    clearTimeout(pending.cancellation);
-    this.pending = undefined;
-    if (pending.hostTimedOut || frame.timedOut) {
-      pending.resolve({
-        requestId: frame.requestId,
-        exitCode: 124,
-        signal: frame.signal,
-        timedOut: true,
-      });
-      return;
-    }
-
-    pending.resolve({
-      requestId: frame.requestId,
-      exitCode: frame.exitCode ?? 128 + signalNumber(frame.signal),
-      signal: frame.signal,
-      timedOut: false,
-    });
-  }
-
-  private async flushPendingOutput(pending: PendingExecution): Promise<void> {
-    const streams = [
-      [pending.stdout, pending.stdoutFilter],
-      [pending.stderr, pending.stderrFilter],
-    ] as const;
-    for (const [destination, filter] of streams) {
-      if (!destination || !filter) continue;
-      const trailing = filter.finish();
-      try {
-        if (trailing.length > 0) await writeWithBackpressure(destination, trailing);
-      } catch {
-        throw new GuestTransportError('guest-output-failed', 'guest output failed');
-      }
-    }
-  }
-
-  private async completeTimedOutPending(pending: PendingExecution): Promise<void> {
-    try {
-      await this.flushPendingOutput(pending);
-      if (this.pending !== pending) return;
-      this.completePending({
-        version: GUEST_PROTOCOL_VERSION,
-        type: 'result',
-        requestId: pending.requestId,
-        exitCode: 124,
-        signal: null,
-        timedOut: true,
-      });
-      this.socket?.destroy();
-    } catch (error) {
-      this.fail(toError(error));
-    }
-  }
-
-  private rejectPending(error: Error): void {
-    if (!this.pending) return;
-    const pending = this.pending;
-    pending.diagnostics.failureReason = guestExecutionFailureReason(error);
-    if (error instanceof GuestTransportError) pending.diagnostics.socketCode = error.socketCode;
-    if (error instanceof GuestExecutionError) {
-      pending.diagnostics.protocolCode = error.frame.code;
-      pending.diagnostics.rejectionStage = classifyGuestRejection(error.frame.message);
-    }
-    if (error instanceof GuestProtocolError) pending.diagnostics.protocolCode = error.code;
-    this.publishExecution(pending, 'failed');
-    clearTimeout(pending.timeout);
-    clearTimeout(pending.cancellation);
-    this.pending = undefined;
-    void this.finishRejectedPending(pending, error);
-  }
-
-  private async finishRejectedPending(pending: PendingExecution, error: Error): Promise<void> {
-    try {
-      await this.flushPendingOutput(pending);
-    } catch {
-      // Preserve the transport/protocol error that terminated the request.
-    }
-    pending.reject(error);
-  }
-
   private send(frame: GuestProtocolFrame): Promise<void> {
-    if (!this.handshakeComplete) {
+    if (!this.frameIO) {
       return Promise.reject(new Error('vsock CONNECT handshake is not complete'));
     }
-    return this.writeRaw(encodeGuestFrame(frame));
-  }
-
-  private publishExecution(pending: PendingExecution, phase: GuestExecutionDiagnostics['phase']): void {
-    pending.diagnostics.phase = phase;
-    pending.diagnostics.elapsedMs = Math.max(0, Math.round(performance.now() - pending.startedAt));
-    pending.diagnostics.pendingFrameBytes = this.decoder.pendingBytes;
-    pending.onDiagnostics?.({ ...pending.diagnostics });
-  }
-
-  private writeRaw(data: Buffer): Promise<void> {
-    const socket = this.socket;
-    if (!socket || socket.destroyed || !socket.writable) {
-      return Promise.reject(new GuestTransportError('guest-not-writable', 'guest connection is not writable'));
-    }
-    return new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        reject(new GuestTransportError('guest-write-timeout',
-          `guest write timed out after ${this.writeTimeoutMs}ms`));
-        socket.destroy();
-      }, this.writeTimeoutMs);
-      socket.write(data, (error) => {
-        clearTimeout(timeout);
-        if (error) reject(socketFailure(error));
-        else resolve();
-      });
-    });
+    return this.frameIO.send(frame);
   }
 
   private fail(error: Error): void {
-    clearTimeout(this.frameReadTimeout);
-    this.frameReadTimeout = undefined;
+    this.frameIO?.clearReadTimeout();
     this.readyWaiter?.reject(error);
     this.readyWaiter = undefined;
     this.shutdownWaiter?.reject(error);
     this.shutdownWaiter = undefined;
-    this.rejectPending(error);
+    this.pending.reject(error);
     if (this.socket && !this.socket.destroyed) this.socket.destroy();
   }
 
   private onClose(): void {
-    if (this.pending) {
-      this.rejectPending(new GuestTransportError('guest-disconnected',
+    if (this.pending.active) {
+      this.pending.reject(new GuestTransportError('guest-disconnected',
         `guest disconnected while request ${this.pending.requestId} was running`,
       ));
     }
@@ -578,15 +319,4 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string)
       },
     );
   });
-}
-
-function signalNumber(signal: string | null): number {
-  if (!signal) return 0;
-  const numericFallback = /^SIG(\d+)$/.exec(signal);
-  if (numericFallback) return Number(numericFallback[1]);
-  return osConstants.signals[signal as keyof typeof osConstants.signals] ?? 0;
-}
-
-function toError(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error));
 }

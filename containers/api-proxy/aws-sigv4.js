@@ -85,7 +85,7 @@ function formatAmzDate(date) {
 function signAwsRequest({
   credentials,
   region,
-  service = 'bedrock-runtime',
+  service = 'bedrock',
   method,
   path,
   headers = {},
