@@ -521,10 +521,10 @@ describe('experimental Cloud Hypervisor enclave smoke workflow', () => {
     const branchSteps = compiled.jobs.agent.steps.filter(step =>
       ['Setup Node.js', 'Install awf dependencies', 'Build awf', 'Install awf binary (local)'].includes(step.name ?? ''));
     expect(branchSteps).toHaveLength(4);
-    const nodeSetupAction = 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1';
+    const nodeSetupAction = 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce';
     expect(branchSteps[0].uses).toBe(nodeSetupAction);
     for (const buildSteps of [buildLocalInstallSteps, buildBranchEnclaveInstallSteps]) {
-      expect(buildSteps('      ')).toContain(`uses: ${nodeSetupAction} # v7.1.0`);
+      expect(buildSteps('      ')).toContain(`uses: ${nodeSetupAction} # v7.2.0`);
     }
     for (const step of branchSteps) {
       expect(step.if).toBe("github.event_name == 'workflow_dispatch' && github.repository == 'github/gh-aw-firewall' && github.ref_type == 'branch' && github.ref != 'refs/heads/main'");
