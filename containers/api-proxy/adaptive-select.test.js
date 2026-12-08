@@ -558,6 +558,229 @@ describe('simplified selector and last_ok incumbent guard', () => {
     });
   });
 
+  it('serves the untried ordinary pick provisionally when an off-rank incumbent leaves no winners', () => {
+    const rank = [
+      'github-copilot/model-a@high',
+      'github-copilot/model-b@high',
+      'github-copilot/model-c@high',
+    ];
+
+    expect(selectAdaptive({
+      summary: minimalSummary({ incumbent: 'github-copilot/model-e@high', pairs: [] }),
+      rank,
+      job,
+      price,
+    })).toMatchObject({
+      role: 'serve',
+      selected: 'github-copilot/model-a@high',
+      ordinary: 'github-copilot/model-a@high',
+      incumbent: { before: 'github-copilot/model-e@high', after: 'github-copilot/model-e@high' },
+      costs: {},
+      concurrency: { turn: true, in_flight: 0, capacity: null },
+      reason: 'no_challenger',
+    });
+  });
+
+  it('keeps serving the failed provisional baseline when exploration is paused, off-turn, or a rerun', () => {
+    const rank = [
+      'github-copilot/model-a@high',
+      'github-copilot/model-b@high',
+      'github-copilot/model-c@high',
+      'github-copilot/model-d@high',
+    ];
+    const failedFirst = minimalSummary({
+      incumbent: null,
+      pairs: [
+        minimalPair('github-copilot/model-a@high', {
+          wins: 0, losses: 1, runs: 1, credits: 12, model_credits: 12, bills: 1, tokens, tests: 0, last_ok: false,
+        }),
+      ],
+    });
+
+    expect(selectAdaptive({
+      summary: { ...failedFirst, explore: minimalExplore({ allowed: false, reason: 'unexplained_runs' }) },
+      rank,
+      job,
+      price,
+    })).toMatchObject({
+      role: 'serve',
+      selected: 'github-copilot/model-a@high',
+      incumbent: { before: null, after: null },
+      concurrency: { turn: true, in_flight: 0, capacity: 1 },
+      reason: 'explore_denied',
+    });
+
+    const rerunJob = { ...job, attempt: 2 };
+    expect(selectAdaptive({
+      summary: { ...failedFirst, run: { ...failedFirst.run, attempt: 2 } },
+      rank,
+      job: rerunJob,
+      price,
+    })).toMatchObject({
+      role: 'serve',
+      selected: 'github-copilot/model-a@high',
+      incumbent: { before: null, after: null },
+      concurrency: { turn: true, in_flight: 0, capacity: 1 },
+      reason: 'attempt_not_first',
+    });
+
+    expect(selectAdaptive({
+      summary: { ...failedFirst, explore: minimalExplore({ turn: false }) },
+      rank,
+      job,
+      price,
+    })).toMatchObject({
+      role: 'serve',
+      selected: 'github-copilot/model-a@high',
+      incumbent: { before: null, after: null },
+      concurrency: { turn: false, in_flight: 0, capacity: 1 },
+      reason: 'no_turn',
+    });
+  });
+
+  it('tests the next shortlist rival on a failed unpriceable provisional baseline when legacy summary omits last_ok', () => {
+    const rank = [
+      'github-copilot/model-a@high',
+      'github-copilot/model-b@high',
+      'github-copilot/model-c@high',
+    ];
+    expect(selectAdaptive({
+      summary: minimalSummary({
+        incumbent: null,
+        pairs: [
+          minimalPair('github-copilot/model-a@high', { wins: 0, losses: 1, runs: 1 }),
+        ],
+      }),
+      rank,
+      job,
+      price,
+    })).toMatchObject({
+      role: 'test',
+      selected: 'github-copilot/model-b@high',
+      incumbent: { before: null, after: null },
+      costs: {},
+      concurrency: { turn: true, in_flight: 0, capacity: 1 },
+      reason: 'challenger_hopeful_clears_need',
+    });
+  });
+
+  it('scores shortlist rivals when an unmeasured failed provisional baseline has a zero-cost tariff', () => {
+    const rank = [
+      'github-copilot/model-a@high',
+      'github-copilot/model-b@high',
+      'github-copilot/model-c@high',
+    ];
+    const zeroBaselinePrice = pair => ({
+      'github-copilot/model-a@high': 0,
+      'github-copilot/model-b@high': 1000,
+      'github-copilot/model-c@high': 1,
+    }[pair] ?? null);
+
+    expect(selectAdaptive({
+      summary: minimalSummary({
+        incumbent: null,
+        pairs: [
+          minimalPair('github-copilot/model-a@high', {
+            wins: 0, losses: 1, runs: 1, credits: null, model_credits: null, bills: 0, tokens, tests: 0, last_ok: false,
+          }),
+        ],
+      }),
+      rank,
+      job,
+      price: zeroBaselinePrice,
+    })).toMatchObject({
+      role: 'test',
+      selected: 'github-copilot/model-c@high',
+      incumbent: { before: null, after: null },
+      costs: {
+        'github-copilot/model-a@high': { credits: 0, basis: 'estimated' },
+        'github-copilot/model-b@high': { credits: 1000, basis: 'estimated' },
+        'github-copilot/model-c@high': { credits: 1, basis: 'estimated' },
+      },
+      concurrency: { turn: true, in_flight: 0, capacity: 1 },
+      reason: 'challenger_hopeful_clears_need',
+    });
+  });
+
+  it('keeps an unmeasured zero-tariff incumbent when exploration is paused', () => {
+    const incumbent = 'github-copilot/model-a@high';
+    const rival = 'github-copilot/model-b@high';
+    expect(selectAdaptive({
+      summary: minimalSummary({
+        incumbent,
+        explore: minimalExplore({ allowed: false, reason: 'unexplained_runs' }),
+        pairs: [
+          minimalPair(incumbent, { wins: 1, losses: 5, runs: 6, tokens }),
+          minimalPair(rival, { wins: 2, runs: 2, credits: 1, bills: 1 }),
+        ],
+      }),
+      rank: [incumbent, rival],
+      job,
+      price: pair => pair === incumbent ? 0 : 1,
+    })).toMatchObject({
+      role: 'serve',
+      selected: incumbent,
+      incumbent: { before: incumbent, after: incumbent },
+      reason: 'no_challenger',
+    });
+  });
+
+  it('skips direct takeover on a provisional baseline and promotes once a candidate earns a counted win', () => {
+    const rank = [
+      'github-copilot/model-b@high',
+      'github-copilot/model-c@high',
+      'github-copilot/model-e@high',
+      'github-copilot/model-a@high',
+    ];
+    const zeroWinRival = minimalPair('github-copilot/model-a@high', {
+      wins: 0, losses: 1, runs: 1, credits: 12, model_credits: 12, bills: 1, tokens, tests: 20,
+    });
+    const strugglingBaseline = minimalPair('github-copilot/model-b@high', {
+      wins: 0, losses: 5, runs: 5, credits: 28, model_credits: 28, bills: 5, tokens, tests: 0, last_ok: false,
+    });
+
+    // Provisional baseline: no direct takeover and off-shortlist tried pair is not priced/compared
+    const provisionalReceipt = selectAdaptive({
+      summary: minimalSummary({
+        incumbent: null,
+        explore: minimalExplore({ turn: false }),
+        pairs: [strugglingBaseline, zeroWinRival],
+      }),
+      rank,
+      job,
+      price,
+    });
+    expect(provisionalReceipt).toMatchObject({
+      role: 'serve',
+      selected: 'github-copilot/model-b@high',
+      incumbent: { before: null, after: null },
+      reason: 'no_turn',
+    });
+    expect(provisionalReceipt.costs).not.toHaveProperty('github-copilot/model-a@high');
+
+    // Once that rival earns a counted win with last_ok !== false while no incumbent exists, it promotes normally
+    const promotedReceipt = selectAdaptive({
+      summary: minimalSummary({
+        incumbent: null,
+        pairs: [
+          strugglingBaseline,
+          minimalPair('github-copilot/model-a@high', {
+            wins: 1, losses: 0, runs: 1, credits: 12, model_credits: 12, bills: 1, tokens, tests: 1, last_ok: true,
+          }),
+        ],
+      }),
+      rank: ['github-copilot/model-b@high', 'github-copilot/model-a@high'],
+      job,
+      price,
+    });
+    expect(promotedReceipt).toMatchObject({
+      role: 'serve',
+      selected: 'github-copilot/model-a@high',
+      incumbent: { before: null, after: 'github-copilot/model-a@high' },
+      reason: 'incumbent_chosen',
+    });
+  });
+
   it.each([
     ['string last_ok', 'false'],
     ['numeric last_ok', 0],

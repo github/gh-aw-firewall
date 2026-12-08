@@ -203,7 +203,7 @@ describe('AwsOidcTokenProvider', () => {
     });
 
     expect(headers.Authorization).toContain(
-      'Credential=AKIDEXAMPLE/20240102/us-east-1/bedrock-runtime/aws4_request',
+      'Credential=AKIDEXAMPLE/20240102/us-east-1/bedrock/aws4_request',
     );
     expect(headers['x-amz-security-token']).toBe('session-token');
     provider.shutdown();

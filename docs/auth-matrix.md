@@ -749,14 +749,14 @@ Azure, AWS, GCP and Databricks OIDC credentials (`AWF_AUTH_PROVIDER=azure|aws|gc
 **Token exchange:** `GET https://sts.<region>.amazonaws.com/?Action=AssumeRoleWithWebIdentity`  
 **Result:** Temporary credentials (AccessKeyId, SecretAccessKey, SessionToken), cached and refreshed by `AwsOidcTokenProvider`
 
-**Request signing:** SigV4 with service `bedrock-runtime`, applied after body transforms and repeated for retries
+**Request signing:** SigV4 with service `bedrock`, applied after body transforms and repeated for retries
 
 **Implementation:** `containers/api-proxy/aws-oidc-token-provider.js`, `containers/api-proxy/aws-sigv4.js`
 
 **Official docs:** https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_oidc.html
 
 :::note[Signing boundary and fail-closed behavior]
-The request layer signs the HTTP method, canonical path and sorted query, final body SHA-256, exact regional Bedrock Runtime host, region, and `bedrock-runtime` service. It includes the STS session token and re-signs retries. Missing/expired credentials return `503` without opening an upstream connection. To prevent credential disclosure, other target hosts and WebSocket upgrades are rejected.
+The request layer signs the HTTP method, canonical path and sorted query, final body SHA-256, exact regional Bedrock Runtime host, region, and `bedrock` service. It includes the STS session token and re-signs retries. Missing/expired credentials return `503` without opening an upstream connection. To prevent credential disclosure, other target hosts and WebSocket upgrades are rejected.
 :::
 
 ### GCP (Workload Identity Federation)

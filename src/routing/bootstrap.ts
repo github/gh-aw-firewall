@@ -118,6 +118,56 @@ function assertRoutingRootDoesNotOverlapAgentMounts(config: WrapperConfig, root:
   }
 }
 
+type PrivateRoutingJsonRead =
+  | { status: 'present'; value: unknown }
+  | { status: 'missing' | 'open-error' | 'not-regular' | 'oversized' | 'short-read' | 'invalid-json' }
+  | { status: 'read-error'; error: unknown };
+
+function readPrivateRoutingJson(
+  filename: string,
+  maxBytes: number,
+  policy: 'stat-sized' | 'detect-growth',
+): PrivateRoutingJsonRead {
+  let descriptor: number;
+  try {
+    descriptor = fs.openSync(
+      filename,
+      fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | (fs.constants.O_NOFOLLOW ?? 0),
+    );
+  } catch (error) {
+    return { status: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'open-error' };
+  }
+  try {
+    const stat = fs.fstatSync(descriptor);
+    if (!stat.isFile() || stat.nlink !== 1) return { status: 'not-regular' };
+    if (stat.size > maxBytes) return { status: 'oversized' };
+
+    const detectGrowth = policy === 'detect-growth';
+    const buffer = Buffer.alloc(detectGrowth ? maxBytes + 1 : stat.size);
+    let length = 0;
+    while (length < buffer.length) {
+      const count = fs.readSync(descriptor, buffer, length, buffer.length - length, null);
+      if (count === 0) break;
+      length += count;
+    }
+    if (detectGrowth && length > maxBytes) return { status: 'oversized' };
+    // The zero-filled tail of a short stat-sized result could never parse as JSON.
+    if (!detectGrowth && length !== buffer.length) return { status: 'short-read' };
+
+    const bytes = detectGrowth ? buffer.subarray(0, length) : buffer;
+    try {
+      const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+      return { status: 'present', value };
+    } catch {
+      return { status: 'invalid-json' };
+    }
+  } catch (error) {
+    return { status: 'read-error', error };
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
+
 type StagedAdaptiveSummary =
   | { status: 'present'; summary: unknown }
   | { status: 'missing' }
@@ -128,35 +178,9 @@ type StagedAdaptiveSummary =
  * the proxy's decision; the host records only whether it found a parsable file.
  */
 function readAdaptiveSummary(source: string): StagedAdaptiveSummary {
-  let descriptor: number;
-  try {
-    descriptor = fs.openSync(
-      source,
-      fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | (fs.constants.O_NOFOLLOW ?? 0),
-    );
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? { status: 'missing' } : { status: 'invalid' };
-  }
-  try {
-    const stat = fs.fstatSync(descriptor);
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_ADAPTIVE_SUMMARY_BYTES) return { status: 'invalid' };
-    const buffer = Buffer.alloc(MAX_ADAPTIVE_SUMMARY_BYTES + 1);
-    let length = 0;
-    while (length < buffer.length) {
-      const count = fs.readSync(descriptor, buffer, length, buffer.length - length, null);
-      if (count === 0) break;
-      length += count;
-    }
-    if (length > MAX_ADAPTIVE_SUMMARY_BYTES) return { status: 'invalid' };
-    return {
-      status: 'present',
-      summary: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, length))),
-    };
-  } catch {
-    return { status: 'invalid' };
-  } finally {
-    fs.closeSync(descriptor);
-  }
+  const read = readPrivateRoutingJson(source, MAX_ADAPTIVE_SUMMARY_BYTES, 'detect-growth');
+  if (read.status === 'present') return { status: 'present', summary: read.value };
+  return { status: read.status === 'missing' ? 'missing' : 'invalid' };
 }
 
 /**
@@ -231,44 +255,29 @@ function assertRoutingHostSupported(config: WrapperConfig): void {
 }
 
 function readPrivateConversation(source: string): unknown {
-  let descriptor: number;
-  try {
-    descriptor = fs.openSync(
-      source,
-      fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | (fs.constants.O_NOFOLLOW ?? 0),
-    );
-  } catch {
-    throw new Error('The routing conversation is unavailable');
-  }
-  try {
-    const stat = fs.fstatSync(descriptor);
-    if (!stat.isFile() || stat.nlink !== 1) {
-      throw new Error('The routing conversation must be a regular file');
-    }
-    if (stat.size > MAX_CONVERSATION_BYTES) {
-      throw new Error(`The routing conversation exceeds ${MAX_CONVERSATION_BYTES} bytes`);
-    }
-    const buffer = Buffer.alloc(stat.size);
-    let offset = 0;
-    while (offset < buffer.length) {
-      const count = fs.readSync(descriptor, buffer, offset, buffer.length - offset, null);
-      if (count === 0) break;
-      offset += count;
-    }
-    if (offset !== buffer.length) {
+  const read = readPrivateRoutingJson(source, MAX_CONVERSATION_BYTES, 'stat-sized');
+  switch (read.status) {
+    case 'missing':
+    case 'open-error':
+    case 'short-read':
       throw new Error('The routing conversation is unavailable');
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(buffer));
-      validateConversation(parsed);
-    } catch {
-      throw new Error('The routing conversation is invalid');
-    }
-    return parsed;
-  } finally {
-    fs.closeSync(descriptor);
+    case 'not-regular':
+      throw new Error('The routing conversation must be a regular file');
+    case 'oversized':
+      throw new Error(`The routing conversation exceeds ${MAX_CONVERSATION_BYTES} bytes`);
+    case 'read-error':
+      throw read.error;
+    case 'present':
+      try {
+        validateConversation(read.value);
+        return read.value;
+      } catch {
+        break;
+      }
+    case 'invalid-json':
+      break;
   }
+  throw new Error('The routing conversation is invalid');
 }
 
 function ensurePrivateDir(dir: string): void {
@@ -358,35 +367,15 @@ export function stageRoutingConversation(config: WrapperConfig): ModelRoutingBoo
 }
 
 function readRoutingResultFile(filename: string): RoutingResultRead {
-  let descriptor: number;
-  try {
-    descriptor = fs.openSync(
-      filename,
-      fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | (fs.constants.O_NOFOLLOW ?? 0),
-    );
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { found: false };
+  const read = readPrivateRoutingJson(filename, MAX_RESULT_BYTES, 'stat-sized');
+  if (read.status === 'missing') return { found: false };
+  if (read.status === 'open-error') {
     throw toRoutingFailureExit('Model routing result could not be read');
   }
-  try {
-    const stat = fs.fstatSync(descriptor);
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_RESULT_BYTES) {
-      throw toRoutingFailureExit('Model routing result is invalid');
-    }
-    const buffer = Buffer.alloc(stat.size);
-    let offset = 0;
-    while (offset < buffer.length) {
-      const count = fs.readSync(descriptor, buffer, offset, buffer.length - offset, null);
-      if (count === 0) break;
-      offset += count;
-    }
-    return { found: true, value: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(buffer)) };
-  } catch (error) {
-    if (error instanceof RoutingFailureExitError) throw error;
+  if (read.status !== 'present') {
     throw toRoutingFailureExit('Model routing result is invalid');
-  } finally {
-    fs.closeSync(descriptor);
   }
+  return { found: true, value: read.value };
 }
 
 function isFailureRecord(value: unknown): value is RoutingFailureRecord {
@@ -424,8 +413,15 @@ function isSelectionRecord(value: unknown): boolean {
     sourceValid && reasonValid && tierValid;
 }
 
-function routingFailureMessage(record: RoutingFailureRecord): string {
-  return `Model routing failed (${record.code}): ${record.detail}`;
+function checkRoutingFailure(outputDir: string, filename: 'failure.json' | 'runtime-failure.json'): void {
+  const failure = readRoutingResultFile(path.join(outputDir, filename));
+  if (!failure.found) return;
+  if (!isFailureRecord(failure.value)) {
+    const kind = filename === 'runtime-failure.json' ? 'runtime failure' : 'failure';
+    throw toRoutingFailureExit(`Model routing ${kind} result is invalid`);
+  }
+  const { code, detail } = failure.value;
+  throw toRoutingFailureExit(`Model routing failed (${code}): ${detail}`);
 }
 
 function sleep(ms: number): Promise<void> {
@@ -439,11 +435,7 @@ export async function waitForRoutingSelection(
   if (!state) return;
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const failure = readRoutingResultFile(path.join(state.outputDir, 'failure.json'));
-    if (failure.found) {
-      if (isFailureRecord(failure.value)) throw toRoutingFailureExit(routingFailureMessage(failure.value));
-      throw toRoutingFailureExit('Model routing failure result is invalid');
-    }
+    checkRoutingFailure(state.outputDir, 'failure.json');
     const selection = readRoutingResultFile(path.join(state.outputDir, 'selection.json'));
     if (selection.found) {
       if (!isSelectionRecord(selection.value)) throw toRoutingFailureExit('Model routing selection result is invalid');
@@ -458,16 +450,8 @@ export async function waitForRoutingSelection(
 
 export function verifyRoutingCompletion(state: ModelRoutingBootstrapState | undefined): void {
   if (!state) return;
-  const failure = readRoutingResultFile(path.join(state.outputDir, 'failure.json'));
-  if (failure.found) {
-    if (isFailureRecord(failure.value)) throw toRoutingFailureExit(routingFailureMessage(failure.value));
-    throw toRoutingFailureExit('Model routing failure result is invalid');
-  }
-  const runtimeFailure = readRoutingResultFile(path.join(state.outputDir, 'runtime-failure.json'));
-  if (runtimeFailure.found) {
-    if (isFailureRecord(runtimeFailure.value)) throw toRoutingFailureExit(routingFailureMessage(runtimeFailure.value));
-    throw toRoutingFailureExit('Model routing runtime failure result is invalid');
-  }
+  checkRoutingFailure(state.outputDir, 'failure.json');
+  checkRoutingFailure(state.outputDir, 'runtime-failure.json');
   const selection = readRoutingResultFile(path.join(state.outputDir, 'selection.json'));
   if (!selection.found || !isSelectionRecord(selection.value)) {
     throw toRoutingFailureExit('Model routing selection result is invalid');

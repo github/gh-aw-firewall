@@ -48,10 +48,25 @@ function workDirFor(tempDir: string): string {
   return path.join(tempDir, `work-${path.basename(tempDir)}`);
 }
 
+const conversation = [{ role: 'user', parts: [{ text: 'please fix the tests' }] }];
+
 function writeConversation(filename: string): void {
-  fs.writeFileSync(filename, JSON.stringify([
-    { role: 'user', parts: [{ text: 'please fix the tests' }] },
-  ]));
+  fs.writeFileSync(filename, JSON.stringify(conversation));
+}
+
+function changeFileAfterStat(filename: string, before: string, after: string): void {
+  fs.writeFileSync(filename, before);
+  const { dev, ino } = fs.statSync(filename);
+  const nodeFs = jest.requireActual<typeof fs>('fs');
+  const fstat = nodeFs.fstatSync;
+  const spy = jest.spyOn(nodeFs, 'fstatSync').mockImplementation((...args) => {
+    const stat = fstat(...args);
+    if (stat.dev === dev && stat.ino === ino) {
+      spy.mockRestore();
+      fs.writeFileSync(filename, after);
+    }
+    return stat;
+  });
 }
 
 describe('routing bootstrap', () => {
@@ -70,6 +85,7 @@ describe('routing bootstrap', () => {
   });
 
   afterEach(() => {
+    jest.restoreAllMocks();
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
@@ -157,6 +173,19 @@ describe('routing bootstrap', () => {
       expect(stageWithSummary(prepare)).toEqual(envelope);
     });
 
+    it('stages the available JSON when the summary shrinks after stat', () => {
+      expect(stageWithSummary(file => changeFileAfterStat(file, '{} ', '{}')))
+        .toEqual({ status: 'present', summary: {} });
+    });
+
+    it('stages a 32 KiB summary but rejects it if it grows past that cap after stat', () => {
+      const atCap = '{}'.padEnd(32_768);
+      expect(stageWithSummary(file => fs.writeFileSync(file, atCap)))
+        .toEqual({ status: 'present', summary: {} });
+      expect(stageWithSummary(file => changeFileAfterStat(file, atCap, `${atCap} `)))
+        .toEqual({ status: 'invalid' });
+    });
+
     it('refuses a summary in an agent-visible path', () => {
       const conversationFile = path.join(tempDir, 'conversation.json');
       writeConversation(conversationFile);
@@ -215,6 +244,21 @@ describe('routing bootstrap', () => {
 
     fs.writeFileSync(conversationFile, Buffer.alloc(1_048_577, 65));
     expect(() => stageRoutingConversation(config)).toThrow('The routing conversation exceeds 1048576 bytes');
+  });
+
+  it('reports a conversation that shrinks after stat as unavailable', () => {
+    const file = path.join(tempDir, 'conversation.json');
+    const json = JSON.stringify(conversation);
+    changeFileAfterStat(file, `${json} `, json);
+    expect(() => routingBootstrapTestHelpers.readPrivateConversation(file))
+      .toThrow(new Error('The routing conversation is unavailable'));
+  });
+
+  it('only reads the stat-sized conversation when it grows past 1 MiB after stat', () => {
+    const file = path.join(tempDir, 'conversation.json');
+    const atCap = JSON.stringify(conversation).padEnd(1_048_576);
+    changeFileAfterStat(file, atCap, `${atCap} `);
+    expect(routingBootstrapTestHelpers.readPrivateConversation(file)).toEqual(conversation);
   });
 
   it('refuses an unpinned default router image before staging', () => {
@@ -393,6 +437,44 @@ describe('routing bootstrap', () => {
       schema: 'awf-routing-complete/v1',
     }));
     expect(() => verifyRoutingCompletion(state)).not.toThrow();
+  });
+
+  it.each([
+    ['failure.json', '{}', 'Model routing failure result is invalid'],
+    ['runtime-failure.json', '{}', 'Model routing runtime failure result is invalid'],
+    ['failure.json', '{', 'Model routing result is invalid'],
+    ['runtime-failure.json', '{', 'Model routing result is invalid'],
+  ])('reports %s containing %p with exit 78', async (filename, contents, message) => {
+    const state = {
+      root: tempDir,
+      inputDir: path.join(tempDir, 'input'),
+      outputDir: tempDir,
+      inputFile: path.join(tempDir, 'input/conversation.json'),
+      containerInputFile: '/run/awf-routing/input/conversation.json',
+      containerOutputDir: '/run/awf-routing/output',
+    };
+    fs.writeFileSync(path.join(state.outputDir, filename), contents);
+    await expect(waitForRoutingSelection(state, 0)).rejects.toMatchObject({
+      exitCode: 78,
+      message: filename === 'failure.json' ? message : 'Model routing selection timed out',
+    });
+    await expect(async () => verifyRoutingCompletion(state)).rejects.toMatchObject({ exitCode: 78, message });
+  });
+
+  it('reports a routing result that shrinks after stat as invalid', () => {
+    const file = path.join(tempDir, 'selection.json');
+    changeFileAfterStat(file, '{} ', '{}');
+    expect(() => routingBootstrapTestHelpers.readRoutingResultFile(file))
+      .toThrow(new RoutingFailureExitError('Model routing result is invalid'));
+  });
+
+  it('only reads the stat-sized result when it grows past 16 KiB after stat', () => {
+    const file = path.join(tempDir, 'selection.json');
+    const atCap = '{}'.padEnd(16_384);
+    changeFileAfterStat(file, atCap, `${atCap} `);
+    expect(routingBootstrapTestHelpers.readRoutingResultFile(file)).toEqual({ found: true, value: {} });
+    expect(() => routingBootstrapTestHelpers.readRoutingResultFile(file))
+      .toThrow(new RoutingFailureExitError('Model routing result is invalid'));
   });
 
   it('keeps result-file validation helpers closed to malformed records', () => {
