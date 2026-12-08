@@ -4,11 +4,11 @@ ARG GUEST_BASE_IMAGE=awf-cloud-hypervisor-guest-base:build
 ARG BUILD_TOOLS_IMAGE=awf-build-tools
 ARG ENCLAVE_AGENT_IMAGE=awf-enclave-agent
 
-FROM node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS node-runtime
+FROM node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS node-runtime
 FROM ${BUILD_TOOLS_IMAGE} AS build-tools
 FROM ${ENCLAVE_AGENT_IMAGE} AS copilot-runtime
 
-FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS guest-base
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS guest-base
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
       ca-certificates python3 bash coreutils findutils grep sed gawk \

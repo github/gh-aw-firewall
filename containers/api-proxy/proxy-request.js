@@ -9,13 +9,10 @@
 
 const http = require('http');
 const https = require('https');
-const { getCatalogueLoader } = require('./catalogue-loader');
-const { captureRuntimePricing } = require('./runtime-model-catalog');
-const { pinRequestEligibility } = require('./model-eligibility');
 const { HTTPS_PROXY, proxyAgent } = require('./http-client');
 const { createBodyHandler, sleep, _setSleepForTests, _resetSleepForTests } = require('./body-handler');
 const { generateRequestId, sanitizeForLog, logRequest, logRequestShape } = require('./logging');
-const { isValidRequestId, buildRequestHeaders } = require('./request-headers');
+const { isValidRequestId } = require('./request-headers');
 const { createSendUpstreamRequest } = require('./upstream-http');
 const metrics = require('./metrics');
 const rateLimiter = require('./rate-limiter');
@@ -29,7 +26,6 @@ const {
 } = require('./deprecated-header-tracker');
 const { extractBillingHeaders } = require('./billing-headers');
 const { createUpstreamResponseHandlers } = require('./upstream-response');
-const { replaceUpstreamEndpoint } = require('./wire-api-compat');
 const { createRateLimitChecker } = require('./rate-limit');
 const { createProxyWebSocket } = require('./websocket-proxy');
 const {
@@ -77,10 +73,11 @@ const {
   getModelPolicyBlockState,
   buildModelPolicyError,
 } = require('./guards/model-policy-guard');
-const { enforceGuards, getCurrentGuardChecks } = require('./proxy-guards');
-const { isGithubCopilotCatalogTarget } = require('./providers/copilot-auth');
-const { TRUSTED_SERVICE } = require('./trusted-service');
-const { rememberInjectedCredentials } = require('./credential-protection');
+const { getCurrentGuardChecks } = require('./proxy-guards');
+const { pinRequestContext } = require('./proxy-request-context');
+const { startRequestTelemetry, recordRequestFailure } = require('./proxy-request-telemetry');
+const { getTransformErrorResponse } = require('./proxy-request-transform-error');
+const { dispatchRequest } = require('./proxy-request-dispatch');
 
 // ── Optional token tracker (graceful degradation when not bundled) ────────────
 let trackTokenUsage;
@@ -123,15 +120,6 @@ try {
 
 /** Shared RateLimiter instance. */
 const limiter = rateLimiter.create();
-
-function getUrlPathForSpan(requestUrl) {
-  if (typeof requestUrl !== 'string' || !requestUrl) return '/';
-  try {
-    return new URL(requestUrl, 'http://localhost').pathname || '/';
-  } catch {
-    return '/';
-  }
-}
 
 // ── Utility ───────────────────────────────────────────────────────────────────
 
@@ -239,59 +227,22 @@ const sendUpstreamRequest = createSendUpstreamRequest({
  * @param {'http'|'https'} [targetScheme='https'] - Upstream scheme (see proxy-utils.js normalizeApiTarget)
  */
 function proxyRequest(req, res, targetHost, injectHeaders, provider, basePath = '', bodyTransform = null, requestSigner = null, targetScheme = 'https') {
-  rememberInjectedCredentials(req, injectHeaders);
-  req.awfTrustedService = injectHeaders[TRUSTED_SERVICE] === true;
-  pinRequestEligibility(req);
-  req.awfModelCatalogAuthoritative = provider === 'copilot' && isGithubCopilotCatalogTarget(targetHost);
-  if (!Object.hasOwn(req, 'awfCatalogue')) req.awfCatalogue = getCatalogueLoader().capture();
-  if (!req.awfRuntimePricing) req.awfRuntimePricing = captureRuntimePricing();
-  req.awfFallbackTarget = Object.freeze({ targetHost, targetScheme });
-  req.awfOriginProvider = provider;
-  const clientRequestId = req.headers['x-request-id'];
-  const requestId = req.awfRouting?.requestId
-    || (isValidRequestId(clientRequestId) ? clientRequestId : generateRequestId());
-  if (req.awfRouting) req.awfRouting.requestId = requestId;
+  const requestId = pinRequestContext(req, injectHeaders, provider, targetHost, targetScheme);
   const startTime = Date.now();
 
-  // Start OTEL span (no-op when OTEL is not configured).
-  const span = otel.startRequestSpan({
-    provider,
-    method:    req.method,
-    path:      getUrlPathForSpan(req.url),
-    requestId,
-  });
-
-  res.setHeader('X-Request-ID', requestId);
-  metrics.gaugeInc('active_requests', { provider });
-
-  logRequest('info', 'request_start', {
-    request_id: requestId,
-    provider,
-    method: req.method,
-    path: sanitizeForLog(req.url),
-    upstream_host: targetHost,
-  });
+  const span = startRequestTelemetry({ req, res, provider, targetHost, requestId, otel });
 
   if (!req.url || !req.url.startsWith('/') || req.url.startsWith('//')) {
-    const duration = Date.now() - startTime;
-    metrics.gaugeDec('active_requests', { provider });
-    metrics.increment('requests_total', { provider, method: req.method, status_class: '4xx' });
-    logRequest('warn', 'request_complete', {
-      request_id: requestId,
-      provider,
-      method: req.method,
-      path: sanitizeForLog(req.url),
-      status: 400,
-      duration_ms: duration,
-      upstream_host: targetHost,
+    recordRequestFailure({
+      req, provider, requestId, startTime, span, otel, statusCode: 400,
+      event: 'request_complete', details: { upstream_host: targetHost },
     });
-    otel.endSpan(span, 400);
     res.writeHead(400, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: 'Bad Request', message: 'URL must be a relative path' }));
     return;
   }
 
-  let upstreamPath = buildUpstreamPath(req.url, targetHost, basePath);
+  const upstreamPath = buildUpstreamPath(req.url, targetHost, basePath);
   req.awfUpstreamPath = upstreamPath;
 
   // Step 1: collect body (enforces 10 MB limit; returns null if already rejected)
@@ -316,35 +267,16 @@ function proxyRequest(req, res, targetHost, injectHeaders, provider, basePath = 
         await transformRequestBody(rawBody, provider, req, requestId, bodyTransform));
     } catch (err) {
       releaseSteering();
-      const statusCode = Number.isInteger(err && err.statusCode) ? err.statusCode : 400;
-      const duration = Date.now() - startTime;
-      metrics.gaugeDec('active_requests', { provider });
-      metrics.increment('requests_total', { provider, method: req.method, status_class: `${Math.floor(statusCode / 100)}xx` });
-      logRequest('warn', 'request_transform_failed', {
-        request_id: requestId,
-        provider,
-        method: req.method,
-        path: sanitizeForLog(req.url),
-        status: statusCode,
-        duration_ms: duration,
-        error_code: err && err.code ? err.code : 'request_transform_failed',
+      const { statusCode, code, type, body: errorBody } = getTransformErrorResponse(err);
+      recordRequestFailure({
+        req, provider, requestId, startTime, span, otel, statusCode,
+        event: 'request_transform_failed', details: { error_code: code },
       });
-      otel.endSpan(span, statusCode);
       if (req.awfRouting) {
-        req.awfRouting.localError = {
-          code: err && err.code ? err.code : 'request_transform_failed',
-          type: err && err.type ? err.type : 'invalid_request_error',
-        };
+        req.awfRouting.localError = { code, type };
       }
       res.writeHead(statusCode, { 'Content-Type': 'application/json', 'X-Request-ID': requestId });
-      res.end(JSON.stringify({
-        error: {
-          message: err && err.message ? err.message : 'Request body transform failed',
-          type: err && err.type ? err.type : 'invalid_request_error',
-          code: err && err.code ? err.code : 'request_transform_failed',
-          ...(typeof err?.retryable === 'boolean' ? { retryable: err.retryable } : {}),
-        },
-      }));
+      res.end(JSON.stringify(errorBody));
       return;
     }
     if (req.awfHostedWebAttemptTransform) {
@@ -359,25 +291,12 @@ function proxyRequest(req, res, targetHost, injectHeaders, provider, basePath = 
     if (res.destroyed && !res.writableFinished) releaseSteering();
 
     // Step 3: dispatch upstream
-    if (wireApiCompatibility) {
-      upstreamPath = replaceUpstreamEndpoint(upstreamPath, wireApiCompatibility.upstreamEndpoint);
-    }
-    const requestBytes = body.length;
-    metrics.increment('request_bytes_total', { provider }, requestBytes);
-
-    const headers = buildRequestHeaders(body, inboundBytes, req, {
-      injectHeaders, provider, targetHost, requestId, codexCompatibility, wireApiCompatibility,
-    });
-
-    if (enforceGuards({ body, provider, req, res, requestId, startTime, span, inboundBytes, upstreamPath, targetHost, targetScheme })) {
+    if (!dispatchRequest({
+      body, inboundBytes, req, res, provider, requestId, startTime, span, upstreamPath, targetHost, targetScheme,
+      injectHeaders, requestSigner, codexCompatibility, wireApiCompatibility, wireApiSourceBody,
+    }, sendUpstreamRequest)) {
       releaseSteering();
-      return;
     }
-
-    sendUpstreamRequest(headers, {
-      body, targetHost, upstreamPath, req, res, provider, requestId, startTime, span, requestBytes, requestSigner,
-      targetScheme, codexCompatibility, wireApiCompatibility, wireApiSourceBody,
-    });
   });
 }
 

@@ -678,6 +678,50 @@ describe('routing controller', () => {
       expect(allRejectedRun.writeAdaptiveReceipt).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['cancellation', 'routing_cancelled'],
+      ['deadline expiry', 'routing_timeout'],
+    ])('fails without a receipt or selection when %s is queued during adaptive pricing', async (reason, code) => {
+      let now = 1_000;
+      const deadline = now + ROUTING_BOOTSTRAP_TIMEOUT_MS;
+      const abortController = new AbortController();
+      const events = [];
+      let queued = false;
+      const clock = {
+        now: () => now,
+        setTimer: () => 1,
+        clearTimer: () => {},
+        sleep: async () => {},
+      };
+      const pricing = jest.fn((mapping, usage) => {
+        events.push('price');
+        if (!queued) {
+          queued = true;
+          queueMicrotask(() => {
+            events.push('inactive');
+            if (reason === 'cancellation') abortController.abort();
+            else now = deadline;
+          });
+        }
+        return priceRoute(mapping, usage);
+      });
+      const { controller, calls, records, writeAdaptiveReceipt } = run(summary(), {
+        checkBeforePrimary: () => { events.push('guard'); },
+        dependencies: { clock, priceRoute: pricing },
+      });
+
+      const result = await controller.run({ signal: abortController.signal, jobDeadlineMs: deadline });
+
+      expect(result).toMatchObject({ ok: false, failure: { code } });
+      expect(result).not.toHaveProperty('adaptiveReceipt');
+      expect(calls.checkBeforePrimary.length).toBeGreaterThan(0);
+      expect(pricing).toHaveBeenCalled();
+      expect(events.lastIndexOf('guard')).toBeLessThan(events.indexOf('price'));
+      expect(events.lastIndexOf('price')).toBeLessThan(events.indexOf('inactive'));
+      expect(writeAdaptiveReceipt).not.toHaveBeenCalled();
+      expect(records.map(record => record.stage)).toEqual(['classification', 'failure']);
+    });
+
     it('fails without a receipt when adaptive pricing crosses the overall deadline or is cancelled', async () => {
       let now = 1_000;
       const fakeClock = {

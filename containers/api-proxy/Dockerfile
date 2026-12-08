@@ -71,7 +71,8 @@ COPY server.js logging.js metrics.js rate-limiter.js rate-limiter-window.js \
      model-alias-pattern-expansion.js model-candidate-selection.js \
      model-resolver.js model-identity.js model-fallback-chain.js model-utils.js model-body-rewriter.js proxy-utils.js oidc-adapter-utils.js adapter-factory.js adapter-base.js adapter-standard.js adapter-oidc.js anthropic-transforms.js claude-hosted-web.js codex-hosted-web.js gemini-hosted-web.js hosted-web-policy.js \
      model-config.js model-body-transform.js model-recovery.js model-selector.js model-eligibility.js automatic-model-eligibility.js decision-model-endpoints.js model-reasoning.js harness-observation.js scoped-auto-model.js key-validation.js provider-discovery-state.js model-pagination.js server-factory.js startup.js \
-     proxy-request.js request-headers.js trusted-service.js upstream-http.js upstream-dispatch.js upstream-dispatch-guards.js upstream-dispatch-transport.js upstream-attempt-recovery.js upstream-protocol-translation.js upstream-auth.js upstream-fallback.js upstream-request-utils.js proxy-guards.js proxy-error-handler.js http-client.js body-handler.js reasoning-effort-validation.js model-discovery.js management.js model-decision-diagnostics.js model-decision-diagnostics.schema.json model-decision-observation.js oidc-token-provider.js \
+     proxy-request.js proxy-request-context.js proxy-request-telemetry.js proxy-request-transform-error.js proxy-request-dispatch.js \
+     request-headers.js trusted-service.js upstream-http.js upstream-dispatch.js upstream-dispatch-guards.js upstream-dispatch-transport.js upstream-attempt-recovery.js upstream-protocol-translation.js upstream-auth.js upstream-fallback.js upstream-request-utils.js proxy-guards.js proxy-error-handler.js http-client.js body-handler.js reasoning-effort-validation.js model-discovery.js management.js model-decision-diagnostics.js model-decision-diagnostics.schema.json model-decision-observation.js oidc-token-provider.js \
      upstream-dispatch-response.js upstream-dispatch-retry.js fallback-origin.js fallback-candidate-selection.js attempt-recovery-eligibility.js attempt-recovery-fallback.js \
      body-collection.js request-body-pipeline.js steering-injection.js \
      oidc-token-provider-base.js \
@@ -92,7 +93,8 @@ COPY server.js logging.js metrics.js rate-limiter.js rate-limiter-window.js \
      provider-env-constants.js provider-env-constants.json provider-names.js \
      model-api-mapping.js model-api-mapping.json provider-error-fields.js \
      adaptive-select.js routing-candidates.js routing-catalogue.js routing-classifier.js routing-config.js \
-     routing-contract.js routing-controller.js routing-errors.js routing-fallback-order.js routing-observation.js \
+     routing-contract.js routing-controller.js routing-controller-pipeline.js routing-errors.js routing-fallback-order.js routing-observation.js \
+     routing-observation-telemetry.js routing-observation-sse.js routing-observation-response.js \
      routing-stages.js routing-classify.js routing-decision-classifier.js routing-observation-records.js \
      routing-classifier-attempts.js routing-fallback-policy.js routing-selection-receipts.js \
      routing-planner.js routing-provider-executor.js routing-router-client.js routing-runtime.js routing-persistence.js \

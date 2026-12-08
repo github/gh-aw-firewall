@@ -279,6 +279,11 @@ describe('assert-model-routing-selection', () => {
       expect.arrayContaining([
         'containers/api-proxy/automatic-model-eligibility.js',
         'containers/api-proxy/model-information.coding-tiers.generated.json',
+        'containers/api-proxy/proxy-request.js',
+        'containers/api-proxy/proxy-request-context.js',
+        'containers/api-proxy/proxy-request-dispatch.js',
+        'containers/api-proxy/proxy-request-telemetry.js',
+        'containers/api-proxy/proxy-request-transform-error.js',
         'scripts/ci/assert-model-routing-selection.cjs',
       ]),
     );

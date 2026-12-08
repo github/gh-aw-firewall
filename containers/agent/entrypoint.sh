@@ -27,6 +27,9 @@ configure_dns
 configure_ssl_certs
 wait_for_iptables
 check_service_health
+if [ "${AWF_CHROOT_ENABLED}" = "true" ]; then
+  copy_claude_key_helper
+fi
 configure_claude_api_key
 configure_jvm_proxy
 warn_codex_auto_model
