@@ -177,6 +177,10 @@ async function handleRetryStartupFailure(
   proxyLogsDir: string | undefined,
   allowedDomains: string[],
 ): Promise<void> {
+  if (retryError.message.includes('sysroot-stage')) {
+    await logContainerLogsToStderr('awf-sysroot-stage');
+    throw retryError;
+  }
   if (retryError instanceof InfrastructureReadinessError) throw retryError;
   const credentialError = credentialMountPreparationError(retryError);
   if (credentialError) throw credentialError;
@@ -366,6 +370,10 @@ export async function startContainers(
     proxyLogsDir,
   );
   if (startupError) {
+    if (startupError.message.includes('sysroot-stage')) {
+      await logContainerLogsToStderr('awf-sysroot-stage');
+      throw startupError;
+    }
     if (startupError instanceof InfrastructureReadinessError) throw startupError;
     const credentialError = credentialMountPreparationError(startupError);
     if (credentialError) throw credentialError;

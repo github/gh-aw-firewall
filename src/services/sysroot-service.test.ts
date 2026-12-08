@@ -1,6 +1,10 @@
 import { buildSysrootStageService, isSysrootEnabled, resolveSysrootImage } from './sysroot-service';
 import { parseImageTag } from '../image-tag';
 import { WrapperConfig } from '../types';
+import { spawnSync } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 
 // Minimal WrapperConfig for testing
 function makeConfig(overrides: Partial<WrapperConfig> = {}): WrapperConfig {
@@ -175,5 +179,49 @@ describe('buildSysrootStageService', () => {
     });
     expect(service.command[0]).toContain('if [ -d /lib64 ]; then cp -a /lib64 /sysroot/; fi;');
     expect(service.command[0]).not.toContain('|| true');
+  });
+
+  it.each([
+    { ready: false, python: 'missing', succeeds: false },
+    { ready: false, python: 'non-executable', succeeds: false },
+    { ready: false, python: 'executable', succeeds: true },
+    { ready: true, python: 'missing', succeeds: false },
+    { ready: true, python: 'executable', succeeds: true },
+  ])('checks Python when ready=$ready and interpreter is $python', ({ ready, python, succeeds }) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-sysroot-test-'));
+    try {
+      const source = path.join(root, 'image');
+      const sysroot = path.join(root, 'sysroot');
+      for (const dir of ['usr/bin', 'lib', 'bin', 'sbin', 'etc']) {
+        fs.mkdirSync(path.join(source, dir), { recursive: true });
+      }
+      fs.mkdirSync(sysroot);
+      if (ready) {
+        fs.mkdirSync(path.join(sysroot, 'usr/bin'), { recursive: true });
+        fs.writeFileSync(path.join(sysroot, '.awf-sysroot-ready'), '');
+      }
+      if (python !== 'missing') {
+        const target = ready ? sysroot : source;
+        fs.writeFileSync(path.join(target, 'usr/bin/python3'), '#!/bin/sh\n', {
+          mode: python === 'executable' ? 0o755 : 0o644,
+        });
+      }
+      const service = buildSysrootStageService({
+        config: makeConfig({ runnerTopology: 'arc-dind' }),
+        registry: 'ghcr.io/github/gh-aw-firewall',
+        parsedTag: parseImageTag('latest'),
+      });
+      const command = service.command[0]
+        .split('/sysroot').join(sysroot)
+        .split('/lib64').join(`${source}/lib64`)
+        .split('/$$d').join(`${source}/$d`);
+      const result = spawnSync('/bin/sh', ['-c', command], { encoding: 'utf8' });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(succeeds ? 0 : 1);
+      expect(fs.existsSync(path.join(sysroot, '.awf-sysroot-ready'))).toBe(ready || succeeds);
+      if (!succeeds) expect(result.stderr).toContain('sysroot is missing executable /usr/bin/python3');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

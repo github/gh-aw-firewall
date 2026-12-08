@@ -36,7 +36,14 @@ export function buildSysrootStageService(params: SysrootServiceParams): any {
     entrypoint: ['/bin/sh', '-c'],
     command: [
       'set -eu; ' +
+      'check_python() { ' +
+      '  if [ ! -x /sysroot/usr/bin/python3 ]; then ' +
+      '    echo "ERROR: sysroot is missing executable /usr/bin/python3; use a build-tools image with python3 installed" >&2; ' +
+      '    exit 1; ' +
+      '  fi; ' +
+      '}; ' +
       'if [ -f /sysroot/.awf-sysroot-ready ]; then ' +
+      '  check_python; ' +
       '  echo "Sysroot volume already populated, skipping copy"; ' +
       '  exit 0; ' +
       'fi; ' +
@@ -47,6 +54,7 @@ export function buildSysrootStageService(params: SysrootServiceParams): any {
       '  [ -d "/$$d" ] && cp -a "/$$d" /sysroot/; ' +
       'done; ' +
       'if [ -d /lib64 ]; then cp -a /lib64 /sysroot/; fi; ' +
+      'check_python; ' +
       'touch /sysroot/.awf-sysroot-ready; ' +
       'echo "Sysroot copy complete"',
     ],

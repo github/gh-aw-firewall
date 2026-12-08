@@ -90,13 +90,15 @@ On ARC/DinD, the standard system mounts (`/usr:/host/usr:ro`, etc.) resolve to t
 - **Dev libraries**: libssl-dev, libc6-dev, libicu-dev, zlib1g-dev
 - **System utilities**: bash, coreutils, git, curl, wget, jq
 - **Agent dependencies**: libcap2-bin (capsh), gosu, gnupg, gh
+- **Threat detection**: Python 3 and its standard library at `/usr/bin/python3`
 
 ### How it works
 
 1. AWF emits a `sysroot-stage` init service in the compose file
 2. The init container copies the build-tools image FS into a named `sysroot` volume
-3. The agent mounts the `sysroot` volume read-write at `/host` for runtime initialization
-4. `entrypoint.sh` finds `/host/bin/sh` and `capsh`, chroots successfully
+3. The init container verifies that `/usr/bin/python3` is executable in the sysroot, including on reuse
+4. The agent mounts the `sysroot` volume read-write at `/host` for runtime initialization
+5. `entrypoint.sh` finds `/host/bin/sh` and `capsh`, chroots successfully
 
 ```yaml
 # Generated docker-compose.yml (simplified)
@@ -130,6 +132,9 @@ Override the default build-tools image:
   }
 }
 ```
+
+Custom sysroot images must provide an executable `/usr/bin/python3` and its
+standard library. Images without it fail sysroot staging before the agent starts.
 
 ## Tool cache for language SDKs
 

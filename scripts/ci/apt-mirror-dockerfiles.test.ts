@@ -35,7 +35,7 @@ const cases = [
     stage: 'build-tools',
     instruction: instructions(read('build-tools')).find(line => line.includes('libcap2-bin gosu gnupg'))!,
     stop: 'rm -f /usr/bin/pebble',
-    packages: ['build-essential gcc g++ make cmake', 'ca-certificates curl wget git jq', 'libcap2-bin gosu gnupg'],
+    packages: ['build-essential gcc g++ make cmake', 'ca-certificates curl wget git jq', 'libcap2-bin gosu gnupg', 'python3'],
     upgrade: true,
   },
   {

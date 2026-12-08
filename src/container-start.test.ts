@@ -6,11 +6,36 @@ import * as path from 'path';
 import { mockExecaFn } from './test-helpers/mock-execa.test-utils';
 import { useTempDir } from './test-helpers/docker-test-fixtures.test-utils';
 import { mockStartupRetry, expectComposeUpAttempts } from './test-helpers/startup-retry.test-utils';
+import { logger } from './logger';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock('execa', () => require('./test-helpers/mock-execa.test-utils').execaMockFactory());
 
 describe('startContainers', () => {
   const { getDir } = useTempDir();
+
+  it.each([
+    'dependency failed to start: container awf-sysroot-stage exited (1)',
+    'service "sysroot-stage" did not complete successfully: exit 1',
+  ])('surfaces sysroot staging logs on failure: %s', async message => {
+    const logError = jest.spyOn(logger, 'error').mockImplementation(() => {});
+    try {
+      mockExecaFn.mockResolvedValueOnce({ stdout: '', stderr: '', exitCode: 0 } as any);
+      mockExecaFn.mockRejectedValueOnce(new Error(message));
+      mockExecaFn.mockResolvedValueOnce({
+        stdout: '',
+        stderr: 'ERROR: sysroot is missing executable /usr/bin/python3',
+        exitCode: 0,
+      } as any);
+
+      await expect(startContainers(getDir(), ['github.com'])).rejects.toThrow(message);
+      expect(mockExecaFn).toHaveBeenCalledWith(
+        'docker', ['logs', '--tail', '50', 'awf-sysroot-stage'], expect.any(Object),
+      );
+      expect(logError).toHaveBeenCalledWith(expect.stringContaining('missing executable /usr/bin/python3'));
+    } finally {
+      logError.mockRestore();
+    }
+  });
 
   it('should remove existing containers before starting', async () => {
     mockExecaFn.mockResolvedValueOnce({ stdout: '', stderr: '', exitCode: 0 } as any);
