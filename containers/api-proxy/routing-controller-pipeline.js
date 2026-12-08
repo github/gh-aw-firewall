@@ -223,6 +223,8 @@ function createRoutingPipeline(dependencies) {
     try {
       await planRoute(state);
       await selectRoute(state);
+      if (state.signal?.aborted) throw createRoutingError('routing_cancelled', 'Model routing was cancelled');
+      if (clock.now() >= state.deadline) throw createRoutingError('routing_timeout', 'Model routing exceeded its deadline');
       finalizeReceipt(state);
       persistReceipt(state);
       return finalizeSelection(state);
