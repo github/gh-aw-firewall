@@ -79,7 +79,8 @@ sys.stdout.write(module['render_config'](base, datetime.datetime.fromisoformat(s
   const added = active.ignore.slice(baseEntries.length);
 
   expect(added.map(entry => entry.vulnerability)).toEqual([
-    'GHSA-3wwj-8j6r-q339', 'GHSA-4pf9-5fpx-xmr6', 'GHSA-6wwr-g865-f46r',
+    'GHSA-343g-5v7x-x325', 'GHSA-3wwj-8j6r-q339', 'GHSA-4pf9-5fpx-xmr6',
+    'GHSA-5qxq-cgm8-6j7r', 'GHSA-6wwr-g865-f46r',
     'GHSA-72fp-85cc-g945', 'GHSA-7c32-79xj-j3jp', 'GHSA-9239-v992-p74f',
     'GHSA-98v3-7xjr-fg83', 'GHSA-9hmx-4f52-v64x', 'GHSA-ffhw-4r4q-5cwv',
     'GHSA-gvrf-jx37-rjv5', 'GHSA-hqgx-p3r3-2cfg', 'GHSA-jmj2-9c5q-vw73',
