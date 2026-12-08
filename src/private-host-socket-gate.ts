@@ -1,4 +1,4 @@
-import { BOOTSTRAP_ENV, CONTROL_DIR } from './private-host-socket-gate-constants';
+import { CONTROL_DIR } from './private-host-socket-gate-constants';
 
 export { BOOTSTRAP_ENV, CONTROL_DIR } from './private-host-socket-gate-constants';
 
