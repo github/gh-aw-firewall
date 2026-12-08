@@ -1883,6 +1883,12 @@ unchanged, and only an unrecovered failure publishes the terminal private result
 and primary `stage: "failure"` record. Independent nonzero harness exits remain
 nonzero.
 
+The host reads private routing JSON from a validated file descriptor.
+Conversation (1 MiB) and proxy result (16 KiB) reads stop at the size reported
+by the descriptor. Adaptive summary staging rejects files over its 32 KiB
+limit, including those that grow past it during the read. The proxy
+separately enforces its 16 KiB limit on the serialized evidence.
+
 ### Task classification
 
 When a v3 router table lists decision classifiers, the proxy can try Copilot's
@@ -2314,7 +2320,7 @@ Exchanges the GitHub OIDC JWT for temporary AWS credentials via STS `AssumeRoleW
 Default OIDC audience: `sts.amazonaws.com`
 
 :::note[SigV4 signing]
-The OpenAI and Copilot adapters sign each final outbound HTTP request with the temporary STS access key, secret key, and session token. Signing covers the method, canonical path/query, transformed body hash, regional target host, `AWF_AUTH_AWS_REGION`, and the `bedrock-runtime` service. Credentials remain inside the sidecar, retries are re-signed, and requests fail closed with `503` while credentials are unavailable.
+The OpenAI and Copilot adapters sign each final outbound HTTP request with the temporary STS access key, secret key, and session token. Signing covers the method, canonical path/query, transformed body hash, regional target host, `AWF_AUTH_AWS_REGION`, and the `bedrock` service. Credentials remain inside the sidecar, retries are re-signed, and requests fail closed with `503` while credentials are unavailable.
 
 For credential-leak prevention, the target must exactly match `bedrock-runtime.<region>.amazonaws.com` (or `bedrock-runtime.<region>.amazonaws.com.cn` in China). Configure that host through `OPENAI_API_TARGET` or `COPILOT_PROVIDER_BASE_URL`. Adding it to the agent allowlist may document the intended policy, but does not constrain sidecar egress.
 :::
