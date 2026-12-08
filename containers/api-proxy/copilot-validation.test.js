@@ -1,5 +1,6 @@
 const { buildCopilotModelsRequest, getCopilotValidationProbe } = require('./providers/copilot-validation');
 const { createCopilotAdapter } = require('./providers/copilot');
+const { createCopilotModelsMethods } = require('./providers/copilot/models-fetch');
 
 const context = {
   rawTarget: 'api.enterprise.githubcopilot.com',
@@ -75,6 +76,7 @@ describe('Copilot adapter model-fetch credentials', () => {
       COPILOT_GITHUB_TOKEN: 'github-test',
       COPILOT_PROVIDER_API_KEY: 'byok-test',
     });
+
     expect(adapter.getModelsFetchConfig()).toEqual({
       url: 'http://localhost:8080/api/v1/models',
       opts: { method: 'GET', headers: { Authorization: ['Bearer', 'byok-test'].join(' ') } },
@@ -83,6 +85,27 @@ describe('Copilot adapter model-fetch credentials', () => {
     });
     expect(adapter.getValidationProbe()).toEqual({
       skip: true, reason: 'Custom target http://localhost:8080; validation skipped',
+    });
+  });
+
+  describe('createCopilotModelsMethods', () => {
+    it('handles a root base path independently of adapter assembly', () => {
+      const models = createCopilotModelsMethods({
+        rawTarget: 'provider.example.com',
+        basePath: '/',
+        auth: { staticAuthToken: 'byok-test', apiKey: 'byok-test' },
+        oidcConfigured: false,
+      });
+      expect(models.modelsPath).toBe('/models');
+      expect(models.getModelsFetchConfig()).toEqual({
+        url: 'https://provider.example.com/models',
+        opts: { method: 'GET', headers: { Authorization: ['Bearer', 'byok-test'].join(' ') } },
+        cacheKey: 'copilot',
+        modelMetadataFormat: 'openai',
+      });
+      expect(models.getValidationProbe()).toEqual({
+        skip: true, reason: 'COPILOT_PROVIDER_API_KEY configured but startup validation is not supported for this auth mode',
+      });
     });
   });
 
