@@ -93,7 +93,7 @@ COPY server.js logging.js metrics.js rate-limiter.js rate-limiter-window.js \
      provider-env-constants.js provider-env-constants.json provider-names.js \
      model-api-mapping.js model-api-mapping.json provider-error-fields.js \
      adaptive-select.js routing-candidates.js routing-catalogue.js routing-classifier.js routing-config.js \
-     routing-contract.js routing-controller.js routing-errors.js routing-fallback-order.js routing-observation.js \
+     routing-contract.js routing-controller.js routing-controller-pipeline.js routing-errors.js routing-fallback-order.js routing-observation.js \
      routing-observation-telemetry.js routing-observation-sse.js routing-observation-response.js \
      routing-stages.js routing-classify.js routing-decision-classifier.js routing-observation-records.js \
      routing-classifier-attempts.js routing-fallback-policy.js routing-selection-receipts.js \
