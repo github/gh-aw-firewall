@@ -172,12 +172,67 @@ for helper in "${chroot_helpers[@]}"; do
   pass "run_chroot_command() calls ${helper} in order"
 done
 
-if grep -Fq 'umount /host/sys/fs/cgroup' "${ENTRYPOINT_SOURCES[@]}" && \
-   grep -Fq 'Could not remove writable cgroup mount; refusing to start sandbox command' "${ENTRYPOINT_SOURCES[@]}"; then
-  pass "mount_host_cgroupfs() removes a mount that cannot be made read-only"
-else
-  fail "mount_host_cgroupfs() may leave a writable cgroup mount behind"
-fi
+run_mount_host_cgroupfs_fixture() {
+  # mode: ro-ok | ro-fail-umount-ok | ro-fail-umount-fail
+  local mode="$1" tmp_dir result=0
+  tmp_dir="$(mktemp -d)"
+  local host_root="${tmp_dir}/host-root"
+  local fixture_entrypoint="${tmp_dir}/entrypoint-fixture.sh"
+  mkdir -p "${host_root}"
+  write_entrypoint_fixture "${fixture_entrypoint}"
+
+  (
+    set -e
+    # shellcheck disable=SC1090
+    . "${fixture_entrypoint}"
+    AWF_TEST_HOST_ROOT="${host_root}"
+    # Record every mount/umount call; fail the operations the mode says must fail.
+    mount() {
+      printf 'mount %s\n' "$*" >> "${tmp_dir}/calls"
+      case "$*" in
+        *remount,ro,bind*) [ "${mode}" = "ro-ok" ] ;;
+        *) return 0 ;;
+      esac
+    }
+    umount() {
+      printf 'umount %s\n' "$*" >> "${tmp_dir}/calls"
+      [ "${mode}" != "ro-fail-umount-fail" ]
+    }
+    mount_host_cgroupfs
+  ) > "${tmp_dir}/output" 2>&1 || result=$?
+
+  local assertion_result=0
+  (
+    case "${mode}" in
+      ro-ok)
+        [ "${result}" -eq 0 ] || return 1
+        grep -qx "mount -o remount,ro,bind ${host_root}/sys/fs/cgroup" "${tmp_dir}/calls" || return 1
+        ! grep -q '^umount ' "${tmp_dir}/calls" || return 1
+        grep -q 'Bind-mounted container cgroup subtree' "${tmp_dir}/output" || return 1
+        ;;
+      ro-fail-umount-ok)
+        [ "${result}" -eq 0 ] || return 1
+        grep -qx "umount ${host_root}/sys/fs/cgroup" "${tmp_dir}/calls" || return 1
+        grep -q 'will not be visible inside the sandbox' "${tmp_dir}/output" || return 1
+        ;;
+      ro-fail-umount-fail)
+        # Must refuse to continue: a writable cgroup mount may not be left in place.
+        [ "${result}" -eq 1 ] || return 1
+        grep -q 'refusing to start sandbox command' "${tmp_dir}/output" || return 1
+        ;;
+    esac
+  ) || assertion_result=$?
+  rm -rf "${tmp_dir}"
+  return "${assertion_result}"
+}
+
+for mode in ro-ok ro-fail-umount-ok ro-fail-umount-fail; do
+  if run_mount_host_cgroupfs_fixture "${mode}"; then
+    pass "mount_host_cgroupfs() handles read-only remount outcome (${mode})"
+  else
+    fail "mount_host_cgroupfs() mishandles read-only remount outcome (${mode})"
+  fi
+done
 
 if printf '%s\n' "${COPY_SYSTEM_CA_BUNDLE_BLOCK}" | grep -Fq 'sh /opt/awf/trust/filter-ca-store.sh'; then
   pass "copy_system_ca_bundle() filters host trust before exposing it"
