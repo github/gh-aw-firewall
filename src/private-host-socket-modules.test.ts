@@ -2,10 +2,22 @@ import * as facade from './private-host-sockets';
 import * as mountInfo from './private-host-socket-mount-info';
 import * as mounts from './private-host-socket-mounts';
 import * as assertions from './private-host-socket-runtime-assertions';
+import * as gateConstants from './private-host-socket-gate-constants';
 import * as gates from './private-host-socket-gate-scripts';
 import * as gate from './private-host-socket-gate';
 
 describe('private host socket module boundaries', () => {
+  test('shares canonical security constants between gate modules', () => {
+    expect(gate.CONTROL_DIR).toBe(gateConstants.CONTROL_DIR);
+    expect(gates.CONTROL_DIR).toBe(gateConstants.CONTROL_DIR);
+    expect(gate.BOOTSTRAP_ENV).toBe(gateConstants.BOOTSTRAP_ENV);
+    expect(gates.BOOTSTRAP_ENV).toBe(gateConstants.BOOTSTRAP_ENV);
+    expect(gateConstants.BOOTSTRAP_ENV).toEqual([
+      'LD_PRELOAD', 'LD_LIBRARY_PATH', 'LD_AUDIT', 'GCONV_PATH', 'GLIBC_TUNABLES',
+      'BASH_ENV', 'ENV', 'NODE_OPTIONS', 'SHELLOPTS', 'BASHOPTS', 'PS4',
+    ]);
+  });
+
   test.each(Object.keys(gate) as Array<keyof typeof gate>)('shares the canonical gate export %s', name => {
     expect(gates[name]).toBe(gate[name]);
   });
