@@ -370,7 +370,7 @@ export async function startContainers(
     proxyLogsDir,
   );
   if (startupError) {
-    if (startupError.message.includes('sysroot-stage')) {
+    if (/(?:container awf-sysroot-stage exited \([1-9]\d*\)|service ["']?sysroot-stage["']? did(?: not|n't) complete successfully: exit [1-9]\d*)/.test(startupError.message)) {
       await logContainerLogsToStderr('awf-sysroot-stage');
       throw startupError;
     }
