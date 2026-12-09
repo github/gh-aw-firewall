@@ -284,6 +284,10 @@ describe('assert-model-routing-selection', () => {
         'containers/api-proxy/proxy-request-dispatch.js',
         'containers/api-proxy/proxy-request-telemetry.js',
         'containers/api-proxy/proxy-request-transform-error.js',
+        'containers/api-proxy/startup.js',
+        'containers/api-proxy/startup-oidc.js',
+        'containers/api-proxy/startup-shutdown.js',
+        'containers/api-proxy/startup-validation.js',
         'scripts/ci/assert-model-routing-selection.cjs',
       ]),
     );
