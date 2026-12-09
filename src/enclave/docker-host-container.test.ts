@@ -154,4 +154,47 @@ describeLinux('Docker host container operations', () => {
     expect(cleanupDockerHostStorage).toHaveBeenCalledWith(record);
     expect(context.journal.records()).toEqual([]);
   });
+
+  test('reconciles pending creation before removing the container and cleaning storage', async () => {
+    record.expected = expectedDockerHostContainer(args);
+    record.createPending = true;
+    context.journal.write(record);
+    const diagnostic = new PublicEnclaveOperationRecorder();
+    docker.mockResolvedValueOnce({ exitCode: 0, stdout: JSON.stringify([inspected()]) })
+      .mockResolvedValueOnce({ exitCode: 0, stdout: JSON.stringify([inspected()]) })
+      .mockImplementationOnce(async () => {
+        expect(context.journal.records()[0]).toMatchObject({ createPending: false, containerId });
+        return { exitCode: 0, stdout: '' };
+      })
+      .mockResolvedValueOnce({ exitCode: 1, stdout: '' })
+      .mockResolvedValueOnce({ exitCode: 0, stdout: '' })
+      .mockResolvedValueOnce({ exitCode: 1, stdout: '' });
+    jest.mocked(cleanupDockerHostStorage).mockImplementationOnce(async () => {
+      expect(docker).toHaveBeenLastCalledWith([
+        'ps', '-aq', '--no-trunc', '--filter', `label=awf.enclave.run=${runId}`,
+        '--filter', `label=awf.enclave.invocation=${invocationId}`,
+      ]);
+      expect(context.journal.records()).toHaveLength(1);
+    });
+
+    await createDockerHostContainerOperations(context).cleanup(record, [], diagnostic);
+
+    expect(docker).toHaveBeenNthCalledWith(3, ['rm', '-f', containerId]);
+    expect(cleanupDockerHostStorage).toHaveBeenCalledWith(record);
+    expect(context.journal.records()).toEqual([]);
+    expect(diagnostic.events).toEqual([
+      { stage: 'cleanup', status: 'started' }, { stage: 'cleanup', status: 'succeeded' },
+      { stage: 'cleanup', status: 'started' }, { stage: 'cleanup', status: 'succeeded' },
+    ]);
+  });
+
+  test('preserves diagnostic source and journal when recovery is not trusted', async () => {
+    record.publicDebug = { pending: true, stage: 'setup', failure: 'setup-failed', exitCode: null };
+    context.journal.write(record);
+
+    await expect(createDockerHostContainerOperations(context).cleanup(record))
+      .rejects.toThrow('Public Docker diagnostic retention requires trusted recovery');
+    expect(cleanupDockerHostStorage).not.toHaveBeenCalled();
+    expect(context.journal.records()[0].publicDebug).toMatchObject({ pending: true });
+  });
 });
