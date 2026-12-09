@@ -124,6 +124,27 @@ describe('shared tier-fallback core and POST /select-model', () => {
           },
         },
         {
+          name: 'copilot economy objective prefers lightweight over standard',
+          provider: 'copilot',
+          adapter: copilotAdapter,
+          discoveredModels: ['gpt-6.2-sol', 'claude-haiku-5.5'],
+          runtimeModels: [
+            { id: 'gpt-6.2-sol', supportedEndpoints: ['/responses'], supportedReasoningEfforts: ['low', 'medium', 'high'] },
+            { id: 'claude-haiku-5.5', supportedEndpoints: ['/chat/completions', '/v1/messages'], supportedReasoningEfforts: ['low', 'medium', 'high'] },
+          ],
+          endpoints: ['/responses', '/chat/completions'],
+          supportedEfforts: ['low', 'medium', 'high'],
+          routingMode: 'economy',
+          selectorObjective: 'economy',
+          expected: {
+            provider: 'copilot',
+            wire_model: 'claude-haiku-5.5',
+            endpoint: '/chat/completions',
+            effort: 'medium',
+            tier: 'lightweight',
+          },
+        },
+        {
           name: 'native OpenAI excludes non-exact gpt-4o-transcribe and picks exact-ID gpt-5.4',
           provider: 'openai',
           adapter: openaiAdapter,

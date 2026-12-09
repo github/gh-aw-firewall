@@ -10,6 +10,8 @@ const {
   MAX_SELECT_MODEL_BODY_BYTES,
   SELECT_MODEL_BODY_READ_TIMEOUT_MS,
   SELECT_MODEL_DISCOVERY_WAIT_MS,
+  SELECT_MODEL_ROUTER_MAX_CONCURRENCY,
+  SELECT_MODEL_ROUTER_TIMEOUT_MS,
   SelectModelValidationError,
   selectModelForManagement,
   validateSelectModelRequest,
@@ -145,9 +147,27 @@ function createSelectModelHandler({
   selectModelDiscoveryWaitMs = SELECT_MODEL_DISCOVERY_WAIT_MS,
   selectModelBodyReadTimeoutMs = SELECT_MODEL_BODY_READ_TIMEOUT_MS,
   selectModelMaxBodyBytes = MAX_SELECT_MODEL_BODY_BYTES,
+  routerClient = null,
+  selectModelRouterTimeoutMs = SELECT_MODEL_ROUTER_TIMEOUT_MS,
   codingTiers,
   eligibilityStore,
 }) {
+  let inFlightRouterLookups = 0;
+  const tryAcquireRouterSlot = () => {
+    if (inFlightRouterLookups >= SELECT_MODEL_ROUTER_MAX_CONCURRENCY) return null;
+    inFlightRouterLookups += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      inFlightRouterLookups -= 1;
+    };
+  };
+  const routerTimeoutMs = typeof selectModelRouterTimeoutMs === 'number' &&
+    Number.isFinite(selectModelRouterTimeoutMs) && selectModelRouterTimeoutMs > 0
+    ? selectModelRouterTimeoutMs
+    : SELECT_MODEL_ROUTER_TIMEOUT_MS;
+
   return async function handleSelectModel(req, res) {
     const controller = new AbortController();
     const onClose = () => controller.abort();
@@ -165,6 +185,10 @@ function createSelectModelHandler({
         waitForPricingCatalogue,
         modelPolicy,
         discoveryWaitMs: selectModelDiscoveryWaitMs,
+        routerClient,
+        tryAcquireRouterSlot,
+        routerTimeoutMs,
+        signal: controller.signal,
         ...(codingTiers !== undefined ? { codingTiers } : {}),
         ...(eligibilityStore !== undefined ? { eligibilityStore } : {}),
       });

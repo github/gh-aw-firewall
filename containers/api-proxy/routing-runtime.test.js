@@ -784,4 +784,23 @@ describe('createProductionRoutingSession', () => {
     await session.shutdown();
     expect(fatalExit).toHaveBeenCalledWith(78);
   });
+
+  test('exposes an independent selector router client only when routing config is valid', () => {
+    const validSession = createProductionRoutingSession({
+      rawConfig: JSON.stringify({
+        objective: { goal: 'cost', mode: 'balanced' },
+        task: { conversationFile: '/run/awf-routing/input/conversation.json' },
+      }),
+      outputDir: makeOutputDir(),
+      createController: controllerReturning({ ok: true, selection: SELECTION }),
+    });
+    expect(typeof validSession.getSelectorRouterClient().route).toBe('function');
+
+    const malformedSession = createProductionRoutingSession({
+      rawConfig: '{}',
+      outputDir: makeOutputDir(),
+      createController: controllerReturning({ ok: true, selection: SELECTION }),
+    });
+    expect(malformedSession.getSelectorRouterClient()).toBeNull();
+  });
 });
