@@ -46,16 +46,27 @@ describe('NVX confinement jail arguments', () => {
       .toContain('PR_SET_SECCOMP');
   });
 
-  it('adds requested share mounts and only the setuid/setgid capabilities', () => {
+  it.each([
+    ['ro', '--ro-bind'],
+    ['rw', '--bind'],
+  ] as const)('adds %s share mounts and only the setuid/setgid capabilities', (mode, bindFlag) => {
     const result = build([{
       source: '/workspace',
       jailPath: '/mnt/awf-nvx-shares/workspace',
-      mode: 'rw',
+      mode,
     }]);
+    const args = result.jailArguments;
+    const shareIndex = args.indexOf('/workspace');
+    const systemIndex = args.indexOf('/usr');
 
+    expect(args.slice(shareIndex - 1, shareIndex + 2)).toEqual([
+      bindFlag, '/workspace', '/mnt/awf-nvx-shares/workspace',
+    ]);
+    expect(args.slice(systemIndex - 1, systemIndex + 2)).toEqual([
+      '--ro-bind', '/usr', '/usr',
+    ]);
     expect(result.allowCallerMount).toBe(true);
-    expect(result.jailArguments).toEqual(expect.arrayContaining([
-      '--bind', '/workspace', '/mnt/awf-nvx-shares/workspace',
+    expect(args).toEqual(expect.arrayContaining([
       '--inh-caps=-all,+setgid,+setuid',
       '--bounding-set=-all,+setgid,+setuid',
       '--ambient-caps=-all,+setgid,+setuid',
