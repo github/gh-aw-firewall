@@ -38,7 +38,7 @@ on:
       - 'containers/api-proxy/fallback-candidate-selection.js'
       - 'containers/api-proxy/upstream-protocol-translation.js'
       - 'containers/api-proxy/upstream-auth.js'
-      - 'containers/api-proxy/upstream-fallback.js'
+      - 'containers/api-proxy/upstream-fallback*.js'
       - 'containers/api-proxy/upstream-request-utils.js'
       - 'containers/api-proxy/upstream-response.js'
       - 'containers/api-proxy/upstream-error-classification.js'
