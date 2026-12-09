@@ -57,22 +57,45 @@ describe('host executable filesystem aliases', () => {
   });
 
   it('distinguishes inode values above the safe integer range', () => {
-    const child = path.join(directory, 'child');
-    fs.mkdirSync(child);
+    const protectedRoot = path.join(directory, 'protected');
+    const writableRoot = path.join(directory, 'writable');
+    fs.mkdirSync(protectedRoot);
+    fs.mkdirSync(writableRoot);
+    const protectedFile = path.join(protectedRoot, 'bundle.js');
+    const writableFile = path.join(writableRoot, 'alias.js');
+    fs.writeFileSync(protectedFile, 'protected');
+    fs.writeFileSync(writableFile, 'writable');
     const originalLstatSync = fs.lstatSync;
-    const rootStat = originalLstatSync(directory, { bigint: true });
-    const childStat = originalLstatSync(child, { bigint: true });
     const lstat = jest.spyOn(jest.requireActual<typeof fs>('fs'), 'lstatSync')
       .mockImplementation(((target: fs.PathLike) => {
-        const stat = target === directory ? rootStat : childStat;
+        const stat = originalLstatSync(target, { bigint: true });
+        if (target !== protectedFile && target !== writableFile) return stat;
         return Object.assign(Object.create(stat), {
-          ino: target === directory ? 1152921500312520922n : 1152921500312520926n,
+          ino: target === protectedFile ? 1152921500312520922n : 1152921500312520926n,
+          nlink: 2n,
         });
       }) as typeof fs.lstatSync);
     try {
-      expect(executableAliases([directory], [], [])).toEqual([]);
+      expect(executableAliases([writableRoot], [protectedRoot], [])).toEqual([]);
+      expect(lstat).toHaveBeenCalledWith(writableFile, { bigint: true });
+      expect(lstat).toHaveBeenCalledWith(protectedFile, { bigint: true });
     } finally {
       lstat.mockRestore();
+    }
+  });
+
+  it('skips protected-tree traversal when writable files have no hardlink candidates', () => {
+    const protectedRoot = path.join(directory, 'protected');
+    const writableRoot = path.join(directory, 'writable');
+    fs.mkdirSync(protectedRoot);
+    fs.mkdirSync(writableRoot);
+    fs.writeFileSync(path.join(writableRoot, 'file'), 'writable');
+    const readdirSpy = jest.spyOn(jest.requireActual<typeof fs>('fs'), 'readdirSync');
+    try {
+      expect(executableAliases([writableRoot], [protectedRoot], [])).toEqual([]);
+      expect(readdirSpy).not.toHaveBeenCalledWith(protectedRoot);
+    } finally {
+      readdirSpy.mockRestore();
     }
   });
 
@@ -117,7 +140,12 @@ describe('host executable filesystem aliases', () => {
 
   it.each(['EACCES', 'EPERM'])('continues past directories rejected with %s', code => {
     const inaccessible = path.join(directory, 'inaccessible');
+    const writable = path.join(directory, 'writable');
     fs.mkdirSync(inaccessible);
+    fs.mkdirSync(writable);
+    const candidate = path.join(writable, 'candidate');
+    fs.writeFileSync(candidate, 'candidate');
+    fs.linkSync(candidate, path.join(writable, 'candidate-link'));
     const originalReaddirSync = fs.readdirSync;
     const readdirSpy = jest.spyOn(jest.requireActual<typeof fs>('fs'), 'readdirSync')
       .mockImplementation((root, ...args) => {
@@ -127,7 +155,8 @@ describe('host executable filesystem aliases', () => {
         return originalReaddirSync(root, ...args);
       });
     try {
-      expect(executableAliases([inaccessible], [], [])).toEqual([]);
+      expect(executableAliases([writable], [inaccessible], [])).toEqual([]);
+      expect(readdirSpy).toHaveBeenCalledWith(inaccessible);
     } finally {
       readdirSpy.mockRestore();
     }

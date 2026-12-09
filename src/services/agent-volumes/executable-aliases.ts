@@ -84,25 +84,30 @@ export function executableAliases(
     }
   }
 
-  // Only inspect writable shares when a protected tree actually contains
-  // multiply-linked files. Ordinary files cannot have hardlink aliases.
-  const protectedFiles = new Set<string>();
-  const visited = new Set<string>();
-  for (const root of roots) {
-    if (visited.has(root)) continue;
-    visited.add(root);
-    for (const [, stat] of files(root)) {
-      if (stat.nlink >= 2n) protectedFiles.add(`${stat.dev}:${stat.ino}`);
+  // Only inspect protected trees when writable shares contain hardlink candidates.
+  const candidates = new Map<string, string[]>();
+  const excluded = [...new Set([...roots, ...aliases])].sort((left, right) => left.length - right.length)
+    .filter((root, index, all) => !all.slice(0, index).some(parent => contains(parent, root)));
+  const writableRoots = sources.filter((source, index) =>
+    !sources.some((other, otherIndex) => otherIndex !== index &&
+      contains(other, source) && (other !== source || otherIndex < index)));
+  for (const source of writableRoots) {
+    for (const [file, stat] of files(source, excluded)) {
+      if (stat.nlink < 2n) continue;
+      const key = `${stat.dev}:${stat.ino}`;
+      candidates.set(key, [...(candidates.get(key) ?? []), file]);
     }
   }
-  if (protectedFiles.size) {
-    const excluded = [...new Set([...roots, ...aliases])].sort((left, right) => left.length - right.length)
-      .filter((root, index, all) => !all.slice(0, index).some(parent => contains(parent, root)));
-    for (const source of sources.filter((source, index) =>
-      !sources.some((other, otherIndex) => otherIndex !== index &&
-        contains(other, source) && (other !== source || otherIndex < index)))) {
-      for (const [file, stat] of files(source, excluded)) {
-        if (stat.nlink >= 2n && protectedFiles.has(`${stat.dev}:${stat.ino}`)) aliases.add(file);
+  if (candidates.size) {
+    const visited = new Set<string>();
+    for (const root of roots) {
+      if (visited.has(root)) continue;
+      visited.add(root);
+      for (const [, stat] of files(root)) {
+        const key = `${stat.dev}:${stat.ino}`;
+        for (const alias of candidates.get(key) ?? []) aliases.add(alias);
+        candidates.delete(key);
+        if (!candidates.size) return [...aliases];
       }
     }
   }
