@@ -44,12 +44,23 @@ describe('host executable filesystem aliases', () => {
   });
 
   it('fails closed if a nested mount reintroduces an ancestor directory', () => {
-    fs.mkdirSync(path.join(directory, 'loop'));
-    const stat = fs.lstatSync(directory, { bigint: true });
+    const protectedRoot = path.join(directory, 'protected');
+    const writableRoot = path.join(directory, 'writable');
+    const loop = path.join(protectedRoot, 'loop');
+    fs.mkdirSync(loop, { recursive: true });
+    fs.mkdirSync(writableRoot);
+    const candidate = path.join(writableRoot, 'candidate');
+    fs.writeFileSync(candidate, 'candidate');
+    fs.linkSync(candidate, path.join(writableRoot, 'candidate-link'));
+    const originalLstatSync = fs.lstatSync;
+    const stat = originalLstatSync(protectedRoot, { bigint: true });
     const lstat = jest.spyOn(jest.requireActual<typeof fs>('fs'), 'lstatSync')
-      .mockReturnValue(stat as never);
+      .mockImplementation(((target: fs.PathLike) => {
+        if (target === protectedRoot || target === loop) return stat;
+        return originalLstatSync(target, { bigint: true });
+      }) as typeof fs.lstatSync);
     try {
-      expect(() => executableAliases([], [directory], []))
+      expect(() => executableAliases([writableRoot], [protectedRoot], []))
         .toThrow('Cannot safely protect host executables through recursive mount');
     } finally {
       lstat.mockRestore();
