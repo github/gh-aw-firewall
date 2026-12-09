@@ -583,23 +583,30 @@ describe('shared tier-fallback core and POST /select-model', () => {
     it('uses tier fallback without calling the router when no explicit effort is available', async () => {
       const copilot = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
       const route = jest.fn();
+      const model = 'claude-haiku-4.5';
       const handlers = makeManagementHandlers({
         adapters: [copilot],
-        cachedModels: { copilot: copilotModels },
-        routingModelMetadata: { copilot: copilotMetadata },
-        discoveryStates: { copilot: 'ready' },
+        cachedModels: { copilot: [model] },
+        routingModelMetadata: {
+          copilot: [{ id: model, supportedEndpoints: ['/chat/completions'], supportedReasoningEfforts: [] }],
+        },
         routerClient: { route },
       });
       const srv = await createTestServer(handlers);
       try {
         for (const supportedEfforts of [null, []]) {
           const res = await sendHttpRequest(srv.port, {
-            body: { provider: 'copilot', supported_efforts: supportedEfforts, objective: 'economy' },
+            body: {
+              provider: 'copilot',
+              endpoints: ['/chat/completions'],
+              supported_efforts: supportedEfforts,
+              objective: 'economy',
+            },
           });
           expect(res.statusCode).toBe(200);
           expect(res.json).toMatchObject({
             status: 'selected',
-            wire_model: 'claude-haiku-5.5',
+            wire_model: model,
             effort: null,
             selection_source: 'tier_fallback',
           });
