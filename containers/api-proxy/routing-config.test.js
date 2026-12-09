@@ -192,4 +192,44 @@ describe('routing configuration', () => {
       expect(() => parse({ allowNoEffort })).toThrow('routing.allowNoEffort must be a boolean');
     }
   });
+
+  it('accepts subagentsFile alone or combined with task and rejects main-only keys without task', () => {
+    const subagentsFile = '/run/awf-routing/input/subagents.json';
+    const subagentOnly = parseRoutingConfig(JSON.stringify({ subagentsFile }));
+    expect(subagentOnly).toEqual({ subagentsFile });
+    expect(subagentOnly).not.toHaveProperty('provider');
+    expect(subagentOnly).not.toHaveProperty('task');
+    expect(Object.isFrozen(subagentOnly)).toBe(true);
+
+    const combined = parseRoutingConfig(JSON.stringify({
+      objective: { goal: 'cost', mode: 'balanced' },
+      task: { conversationFile: '/run/awf-routing/input/conversation.json' },
+      subagentsFile,
+    }));
+    expect(combined).toEqual({
+      provider: 'copilot',
+      objective: { goal: 'cost', mode: 'balanced' },
+      task: { conversationFile: '/run/awf-routing/input/conversation.json' },
+      subagentsFile,
+    });
+
+    expect(() => parseRoutingConfig(JSON.stringify({})))
+      .toThrow('routing.task or routing.subagentsFile is required');
+    for (const bad of ['', ' ', null, 42]) {
+      expect(() => parseRoutingConfig(JSON.stringify({ subagentsFile: bad })))
+        .toThrow('routing.subagentsFile must be a nonblank string');
+    }
+    for (const [key, value] of [
+      ['provider', 'openai'],
+      ['candidateModels', ['gpt-5']],
+      ['endpoints', ['/responses']],
+      ['supportedEfforts', ['medium']],
+      ['allowNoEffort', false],
+      ['topK', 2],
+      ['adaptiveSummaryFile', '/run/awf-routing/input/adaptive-summary.json'],
+    ]) {
+      expect(() => parseRoutingConfig(JSON.stringify({ subagentsFile, [key]: value })))
+        .toThrow(`routing.${key} requires routing.task`);
+    }
+  });
 });

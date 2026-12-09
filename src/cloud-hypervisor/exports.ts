@@ -58,6 +58,21 @@ export interface CloudHypervisorExportValidationOptions {
   readonly maxExports?: number;
 }
 
+export function resolveCloudHypervisorToolCacheSource(
+  environment: CloudHypervisorExportEnvironment,
+  mountPolicy: CloudHypervisorMountPolicy = CLOUD_HYPERVISOR_DEFAULT_MOUNT_POLICY,
+): string | undefined {
+  if (mountPolicy !== 'workspace-and-tool-cache') return undefined;
+  const toolCache = environment.RUNNER_TOOL_CACHE || environment.AGENT_TOOLSDIRECTORY;
+  if (!toolCache) {
+    throw new Error(
+      'Cloud Hypervisor mount policy "workspace-and-tool-cache" requires ' +
+      'RUNNER_TOOL_CACHE or AGENT_TOOLSDIRECTORY',
+    );
+  }
+  return toolCache;
+}
+
 export async function resolveCloudHypervisorExports(
   environment: CloudHypervisorExportEnvironment = process.env,
   cwd = process.cwd(),
@@ -71,14 +86,8 @@ export async function resolveCloudHypervisorExports(
   const candidates: Array<CloudHypervisorDirectoryExport & { required: boolean }> = [
     { tag: 'workspace', source: workspace, target: '/workspace', mode: 'rw', required: true },
   ];
-  if (mountPolicy === 'workspace-and-tool-cache') {
-    const toolCache = environment.RUNNER_TOOL_CACHE || environment.AGENT_TOOLSDIRECTORY;
-    if (!toolCache) {
-      throw new Error(
-        'Cloud Hypervisor mount policy "workspace-and-tool-cache" requires ' +
-        'RUNNER_TOOL_CACHE or AGENT_TOOLSDIRECTORY',
-      );
-    }
+  const toolCache = resolveCloudHypervisorToolCacheSource(environment, mountPolicy);
+  if (toolCache) {
     candidates.push({
       tag: 'runner-tool-cache',
       source: toolCache,

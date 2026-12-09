@@ -622,12 +622,49 @@
         },
         "routing": {
           "type": "object",
-          "description": "Task-level model routing request prepared by a trusted workflow compiler. Requires experimental.modelRouting: true.",
+          "description": "Task-level and/or sub-agent startup model routing request prepared by a trusted workflow compiler. Requires experimental.modelRouting: true.",
           "additionalProperties": false,
-          "required": [
-            "objective",
-            "task"
+          "anyOf": [
+            {
+              "required": [
+                "task"
+              ]
+            },
+            {
+              "required": [
+                "subagentsFile"
+              ]
+            }
           ],
+          "dependentRequired": {
+            "task": [
+              "objective"
+            ],
+            "objective": [
+              "task"
+            ],
+            "provider": [
+              "task"
+            ],
+            "candidateModels": [
+              "task"
+            ],
+            "endpoints": [
+              "task"
+            ],
+            "supportedEfforts": [
+              "task"
+            ],
+            "allowNoEffort": [
+              "task"
+            ],
+            "topK": [
+              "task"
+            ],
+            "adaptiveSummaryFile": [
+              "task"
+            ]
+          },
           "properties": {
             "provider": {
               "type": "string",
@@ -637,7 +674,7 @@
                 "anthropic"
               ],
               "default": "copilot",
-              "description": "Provider slot whose native model catalogue is routed. Defaults to Copilot."
+              "description": "Provider slot whose native model catalogue is routed for the main agent. Defaults to Copilot when task is configured; sub-agent roles specify their own provider in subagentsFile."
             },
             "candidateModels": {
               "type": "array",
@@ -696,6 +733,11 @@
               "type": "string",
               "minLength": 1,
               "description": "Host path to gh-aw's evidence summary for adaptive selection, read once before the agent starts. It must not be in an agent-visible path. Omit to route ordinarily without a selection receipt."
+            },
+            "subagentsFile": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Host path to a private JSON file mapping routed sub-agent role names (1 to 16 entries, excluding reserved 'main') to each role's static prompt conversation and explicit provider binding (copilot, openai, or anthropic). Must not be in an agent-visible path."
             },
             "objective": {
               "type": "object",

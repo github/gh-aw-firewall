@@ -876,6 +876,67 @@ it('buildModelPolicyEnv no longer sets AWF_ROUTING_CONFIG when modelRouting is c
       })).toThrow('Model routing was configured but the routing conversation was not staged');
     });
 
+    it('rewrites subagentsFile for sub-agent-only and combined runs without leaking host paths', () => {
+      const subagentOnlyEnv = buildModelRoutingEnv({
+        ...baseConfig,
+        workDir: '/tmp/awf-test',
+        experimentalModelRouting: true,
+        modelRouting: {
+          subagentsFile: '/var/tmp/subagents.json',
+        },
+        modelRoutingBootstrap: {
+          root: '/tmp/awf-test-routing',
+          inputDir: '/tmp/awf-test-routing/input',
+          outputDir: '/tmp/awf-test-routing/output',
+          containerOutputDir: '/run/awf-routing/output',
+          subagentsInputFile: '/tmp/awf-test-routing/input/subagents.json',
+          containerSubagentsInputFile: '/run/awf-routing/input/subagents.json',
+        },
+      });
+      expect(JSON.parse(subagentOnlyEnv.AWF_ROUTING_CONFIG)).toEqual({
+        subagentsFile: '/run/awf-routing/input/subagents.json',
+      });
+
+      const combinedEnv = buildModelRoutingEnv({
+        ...baseConfig,
+        workDir: '/tmp/awf-test',
+        experimentalModelRouting: true,
+        modelRouting: {
+          objective: { goal: 'cost', mode: 'balanced' },
+          task: { conversationFile: '/host/conversation.json' },
+          subagentsFile: '/var/tmp/subagents.json',
+        },
+        modelRoutingBootstrap: {
+          root: '/tmp/awf-test-routing',
+          inputDir: '/tmp/awf-test-routing/input',
+          outputDir: '/tmp/awf-test-routing/output',
+          inputFile: '/tmp/awf-test-routing/input/conversation.json',
+          containerInputFile: '/run/awf-routing/input/conversation.json',
+          containerOutputDir: '/run/awf-routing/output',
+          subagentsInputFile: '/tmp/awf-test-routing/input/subagents.json',
+          containerSubagentsInputFile: '/run/awf-routing/input/subagents.json',
+        },
+      });
+      expect(JSON.parse(combinedEnv.AWF_ROUTING_CONFIG)).toEqual({
+        objective: { goal: 'cost', mode: 'balanced' },
+        task: { conversationFile: '/run/awf-routing/input/conversation.json' },
+        subagentsFile: '/run/awf-routing/input/subagents.json',
+      });
+
+      expect(() => buildModelRoutingEnv({
+        ...baseConfig,
+        workDir: '/tmp/awf-test',
+        experimentalModelRouting: true,
+        modelRouting: { subagentsFile: '/var/tmp/subagents.json' },
+        modelRoutingBootstrap: {
+          root: '/tmp/awf-test-routing',
+          inputDir: '/tmp/awf-test-routing/input',
+          outputDir: '/tmp/awf-test-routing/output',
+          containerOutputDir: '/run/awf-routing/output',
+        },
+      })).toThrow('Model routing was configured but the routing conversation was not staged');
+    });
+
     it('omits routing environment without both the opt-in and a request', () => {
       const config = {
         ...baseConfig,

@@ -23,15 +23,18 @@ const { randomUUID } = require('crypto');
 const { TextDecoder } = require('util');
 const exact = require('./catalogue-contract/exact-pricing');
 const { resolveModelPricing } = require('./guards/ai-credits-guard');
+const { getMaxRunsBlockState } = require('./guards/max-runs-guard');
 const { normalizePolicyList } = require('./routing-candidates');
 const { createRoutingCatalogue } = require('./routing-catalogue');
 const { parseRoutingConfig } = require('./routing-config');
+const { MAX_SUBAGENTS_FILE_BYTES } = require('./routing-contract');
 const { createRoutingController } = require('./routing-controller');
 const { createRoutingError, RoutingError, toRoutingFailure } = require('./routing-errors');
 const { createRoutingObservation } = require('./routing-observation');
 const { writeRoutingRecord } = require('./routing-persistence');
 const { createRoutingProviderExecutor } = require('./routing-provider-executor');
 const { createRoutingRouterClient } = require('./routing-router-client');
+const { createSubagentClassifier, SUBAGENT_STARTUP_TIMEOUT_MS } = require('./routing-subagents');
 const { cachedModels, keyValidationResults } = require('./key-validation');
 const { logRequest } = require('./logging');
 const { checkRateLimit, proxyRequest } = require('./proxy-request');
@@ -64,6 +67,20 @@ async function loadRoutingConversation(filePath, { signal } = {}) {
       throw createRoutingError('routing_contract_error', 'The private routing conversation is invalid');
     }
     throw createRoutingError('routing_configuration_error', 'The private routing conversation is unavailable');
+  }
+}
+
+async function loadRoutingSubagents(filePath, { signal } = {}) {
+  if (signal?.aborted) {
+    throw createRoutingError('routing_cancelled', 'Model routing was cancelled');
+  }
+  try {
+    return readPrivateRoutingJson(filePath, MAX_SUBAGENTS_FILE_BYTES);
+  } catch (error) {
+    if (error instanceof SyntaxError || error instanceof TypeError || error instanceof RoutingError) {
+      throw createRoutingError('routing_contract_error', 'The private routing sub-agents file is invalid');
+    }
+    throw createRoutingError('routing_configuration_error', 'The private routing sub-agents file is unavailable');
   }
 }
 
@@ -199,28 +216,12 @@ function parsePolicyList(raw, name) {
   return normalizePolicyList(value, name);
 }
 
-/**
- * Compose a routing controller from environment configuration.
- *
- * Returns null when routing is not configured. The controller is dormant: it
- * contacts no router until run() is called.
- *
- * @returns {{ run: Function }|null}
- */
-function createProductionRoutingController({
-  rawConfig = process.env.AWF_ROUTING_CONFIG,
+function createRoutingRuntimeDeps({
   getAdapter,
   getCopilotAdapter,
   routerTransport,
   routerTracing = defaultRouterTracing,
-  observer = createRoutingObserver(),
-  clock,
-  random,
-  eligibilityStore,
-  eligibilityScope,
-} = {}) {
-  const config = parseRoutingConfig(rawConfig);
-  if (config === null) return null;
+}) {
   const policy = {
     allowedModels: parsePolicyList(process.env.AWF_ALLOWED_MODELS, 'AWF_ALLOWED_MODELS'),
     disallowedModels: parsePolicyList(process.env.AWF_DISALLOWED_MODELS, 'AWF_DISALLOWED_MODELS'),
@@ -241,11 +242,40 @@ function createProductionRoutingController({
     proxyRequest,
     checkRateLimit,
   });
+  const planner = createRoutingRouterClient({ transport: routerTransport, tracing: routerTracing });
+  return { policy, catalogue, executor, planner };
+}
+
+/**
+ * Compose a routing controller from environment configuration.
+ *
+ * Returns null when main-agent routing is not configured. The controller is dormant: it
+ * contacts no router until run() is called.
+ *
+ * @returns {{ run: Function }|null}
+ */
+function createProductionRoutingController({
+  rawConfig = process.env.AWF_ROUTING_CONFIG,
+  getAdapter,
+  getCopilotAdapter,
+  routerTransport,
+  routerTracing = defaultRouterTracing,
+  observer = createRoutingObserver(),
+  clock,
+  random,
+  eligibilityStore,
+  eligibilityScope,
+} = {}) {
+  const config = parseRoutingConfig(rawConfig);
+  if (config === null || !config.task) return null;
+  const { policy, catalogue, executor, planner } = createRoutingRuntimeDeps({
+    getAdapter, getCopilotAdapter, routerTransport, routerTracing,
+  });
 
   const adaptive = config.adaptiveSummaryFile ? loadAdaptiveInput(config.adaptiveSummaryFile) : undefined;
   return createRoutingController({
     config,
-    planner: createRoutingRouterClient({ transport: routerTransport, tracing: routerTracing }),
+    planner,
     ...(adaptive ? { adaptive, priceRoute: createAdaptivePrice() } : {}),
     catalogue,
     policy,
@@ -257,6 +287,34 @@ function createProductionRoutingController({
     ...(eligibilityScope ? { eligibilityScope } : {}),
     ...(clock ? { clock } : {}),
     ...(random ? { random } : {}),
+  });
+}
+
+function buildProductionSubagentClassifier({
+  subagentsFile,
+  initialSubagents,
+  getAdapter,
+  getCopilotAdapter,
+  routerTransport,
+  routerTracing = defaultRouterTracing,
+  observer,
+  getReservedRuns,
+}) {
+  const { policy, catalogue, executor, planner } = createRoutingRuntimeDeps({
+    getAdapter, getCopilotAdapter, routerTransport, routerTracing,
+  });
+  return createSubagentClassifier({
+    subagentsFile,
+    ...(initialSubagents === undefined ? {} : { initialSubagents }),
+    planner,
+    catalogue,
+    policy,
+    loadSubagents: loadRoutingSubagents,
+    executor,
+    observer,
+    routerIdentity: Object.freeze({ name: 'gh-aw-router' }),
+    getMaxRunsState: getMaxRunsBlockState,
+    getReservedRuns,
   });
 }
 
@@ -333,16 +391,19 @@ function createProductionRoutingSession({
   getCopilotAdapter,
   outputDir = '/run/awf-routing/output',
   createController = createProductionRoutingController,
+  createSubagents = buildProductionSubagentClassifier,
   observer = createRoutingObserver(),
   fatalExit = code => process.exit(code),
   routerTransport,
   routerTracing = defaultRouterTracing,
+  subagentStartupTimeoutMs = SUBAGENT_STARTUP_TIMEOUT_MS,
 } = {}) {
   if (rawConfig === undefined) return null;
+  let parsedConfig = null;
   let configuredEndpointScope = null;
   let selectorRouterClient = null;
   try {
-    const parsedConfig = parseRoutingConfig(rawConfig);
+    parsedConfig = parseRoutingConfig(rawConfig);
     if (parsedConfig) {
       selectorRouterClient = createRoutingRouterClient({
         transport: routerTransport,
@@ -358,13 +419,73 @@ function createProductionRoutingSession({
   } catch {
     // Malformed routing config is reported by execute(); /reflect remains callable.
   }
+  // Treat unparseable rawConfig as main-agent routing so execute() surfaces the bootstrap failure.
+  const hasMainRouting = parsedConfig === null || Boolean(parsedConfig.task);
+  const hasSubagents = Boolean(parsedConfig?.subagentsFile);
   const abortController = new AbortController();
-  const deadline = Date.now() + 90_000;
+  const subagentAbortController = new AbortController();
+  const bootTime = Date.now();
+  const deadline = bootTime + 90_000;
+  const subagentDeadline = bootTime + subagentStartupTimeoutMs;
   let runPromise;
   let result;
+  let mainDone = false;
+  let subagentClassifier = null;
+  let subagentDeadlineTimer = null;
   let terminalFailure;
   let pendingFailure;
   let drained = false;
+
+  function publishSubagentsReady(status) {
+    try {
+      if (!privateFs.existsSync(path.join(outputDir, 'subagents-ready.json'))) {
+        publishRoutingResult(outputDir, 'subagents-ready.json', {
+          schema: 'awf-routing-subagents-ready/v1',
+          status: status === 'ready' ? 'ready' : 'degraded',
+        });
+      }
+    } catch {
+      // Non-fatal: host wait degrades cleanly on timeout if readiness cannot be written.
+    }
+  }
+
+  function clearSubagentDeadlineTimer() {
+    if (subagentDeadlineTimer !== null) {
+      clearTimeout(subagentDeadlineTimer);
+      subagentDeadlineTimer = null;
+    }
+  }
+
+  if (hasSubagents) {
+    let initialSubagents;
+    try {
+      initialSubagents = readPrivateRoutingJson(parsedConfig.subagentsFile, MAX_SUBAGENTS_FILE_BYTES);
+    } catch {
+      initialSubagents = undefined;
+    }
+    try {
+      subagentClassifier = createSubagents({
+        subagentsFile: parsedConfig.subagentsFile,
+        initialSubagents,
+        getAdapter,
+        getCopilotAdapter,
+        routerTransport,
+        routerTracing,
+        observer,
+        // Keep room for main-agent classification + first primary turn while main routing is active.
+        getReservedRuns: () => (hasMainRouting && !mainDone ? 3 : 1),
+      });
+    } catch {
+      subagentClassifier = null;
+    }
+    // Anchor sub-agent startup readiness to proxy boot so slow OIDC/discovery never outlives the host wait.
+    subagentDeadlineTimer = setTimeout(() => {
+      subagentDeadlineTimer = null;
+      subagentAbortController.abort();
+      publishSubagentsReady('degraded');
+    }, Math.max(0, subagentDeadline - Date.now()));
+    subagentDeadlineTimer.unref?.();
+  }
 
   // A request failure is provisional until all responses (including decoded
   // SSE inspection) drain. Only a later completed selected-model request can
@@ -374,7 +495,7 @@ function createProductionRoutingSession({
   }
 
   function publishRuntimeFailure() {
-    if (!pendingFailure || terminalFailure || !result?.ok) return;
+    if (!hasMainRouting || !pendingFailure || terminalFailure || !result?.ok) return;
     terminalFailure = pendingFailure;
     try {
       observer.record({ stage: 'failure', phase: 'primary', code: terminalFailure.code });
@@ -390,12 +511,16 @@ function createProductionRoutingSession({
     }
   }
 
-  const getSelection = () => result?.ok ? result.selection : null;
-  const getFailure = () => terminalFailure || (result && !result.ok ? result.failure : null);
+  const getSelection = () => hasMainRouting && result?.ok ? result.selection : null;
+  const getFailure = () => hasMainRouting
+    ? (terminalFailure || (result && !result.ok ? result.failure : null))
+    : null;
+  const getSubagentClassification = role => subagentClassifier?.get(role) ?? null;
 
   // Agent-visible view of the selection. Advisory: the agent/harness seeds its
   // model, effort, and endpoint from it, but may send any policy-permitted model.
   function getReflectState() {
+    if (!hasMainRouting) return null;
     const failure = getFailure();
     if (failure) return { status: 'failed', failure_code: failure.code, selection: null };
     const selection = getSelection();
@@ -417,23 +542,27 @@ function createProductionRoutingSession({
     getSelection, recordFailure, recordSuccess: () => { pendingFailure = null; }, observer,
   });
 
-  async function execute() {
+  async function executeMain() {
     try {
       for (const name of ['selection.json', 'failure.json', 'runtime-failure.json', 'complete.json']) {
         if (privateFs.existsSync(path.join(outputDir, name))) {
           throw createRoutingError('routing_contract_error', 'Stale routing results cannot be reused');
         }
       }
-      const controller = createController({ rawConfig, getAdapter, getCopilotAdapter, observer });
+      const controller = createController({ rawConfig, getAdapter, getCopilotAdapter, observer, routerTransport, routerTracing });
       result = await controller.run({ signal: abortController.signal, jobDeadlineMs: deadline });
       if (result.ok) {
         // The bounded options are host-only; do not attach them to the live selection.
         publishRoutingResult(outputDir, 'selection.json', result.routeOptions
           ? { ...result.selection, routeOptions: result.routeOptions } : result.selection);
       } else {
+        clearSubagentDeadlineTimer();
+        subagentAbortController.abort();
         publishRoutingResult(outputDir, 'failure.json', result.failure);
       }
     } catch (error) {
+      clearSubagentDeadlineTimer();
+      subagentAbortController.abort();
       result = Object.freeze({ ok: false, failure: toRoutingFailure(error instanceof RoutingError ? error :
         createRoutingError('routing_configuration_error', 'Private routing bootstrap failed')) });
       try {
@@ -446,8 +575,37 @@ function createProductionRoutingSession({
         // waiting on a claim nobody verified.
         fatalExit(78);
       }
+    } finally {
+      mainDone = true;
     }
     return result;
+  }
+
+  async function executeSubagents() {
+    let summary = { status: 'degraded' };
+    try {
+      if (subagentClassifier && !subagentAbortController.signal.aborted) {
+        summary = await subagentClassifier.run({
+          signal: subagentAbortController.signal,
+          jobDeadlineMs: subagentDeadline,
+        });
+      }
+    } catch {
+      // Sub-agent startup classification is non-fatal; keep degraded readiness.
+    } finally {
+      clearSubagentDeadlineTimer();
+    }
+    if (!subagentAbortController.signal.aborted) {
+      publishSubagentsReady(summary?.status);
+    }
+    return summary;
+  }
+
+  async function execute() {
+    const mainPromise = hasMainRouting ? executeMain() : Promise.resolve(null);
+    const subagentsPromise = hasSubagents ? executeSubagents() : Promise.resolve(null);
+    const [mainResult, subagentsResult] = await Promise.all([mainPromise, subagentsPromise]);
+    return hasMainRouting ? mainResult : subagentsResult;
   }
 
   return Object.freeze({
@@ -456,7 +614,9 @@ function createProductionRoutingSession({
       return runPromise;
     },
     async shutdown() {
+      clearSubagentDeadlineTimer();
       abortController.abort();
+      subagentAbortController.abort();
       await runPromise;
       await observation.drain();
       publishRuntimeFailure();
@@ -464,11 +624,14 @@ function createProductionRoutingSession({
     },
     completeShutdown() {
       if (!drained) throw createRoutingError('routing_contract_error', 'Routing shutdown is incomplete');
-      if (result?.ok) publishRoutingResult(outputDir, 'complete.json', { schema: 'awf-routing-complete/v1' });
+      if (hasMainRouting && result?.ok) {
+        publishRoutingResult(outputDir, 'complete.json', { schema: 'awf-routing-complete/v1' });
+      }
     },
     getSelection,
     getFailure,
     getReflectState,
+    getSubagentClassification,
     getConfiguredEndpointScope: () => configuredEndpointScope,
     getSelectorRouterClient: () => selectorRouterClient,
     ...observation,
@@ -482,6 +645,7 @@ module.exports = {
   createProductionRoutingController,
   createRoutingObserver,
   loadRoutingConversation,
+  loadRoutingSubagents,
   createProductionRoutingSession,
   readPrivateRoutingJson,
 };

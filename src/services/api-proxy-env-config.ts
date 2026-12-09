@@ -292,18 +292,24 @@ function buildModelRoutingEnv(config: WrapperConfig): Record<string, string> {
     throw new Error(MODEL_ROUTING_NOT_STAGED_MESSAGE);
   }
   // The proxy reads private staged copies, never the host paths the configuration names.
-  const { adaptiveSummaryFile, ...routing } = config.modelRouting;
+  const { adaptiveSummaryFile, subagentsFile, task, ...routing } = config.modelRouting;
+  const stagedTask = config.modelRoutingBootstrap.containerInputFile;
   const stagedSummary = config.modelRoutingBootstrap.containerAdaptiveInputFile;
-  if (adaptiveSummaryFile !== undefined && stagedSummary === undefined) {
+  const stagedSubagents = config.modelRoutingBootstrap.containerSubagentsInputFile;
+  if (
+    (task !== undefined && stagedTask === undefined) ||
+    (adaptiveSummaryFile !== undefined && stagedSummary === undefined) ||
+    (subagentsFile !== undefined && stagedSubagents === undefined) ||
+    (task === undefined && subagentsFile === undefined)
+  ) {
     throw new Error(MODEL_ROUTING_NOT_STAGED_MESSAGE);
   }
   return {
     AWF_ROUTING_CONFIG: JSON.stringify({
       ...routing,
-      task: {
-        conversationFile: config.modelRoutingBootstrap.containerInputFile,
-      },
+      ...(task === undefined ? {} : { task: { conversationFile: stagedTask } }),
       ...(adaptiveSummaryFile === undefined ? {} : { adaptiveSummaryFile: stagedSummary }),
+      ...(subagentsFile === undefined ? {} : { subagentsFile: stagedSubagents }),
     }),
   };
 }

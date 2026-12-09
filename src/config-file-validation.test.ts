@@ -342,6 +342,41 @@ describe('validateAwfFileConfig', () => {
     expect(validateAwfFileConfig({ experimental: { modelRouting: true }, apiProxy: { routing: valid } })).toEqual([]);
     expect(validateAwfFileConfig({
       experimental: { modelRouting: true },
+      apiProxy: { routing: { subagentsFile: '/var/tmp/subagents.json' } },
+    })).toEqual([]);
+    expect(validateAwfFileConfig({
+      experimental: { modelRouting: true },
+      apiProxy: { routing: { ...valid, subagentsFile: '/var/tmp/subagents.json' } },
+    })).toEqual([]);
+    expect(validateAwfFileConfig({
+      experimental: { modelRouting: true },
+      apiProxy: { routing: {} },
+    })).not.toEqual([]);
+    for (const mainOnlyField of [
+      { provider: 'openai' },
+      { candidateModels: ['gpt-5'] },
+      { endpoints: ['/responses'] },
+      { supportedEfforts: ['medium'] },
+      { allowNoEffort: false },
+      { topK: 2 },
+      { adaptiveSummaryFile: '/var/tmp/summary.json' },
+      { objective: { goal: 'cost', mode: 'balanced' } },
+    ]) {
+      expect(validateAwfFileConfig({
+        experimental: { modelRouting: true },
+        apiProxy: { routing: { subagentsFile: '/var/tmp/subagents.json', ...mainOnlyField } },
+      })).not.toEqual([]);
+    }
+    expect(validateAwfFileConfig({
+      experimental: { modelRouting: false },
+      apiProxy: { routing: { subagentsFile: '/var/tmp/subagents.json' } },
+    })).toContain('config.apiProxy.routing requires experimental.modelRouting: true');
+    expect(validateAwfFileConfig({
+      experimental: { modelRouting: true },
+      apiProxy: { routing: { subagentsFile: '' } },
+    })).not.toEqual([]);
+    expect(validateAwfFileConfig({
+      experimental: { modelRouting: true },
       apiProxy: { routing: { ...valid, provider: 'anthropic' } },
     })).toEqual([]);
     expect(validateAwfFileConfig({

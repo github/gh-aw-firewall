@@ -33,7 +33,7 @@ function sanitizeConversationPayload(value) {
 
 async function classifyRouting({
   conversation, pool, planner, executor, observer, eligibilityRequest,
-  callPlanner, policy, signal, deadline, clock, attemptTimeoutMs, maxAttempts, purpose, onAttempt,
+  callPlanner, policy, signal, deadline, clock, attemptTimeoutMs, maxAttempts, purpose, onAttempt, reserveAttempt,
 }) {
   const sanitizedConversation = sanitizeConversationPayload(conversation);
   const classifyRequest = deepFreezeJson({ conversation: sanitizedConversation, models: pool.choices });
@@ -55,7 +55,7 @@ async function classifyRouting({
   const decisionCandidate = selectDecisionClassifier(classifierPlan, { snapshot: pool.snapshot, eligibilityRequest, policy });
   return runClassifierAttempts({
     classifierPlan, decisionCandidate, pool, executor, observer, eligibilityRequest,
-    signal, deadline, clock, attemptTimeoutMs, maxAttempts, purpose, onAttempt,
+    signal, deadline, clock, attemptTimeoutMs, maxAttempts, purpose, onAttempt, reserveAttempt,
   });
 }
 

@@ -4,6 +4,11 @@ const Ajv2020 = require('ajv/dist/2020');
 const { createRoutingError } = require('./routing-errors');
 
 const MAX_PLANNING_REQUEST_BYTES = 1_048_576;
+const MAX_SUBAGENTS_FILE_BYTES = 1_048_576;
+const MAX_SUBAGENT_ROLES = 16;
+const MAX_SUBAGENT_ROLE_LENGTH = 128;
+const SUBAGENT_ROLE_PATTERN = /^[A-Za-z0-9_.:/-]+$/;
+const SUBAGENT_PROVIDERS = new Set(['copilot', 'openai', 'anthropic']);
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const MODES = ['economy', 'balanced', 'robust'];
 const CLASSIFIER_AXES = Object.freeze({
@@ -243,6 +248,46 @@ function validateConversation(conversation) {
   return conversation;
 }
 
+function isValidSubagentRole(role) {
+  return typeof role === 'string' &&
+    role.length >= 1 &&
+    role.length <= MAX_SUBAGENT_ROLE_LENGTH &&
+    SUBAGENT_ROLE_PATTERN.test(role) &&
+    role.toLowerCase() !== 'main';
+}
+
+function validateSubagents(subagents) {
+  if (!subagents || typeof subagents !== 'object' || Array.isArray(subagents)) {
+    contractError('The routing sub-agents payload must be an object');
+  }
+  const entries = Object.entries(subagents);
+  if (entries.length === 0 || entries.length > MAX_SUBAGENT_ROLES) {
+    contractError(`The routing sub-agents payload must contain between 1 and ${MAX_SUBAGENT_ROLES} roles`);
+  }
+  const validated = Object.create(null);
+  for (const [role, entry] of entries) {
+    if (!isValidSubagentRole(role)) {
+      contractError('The routing sub-agents payload contains an invalid role name');
+    }
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      contractError('Each routing sub-agent entry must be an object');
+    }
+    const keys = Object.keys(entry);
+    if (keys.length !== 2 || !Object.hasOwn(entry, 'provider') || !Object.hasOwn(entry, 'conversation')) {
+      contractError('Each routing sub-agent entry must specify only provider and conversation');
+    }
+    if (typeof entry.provider !== 'string' || !SUBAGENT_PROVIDERS.has(entry.provider)) {
+      contractError('Each routing sub-agent entry must specify a supported provider');
+    }
+    validateConversation(entry.conversation);
+    validated[role] = {
+      provider: entry.provider,
+      conversation: entry.conversation,
+    };
+  }
+  return validated;
+}
+
 function validateCapabilities(capabilities, objective, expected = {}) {
   if (!validateCapabilitiesSchema(capabilities)) {
     contractError('The router capabilities response is invalid');
@@ -354,8 +399,13 @@ function assertPlanningRequestSize(value) {
 module.exports = {
   AXIS_NAMES,
   MAX_PLANNING_REQUEST_BYTES,
+  MAX_SUBAGENTS_FILE_BYTES,
+  MAX_SUBAGENT_ROLES,
+  MAX_SUBAGENT_ROLE_LENGTH,
+  SUBAGENT_ROLE_PATTERN,
   assertPlanningRequestSize,
   getSerializedByteLength,
+  isValidSubagentRole,
   toRouteCandidates,
   validateCapabilities,
   validateClassifierOutput,
@@ -363,4 +413,5 @@ module.exports = {
   validateClassifyResponse,
   validateConversation,
   validateRouteResponse,
+  validateSubagents,
 };

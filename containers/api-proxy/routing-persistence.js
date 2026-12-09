@@ -6,7 +6,7 @@ const { resolveCopilotInteractionId } = require('./request-headers');
 
 // Keep payload-bearing fields out of the persisted routing evidence.
 const FIELDS = new Set([
-  'stage', 'purpose', 'attempt', 'classifier_model', 'classifier_effort',
+  'stage', 'purpose', 'attempt', 'role', 'classifier_model', 'classifier_effort',
   'objective', 'provider', 'selected_id', 'selected_model', 'selected_effort',
   'selected_provider', 'selected_endpoint', 'wire_model', 'endpoint',
   'selection_source', 'fallback_reason', 'fallback_tier',
