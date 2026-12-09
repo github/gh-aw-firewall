@@ -18,14 +18,16 @@ function* files(
   root: string,
   excluded: string[] = [],
   ancestors = new Set<string>(),
-): Generator<[string, fs.Stats]> {
+): Generator<[string, fs.BigIntStats]> {
   if (excluded.some(protectedRoot => root === protectedRoot ||
     root.startsWith(protectedRoot === '/' ? '/' : `${protectedRoot}/`))) return;
-  let stat: fs.Stats;
+  let stat: fs.BigIntStats;
   try {
-    stat = fs.lstatSync(root);
+    stat = fs.lstatSync(root, { bigint: true });
   } catch (error) {
-    if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return;
+    if (['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(
+      (error as NodeJS.ErrnoException).code ?? '',
+    )) return;
     throw error;
   }
   if (stat.isFile()) yield [root, stat];
@@ -40,7 +42,7 @@ function* files(
       try {
         entries = fs.readdirSync(root);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'EACCES') return;
+        if (['EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) return;
         throw error;
       }
       for (const entry of entries) {
@@ -82,30 +84,25 @@ export function executableAliases(
     }
   }
 
-  // Only inspect protected trees for hardlinks when writable shares contain
-  // multiply-linked files. Ordinary files cannot be inode aliases.
-  const candidates = new Map<string, string[]>();
-  const excluded = [...new Set([...roots, ...aliases])].sort((left, right) => left.length - right.length)
-    .filter((root, index, all) => !all.slice(0, index).some(parent => contains(parent, root)));
-  for (const source of sources.filter((source, index) =>
-    !sources.some((other, otherIndex) => otherIndex !== index &&
-      contains(other, source) && (other !== source || otherIndex < index)))) {
-    for (const [file, stat] of files(source, excluded)) {
-      if (stat.nlink < 2) continue;
-      const key = `${stat.dev}:${stat.ino}`;
-      candidates.set(key, [...(candidates.get(key) ?? []), file]);
+  // Only inspect writable shares when a protected tree actually contains
+  // multiply-linked files. Ordinary files cannot have hardlink aliases.
+  const protectedFiles = new Set<string>();
+  const visited = new Set<string>();
+  for (const root of roots) {
+    if (visited.has(root)) continue;
+    visited.add(root);
+    for (const [, stat] of files(root)) {
+      if (stat.nlink >= 2n) protectedFiles.add(`${stat.dev}:${stat.ino}`);
     }
   }
-  if (candidates.size) {
-    const visited = new Set<string>();
-    for (const root of roots) {
-      if (visited.has(root)) continue;
-      visited.add(root);
-      for (const [, stat] of files(root)) {
-        const key = `${stat.dev}:${stat.ino}`;
-        for (const alias of candidates.get(key) ?? []) aliases.add(alias);
-        candidates.delete(key);
-        if (!candidates.size) return [...aliases];
+  if (protectedFiles.size) {
+    const excluded = [...new Set([...roots, ...aliases])].sort((left, right) => left.length - right.length)
+      .filter((root, index, all) => !all.slice(0, index).some(parent => contains(parent, root)));
+    for (const source of sources.filter((source, index) =>
+      !sources.some((other, otherIndex) => otherIndex !== index &&
+        contains(other, source) && (other !== source || otherIndex < index)))) {
+      for (const [file, stat] of files(source, excluded)) {
+        if (stat.nlink >= 2n && protectedFiles.has(`${stat.dev}:${stat.ino}`)) aliases.add(file);
       }
     }
   }

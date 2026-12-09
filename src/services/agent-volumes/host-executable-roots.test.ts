@@ -1,6 +1,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { hostExecutableRoots, protectHostExecutables } from './host-executables';
+import {
+  hostExecutableRoots,
+  protectHostExecutables,
+  resolveExecutablePathEntry,
+} from './host-executables';
 import { identityLocalSourceResolver } from './mount-topology';
 
 describe('host executable root discovery', () => {
@@ -68,6 +72,12 @@ describe('host executable root discovery', () => {
     const launcher = file('custom-launchers/firewall', '#!/bin/sh\n');
     process.env.AWF_LAUNCHER_PATH = launcher;
     expect(discover()).toContain(launcher);
+  });
+
+  it('resolves tilde-prefixed executable path entries from the host home', () => {
+    process.env.HOME = home;
+    expect(resolveExecutablePathEntry('~/.dotnet/tools')).toBe(path.join(home, '.dotnet/tools'));
+    expect(resolveExecutablePathEntry('~')).toBe(home);
   });
 
   it('resolves a dangling relative symlink from its canonical parent directory', () => {

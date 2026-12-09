@@ -11,6 +11,14 @@ function within(root: string, candidate: string): boolean {
   return root === candidate || candidate.startsWith(root.endsWith(path.sep) ? root : `${root}${path.sep}`);
 }
 
+export function resolveExecutablePathEntry(entry: string): string {
+  if (entry === '~') return process.env.HOME || os.homedir();
+  if (entry.startsWith(`~${path.sep}`)) {
+    return path.resolve(process.env.HOME || os.homedir(), entry.slice(2));
+  }
+  return path.resolve(entry);
+}
+
 function realPath(candidate: string, optional = false, links?: Set<string>): string {
   let followed = 0;
   const resolve = (input: string): string => {
@@ -60,7 +68,7 @@ export function hostExecutableRoots(homes: string[], projectRoot: string): strin
     ...(agentPath === undefined ? [] : agentPath.split(path.delimiter)),
     ...readGitHubPathEntries(),
     ...homes.map(home => path.join(home, '.local/bin')),
-  ].map(entry => path.resolve(entry));
+  ].map(resolveExecutablePathEntry);
   const dockerConfigs = [
     ...[...new Set([...homes, process.env.HOME || os.homedir()])]
       .map(home => path.join(home, '.docker')),

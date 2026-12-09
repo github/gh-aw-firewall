@@ -45,11 +45,32 @@ describe('host executable filesystem aliases', () => {
 
   it('fails closed if a nested mount reintroduces an ancestor directory', () => {
     fs.mkdirSync(path.join(directory, 'loop'));
-    const stat = fs.lstatSync(directory);
-    const lstat = jest.spyOn(jest.requireActual<typeof fs>('fs'), 'lstatSync').mockReturnValue(stat);
+    const stat = fs.lstatSync(directory, { bigint: true });
+    const lstat = jest.spyOn(jest.requireActual<typeof fs>('fs'), 'lstatSync')
+      .mockReturnValue(stat as never);
     try {
-      expect(() => executableAliases([directory], [], []))
+      expect(() => executableAliases([], [directory], []))
         .toThrow('Cannot safely protect host executables through recursive mount');
+    } finally {
+      lstat.mockRestore();
+    }
+  });
+
+  it('distinguishes inode values above the safe integer range', () => {
+    const child = path.join(directory, 'child');
+    fs.mkdirSync(child);
+    const originalLstatSync = fs.lstatSync;
+    const rootStat = originalLstatSync(directory, { bigint: true });
+    const childStat = originalLstatSync(child, { bigint: true });
+    const lstat = jest.spyOn(jest.requireActual<typeof fs>('fs'), 'lstatSync')
+      .mockImplementation(((target: fs.PathLike) => {
+        const stat = target === directory ? rootStat : childStat;
+        return Object.assign(Object.create(stat), {
+          ino: target === directory ? 1152921500312520922n : 1152921500312520926n,
+        });
+      }) as typeof fs.lstatSync);
+    try {
+      expect(executableAliases([directory], [], [])).toEqual([]);
     } finally {
       lstat.mockRestore();
     }
@@ -89,6 +110,24 @@ describe('host executable filesystem aliases', () => {
       expect(executableAliases([cache], [inaccessible, runtime], [])).toEqual([
         path.join(cache, 'alias.js'),
       ]);
+    } finally {
+      readdirSpy.mockRestore();
+    }
+  });
+
+  it.each(['EACCES', 'EPERM'])('continues past directories rejected with %s', code => {
+    const inaccessible = path.join(directory, 'inaccessible');
+    fs.mkdirSync(inaccessible);
+    const originalReaddirSync = fs.readdirSync;
+    const readdirSpy = jest.spyOn(jest.requireActual<typeof fs>('fs'), 'readdirSync')
+      .mockImplementation((root, ...args) => {
+        if (root === inaccessible) {
+          throw Object.assign(new Error('permission denied'), { code });
+        }
+        return originalReaddirSync(root, ...args);
+      });
+    try {
+      expect(executableAliases([inaccessible], [], [])).toEqual([]);
     } finally {
       readdirSpy.mockRestore();
     }
