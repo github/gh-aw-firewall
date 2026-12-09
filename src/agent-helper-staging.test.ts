@@ -78,6 +78,7 @@ describe('agent helper staging location', () => {
 
     function run(env: Record<string, string> = {}) {
       return spawnSync('/bin/bash', ['-c', [
+        'set -e',
         'source "$1"',
         'chroot() { printf "%s\\n" "$*" >> "$AWF_TEST_CHROOT_LOG"; return "$AWF_TEST_PROBE_STATUS"; }',
         'cp() { [ "$AWF_TEST_FAIL" = cp ] && return 1; command cp "$@"; }',
