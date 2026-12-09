@@ -1,12 +1,12 @@
-FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6 AS squid-builder
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS squid-builder
 
 # Keep the source version aligned with the runtime package below.
-ARG SQUID_VERSION=7.6
+ARG SQUID_VERSION=7.8
 RUN apk add --no-cache build-base autoconf automake libtool heimdal-dev \
     libcap-dev linux-headers openssl-dev perl-dev curl
 WORKDIR /build
 RUN curl -fsSL "https://github.com/squid-cache/squid/archive/refs/tags/SQUID_$(echo "$SQUID_VERSION" | tr . _).tar.gz" -o squid.tar.gz && \
-    echo "f58060a8bb6299f4753af7f02aebe210317258fc79632b43de2f4ef2b5b832f3df9054e906d13f2e45af7e012f8c6254e456ef3513414d8239a2d7b4e2e7f368  squid.tar.gz" | sha512sum -c - && \
+    echo "db2a9490f8313062f1cbcdac8c225686027c43d9810a8cb02fab46be18e44b2fedbd3b2cfab1ece00e26727629f02c97a4810a1d3145edd007f6cb8660186854  squid.tar.gz" | sha512sum -c - && \
     tar -xzf squid.tar.gz --strip-components=1
 COPY clienthello-eof.patch /build/clienthello-eof.patch
 # Remove this downstream guard once the packaged Squid handles pre-ClientHello EOF.
@@ -31,8 +31,8 @@ RUN patch -p1 < clienthello-eof.patch && \
     make -j2 && \
     make DESTDIR=/install install-strip
 
-FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
-ARG SQUID_VERSION=7.6
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+ARG SQUID_VERSION=7.8
 
 # Install Squid and supporting tools needed by runtime health checks and diagnostics.
 # Keep bash + shadow so the compose preflight can continue to drop privileges with:

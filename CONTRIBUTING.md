@@ -114,7 +114,7 @@ logger.success('Operation completed successfully');
 
 Use the [cracktro skill](.github/skills/cracktro/SKILL.md) to create interactive
 AWF visualizations, animated architecture diagrams, and talk decks. It links to
-the maintained [upstream gh-aw skill](https://github.com/github/gh-aw/tree/main/.github/skills/cracktro)
+the maintained [upstream skill](https://github.com/githubnext/cracktro/tree/main/skills/cracktro)
 and documents how to install its helpers when needed. On first use, follow its
 setup guide to discover and confirm this repository's deck layout; gh-aw's deck
 paths are examples, not AWF defaults.

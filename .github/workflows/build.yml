@@ -26,7 +26,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: 'npm'
@@ -63,11 +63,18 @@ jobs:
           echo "Build verification successful"
           ls -la dist/
 
+      - name: Set up Go for API proxy router tests
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: containers/router/go.mod
+          cache-dependency-path: containers/router/go.sum
+
       - name: Run API proxy unit tests
         run: |
+          (cd containers/router && go build -o "$RUNNER_TEMP/awf-router" .)
           cd containers/api-proxy
           npm ci
-          npm test
+          AWF_TEST_ROUTER="$RUNNER_TEMP/awf-router" npm test
 
       - name: Check reflect smoke fixture and grader without providers
         run: npm run test:reflect-smoke

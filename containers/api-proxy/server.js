@@ -239,6 +239,7 @@ const { healthResponse, reflectEndpoints, handleManagementEndpoint } = createMan
   getPermissionDeniedUsage: () => getPermissionDeniedReflectState(),
   getRoutingState: () => routing?.getReflectState() ?? null,
   getRoutingEndpointScope: () => routing?.getConfiguredEndpointScope?.() ?? null,
+  routerClient: routing?.getSelectorRouterClient?.() ?? null,
   diagnosticsContext,
   getRecentModelDecisions: () => modelDecisionObservation.getRecent(),
   modelBudgetEnabled: Boolean(process.env.AWF_ENCLAVE_AGENT_MODEL_BUDGET_SECRET),

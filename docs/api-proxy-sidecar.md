@@ -980,7 +980,7 @@ for the configuration and enforcement contract.
 
 The sidecar container:
 - **Image**: `ghcr.io/github/gh-aw-firewall/api-proxy:latest`
-- **Base**: `node:22-alpine`
+- **Base**: `node:26.14.0-alpine3.24` (pinned by digest in `containers/api-proxy/Dockerfile`)
 - **Network**: `awf-net` at `172.30.0.30`
 - **Ports**: 10000 (OpenAI), 10001 (Anthropic), 10002 (GitHub Copilot), 10003 (Google Gemini), 10004 (Google Vertex AI), 10005 (Azure Foundry, optional: binds only when `FOUNDRY_API_TARGET` and `FOUNDRY_API_KEY` are set)
 - **Proxy**: Routes via Squid at `http://172.30.0.10:3128`
@@ -1588,7 +1588,7 @@ Fields:
 - `copilot_native_auto` — Copilot-only CLI launch compatibility diagnostic, separate from API-level `automatic_model_selection`; currently `supported: false`. See [native Auto limitations](#copilot-cli-native-auto-routing-not-supported)
 - `model_api_mapping` — maintained endpoint and routing metadata, with source references, for model families where provider `/models` APIs do not publish those limits
 - `models_fetch_complete` — `true` once the startup model-fetch pass has finished
-- `model_selector` — advertises the management-port tier-fallback selection endpoint (`{ endpoint: "/select-model", method: "POST", supported_providers: [...] }`), listing the native/Copilot providers supported on this proxy instance (`copilot`, native `openai` on `api.openai.com`, native `anthropic` on `api.anthropic.com`, and native `gemini` on `generativelanguage.googleapis.com` using a static API key)
+- `model_selector` — advertises the management-port model selection endpoint (`{ endpoint: "/select-model", method: "POST", supported_providers: [...], router_backed: true|false }`), listing the native/Copilot providers supported on this proxy instance (`copilot`, native `openai` on `api.openai.com`, native `anthropic` on `api.anthropic.com`, and native `gemini` on `generativelanguage.googleapis.com` using a static API key). `router_backed` is a stable startup protocol capability indicating whether this proxy instance is configured for router-backed selection (independent of transient `awf-router` health).
 - `models_url` — URL to query for the live model list
 
 The startup `models.json` snapshot also records `models_fetch_complete` and a
@@ -1603,9 +1603,11 @@ the upstream model list, including its full `capabilities` objects, unchanged.
 
 ### Model selection endpoint (`POST /select-model`)
 
-The management port (10000) exposes a sandbox-local, read-only `POST /select-model` endpoint backed by the same static-admission, preflight, and deterministic coding-tier fallback core used by `apiProxy.routing` fallback. Non-routed callers can query it at startup to choose a model and endpoint, with or without negotiating a reasoning effort, without starting the router container.
+The management port (10000) exposes a sandbox-local, read-only `POST /select-model` endpoint backed by the same static-admission, preflight, and deterministic coding-tier fallback core used by `apiProxy.routing` fallback. Non-routed callers can query it at startup to choose a model and endpoint, with or without negotiating a reasoning effort, without starting the router container. When `awf-router` is configured for the run (`model_selector.router_backed: true` on `GET /reflect`), requests with an explicit routing `objective` (`"auto"`, `"economy"`, `"balanced"`, or `"robust"`) also rank the same tool-capable eligible candidate pool through `awf-router`'s read-only `POST /route` endpoint before falling back by coding tier.
 
-`POST /select-model` is strictly read-only over the pinned discovery catalogue and server-derived policy: it never triggers upstream catalogue refreshes, inference calls, routing state commits, or credit debits, and never invokes live per-invocation dispatch counters. If discovery for a supported provider is still `pending`, the endpoint awaits the bounded discovery readiness window before returning `catalog_unavailable`.
+`POST /select-model` is strictly read-only over the pinned discovery catalogue and server-derived policy: it never triggers upstream catalogue refreshes, classifier or upstream inference calls, routing state commits, or credit debits, and never invokes live per-invocation dispatch counters. If discovery for a supported provider is still `pending`, the endpoint awaits the bounded discovery readiness window before returning `catalog_unavailable`.
+
+**Router-backed ranking and fallback:** When `router_backed` is `true` and `objective` is `"auto"`, `"economy"`, `"balanced"`, or `"robust"`, the proxy sends the selector's tool-capable eligible candidate pool to `awf-router` `POST /route` using a fixed neutral message (unclassified `"auto"` resolves to `"balanced"` via `awf-router`), translating selector provider identities to router-table identities (including native Gemini `gemini/...` to `google/...` and back). Management router lookups use an independent concurrency cap (4 in-flight requests; busy requests fall back immediately without starving main-agent routing), a short 1.5-second timeout, and cancel immediately on client disconnect. The proxy checks static admission and budget preflight on the router's ranked choices and returns the first passing choice with `selection_source: "router"`. If `awf-router` is unreachable, busy, times out, returns an error or `no_route`, or no ranked choice passes preflight, the proxy falls straight through to coding-tier fallback over the same candidate pool (`selection_source: "tier_fallback"`). Requests with `objective: "default"` (including omitted `objective`) or no router-compatible candidate with an explicit reasoning effort stay on tier fallback without contacting `awf-router`.
 
 **Supported providers:** `copilot` (GitHub Copilot catalog target), native `openai` (`https://api.openai.com`), native `anthropic` (`https://api.anthropic.com`), and native `gemini` (`https://generativelanguage.googleapis.com` with static `GEMINI_API_KEY` and no custom base path). Custom or unsupported deployments (Vertex, Gemini GCP OIDC, custom Gemini/OpenAI/Anthropic hosts, Foundry, Copilot BYOK) return `unsupported_provider` and never inherit native provider facts. Native Gemini selection is scoped to `POST /select-model` and does not extend `apiProxy.routing` router classification.
 
@@ -1653,10 +1655,10 @@ curl -sS -X POST http://172.30.0.30:10000/select-model \
 - `candidate_models` *(optional)*: `null` or non-empty array of literal wildcard narrowing patterns (intersected with server `allowedModels` / `disallowedModels`; never widens server policy)
 - `allow_no_effort` *(optional, default `true`)*: when `false`, excludes omitted-effort choices and models that forbid reasoning effort; when `true` and `effort_override` is `null`, effort-optional models (`mode: "optional"`) with no overlap with `supported_efforts` yield a valid omitted-effort (`effort: null`) choice
 - `effort_override` *(optional)*: `null` or a single effort level validated against `supported_efforts` and the model's reasoning capabilities before protocol selection
-- `objective` *(optional, default `"default"`)*: `"default"`, `"balanced"`, `"economy"`, `"robust"`, or `"auto"` (`"robust"` orders `premium` before `standard`; other modes order `standard` before `premium`)
+- `objective` *(optional, default `"default"`)*: `"default"`, `"balanced"`, `"economy"`, `"robust"`, or `"auto"`. When `model_selector.router_backed` is `true`, `"auto"`, `"economy"`, `"balanced"`, and `"robust"` rank via `awf-router` `POST /route` first, while `"default"` (or omitted) stays tier-only. For coding-tier fallback, `"economy"` orders `lightweight`, `standard`, `unclassified`, `premium`, `none`; `"robust"` orders `premium`, `standard`, `unclassified`, `lightweight`, `none`; and `"balanced"`, `"auto"`, and `"default"` order `standard`, `premium`, `unclassified`, `lightweight`, `none`.
 
 **Response statuses (HTTP `200`):**
-- `selected`: one concrete validated tuple:
+- `selected`: one concrete validated tuple (`selection_source` is `"router"` when chosen from `awf-router`'s validated rank, or `"tier_fallback"` when chosen by coding-tier fallback):
   ```json
   {
     "status": "selected",
@@ -1882,6 +1884,12 @@ terminal success event without a stream error. Request telemetry is retained
 unchanged, and only an unrecovered failure publishes the terminal private result
 and primary `stage: "failure"` record. Independent nonzero harness exits remain
 nonzero.
+
+The host reads private routing JSON from a validated file descriptor.
+Conversation (1 MiB) and proxy result (16 KiB) reads stop at the size reported
+by the descriptor. Adaptive summary staging rejects files over its 32 KiB
+limit, including those that grow past it during the read. The proxy
+separately enforces its 16 KiB limit on the serialized evidence.
 
 ### Task classification
 
@@ -2314,7 +2322,7 @@ Exchanges the GitHub OIDC JWT for temporary AWS credentials via STS `AssumeRoleW
 Default OIDC audience: `sts.amazonaws.com`
 
 :::note[SigV4 signing]
-The OpenAI and Copilot adapters sign each final outbound HTTP request with the temporary STS access key, secret key, and session token. Signing covers the method, canonical path/query, transformed body hash, regional target host, `AWF_AUTH_AWS_REGION`, and the `bedrock-runtime` service. Credentials remain inside the sidecar, retries are re-signed, and requests fail closed with `503` while credentials are unavailable.
+The OpenAI and Copilot adapters sign each final outbound HTTP request with the temporary STS access key, secret key, and session token. Signing covers the method, canonical path/query, transformed body hash, regional target host, `AWF_AUTH_AWS_REGION`, and the `bedrock` service. Credentials remain inside the sidecar, retries are re-signed, and requests fail closed with `503` while credentials are unavailable.
 
 For credential-leak prevention, the target must exactly match `bedrock-runtime.<region>.amazonaws.com` (or `bedrock-runtime.<region>.amazonaws.com.cn` in China). Configure that host through `OPENAI_API_TARGET` or `COPILOT_PROVIDER_BASE_URL`. Adding it to the agent allowlist may document the intended policy, but does not constrain sidecar egress.
 :::

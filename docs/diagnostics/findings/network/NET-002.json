@@ -30,9 +30,10 @@
   "action": "For a proven resolver-list mismatch, pass the environment's resolver explicitly with --dns-servers instead of disabling DNS filtering. If resolvers match, investigate reachability, daemon topology and upstream SERVFAIL separately. Current Squid config limits negative DNS caching to one second and DNS timeout to ten seconds; an allowlisted-domain failure is not automatically an ACL denial.",
   "references": [
     { "kind": "doc", "ref": "docs/troubleshooting.md", "title": "Network issues" },
-    { "kind": "code", "ref": "src/host-iptables.ts", "title": "DNS restriction rules" },
+    { "kind": "code", "ref": "src/host-iptables-shared.ts", "title": "addDnsRules() UDP/TCP port-53 ACCEPT pair" },
+    { "kind": "code", "ref": "src/host-iptables-rules.ts", "title": "setupHostIptables() DNS allowlist for --dns-servers" },
     { "kind": "code", "ref": "containers/agent/setup-iptables.sh", "title": "AWF_DNS_SERVERS handling" },
-    { "kind": "test", "ref": "src/host-iptables-network.test.ts" },
+    { "kind": "test", "ref": "src/host-iptables-shared.test.ts", "title": "addDnsRules() rule pairing and rollback" },
     { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/8171" },
     { "kind": "code", "ref": "src/squid/config-sections.ts" },
     { "kind": "test", "ref": "src/squid/config-sections.test.ts" }

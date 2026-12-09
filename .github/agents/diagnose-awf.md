@@ -505,7 +505,7 @@ Reuse these instead of duplicating their commands:
 - **Safe probe:** `docker exec awf-agent sh -c 'if [ -f /host/etc/resolv.conf ]; then cat /host/etc/resolv.conf; else cat /etc/resolv.conf; fi'` → Read the chroot-visible resolver file when present and compare with the explicit trusted DNS list. A matching resolver rules out this particular mismatch; EAI_AGAIN or SERVFAIL alone does not establish a filtering cause.
 - **Action:** For a proven resolver-list mismatch, pass the environment's resolver explicitly with --dns-servers instead of disabling DNS filtering. If resolvers match, investigate reachability, daemon topology and upstream SERVFAIL separately. Current Squid config limits negative DNS caching to one second and DNS timeout to ten seconds; an allowlisted-domain failure is not automatically an ACL denial.
 - **Related:** NET-001
-- **Provenance:** doc: Network issues (docs/troubleshooting.md) · code: DNS restriction rules (src/host-iptables.ts) · code: AWF_DNS_SERVERS handling (containers/agent/setup-iptables.sh) · test: src/host-iptables-network.test.ts · pull-request: https://github.com/github/gh-aw-firewall/pull/8171 · code: src/squid/config-sections.ts · test: src/squid/config-sections.test.ts
+- **Provenance:** doc: Network issues (docs/troubleshooting.md) · code: addDnsRules() UDP/TCP port-53 ACCEPT pair (src/host-iptables-shared.ts) · code: setupHostIptables() DNS allowlist for --dns-servers (src/host-iptables-rules.ts) · code: AWF_DNS_SERVERS handling (containers/agent/setup-iptables.sh) · test: addDnsRules() rule pairing and rollback (src/host-iptables-shared.test.ts) · pull-request: https://github.com/github/gh-aw-firewall/pull/8171 · code: src/squid/config-sections.ts · test: src/squid/config-sections.test.ts
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
 
 ### NET-003 — Custom provider upstream port is lost or rejected by Squid
@@ -530,10 +530,10 @@ Reuse these instead of duplicating their commands:
 - **Symptoms:** TLS handshake fails when the client ignores HTTPS_PROXY · Raw ClientHello reaches Squid instead of an HTTP CONNECT request
 - **Discriminating conditions:** The Compose runtime uses iptables DNAT for port 443 as defense in depth · The client does not use the configured forward proxy; this is not the gVisor proxy-only path · A TLS error alone does not prove a domain ACL denial or certificate failure
 - **Root cause:** Squid's explicit forward-proxy listener expects HTTP CONNECT, not a raw TLS ClientHello. DNAT blocks bypass attempts but cannot translate TLS into CONNECT.
-- **Safe probe:** `grep -nE 'HTTPS_PROXY|https_proxy|JAVA_TOOL_OPTIONS' containers/agent/entrypoint.sh` → Review checked-in proxy setup and the client's documented proxy support without dumping its environment or sending traffic; verify whether the client uses CONNECT.
+- **Safe probe:** `grep -nE 'HTTPS_PROXY|https_proxy|JAVA_TOOL_OPTIONS' containers/agent/lib/agent-config.sh src/services/agent-environment/core-environment.ts` → Review checked-in proxy setup and the client's documented proxy support without dumping its environment or sending traffic; verify whether the client uses CONNECT.
 - **Action:** Configure the client to use AWF's explicit HTTPS forward proxy. JVM clients can use injected system properties, while Maven needs settings.xml proxy configuration. Do not treat raw-TLS rejection as a reason to bypass Squid, open direct egress or disable certificate checks.
 - **Related:** NET-001, RT-001
-- **Provenance:** code: containers/agent/setup-iptables.sh · code: containers/agent/entrypoint.sh · code: src/services/agent-environment/core-environment.ts · doc: docs/troubleshooting.md
+- **Provenance:** code: containers/agent/setup-iptables.sh · code: containers/agent/entrypoint.sh · code: Java and sbt proxy setup (JAVA_TOOL_OPTIONS) (containers/agent/lib/agent-config.sh) · code: src/services/agent-environment/core-environment.ts · doc: docs/troubleshooting.md
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
 
 ### NET-005 — Published host-service port is rejected after Docker DNAT despite --allow-host-service-ports

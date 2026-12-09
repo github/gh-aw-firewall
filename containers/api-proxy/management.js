@@ -60,6 +60,7 @@ function createManagementHandlers(deps) {
     modelPolicy = null,
   } = deps;
   const getPrivateRoutingModelMetadata = getRoutingModelMetadata || getRuntimeModelMetadata;
+  const selectorRouterClient = typeof deps.routerClient?.route === 'function' ? deps.routerClient : null;
   const healthResponse = createHealthResponse({
     getAdapters,
     getKeyValidationState: deps.getKeyValidationState,
@@ -85,6 +86,7 @@ function createManagementHandlers(deps) {
     getMaxCacheMissesUsage: deps.getMaxCacheMissesUsage,
     getPermissionDeniedUsage: deps.getPermissionDeniedUsage,
     getRoutingState: deps.getRoutingState,
+    routerBacked: selectorRouterClient !== null,
     diagnosticsContext: deps.diagnosticsContext,
     getRecentModelDecisions: deps.getRecentModelDecisions,
   });
@@ -99,6 +101,8 @@ function createManagementHandlers(deps) {
     selectModelDiscoveryWaitMs: deps.selectModelDiscoveryWaitMs,
     selectModelBodyReadTimeoutMs: deps.selectModelBodyReadTimeoutMs,
     selectModelMaxBodyBytes: deps.selectModelMaxBodyBytes,
+    routerClient: selectorRouterClient,
+    selectModelRouterTimeoutMs: deps.selectModelRouterTimeoutMs,
     codingTiers: deps.codingTiers,
     eligibilityStore: deps.eligibilityStore,
   });

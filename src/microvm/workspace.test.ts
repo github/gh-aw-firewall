@@ -237,7 +237,64 @@ describe('microVM workspace images', () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
-  it('extracts only workspace content and delays cleanup until copy-back succeeds', async () => {
+  it.each(['missing', 'altered'])(
+    'preserves the original workspace and recovery image when a staged guest file is %s',
+    async (stagedFile) => {
+      const root = await fs.mkdtemp(path.join(os.tmpdir(), 'awf-workspace-'));
+      const workspace = path.join(root, 'source');
+      const home = path.join(root, 'home');
+      const changedImage = path.join(root, 'changed.ext4');
+      await fs.mkdir(workspace);
+      await fs.mkdir(home);
+      await fs.writeFile(path.join(workspace, 'file'), 'before');
+      await fs.writeFile(path.join(workspace, 'other'), 'original');
+      await fs.writeFile(path.join(root, 'base.ext4'), 'rootfs');
+      await fs.writeFile(path.join(root, 'supervisor'), 'binary');
+      await fs.writeFile(changedImage, 'changed image');
+      const runTool = jest.fn(async (command: string, args: readonly string[]) => {
+        if (command === 'debugfs' && args[0] === '-R' && args[1].startsWith('rdump ')) {
+          const extracted = path.join(image.runDirectory, 'extracted');
+          await fs.writeFile(path.join(extracted, 'file'), 'guest!');
+          await fs.writeFile(path.join(extracted, 'other'), 'guest copy');
+        }
+        if (command === 'rsync') {
+          const destination = args[args.length - 1];
+          await fs.writeFile(path.join(destination, 'other'), 'guest copy');
+          if (stagedFile === 'altered') {
+            await fs.writeFile(path.join(destination, 'file'), 'wrong!');
+          }
+        }
+      });
+      const image = new MicrovmWorkspaceImage({
+        runId: `mismatch-${stagedFile}`,
+        workDir: root,
+        workspacePath: workspace,
+        homePath: home,
+        baseRootfsPath: path.join(root, 'base.ext4'),
+        supervisorBinaryPath: path.join(root, 'supervisor'),
+        supervisorSha256: createHash('sha256').update('binary').digest('hex'),
+        uid: process.getuid?.() ?? 1000,
+        gid: process.getgid?.() ?? 1000,
+      }, { runTool });
+
+      try {
+        await image.prepare();
+        await expect(image.extractAfterStop(changedImage))
+          .rejects.toThrow(/staged workspace diverged during staging at file/);
+        expect(runTool.mock.calls.some(([command]) => command === 'rsync')).toBe(true);
+        await expect(fs.readFile(path.join(workspace, 'file'), 'utf8')).resolves.toBe('before');
+        await expect(fs.readFile(path.join(workspace, 'other'), 'utf8')).resolves.toBe('original');
+        await expect(fs.readFile(image.recoveryImagePath, 'utf8')).resolves.toBe('changed image');
+        await image.cleanup();
+        await expect(fs.access(image.runDirectory)).rejects.toThrow();
+        await expect(fs.readFile(image.recoveryImagePath, 'utf8')).resolves.toBe('changed image');
+      } finally {
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('uses custom tool paths for preparation and extraction and copies back only workspace content', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'awf-workspace-'));
     const workspace = path.join(root, 'source');
     const home = path.join(root, 'home');
@@ -247,6 +304,13 @@ describe('microVM workspace images', () => {
     await fs.writeFile(path.join(root, 'base.ext4'), 'rootfs');
     await fs.writeFile(path.join(root, 'supervisor'), 'binary');
     const rsyncCalls: string[][] = [];
+    const commands: Array<{ command: string; args: readonly string[] }> = [];
+    const tools = {
+      mke2fs: '/custom/mke2fs',
+      debugfs: '/custom/debugfs',
+      e2fsck: '/custom/e2fsck',
+      rsync: '/custom/rsync',
+    };
     const image = new MicrovmWorkspaceImage({
       runId: 'run-3',
       workDir: root,
@@ -259,14 +323,15 @@ describe('microVM workspace images', () => {
       gid: process.getgid?.() ?? 1000,
     }, {
       runTool: jest.fn(async (command, args) => {
-        if (command === 'debugfs' && args[0] === '-R' && args[1].startsWith('rdump ')) {
+        commands.push({ command, args });
+        if (command === tools.debugfs && args[0] === '-R' && args[1].startsWith('rdump ')) {
           const extracted = path.join(image.runDirectory, 'extracted');
           await fs.writeFile(path.join(extracted, 'file'), 'after');
           await fs.mkdir(path.join(extracted, '.awf-home'), { recursive: true });
           await fs.writeFile(path.join(extracted, '.awf-home', 'token'), 'guest-only');
           await fs.mkdir(path.join(extracted, 'lost+found'), { recursive: true });
         }
-        if (command === 'rsync') {
+        if (command === tools.rsync) {
           rsyncCalls.push([...args]);
           const sourceDirectory = args[args.length - 2];
           const destinationDirectory = args[args.length - 1];
@@ -277,10 +342,19 @@ describe('microVM workspace images', () => {
           await fs.copyFile(sourceFile, destinationFile);
         }
       }),
-    });
+    }, tools);
 
     await image.prepare();
     await image.extractAfterStop();
+    expect(commands.map(({ command }) => command)).toEqual([
+      tools.mke2fs, tools.debugfs, tools.debugfs, tools.debugfs, tools.e2fsck,
+      tools.e2fsck, tools.debugfs, tools.rsync,
+    ]);
+    expect(commands[0].args).toContain(image.workspaceImagePath);
+    expect(commands[1].args).toContain(image.rootfsImagePath);
+    expect(commands[4].args).toContain(image.rootfsImagePath);
+    expect(commands[5].args).toContain(image.workspaceImagePath);
+    expect(commands[6].args).toContain(image.workspaceImagePath);
     expect(rsyncCalls).toEqual([[
       '-a',
       '--delete',

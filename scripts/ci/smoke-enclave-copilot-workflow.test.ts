@@ -203,7 +203,7 @@ describe('Cloud Hypervisor Copilot agent enclave smoke', () => {
     );
     expect(lock).toContain('"compiler_version":"v1.4.8"');
     expect(lock).toContain('github/gh-aw-actions/setup@77d9990c6365a3aec005be071518ac236abafce5');
-    expect(lock).toContain('actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1');
+    expect(lock).toContain('actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce');
     expect(lock).toContain('ghcr.io/github/gh-aw-mcpg:v0.5.17@sha256:729e3f7660f5111f89141e4f1797b3a96020cbcd581978482fb072e78e69a343');
     expect(lock).toContain('ghcr.io/github/gh-aw-firewall/enclave-agent:0.28.62@');
     expect(lock).not.toContain('resolution_failures');

@@ -1,20 +1,65 @@
 'use strict';
 
+const fs = require('fs');
 const http = require('http');
 const net = require('net');
+const path = require('path');
+const { spawn } = require('child_process');
+const { once } = require('events');
+const { createInterface } = require('readline');
 
 const { createCopilotAdapter } = require('./providers/copilot');
 const { createOpenAIAdapter } = require('./providers/openai');
 const { createAnthropicAdapter } = require('./providers/anthropic');
 const { GOOGLE_PROVIDER_ADAPTER_FACTORIES } = require('./providers/google-adapter');
 const { createFoundryAdapter } = require('./providers/foundry');
+const { createRoutingRouterClient } = require('./routing-router-client');
 const createGeminiAdapter = GOOGLE_PROVIDER_ADAPTER_FACTORIES.gemini;
 const createVertexAdapter = GOOGLE_PROVIDER_ADAPTER_FACTORIES.vertex;
 const {
   MAX_CANDIDATE_MODEL_PATTERNS,
   MAX_CANDIDATE_MODEL_PATTERN_LENGTH,
+  SELECT_MODEL_ROUTER_MAX_CONCURRENCY,
   validateSelectModelRequest,
 } = require('./tier-model-selector');
+
+const routerTest = process.env.AWF_TEST_ROUTER ? it : it.skip;
+
+async function startFixtureRouter(binary, tables) {
+  const listener = http.createServer();
+  await new Promise(resolve => listener.listen(0, '127.0.0.1', resolve));
+  const { port } = listener.address();
+  await new Promise((resolve, reject) => listener.close(error => (error ? reject(error) : resolve())));
+
+  const child = spawn(binary, ['--routing-tables', tables, 'serve', '--bind', `127.0.0.1:${port}`, '--log-level', 'info'], {
+    stdio: ['ignore', 'ignore', 'pipe'],
+    env: { ...process.env, OTEL_SDK_DISABLED: 'true' },
+  });
+  const lines = createInterface({ input: child.stderr });
+  let diagnostics = '';
+  try {
+    await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      lines.once('close', () => reject(new Error(`Fixture router did not start:\n${diagnostics}`)));
+      lines.on('line', line => {
+        diagnostics += `${line}\n`;
+        if (line.includes('"msg":"listening"')) resolve();
+      });
+    });
+  } catch (error) {
+    child.kill();
+    throw error;
+  }
+  return {
+    baseUrl: `http://127.0.0.1:${port}`,
+    async stop() {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const closed = once(child, 'close');
+      child.kill();
+      await closed;
+    },
+  };
+}
 const {
   createTestServer,
   sendHttpRequest,
@@ -79,6 +124,7 @@ describe('shared tier-fallback core and POST /select-model', () => {
           endpoint: '/select-model',
           method: 'POST',
           supported_providers: ['copilot', 'anthropic', 'gemini'],
+          router_backed: false,
         });
       } finally {
         await srv.close();
@@ -430,6 +476,513 @@ describe('shared tier-fallback core and POST /select-model', () => {
         expect(stalledTimeout).toMatch(/^HTTP\/1\.1 408 /);
         expect(stalledTimeout.toLowerCase()).toContain('connection: close');
         expect(stalledTimeout).toContain('request_timeout');
+      } finally {
+        await srv.close();
+      }
+    });
+  });
+
+  describe('router-backed POST /select-model, /reflect router_backed, and economy fallback', () => {
+    const copilotModels = ['gpt-6.2-sol', 'claude-haiku-5.5', 'claude-opus-5.5'];
+    const copilotMetadata = [
+      { id: 'gpt-6.2-sol', supportedEndpoints: ['/responses'], supportedReasoningEfforts: ['low', 'medium', 'high'] },
+      { id: 'claude-haiku-5.5', supportedEndpoints: ['/chat/completions', '/v1/messages'], supportedReasoningEfforts: ['low', 'medium', 'high'] },
+      { id: 'claude-opus-5.5', supportedEndpoints: ['/chat/completions', '/v1/messages'], supportedReasoningEfforts: ['low', 'medium', 'high'] },
+    ];
+
+    it('advertises router_backed: true stably on /reflect (even during router outage) and routes explicit objectives read-only while keeping default tier-only', async () => {
+      const copilot = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
+      const classifySpy = jest.fn(() => { throw new Error('must never classify on /select-model'); });
+      let failRouter = false;
+      const routeSpy = jest.fn(async (req) => {
+        if (failRouter) {
+          throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED', transient: true });
+        }
+        const haikuHigh = req.models.find(c => c.model === 'github-copilot/claude-haiku-5.5' && c.effort === 'high');
+        const solMed = req.models.find(c => c.model === 'github-copilot/gpt-6.2-sol' && c.effort === 'medium');
+        const target = req.objective.mode === 'economy' ? haikuHigh : solMed;
+        return { ranked_choices: [{ id: target.id, model: target.model, effort: target.effort }] };
+      });
+      const handlers = makeManagementHandlers({
+        adapters: [copilot],
+        cachedModels: { copilot: copilotModels },
+        routingModelMetadata: { copilot: copilotMetadata },
+        discoveryStates: { copilot: 'ready' },
+        routerClient: { route: routeSpy, classify: classifySpy },
+      });
+      const srv = await createTestServer(handlers);
+      try {
+        const reflectBefore = await sendHttpRequest(srv.port, { method: 'GET', path: '/reflect' });
+        expect(reflectBefore.json.model_selector).toEqual({
+          endpoint: '/select-model',
+          method: 'POST',
+          supported_providers: ['copilot'],
+          router_backed: true,
+        });
+
+        // Omitted and explicit "default" objectives stay strictly tier-only without calling the router.
+        for (const body of [
+          { provider: 'copilot', supported_efforts: ['low', 'medium', 'high'] },
+          { provider: 'copilot', supported_efforts: ['low', 'medium', 'high'], objective: 'default' },
+        ]) {
+          const resp = await sendHttpRequest(srv.port, { body });
+          expect(resp.statusCode).toBe(200);
+          expect(resp.json).toMatchObject({
+            status: 'selected',
+            wire_model: 'gpt-6.2-sol',
+            selection_source: 'tier_fallback',
+          });
+        }
+        expect(routeSpy).not.toHaveBeenCalled();
+
+        // Explicit routing objectives call POST /route with a fixed neutral conversation and zero classify calls.
+        for (const objective of ['auto', 'economy', 'balanced', 'robust']) {
+          const resp = await sendHttpRequest(srv.port, {
+            body: { provider: 'copilot', supported_efforts: ['low', 'medium', 'high'], objective },
+          });
+          expect(resp.statusCode).toBe(200);
+          expect(resp.json).toMatchObject({
+            status: 'selected',
+            provider: 'copilot',
+            wire_model: objective === 'economy' ? 'claude-haiku-5.5' : 'gpt-6.2-sol',
+            effort: objective === 'economy' ? 'high' : 'medium',
+            tier: objective === 'economy' ? 'lightweight' : 'standard',
+            selection_source: 'router',
+          });
+        }
+        expect(classifySpy).not.toHaveBeenCalled();
+        expect(routeSpy).toHaveBeenCalledTimes(4);
+        const firstRoutePayload = routeSpy.mock.calls[0][0];
+        expect(firstRoutePayload.objective).toEqual({ goal: 'cost', mode: 'auto' });
+        expect(firstRoutePayload.classification).toBeUndefined();
+        expect(firstRoutePayload.conversation).toEqual([
+          { role: 'user', parts: [{ text: expect.any(String) }] },
+        ]);
+
+        // During a transient router outage, /reflect keeps router_backed: true and economy falls back lightweight-first.
+        failRouter = true;
+        const reflectOutage = await sendHttpRequest(srv.port, { method: 'GET', path: '/reflect' });
+        expect(reflectOutage.json.model_selector.router_backed).toBe(true);
+
+        const econFallback = await sendHttpRequest(srv.port, {
+          body: { provider: 'copilot', supported_efforts: ['low', 'medium', 'high'], objective: 'economy' },
+        });
+        expect(econFallback.statusCode).toBe(200);
+        expect(econFallback.json).toMatchObject({
+          status: 'selected',
+          wire_model: 'claude-haiku-5.5',
+          effort: 'medium',
+          tier: 'lightweight',
+          selection_source: 'tier_fallback',
+        });
+      } finally {
+        await srv.close();
+      }
+    });
+
+    it('uses tier fallback without calling the router when no explicit effort is available', async () => {
+      const copilot = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
+      const route = jest.fn();
+      const model = 'claude-haiku-4.5';
+      const handlers = makeManagementHandlers({
+        adapters: [copilot],
+        cachedModels: { copilot: [model] },
+        routingModelMetadata: {
+          copilot: [{ id: model, supportedEndpoints: ['/chat/completions'], supportedReasoningEfforts: [] }],
+        },
+        routerClient: { route },
+      });
+      const srv = await createTestServer(handlers);
+      try {
+        for (const supportedEfforts of [null, []]) {
+          const res = await sendHttpRequest(srv.port, {
+            body: {
+              provider: 'copilot',
+              endpoints: ['/chat/completions'],
+              supported_efforts: supportedEfforts,
+              objective: 'economy',
+            },
+          });
+          expect(res.statusCode).toBe(200);
+          expect(res.json).toMatchObject({
+            status: 'selected',
+            wire_model: model,
+            effort: null,
+            selection_source: 'tier_fallback',
+          });
+        }
+        expect(route).not.toHaveBeenCalled();
+      } finally {
+        await srv.close();
+      }
+    });
+
+    it('applies static admission and budget preflight to router choices and falls back on no_route, malformed responses, timeout, or total veto', async () => {
+      const copilot = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
+      process.env.AWF_MAX_MODEL_MULTIPLIER = '1';
+      process.env.AWF_MODEL_MULTIPLIERS = JSON.stringify({
+        'claude-opus-5.5': 3,
+        'gpt-6.2-sol': 1,
+        'claude-haiku-5.5': 0.33,
+      });
+
+      let mode = 'veto_first';
+      const routeSpy = jest.fn(async (req, { signal }) => {
+        const opus = req.models.find(c => c.model === 'github-copilot/claude-opus-5.5' && c.effort === 'medium');
+        const haiku = req.models.find(c => c.model === 'github-copilot/claude-haiku-5.5' && c.effort === 'high');
+        if (mode === 'veto_first') {
+          return {
+            ranked_choices: [
+              { id: opus.id, model: opus.model, effort: opus.effort },
+              { id: haiku.id, model: haiku.model, effort: haiku.effort },
+            ],
+          };
+        }
+        if (mode === 'veto_all') {
+          return { ranked_choices: [{ id: opus.id, model: opus.model, effort: opus.effort }] };
+        }
+        if (mode === 'no_route') {
+          throw Object.assign(new Error('no route'), { statusCode: 422, body: { code: 'no_route' } });
+        }
+        if (mode === 'malformed') {
+          return { ranked_choices: [{ id: 'forged', model: 'github-copilot/forged' }] };
+        }
+        if (mode === 'timeout') {
+          return new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+          });
+        }
+        return { ranked_choices: [] };
+      });
+
+      const handlers = makeManagementHandlers({
+        adapters: [copilot],
+        cachedModels: { copilot: copilotModels },
+        routingModelMetadata: { copilot: copilotMetadata },
+        discoveryStates: { copilot: 'ready' },
+        routerClient: { route: routeSpy },
+        selectModelRouterTimeoutMs: 40,
+      });
+      const srv = await createTestServer(handlers);
+      try {
+        // First router choice (opus, multiplier 3 > 1) fails preflight; second router choice (haiku) wins with selection_source: "router".
+        const secondWins = await sendHttpRequest(srv.port, {
+          body: { provider: 'copilot', supported_efforts: ['low', 'medium', 'high'], objective: 'balanced' },
+        });
+        expect(secondWins.json).toMatchObject({
+          status: 'selected',
+          wire_model: 'claude-haiku-5.5',
+          effort: 'high',
+          selection_source: 'router',
+        });
+
+        // All router-ranked choices vetoed, no_route, malformed response, and timeout all fall back cleanly to tier_fallback.
+        for (const fallbackMode of ['veto_all', 'no_route', 'malformed', 'timeout']) {
+          mode = fallbackMode;
+          const resp = await sendHttpRequest(srv.port, {
+            body: { provider: 'copilot', supported_efforts: ['low', 'medium', 'high'], objective: 'balanced' },
+          });
+          expect(resp.statusCode).toBe(200);
+          expect(resp.json).toMatchObject({
+            status: 'selected',
+            wire_model: 'gpt-6.2-sol',
+            effort: 'medium',
+            tier: 'standard',
+            selection_source: 'tier_fallback',
+          });
+        }
+      } finally {
+        await srv.close();
+      }
+    });
+
+    it('normalizes recognized provider aliases and omits non-wire-representable namespaced IDs without disabling router ranking for the pool', async () => {
+      const copilot = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
+      const seenPayloads = [];
+      const routeSpy = jest.fn(async (req) => {
+        seenPayloads.push(req);
+        const haiku = req.models.find(c => c.model === 'github-copilot/claude-haiku-5.5' && c.effort === 'high');
+        return { ranked_choices: [{ id: haiku.id, model: haiku.model, effort: haiku.effort }] };
+      });
+      const handlers = makeManagementHandlers({
+        adapters: [copilot],
+        cachedModels: {
+          copilot: ['org/namespaced-model', 'copilot/claude-sonnet-5.5', 'claude-haiku-5.5'],
+        },
+        routingModelMetadata: {
+          copilot: [
+            { id: 'org/namespaced-model', supportedEndpoints: ['/chat/completions'], supportedReasoningEfforts: ['medium'] },
+            { id: 'copilot/claude-sonnet-5.5', supportedEndpoints: ['/chat/completions'], supportedReasoningEfforts: ['medium'] },
+            { id: 'claude-haiku-5.5', supportedEndpoints: ['/chat/completions'], supportedReasoningEfforts: ['high'] },
+          ],
+        },
+        discoveryStates: { copilot: 'ready' },
+        routerClient: { route: routeSpy },
+      });
+      const srv = await createTestServer(handlers);
+      try {
+        const resp = await sendHttpRequest(srv.port, {
+          body: { provider: 'copilot', supported_efforts: ['medium', 'high'], objective: 'economy' },
+        });
+        expect(resp.statusCode).toBe(200);
+        expect(resp.json).toMatchObject({
+          status: 'selected',
+          provider: 'copilot',
+          wire_model: 'claude-haiku-5.5',
+          effort: 'high',
+          selection_source: 'router',
+        });
+        expect(seenPayloads).toHaveLength(1);
+        const offeredModels = seenPayloads[0].models.map(m => m.model);
+        expect(offeredModels).toEqual(expect.arrayContaining([
+          'github-copilot/claude-sonnet-5.5',
+          'github-copilot/claude-haiku-5.5',
+        ]));
+        expect(offeredModels.every(m => /^[^/]+\/[^/]+$/.test(m))).toBe(true);
+
+        // When only an unrepresentable namespaced model matches, skip POST /route and fall back cleanly.
+        const onlyNamespaced = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'copilot',
+            supported_efforts: ['medium'],
+            candidate_models: ['*namespaced-model'],
+            objective: 'economy',
+          },
+        });
+        expect(onlyNamespaced.statusCode).toBe(200);
+        expect(onlyNamespaced.json).toMatchObject({
+          status: 'selected',
+          provider: 'copilot',
+          wire_model: 'org/namespaced-model',
+          effort: 'medium',
+          selection_source: 'tier_fallback',
+        });
+        expect(routeSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        await srv.close();
+      }
+    });
+
+    it('translates native Gemini gemini/... identities to google/... over the real router client against the shipped cost-economy table', async () => {
+      const gemini = createGeminiAdapter({ GEMINI_API_KEY: 'gem-test' });
+      const discovered = ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-3.8-flash'];
+      const economyTable = JSON.parse(fs.readFileSync(
+        path.resolve(__dirname, '../router/routing/cost-economy.json'),
+        'utf8',
+      ));
+      const neutralOrder = economyTable.rankings.find(entry => entry.applies_to.includes('unknown/unknown/unknown')).choices;
+      const orderRank = new Map(neutralOrder.map((pair, idx) => [pair, idx]));
+
+      const seenPayloads = [];
+      const routerServer = http.createServer((req, res) => {
+        const chunks = [];
+        req.on('data', chunk => chunks.push(chunk));
+        req.on('end', () => {
+          const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          seenPayloads.push(payload);
+          const eligible = payload.models
+            .filter(c => orderRank.has(`${c.model}${c.effort ? `:${c.effort}` : ''}`))
+            .sort((a, b) =>
+              orderRank.get(`${a.model}${a.effort ? `:${a.effort}` : ''}`) -
+              orderRank.get(`${b.model}${b.effort ? `:${b.effort}` : ''}`),
+            );
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            ranked_choices: eligible.map(({ id, model, effort }) => ({
+              id,
+              model,
+              ...(effort === undefined ? {} : { effort }),
+            })),
+          }));
+        });
+      });
+      await new Promise(resolve => routerServer.listen(0, '127.0.0.1', resolve));
+      const routerClient = createRoutingRouterClient({ baseUrl: `http://127.0.0.1:${routerServer.address().port}` });
+
+      const handlers = makeManagementHandlers({
+        adapters: [gemini],
+        cachedModels: { gemini: discovered },
+        routingModelMetadata: { gemini: discovered.map(id => ({ id })) },
+        discoveryStates: { gemini: 'ready' },
+        routerClient,
+      });
+      const srv = await createTestServer(handlers);
+      try {
+        const resp = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'gemini',
+            endpoints: ['/v1beta/models/:generateContent'],
+            supported_efforts: ['low', 'medium', 'high'],
+            objective: 'economy',
+          },
+        });
+        expect(resp.statusCode).toBe(200);
+        expect(resp.json).toMatchObject({
+          status: 'selected',
+          provider: 'gemini',
+          endpoint: '/v1beta/models/:generateContent',
+          selection_source: 'router',
+        });
+        expect(discovered).toContain(resp.json.wire_model);
+        expect(seenPayloads).toHaveLength(1);
+        expect(seenPayloads[0].models.every(m => m.model.startsWith('google/'))).toBe(true);
+      } finally {
+        await srv.close();
+        await new Promise(resolve => routerServer.close(resolve));
+      }
+    });
+
+    routerTest('routes native Gemini via POST /select-model against the shipped Go router binary and routing tables', async () => {
+      const gemini = createGeminiAdapter({ GEMINI_API_KEY: 'gem-test' });
+      const discovered = ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-3.8-flash'];
+      const router = await startFixtureRouter(
+        process.env.AWF_TEST_ROUTER,
+        path.resolve(__dirname, '../router/routing'),
+      );
+      const handlers = makeManagementHandlers({
+        adapters: [gemini],
+        cachedModels: { gemini: discovered },
+        routingModelMetadata: { gemini: discovered.map(id => ({ id })) },
+        discoveryStates: { gemini: 'ready' },
+        routerClient: createRoutingRouterClient({ baseUrl: router.baseUrl }),
+      });
+      const srv = await createTestServer(handlers);
+      try {
+        const resp = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'gemini',
+            endpoints: ['/v1beta/models/:generateContent'],
+            supported_efforts: ['low', 'medium', 'high'],
+            objective: 'economy',
+          },
+        });
+        expect(resp.statusCode).toBe(200);
+        expect(resp.json).toMatchObject({
+          status: 'selected',
+          provider: 'gemini',
+          endpoint: '/v1beta/models/:generateContent',
+          selection_source: 'router',
+        });
+        expect(discovered).toContain(resp.json.wire_model);
+      } finally {
+        await srv.close();
+        await router.stop();
+      }
+    });
+
+    it('falls back immediately when management router concurrency is saturated and cancels in-flight calls on client disconnect', async () => {
+      const copilot = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
+      const releases = [];
+      let startedCount = 0;
+      let allSaturated;
+      const saturated = new Promise(resolve => { allSaturated = resolve; });
+      const routeSpy = jest.fn((req, { signal }) => {
+        if (startedCount < SELECT_MODEL_ROUTER_MAX_CONCURRENCY) {
+          startedCount += 1;
+          if (startedCount === SELECT_MODEL_ROUTER_MAX_CONCURRENCY) allSaturated();
+          return new Promise((resolve, reject) => {
+            releases.push(() => {
+              const haiku = req.models.find(c => c.model === 'github-copilot/claude-haiku-5.5' && c.effort === 'high');
+              resolve({ ranked_choices: [{ id: haiku.id, model: haiku.model, effort: haiku.effort }] });
+            });
+            signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+          });
+        }
+        const haiku = req.models.find(c => c.model === 'github-copilot/claude-haiku-5.5' && c.effort === 'high');
+        return Promise.resolve({ ranked_choices: [{ id: haiku.id, model: haiku.model, effort: haiku.effort }] });
+      });
+
+      const handlers = makeManagementHandlers({
+        adapters: [copilot],
+        cachedModels: { copilot: copilotModels },
+        routingModelMetadata: { copilot: copilotMetadata },
+        discoveryStates: { copilot: 'ready' },
+        routerClient: { route: routeSpy },
+        selectModelRouterTimeoutMs: 5_000,
+      });
+      const srv = await createTestServer(handlers);
+      try {
+        // Hold all management router concurrency slots.
+        const inFlightPromises = Array.from({ length: SELECT_MODEL_ROUTER_MAX_CONCURRENCY }, () =>
+          sendHttpRequest(srv.port, {
+            body: { provider: 'copilot', supported_efforts: ['low', 'medium', 'high'], objective: 'economy' },
+          }),
+        );
+        await saturated;
+
+        // An additional concurrent request falls back immediately without invoking the router.
+        const busyResp = await sendHttpRequest(srv.port, {
+          body: { provider: 'copilot', supported_efforts: ['low', 'medium', 'high'], objective: 'economy' },
+        });
+        expect(busyResp.statusCode).toBe(200);
+        expect(busyResp.json).toMatchObject({
+          status: 'selected',
+          wire_model: 'claude-haiku-5.5',
+          effort: 'medium',
+          tier: 'lightweight',
+          selection_source: 'tier_fallback',
+        });
+        expect(routeSpy).toHaveBeenCalledTimes(SELECT_MODEL_ROUTER_MAX_CONCURRENCY);
+
+        // Release all held requests and verify each succeeded via router.
+        for (const release of releases) release();
+        const heldResponses = await Promise.all(inFlightPromises);
+        for (const resp of heldResponses) {
+          expect(resp.json).toMatchObject({
+            status: 'selected',
+            wire_model: 'claude-haiku-5.5',
+            effort: 'high',
+            selection_source: 'router',
+          });
+        }
+
+        // Now verify client disconnect aborts an in-flight router call and releases its slot.
+        let abortObserved;
+        const aborted = new Promise(resolve => { abortObserved = resolve; });
+        let disconnectStarted;
+        const disconnectInFlight = new Promise(resolve => { disconnectStarted = resolve; });
+        routeSpy.mockImplementationOnce((_req, { signal }) => {
+          disconnectStarted();
+          return new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => {
+              abortObserved(true);
+              reject(new Error('aborted'));
+            }, { once: true });
+          });
+        });
+
+        const disconnectedReq = http.request({
+          hostname: '127.0.0.1',
+          port: srv.port,
+          path: '/select-model',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+        });
+        disconnectedReq.on('error', () => {});
+        disconnectedReq.end(JSON.stringify({
+          provider: 'copilot',
+          supported_efforts: ['low', 'medium', 'high'],
+          objective: 'economy',
+        }));
+        await disconnectInFlight;
+        disconnectedReq.destroy();
+
+        const didAbort = await Promise.race([
+          aborted,
+          new Promise(resolve => setTimeout(() => resolve(false), 500)),
+        ]);
+        expect(didAbort).toBe(true);
+
+        // Slot was released, so the next request succeeds through the router again.
+        const afterDisconnect = await sendHttpRequest(srv.port, {
+          body: { provider: 'copilot', supported_efforts: ['low', 'medium', 'high'], objective: 'economy' },
+        });
+        expect(afterDisconnect.json).toMatchObject({
+          status: 'selected',
+          wire_model: 'claude-haiku-5.5',
+          effort: 'high',
+          selection_source: 'router',
+        });
       } finally {
         await srv.close();
       }

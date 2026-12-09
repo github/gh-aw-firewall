@@ -9,6 +9,7 @@ const { createRoutingController } = require('./routing-controller');
 const { createRoutingError } = require('./routing-errors');
 const {
   DEFAULT_TIER_ORDER,
+  ECONOMY_TIER_ORDER,
   ROBUST_TIER_ORDER,
   toLookupId,
 } = require('./routing-fallback-order');
@@ -115,7 +116,9 @@ const FIXTURE_TIERS = Object.freeze(
 );
 
 function expectedFallbackSequence(subset, mode) {
-  const tierOrder = mode === 'robust' ? ROBUST_TIER_ORDER : DEFAULT_TIER_ORDER;
+  const tierOrder = mode === 'robust'
+    ? ROBUST_TIER_ORDER
+    : (mode === 'economy' ? ECONOMY_TIER_ORDER : DEFAULT_TIER_ORDER);
   const tierRank = new Map(tierOrder.map((tier, index) => [tier, index]));
   const ladder = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
   const med = ladder.indexOf('medium');
@@ -220,7 +223,7 @@ describe('routing controller fallback guarantee', () => {
     for (let mask = 0; mask < totalSubsets; mask++) {
       const subset = ELIGIBLE_FIXTURE.filter((_, bit) => (mask & (1 << bit)) !== 0);
       const allModels = [...INELIGIBLE_FIXTURE, ...subset];
-      const mode = mask % 2 === 0 ? 'balanced' : 'robust';
+      const mode = mask % 3 === 0 ? 'balanced' : (mask % 3 === 1 ? 'robust' : 'economy');
       const expectedOrder = expectedFallbackSequence(subset, mode);
 
       for (const behavior of behaviors) {
