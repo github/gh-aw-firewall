@@ -94,7 +94,8 @@ async function selectRouterRankedCandidate({
 }) {
   if (signal?.aborted) return null;
   const routeModels = toRouteCandidates(pool).map(toRouterCandidate).filter(Boolean);
-  if (routeModels.length === 0) return null;
+  // The shipped cost tables rank explicit model and effort pairs.
+  if (!routeModels.some(candidate => candidate.effort !== undefined)) return null;
 
   const release = tryAcquireRouterSlot ? tryAcquireRouterSlot() : () => {};
   if (!release) return null;

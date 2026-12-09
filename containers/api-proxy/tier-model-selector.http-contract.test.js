@@ -580,6 +580,36 @@ describe('shared tier-fallback core and POST /select-model', () => {
       }
     });
 
+    it('uses tier fallback without calling the router when no explicit effort is available', async () => {
+      const copilot = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
+      const route = jest.fn();
+      const handlers = makeManagementHandlers({
+        adapters: [copilot],
+        cachedModels: { copilot: copilotModels },
+        routingModelMetadata: { copilot: copilotMetadata },
+        discoveryStates: { copilot: 'ready' },
+        routerClient: { route },
+      });
+      const srv = await createTestServer(handlers);
+      try {
+        for (const supportedEfforts of [null, []]) {
+          const res = await sendHttpRequest(srv.port, {
+            body: { provider: 'copilot', supported_efforts: supportedEfforts, objective: 'economy' },
+          });
+          expect(res.statusCode).toBe(200);
+          expect(res.json).toMatchObject({
+            status: 'selected',
+            wire_model: 'claude-haiku-5.5',
+            effort: null,
+            selection_source: 'tier_fallback',
+          });
+        }
+        expect(route).not.toHaveBeenCalled();
+      } finally {
+        await srv.close();
+      }
+    });
+
     it('applies static admission and budget preflight to router choices and falls back on no_route, malformed responses, timeout, or total veto', async () => {
       const copilot = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
       process.env.AWF_MAX_MODEL_MULTIPLIER = '1';
