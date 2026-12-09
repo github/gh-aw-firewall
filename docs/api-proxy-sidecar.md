@@ -980,7 +980,7 @@ for the configuration and enforcement contract.
 
 The sidecar container:
 - **Image**: `ghcr.io/github/gh-aw-firewall/api-proxy:latest`
-- **Base**: `node:22-alpine`
+- **Base**: `node:26.14.0-alpine3.24` (pinned by digest in `containers/api-proxy/Dockerfile`)
 - **Network**: `awf-net` at `172.30.0.30`
 - **Ports**: 10000 (OpenAI), 10001 (Anthropic), 10002 (GitHub Copilot), 10003 (Google Gemini), 10004 (Google Vertex AI), 10005 (Azure Foundry, optional: binds only when `FOUNDRY_API_TARGET` and `FOUNDRY_API_KEY` are set)
 - **Proxy**: Routes via Squid at `http://172.30.0.10:3128`
