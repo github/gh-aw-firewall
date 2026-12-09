@@ -1,4 +1,6 @@
+import { spawnSync } from 'child_process';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 
 const agentDirectory = path.resolve(__dirname, '../containers/agent');
@@ -32,10 +34,6 @@ describe('agent helper staging location', () => {
     expect(entrypointSource).toContain('/host/run/awf-lib/gh');
   });
 
-  it('preloads the one-shot token library from the chroot-visible path', () => {
-    expect(entrypointSource).toContain('LD_PRELOAD=/run/awf-lib/one-shot-token.so');
-  });
-
   it('puts the staging directory on PATH so the gh wrapper shadows the host gh', () => {
     expect(entrypointSource).toContain('export AWF_HOST_PATH="/run/awf-lib:${AWF_HOST_PATH:-$PATH}"');
     expect(entrypointSource).toContain('export PATH="/run/awf-lib:${PATH}"');
@@ -50,32 +48,96 @@ describe('agent helper staging location', () => {
     expect(entrypointSource).not.toMatch(/\/tmp\/awf-lib\/ \(always writable\)/);
   });
 
-  describe('fail-closed behaviour', () => {
-    function functionBody(name: string): string {
-      const start = entrypointSource.indexOf(`${name}() {`);
-      expect(start).toBeGreaterThan(-1);
-      const end = entrypointSource.indexOf('\n}\n', start);
-      return entrypointSource.slice(start, end);
+  describe('copy_preload_libs() behaviour', () => {
+    const stagingSource = fs.readFileSync(path.join(agentDirectory, 'lib', 'chroot-staging.sh'), 'utf8');
+    let directory: string;
+    let host: string;
+    let library: string;
+    let chrootLog: string;
+    let fixture: string;
+
+    beforeEach(() => {
+      directory = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-preload-'));
+      host = path.join(directory, 'host');
+      library = path.join(directory, 'usr', 'local', 'lib', 'one-shot-token.so');
+      chrootLog = path.join(directory, 'chroot.log');
+      fixture = path.join(directory, 'chroot-staging.sh');
+      fs.mkdirSync(host);
+      // Redirect the host root and the shipped library to the temp fixture.
+      fs.writeFileSync(fixture, stagingSource
+        .split('/host').join(host)
+        .split('/usr/local/lib/one-shot-token.so').join(library));
+    });
+
+    afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
+
+    function shipLibrary() {
+      fs.mkdirSync(path.dirname(library), { recursive: true });
+      fs.writeFileSync(library, 'one-shot-token-library');
     }
 
-    it('refuses to start when the one-shot token library cannot be staged', () => {
-      const body = functionBody('copy_preload_libs');
+    function run(env: Record<string, string> = {}) {
+      return spawnSync('/bin/bash', ['-c', [
+        'set -e',
+        'source "$1"',
+        'chroot() { printf "%s\\n" "$*" >> "$AWF_TEST_CHROOT_LOG"; return "$AWF_TEST_PROBE_STATUS"; }',
+        'cp() { [ "$AWF_TEST_FAIL" = cp ] && return 1; command cp "$@"; }',
+        'mkdir() { [ "$AWF_TEST_FAIL" = mkdir ] && return 1; command mkdir "$@"; }',
+        'copy_preload_libs',
+        'printf "lib=%s\\n" "$ONE_SHOT_TOKEN_LIB"',
+      ].join('\n'), 'preload-test', fixture], {
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH ?? '/usr/bin:/bin',
+          AWF_TEST_CHROOT_LOG: chrootLog,
+          AWF_TEST_PROBE_STATUS: '0',
+          AWF_TEST_FAIL: '',
+          ...env,
+        },
+      });
+    }
 
-      expect(body).toContain('Refusing to start without one-shot token protection');
-      // Both the mkdir and the copy failure paths must abort.
-      expect(body.match(/exit 1/g) ?? []).toHaveLength(2);
-      expect(body).not.toContain('Token protection will be disabled (tokens may be readable multiple times)\n      fi');
+    it('stages the library where the chroot sees it and enables LD_PRELOAD after a successful probe', () => {
+      shipLibrary();
+      const result = run();
+      expect(result.status).toBe(0);
+      expect(result.stdout).toMatch(/^lib=\/run\/awf-lib\/one-shot-token\.so$/m);
+      expect(fs.readFileSync(path.join(host, 'run/awf-lib/one-shot-token.so'), 'utf8'))
+        .toBe('one-shot-token-library');
+      expect(fs.readFileSync(chrootLog, 'utf8')).toContain('LD_PRELOAD=/run/awf-lib/one-shot-token.so');
     });
 
-    it('still tolerates a host libc that cannot load the library', () => {
-      // An incompatible dynamic linker (musl/Alpine) is an environment property,
-      // not a staging failure, and must stay a warning.
-      const body = functionBody('copy_preload_libs');
-
-      expect(body).toContain('host libc incompatibility');
-      expect(body).toContain('Token protection will be disabled');
+    it('keeps running without token protection and removes the staged copy when the probe cannot load', () => {
+      shipLibrary();
+      const result = run({ AWF_TEST_PROBE_STATUS: '1' });
+      expect(result.status).toBe(0);
+      expect(result.stdout).toMatch(/^lib=$/m);
+      expect(result.stdout).toContain('host libc incompatibility');
+      expect(fs.existsSync(path.join(host, 'run/awf-lib/one-shot-token.so'))).toBe(false);
     });
 
+    it('does nothing when the image ships no library', () => {
+      const result = run();
+      expect(result.status).toBe(0);
+      expect(result.stdout).toMatch(/^lib=$/m);
+      expect(fs.existsSync(path.join(host, 'run'))).toBe(false);
+      expect(fs.existsSync(chrootLog)).toBe(false);
+    });
+
+    it.each([
+      ['cp', 'Could not copy one-shot-token library to /run/awf-lib'],
+      ['mkdir', 'Could not create /run/awf-lib directory'],
+    ])('refuses to start when %s fails while staging the library', (failure, message) => {
+      shipLibrary();
+      const result = run({ AWF_TEST_FAIL: failure });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(message);
+      expect(result.stderr).toContain('Refusing to start without one-shot token protection');
+      expect(fs.existsSync(chrootLog)).toBe(false);
+    });
+  });
+
+  describe('fail-closed behaviour', () => {
     it('refuses to start with an unmediated gh CLI when the proxy is enabled', () => {
       const occurrences = entrypointSource.match(
         /Refusing to start with an unmediated gh CLI/g,
