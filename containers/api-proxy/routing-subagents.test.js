@@ -244,6 +244,38 @@ describe('createSubagentClassifier', () => {
     }));
   });
 
+  test.each([2, 3])('preserves the main-agent run before classifier fallback with maxRuns=%i', async maxRuns => {
+    let invocationCount = 0;
+    const { classifier, executor, records } = makeHarness({
+      subagents: { helper: { provider: 'copilot', conversation: makeConversation('Review the change.') } },
+      catalogue: makeCatalogue({
+        copilot: ['gpt-test', 'gpt-fallback'].map(id => ({
+          id, efforts: ['low'], protocols: ['responses'], contextWindow: 128_000,
+        })),
+      }),
+      executor: {
+        execute: jest.fn(async () => {
+          if (++invocationCount === 1) return { statusCode: 503 };
+          return {
+            statusCode: 200,
+            body: Buffer.from(JSON.stringify({ output_text: JSON.stringify(ECONOMY_CLASSIFICATION) })),
+          };
+        }),
+      },
+      options: { getMaxRunsState: () => ({ invocationCount, maxRuns }) },
+    });
+
+    await expect(classifier.run()).resolves.toEqual({ status: maxRuns === 2 ? 'degraded' : 'ready' });
+    expect(executor.execute).toHaveBeenCalledTimes(maxRuns - 1);
+    expect(classifier.get('helper').classification).toEqual(maxRuns === 2 ? null : ECONOMY_CLASSIFICATION);
+    if (maxRuns === 2) {
+      expect(records).toContainEqual(expect.objectContaining({
+        stage: 'subagent_classification',
+        degraded_reason: 'max_runs_reserved',
+      }));
+    }
+  });
+
   test('eagerly seeds initialSubagents and degrades immediately when jobDeadlineMs has already elapsed', async () => {
     const subagents = {
       'failure-classifier': { provider: 'copilot', conversation: makeConversation('Classify failure logs.') },

@@ -33,7 +33,7 @@ function classifierTimeoutError() {
 
 async function runClassifierAttempts({
   classifierPlan, decisionCandidate, pool, executor, observer, eligibilityRequest,
-  signal, deadline, clock, attemptTimeoutMs, maxAttempts, purpose, onAttempt,
+  signal, deadline, clock, attemptTimeoutMs, maxAttempts, purpose, onAttempt, reserveAttempt,
 }) {
   let classification = null;
   let successfulClassifier = null;
@@ -60,6 +60,11 @@ async function runClassifierAttempts({
       request = preflight.request;
     }
 
+    const releaseAttempt = reserveAttempt?.();
+    if (reserveAttempt && !releaseAttempt) {
+      degradedReason = 'max_runs_reserved';
+      break;
+    }
     let result;
     try {
       result = await runBoundedOperation(
@@ -91,6 +96,8 @@ async function runClassifierAttempts({
       }
       if (error instanceof RoutingError) throw error;
       throw createRoutingError('provider_unavailable', 'Classifier execution was rejected by the provider path');
+    } finally {
+      releaseAttempt?.();
     }
 
     if (result?.terminal) {

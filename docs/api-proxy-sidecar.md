@@ -1598,8 +1598,8 @@ startup after key validation and model discovery finish. Classification reuses
 the existing router classifier pipeline against each role's explicitly bound
 provider catalogue (`copilot`, `openai`, or `anthropic`) under bounded
 concurrency (up to 4 in-flight roles), a boot-anchored 30-second startup
-budget, and `maxRuns` reservation so optional sub-agent classification never
-exhausts the main agent's turn budget. Results are cached as `{ provider,
+budget, and a `maxRuns` reservation checked before each attempt, including
+fallbacks, to preserve the main agent's turn budget. Results are cached as `{ provider,
 conversation, classification }` in proxy memory keyed by role name, and
 `subagents-ready.json` is published before the agent container launches. Any
 classification error, provider-catalogue gap, budget reservation, or timeout

@@ -622,6 +622,20 @@ describe('routing bootstrap', () => {
       expect(() => stageRoutingConversation(config)).toThrow('The routing sub-agents file exceeds 1048576 bytes');
     });
 
+    it.each(['runnerToolCachePath', 'containerWorkDir'] as const)(
+      'rejects subagentsFile exposed by an implicit %s mount',
+      mountOption => {
+        const subagentsFile = path.join(privateDir, 'subagents.json');
+        fs.writeFileSync(subagentsFile, JSON.stringify(subagentsPayload));
+        const config = makeConfig(workDirFor(tempDir), path.join(tempDir, 'unused.json'));
+        config[mountOption] = privateDir;
+        config.modelRouting = { subagentsFile };
+
+        expect(() => stageRoutingConversation(config))
+          .toThrow('apiProxy.routing.subagentsFile must not be in an agent-visible path');
+      },
+    );
+
     it('stages an exact 1 MiB subagentsFile without growing past the proxy byte limit', () => {
       const prefix = '{"failure-classifier":{"provider":"copilot","conversation":[{"role":"user","parts":[{"text":"';
       const suffix = '"}]}]}}';

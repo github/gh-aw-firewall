@@ -88,14 +88,7 @@ function createSubagentClassifier(dependencies) {
     return pools;
   }
 
-  function hasRemainingRunBudget(inFlight) {
-    const state = typeof getMaxRunsState === 'function' ? getMaxRunsState() : null;
-    if (!state || !Number.isInteger(state.maxRuns)) return true;
-    const reserve = Math.max(0, Number(getReservedRuns()) || 0);
-    return (state.invocationCount + inFlight + reserve) < state.maxRuns;
-  }
-
-  async function classifyOneRole(item, { pools, stages, eligibilityRequest, signal, deadline, budget }) {
+  async function classifyOneRole(item, { pools, stages, eligibilityRequest, signal, deadline, reserveAttempt }) {
     const startedAt = clock.now();
     let classification = null;
     let successfulClassifier = null;
@@ -106,14 +99,11 @@ function createSubagentClassifier(dependencies) {
       degradedReason = 'routing_cancelled';
     } else if (clock.now() >= deadline) {
       degradedReason = 'routing_timeout';
-    } else if (!hasRemainingRunBudget(budget.inFlight)) {
-      degradedReason = 'max_runs_reserved';
     } else {
       const providerPool = pools.get(item.provider);
       if (!providerPool?.ok) {
         degradedReason = providerPool?.reason || 'provider_unavailable';
       } else {
-        budget.inFlight++;
         try {
           const classified = await classifyRouting({
             conversation: item.conversation,
@@ -131,13 +121,12 @@ function createSubagentClassifier(dependencies) {
             maxAttempts,
             purpose: PURPOSE,
             onAttempt: count => { actualAttempts = count; },
+            reserveAttempt,
           });
           ({ classification, successfulClassifier, degradedReason, actualAttempts } = classified);
         } catch (error) {
           classification = null;
           degradedReason = classifyErrorReason(error, 'provider_unavailable');
-        } finally {
-          budget.inFlight--;
         }
       }
     }
@@ -223,13 +212,23 @@ function createSubagentClassifier(dependencies) {
     const pools = await buildProviderPools(providers, stages, eligibilityRequest);
 
     const workerCount = Math.max(1, Math.min(concurrency, staged.length));
-    const budget = { inFlight: 0 };
+    let inFlight = 0;
+    const reserveAttempt = () => {
+      const state = getMaxRunsState?.();
+      if (state && Number.isInteger(state.maxRuns) &&
+          state.invocationCount + inFlight + getReservedRuns() >= state.maxRuns) {
+        return null;
+      }
+      // The proxy charges upstream calls on completion, so concurrent attempts need a reservation.
+      inFlight++;
+      return () => { inFlight--; };
+    };
     let nextIndex = 0;
     let anyDegraded = false;
     const worker = async () => {
       while (nextIndex < staged.length) {
         const current = staged[nextIndex++];
-        const ok = await classifyOneRole(current, { pools, stages, eligibilityRequest, signal, deadline, budget });
+        const ok = await classifyOneRole(current, { pools, stages, eligibilityRequest, signal, deadline, reserveAttempt });
         if (!ok) anyDegraded = true;
       }
     };
