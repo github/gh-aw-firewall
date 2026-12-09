@@ -9,8 +9,10 @@ import { resolveRuntimeImageFor } from '../image-resolver';
 import { runtimeUsesComposeAgent } from '../container-runtime';
 import { findDockerSocketExposingMount } from '../enclave/mount-policy';
 import { applyHostPathPrefixToVolumes } from '../services/host-path-prefix';
+import { buildSystemMounts } from '../services/agent-volumes/system-mounts';
 import { buildContainerWorkDirMounts } from '../services/agent-volumes/workspace-mounts';
-import { etcAllowlist, HOME_TOOL_SUBDIRS, systemDirectories } from '../config/mount-policy';
+import { etcAllowlist, HOME_TOOL_SUBDIRS } from '../config/mount-policy';
+import { resolveCloudHypervisorToolCacheSource } from '../cloud-hypervisor/exports';
 import { resolveRunnerToolCachePath } from '../runner-tool-cache';
 
 // Import the proxy-owned validators through their declaration file so the host and
@@ -95,11 +97,17 @@ function overlapsAgentVisiblePath(config: WrapperConfig, root: string): boolean 
   const home = resolveAgentHome(config);
   const workspaceDir = process.env.GITHUB_WORKSPACE || process.cwd();
   const composeAgent = runtimeUsesComposeAgent(config.containerRuntime);
-  const toolCache = composeAgent ? resolveRunnerToolCachePath(config, home) : undefined;
-  const containerWorkDirMount = composeAgent
-    ? buildContainerWorkDirMounts({ config, workspaceDir, effectiveHome: home })[0]
-    : undefined;
-  const containerWorkDirSource = containerWorkDirMount ? parseMountSource(containerWorkDirMount) : undefined;
+  let toolCache: string | undefined;
+  if (composeAgent) {
+    // The tool cache can also be copied into the chroot home instead of bind-mounted on NFS.
+    toolCache = resolveRunnerToolCachePath(config, home);
+  } else if (config.containerRuntime === 'cloud-hypervisor') {
+    toolCache = resolveCloudHypervisorToolCacheSource(process.env, config.cloudHypervisor?.mountPolicy);
+  }
+  const composeMounts = composeAgent ? [
+    ...buildSystemMounts(workspaceDir, config.chrootBinariesSourcePath),
+    ...buildContainerWorkDirMounts({ config, workspaceDir, effectiveHome: home }),
+  ] : [];
   const visibleSources = [
     config.workDir,
     `${config.workDir}-chroot-home`,
@@ -108,13 +116,12 @@ function overlapsAgentVisiblePath(config: WrapperConfig, root: string): boolean 
     // Mounted into every agent: the home tool directories, gh-aw's runner temp tree,
     // and (for compose runtimes) read-only system directories and /etc allowlist entries.
     ...HOME_TOOL_SUBDIRS.map((subdir) => path.join(home, subdir)),
-    ...(composeAgent ? [...systemDirectories(false), ...etcAllowlist()] : []),
-    // The tool cache can also be copied into the chroot home instead of bind-mounted on NFS.
+    ...(composeAgent ? etcAllowlist() : []),
     ...(toolCache ? [toolCache] : []),
-    ...(containerWorkDirSource ? [containerWorkDirSource] : []),
     ...(process.env.RUNNER_TEMP ? [path.join(process.env.RUNNER_TEMP, 'gh-aw')] : []),
     ...(config.sessionStateDir ? [config.sessionStateDir] : []),
-    ...(config.volumeMounts ?? []).map((volume) => parseMountSource(volume)).filter((value): value is string => !!value),
+    ...[...composeMounts, ...(config.volumeMounts ?? [])]
+      .map(parseMountSource).filter((value): value is string => value !== undefined),
   ];
 
   for (const visible of visibleSources) {

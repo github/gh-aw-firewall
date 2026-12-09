@@ -622,7 +622,7 @@ describe('routing bootstrap', () => {
       expect(() => stageRoutingConversation(config)).toThrow('The routing sub-agents file exceeds 1048576 bytes');
     });
 
-    it.each(['runnerToolCachePath', 'containerWorkDir'] as const)(
+    it.each(['runnerToolCachePath', 'containerWorkDir', 'chrootBinariesSourcePath'] as const)(
       'rejects subagentsFile exposed by an implicit %s mount',
       mountOption => {
         const subagentsFile = path.join(privateDir, 'subagents.json');
@@ -633,6 +633,34 @@ describe('routing bootstrap', () => {
 
         expect(() => stageRoutingConversation(config))
           .toThrow('apiProxy.routing.subagentsFile must not be in an agent-visible path');
+      },
+    );
+
+    it.each(['RUNNER_TOOL_CACHE', 'AGENT_TOOLSDIRECTORY'])(
+      'rejects subagentsFile under the Cloud Hypervisor %s export only when enabled',
+      cacheEnv => {
+        const env = { ...process.env };
+        delete env.RUNNER_TOOL_CACHE;
+        delete env.AGENT_TOOLSDIRECTORY;
+        jest.replaceProperty(process, 'env', { ...env, [cacheEnv]: privateDir });
+        const subagentsFile = path.join(privateDir, 'subagents.json');
+        fs.writeFileSync(subagentsFile, JSON.stringify(subagentsPayload));
+        const config = makeConfig(workDirFor(tempDir), path.join(tempDir, 'unused.json'));
+        config.containerRuntime = 'cloud-hypervisor';
+        config.cloudHypervisor = {
+          previewEnabled: true, mountPolicy: 'workspace-and-tool-cache', cloudHypervisorBinary: '/usr/local/bin/cloud-hypervisor',
+          vcpuCount: 2, memoryMib: 512, apiTimeoutMs: 5_000,
+        };
+        config.modelRouting = { subagentsFile };
+
+        expect(() => stageRoutingConversation(config))
+          .toThrow('apiProxy.routing.subagentsFile must not be in an agent-visible path');
+        config.cloudHypervisor.mountPolicy = 'workspace-only';
+        try {
+          expect(stageRoutingConversation(config)?.subagentsInputFile).toBeDefined();
+        } finally {
+          cleanupRoutingState(config);
+        }
       },
     );
 
