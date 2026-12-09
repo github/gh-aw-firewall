@@ -1,6 +1,7 @@
 'use strict';
 
 const { createFallbackRetryHandlers, rebuildCopilotWireApiFallback } = require('./upstream-fallback');
+const { selectModelEndpointFallback } = require('./upstream-fallback-selection');
 
 const compatible = { compatibility: { status: 'compatible' } };
 const incompatible = { compatibility: { status: 'incompatible' } };
@@ -53,6 +54,33 @@ test('permission exhaustion observes a redacted decision and never dispatches', 
   expect(createFallbackRetryHandlers(ctx).onModelEndpointBlockedRetry()).toBe(false);
   expect(ctx.observeDecision).toHaveBeenLastCalledWith({ provider: 'openai', model: null }, 'exhausted', compatible);
   expect(ctx.sendUpstreamRequest).not.toHaveBeenCalled();
+});
+
+test('selector deduplicates denied models and rechecks the actual request before returning a candidate', () => {
+  const ctx = context();
+  ctx.req.awfModelCandidates = ['first', 'denied', 'DENIED', 'incompatible', 'Next'];
+  ctx.isPermitted = jest.fn(model => model.toLowerCase() !== 'denied');
+  let nextAssessments = 0;
+  ctx.assessCandidate = jest.fn(candidate => {
+    if (candidate.model === 'Next') return ++nextAssessments === 1 ? compatible : incompatible;
+    if (candidate.model === 'incompatible') return incompatible;
+    return compatible;
+  });
+  expect(selectModelEndpointFallback(ctx)).toBeNull();
+  expect(ctx.isPermitted.mock.calls.map(([model]) => model)).toEqual(['denied', 'DENIED', 'incompatible', 'Next']);
+  expect(ctx.observeDecision.mock.calls.map(([candidate, outcome]) => [candidate.model, outcome])).toEqual([
+    [null, 'skipped'], ['incompatible', 'skipped'], ['Next', 'skipped'], ['Next', 'exhausted'],
+  ]);
+  expect(ctx.sendUpstreamRequest).not.toHaveBeenCalled();
+});
+
+test('query-specified effort is not overwritten by candidate body effort', () => {
+  const ctx = context();
+  ctx.req.awfModelCandidates = ['first', 'Next?effort=low'];
+  ctx.req.awfModelCandidateEntries = [{ model: 'Next?effort=low', effort: 'medium' }];
+  const result = selectModelEndpointFallback(ctx);
+  expect(JSON.parse(result.newBody)).toEqual({ model: 'Next?effort=low', messages: [], reasoning_effort: 'high' });
+  expect(ctx.assessCandidate.mock.calls[0][4]).toBe(ctx.origin.sourceBody);
 });
 
 test('explicit fallback and cancellation disable model retry', () => {
