@@ -3,6 +3,7 @@
 const {
   DEFAULT_CODING_TIERS,
   DEFAULT_TIER_ORDER,
+  ECONOMY_TIER_ORDER,
   ROBUST_TIER_ORDER,
   orderFallbackChoices,
   orderTierModels,
@@ -83,13 +84,15 @@ function expectedEffortFor(efforts) {
 }
 
 describe('routing fallback order', () => {
-  it('exhaustively orders every subset of the 8-model fixture under both objectives and input orders', () => {
+  it('exhaustively orders every subset of the 8-model fixture under balanced, economy, and robust objectives', () => {
     const count = EIGHT_MODEL_FIXTURE.length;
     const totalSubsets = 1 << count;
     const byWireModel = new Map(EIGHT_MODEL_FIXTURE.map(model => [model.wireModel, model]));
 
-    for (const mode of ['balanced', 'robust']) {
-      const tierOrder = mode === 'robust' ? ROBUST_TIER_ORDER : DEFAULT_TIER_ORDER;
+    for (const mode of ['balanced', 'economy', 'robust']) {
+      const tierOrder = mode === 'robust'
+        ? ROBUST_TIER_ORDER
+        : (mode === 'economy' ? ECONOMY_TIER_ORDER : DEFAULT_TIER_ORDER);
       const tierRank = new Map(tierOrder.map((tier, index) => [tier, index]));
 
       for (let mask = 0; mask < totalSubsets; mask++) {
@@ -191,6 +194,28 @@ describe('routing fallback order', () => {
     }))).toEqual([
       { wireModel: 'gpt-6.2-astra', tier: 'premium', effort: 'medium' },
       { wireModel: 'gpt-6.2-sol', tier: 'standard', effort: 'medium' },
+    ]);
+  });
+
+  it('orders lightweight before standard for economy while keeping balanced, auto, and default standard-first', () => {
+    const models = ['gpt-6.2-astra', 'gpt-6.2-sol', 'claude-haiku-5.5', 'unclass-model', 'none-model'];
+    const codingTiers = {
+      'gpt-6-2-astra': { tier: 'premium', releaseDate: '2026-11-17', vendor: 'openai' },
+      'gpt-6-2-sol': { tier: 'standard', releaseDate: '2026-11-17', vendor: 'openai' },
+      'claude-haiku-5-5': { tier: 'lightweight', releaseDate: '2026-10-15', vendor: 'anthropic' },
+      'none-model': { tier: 'none', releaseDate: '2026-11-20', vendor: 'openai' },
+    };
+
+    expect(orderTierModels(models, { provider: 'copilot', codingTiers, objective: 'economy' })).toEqual([
+      'claude-haiku-5.5', 'gpt-6.2-sol', 'unclass-model', 'gpt-6.2-astra', 'none-model',
+    ]);
+    for (const objective of ['default', 'balanced', 'auto']) {
+      expect(orderTierModels(models, { provider: 'copilot', codingTiers, objective })).toEqual([
+        'gpt-6.2-sol', 'gpt-6.2-astra', 'unclass-model', 'claude-haiku-5.5', 'none-model',
+      ]);
+    }
+    expect(orderTierModels(models, { provider: 'copilot', codingTiers, objective: 'robust' })).toEqual([
+      'gpt-6.2-astra', 'gpt-6.2-sol', 'unclass-model', 'claude-haiku-5.5', 'none-model',
     ]);
   });
 

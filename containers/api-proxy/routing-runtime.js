@@ -335,16 +335,25 @@ function createProductionRoutingSession({
   createController = createProductionRoutingController,
   observer = createRoutingObserver(),
   fatalExit = code => process.exit(code),
+  routerTransport,
+  routerTracing = defaultRouterTracing,
 } = {}) {
   if (rawConfig === undefined) return null;
   let configuredEndpointScope = null;
+  let selectorRouterClient = null;
   try {
     const parsedConfig = parseRoutingConfig(rawConfig);
-    if (parsedConfig?.endpoints) {
-      configuredEndpointScope = Object.freeze({
-        provider: parsedConfig.provider,
-        endpoints: parsedConfig.endpoints,
+    if (parsedConfig) {
+      selectorRouterClient = createRoutingRouterClient({
+        transport: routerTransport,
+        tracing: routerTracing,
       });
+      if (parsedConfig.endpoints) {
+        configuredEndpointScope = Object.freeze({
+          provider: parsedConfig.provider,
+          endpoints: parsedConfig.endpoints,
+        });
+      }
     }
   } catch {
     // Malformed routing config is reported by execute(); /reflect remains callable.
@@ -461,6 +470,7 @@ function createProductionRoutingSession({
     getFailure,
     getReflectState,
     getConfiguredEndpointScope: () => configuredEndpointScope,
+    getSelectorRouterClient: () => selectorRouterClient,
     ...observation,
   });
 }

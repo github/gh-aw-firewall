@@ -2804,9 +2804,12 @@ fallback order:
 
 1. Coding tier from `shared/model-information/sources/coding-tiers.json`
    (looked up by normalized lookup ID): `standard`, `premium`, `unclassified`,
-   `lightweight`, `none`; or `premium`, `standard`, `unclassified`,
-   `lightweight`, `none` when the objective mode is `robust` (configured
-   explicitly or chosen by classification under `mode: auto`).
+   `lightweight`, `none` for `balanced` and unclassified `auto`; `lightweight`,
+   `standard`, `unclassified`, `premium`, `none` when the objective mode is
+   `economy` (configured explicitly or chosen by classification under
+   `mode: auto`); or `premium`, `standard`, `unclassified`, `lightweight`,
+   `none` when the objective mode is `robust` (configured explicitly or chosen
+   by classification under `mode: auto`).
 2. Within a tier: buckets come from each model's recorded vendor in
    `shared/model-information/sources/coding-tiers.json`: OpenAI and Anthropic
    first in a shared bucket, then Google (Gemini), then all other vendors

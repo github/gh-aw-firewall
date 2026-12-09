@@ -134,6 +134,7 @@ function createReflectEndpoints({
   getMaxCacheMissesUsage,
   getPermissionDeniedUsage,
   getRoutingState = () => null,
+  routerBacked = false,
   diagnosticsContext = 'unknown',
   getRecentModelDecisions = () => null,
 }) {
@@ -221,6 +222,7 @@ function createReflectEndpoints({
         endpoint: '/select-model',
         method: 'POST',
         supported_providers: getSupportedSelectorProviders(adapters),
+        router_backed: Boolean(routerBacked),
       },
       model_catalogue: getCatalogueLoader().reflect(),
     };

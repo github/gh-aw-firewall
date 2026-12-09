@@ -14,6 +14,8 @@ test('the selector facade preserves its public API and re-exports the extracted 
     SELECTOR_OBJECTIVES: validation.SELECTOR_OBJECTIVES,
     SELECT_MODEL_BODY_READ_TIMEOUT_MS: validation.SELECT_MODEL_BODY_READ_TIMEOUT_MS,
     SELECT_MODEL_DISCOVERY_WAIT_MS: 5_000,
+    SELECT_MODEL_ROUTER_MAX_CONCURRENCY: 4,
+    SELECT_MODEL_ROUTER_TIMEOUT_MS: 1_500,
     SUPPORTED_SELECTOR_PROVIDERS: ['copilot', 'openai', 'anthropic', 'gemini'],
     SelectModelValidationError: validation.SelectModelValidationError,
     getSupportedSelectorProviders: expect.any(Function),
@@ -50,17 +52,22 @@ test('standalone validation wraps routing errors but preserves unrelated errors'
 });
 
 test.each([
-  ['balanced', ['standard', 'premium']],
-  ['robust', ['premium', 'standard']],
+  ['balanced', ['standard', 'premium', 'lightweight']],
+  ['economy', ['lightweight', 'standard', 'premium']],
+  ['robust', ['premium', 'standard', 'lightweight']],
 ])('standalone ranking resolves auto objectives to %s without HTTP fixtures', (mode, expected) => {
   const pool = {
-    choices: ['premium', 'standard'].map(model => ({ id: model, model, effort: 'medium' })),
-    byId: Object.fromEntries(['premium', 'standard'].map(model => [
+    choices: ['premium', 'standard', 'lightweight'].map(model => ({ id: model, model, effort: 'medium' })),
+    byId: Object.fromEntries(['premium', 'standard', 'lightweight'].map(model => [
       model, { provider: 'openai', wireModel: model, protocol: 'chat-completions' },
     ])),
   };
   const ranked = ranking.rankTierFallbackPool(pool, {
-    codingTiers: { standard: { tier: 'standard' }, premium: { tier: 'premium' } },
+    codingTiers: {
+      standard: { tier: 'standard' },
+      premium: { tier: 'premium' },
+      lightweight: { tier: 'lightweight' },
+    },
     objective: { mode: 'auto' },
     classification: { mode },
     applyPreflight: false,

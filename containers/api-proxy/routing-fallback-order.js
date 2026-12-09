@@ -15,6 +15,14 @@ const DEFAULT_TIER_ORDER = Object.freeze([
   'none',
 ]);
 
+const ECONOMY_TIER_ORDER = Object.freeze([
+  'lightweight',
+  'standard',
+  'unclassified',
+  'premium',
+  'none',
+]);
+
 const ROBUST_TIER_ORDER = Object.freeze([
   'premium',
   'standard',
@@ -66,7 +74,9 @@ function getVendorBucket(vendor) {
 
 function getTierOrder(objective) {
   const mode = typeof objective === 'string' ? objective : objective?.mode;
-  return mode === 'robust' ? ROBUST_TIER_ORDER : DEFAULT_TIER_ORDER;
+  if (mode === 'robust') return ROBUST_TIER_ORDER;
+  if (mode === 'economy') return ECONOMY_TIER_ORDER;
+  return DEFAULT_TIER_ORDER;
 }
 
 function lookupTierInfo(wireModel, provider, codingTiers) {
@@ -197,6 +207,7 @@ function orderFallbackChoices(pool, options = {}) {
 module.exports = {
   DEFAULT_CODING_TIERS,
   DEFAULT_TIER_ORDER,
+  ECONOMY_TIER_ORDER,
   EFFORT_LADDER,
   ROBUST_TIER_ORDER,
   VENDOR_PRIORITY_BUCKETS,
