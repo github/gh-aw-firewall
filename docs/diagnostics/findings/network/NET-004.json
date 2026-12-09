@@ -14,7 +14,7 @@
   "status": "workaround",
   "rootCause": "Squid's explicit forward-proxy listener expects HTTP CONNECT, not a raw TLS ClientHello. DNAT blocks bypass attempts but cannot translate TLS into CONNECT.",
   "probe": {
-    "command": "grep -nE 'HTTPS_PROXY|https_proxy|JAVA_TOOL_OPTIONS' containers/agent/entrypoint.sh",
+    "command": "grep -nE 'HTTPS_PROXY|https_proxy|JAVA_TOOL_OPTIONS' containers/agent/lib/agent-config.sh src/services/agent-environment/core-environment.ts",
     "expect": "Review checked-in proxy setup and the client's documented proxy support without dumping its environment or sending traffic; verify whether the client uses CONNECT.",
     "readOnly": true,
     "secretSafe": true
@@ -23,6 +23,7 @@
   "references": [
     { "kind": "code", "ref": "containers/agent/setup-iptables.sh" },
     { "kind": "code", "ref": "containers/agent/entrypoint.sh" },
+    { "kind": "code", "ref": "containers/agent/lib/agent-config.sh", "title": "Java and sbt proxy setup (JAVA_TOOL_OPTIONS)" },
     { "kind": "code", "ref": "src/services/agent-environment/core-environment.ts" },
     { "kind": "doc", "ref": "docs/troubleshooting.md" }
   ],
