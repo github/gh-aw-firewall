@@ -118,7 +118,7 @@ describe('routed host workflow completion', () => {
       enableApiProxy: true, experimentalModelRouting: true,
       modelRouting: {
         objective: { goal: 'cost', mode: 'balanced' },
-        task: { conversationFile: state.inputFile },
+        task: { conversationFile: state.inputFile! },
       },
     };
     const dependencies: WorkflowDependencies = {

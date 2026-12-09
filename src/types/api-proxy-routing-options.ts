@@ -35,11 +35,17 @@ export interface ModelRoutingConfig {
    * agent starts and stages a private copy; the file must not be in an agent-visible path.
    */
   adaptiveSummaryFile?: string;
-  objective: {
+  /**
+   * Host path to a private JSON file mapping routed sub-agent role names (1 to 16 entries,
+   * excluding reserved `main`) to their static prompt conversation and explicit provider binding
+   * (`copilot`, `openai`, or `anthropic`). Must not be in an agent-visible path.
+   */
+  subagentsFile?: string;
+  objective?: {
     goal: ModelRoutingGoal;
     mode: ModelRoutingMode;
   };
-  task: {
+  task?: {
     conversationFile: string;
   };
 }
@@ -48,12 +54,16 @@ export interface ModelRoutingBootstrapState {
   root: string;
   inputDir: string;
   outputDir: string;
-  inputFile: string;
-  containerInputFile: string;
+  /** Staged main-agent task conversation, when `task` is configured. */
+  inputFile?: string;
+  containerInputFile?: string;
   containerOutputDir: string;
   /** Staged copy of the adaptive evidence summary, when `adaptiveSummaryFile` is configured. */
   adaptiveInputFile?: string;
   containerAdaptiveInputFile?: string;
+  /** Staged copy of the sub-agent prompts file, when `subagentsFile` is configured. */
+  subagentsInputFile?: string;
+  containerSubagentsInputFile?: string;
 }
 
 export interface ApiProxyRoutingOptions {

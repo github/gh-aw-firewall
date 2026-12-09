@@ -378,6 +378,45 @@ describe('generateDockerCompose', () => {
       })).toThrow('Model routing was configured but the routing conversation was not staged');
     });
 
+    it('reuses the same router service and private mounts for sub-agent-only routing', () => {
+      const digest = 'a'.repeat(64);
+      const routingConfig: WrapperConfig = {
+        ...mockConfig,
+        enableApiProxy: true,
+        experimentalModelRouting: true,
+        images: {
+          squid: `ghcr.io/example/squid:test@sha256:${digest}`,
+          agent: `ghcr.io/example/agent:test@sha256:${digest}`,
+          apiProxy: `ghcr.io/example/api-proxy:test@sha256:${digest}`,
+          router: `ghcr.io/example/router:test@sha256:${digest}`,
+        },
+        modelRouting: {
+          subagentsFile: '/run/awf-routing/input/subagents.json',
+        },
+        modelRoutingBootstrap: {
+          root: `${mockConfig.workDir}-routing`,
+          inputDir: `${mockConfig.workDir}-routing/input`,
+          outputDir: `${mockConfig.workDir}-routing/output`,
+          containerOutputDir: '/run/awf-routing/output',
+          subagentsInputFile: `${mockConfig.workDir}-routing/input/subagents.json`,
+          containerSubagentsInputFile: '/run/awf-routing/input/subagents.json',
+        },
+      };
+
+      const compose = generateDockerCompose(routingConfig, {
+        ...mockNetworkConfig,
+        proxyIp: '172.30.0.30',
+      });
+
+      const proxy = compose.services['api-proxy'] as any;
+      expect(compose.services.router).toBeDefined();
+      expect(compose.networks['awf-routing']).toBeDefined();
+      expect(proxy.depends_on.router).toEqual({ condition: 'service_started' });
+      expect(JSON.parse(proxy.environment.AWF_ROUTING_CONFIG)).toEqual({
+        subagentsFile: '/run/awf-routing/input/subagents.json',
+      });
+    });
+
     it('omits routing infrastructure when opt-in or routing request is absent', () => {
       const routingConfig: WrapperConfig = {
         ...mockConfig,

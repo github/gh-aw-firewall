@@ -803,4 +803,148 @@ describe('createProductionRoutingSession', () => {
     });
     expect(malformedSession.getSelectorRouterClient()).toBeNull();
   });
+
+  test('runs sub-agent-only mode with router_backed active, null /reflect routing, and subagents-ready.json', async () => {
+    const outputDir = makeOutputDir();
+    const cachedEntry = Object.freeze({
+      provider: 'copilot',
+      conversation: [{ role: 'user', parts: [{ text: 'Classify failure logs.' }] }],
+      classification: { labels: { task_type: 'analyze', scope: 'local', task_complexity: 'easy' }, mode: 'economy' },
+    });
+    const createController = jest.fn();
+    const session = createProductionRoutingSession({
+      rawConfig: JSON.stringify({ subagentsFile: '/run/awf-routing/input/subagents.json' }),
+      outputDir,
+      createController,
+      createSubagents: () => ({
+        run: async () => ({ status: 'ready' }),
+        get: role => (role === 'failure-classifier' ? cachedEntry : null),
+      }),
+    });
+
+    expect(session.getReflectState()).toBeNull();
+    expect(typeof session.getSelectorRouterClient().route).toBe('function');
+    await session.start();
+
+    expect(createController).not.toHaveBeenCalled();
+    expect(session.getReflectState()).toBeNull();
+    expect(session.getSelection()).toBeNull();
+    expect(session.getSubagentClassification('failure-classifier')).toEqual(cachedEntry);
+    expect(session.getSubagentClassification('other')).toBeNull();
+    expect(readResult(outputDir, 'subagents-ready.json')).toEqual({
+      schema: 'awf-routing-subagents-ready/v1',
+      status: 'ready',
+    });
+    expect(fs.existsSync(path.join(outputDir, 'selection.json'))).toBe(false);
+
+    await session.shutdown();
+    session.completeShutdown();
+    expect(fs.existsSync(path.join(outputDir, 'complete.json'))).toBe(false);
+    expect(fs.existsSync(path.join(outputDir, 'runtime-failure.json'))).toBe(false);
+  });
+
+  test('anchors sub-agent startup deadline to proxy boot so slow discovery publishes degraded readiness with seeded cache', async () => {
+    const dir = makeOutputDir();
+    const subagentsFile = path.join(dir, 'subagents.json');
+    const conversation = [{ role: 'user', parts: [{ text: 'Classify failure logs.' }] }];
+    fs.writeFileSync(subagentsFile, JSON.stringify({
+      'failure-classifier': { provider: 'copilot', conversation },
+    }));
+    const runSpy = jest.fn(async () => ({ status: 'ready' }));
+    const { createSubagentClassifier } = require('./routing-subagents');
+    const session = createProductionRoutingSession({
+      rawConfig: JSON.stringify({ subagentsFile }),
+      outputDir: dir,
+      subagentStartupTimeoutMs: 30,
+      createSubagents: ({ initialSubagents }) => {
+        const real = createSubagentClassifier({
+          subagentsFile,
+          initialSubagents,
+          planner: {},
+          catalogue: {},
+          loadSubagents: async () => initialSubagents,
+          executor: {},
+          observer: { record() {} },
+        });
+        return { run: runSpy, get: real.get };
+      },
+    });
+
+    // Seeded immediately at boot, before start() runs.
+    expect(session.getSubagentClassification('failure-classifier')).toEqual({
+      provider: 'copilot',
+      conversation,
+      classification: null,
+    });
+
+    await new Promise(resolve => setTimeout(resolve, 60));
+    expect(readResult(dir, 'subagents-ready.json')).toEqual({
+      schema: 'awf-routing-subagents-ready/v1',
+      status: 'degraded',
+    });
+
+    await session.start();
+    expect(runSpy).not.toHaveBeenCalled();
+    expect(session.getSubagentClassification('failure-classifier')).toEqual({
+      provider: 'copilot',
+      conversation,
+      classification: null,
+    });
+    await session.shutdown();
+  });
+
+  test('runs combined main and sub-agent startup concurrently and aborts sub-agents when main fails', async () => {
+    const outputDir = makeOutputDir();
+    const rawConfig = JSON.stringify({
+      objective: { goal: 'cost', mode: 'balanced' },
+      task: { conversationFile: '/run/awf-routing/input/conversation.json' },
+      subagentsFile: '/run/awf-routing/input/subagents.json',
+    });
+    const session = createProductionRoutingSession({
+      rawConfig,
+      outputDir,
+      createController: controllerReturning({ ok: true, selection: SELECTION }),
+      createSubagents: () => ({
+        run: async () => ({ status: 'degraded' }),
+        get: role => (role === 'failure-classifier'
+          ? { provider: 'copilot', conversation: [], classification: null }
+          : null),
+      }),
+    });
+
+    await session.start();
+    expect(readResult(outputDir, 'selection.json')).toEqual(SELECTION);
+    expect(readResult(outputDir, 'subagents-ready.json')).toEqual({
+      schema: 'awf-routing-subagents-ready/v1',
+      status: 'degraded',
+    });
+    expect(session.getReflectState().status).toBe('selected');
+
+    const failedDir = makeOutputDir();
+    let subagentAborted = false;
+    const failedSession = createProductionRoutingSession({
+      rawConfig,
+      outputDir: failedDir,
+      createController: controllerReturning({
+        ok: false,
+        failure: { schema: 'awf-routing-failure/v1', code: 'no_route', detail: 'none', retryable: false },
+      }),
+      createSubagents: () => ({
+        run: ({ signal }) => new Promise(resolve => {
+          signal.addEventListener('abort', () => {
+            subagentAborted = true;
+            resolve({ status: 'degraded' });
+          }, { once: true });
+        }),
+        get: () => null,
+      }),
+    });
+
+    await failedSession.start();
+    expect(subagentAborted).toBe(true);
+    expect(readResult(failedDir, 'failure.json')).toMatchObject({ code: 'no_route' });
+    expect(fs.existsSync(path.join(failedDir, 'subagents-ready.json'))).toBe(false);
+    await session.shutdown();
+    await failedSession.shutdown();
+  });
 });

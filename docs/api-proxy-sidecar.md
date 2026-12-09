@@ -1588,8 +1588,25 @@ Fields:
 - `copilot_native_auto` — Copilot-only CLI launch compatibility diagnostic, separate from API-level `automatic_model_selection`; currently `supported: false`. See [native Auto limitations](#copilot-cli-native-auto-routing-not-supported)
 - `model_api_mapping` — maintained endpoint and routing metadata, with source references, for model families where provider `/models` APIs do not publish those limits
 - `models_fetch_complete` — `true` once the startup model-fetch pass has finished
-- `model_selector` — advertises the management-port model selection endpoint (`{ endpoint: "/select-model", method: "POST", supported_providers: [...], router_backed: true|false }`), listing the native/Copilot providers supported on this proxy instance (`copilot`, native `openai` on `api.openai.com`, native `anthropic` on `api.anthropic.com`, and native `gemini` on `generativelanguage.googleapis.com` using a static API key). `router_backed` is a stable startup protocol capability indicating whether this proxy instance is configured for router-backed selection (independent of transient `awf-router` health).
+- `model_selector` — advertises the management-port model selection endpoint (`{ endpoint: "/select-model", method: "POST", supported_providers: [...], router_backed: true|false }`), listing the native/Copilot providers supported on this proxy instance (`copilot`, native `openai` on `api.openai.com`, native `anthropic` on `api.anthropic.com`, and native `gemini` on `generativelanguage.googleapis.com` using a static API key). `router_backed` is a stable startup protocol capability indicating whether this proxy instance is configured for router-backed selection (independent of transient `awf-router` health), including sub-agent-only routing runs where `routing` itself is `null`.
 - `models_url` — URL to query for the live model list
+
+**Startup sub-agent classification:** When `AWF_ROUTING_CONFIG` includes a
+host-staged `subagentsFile` (with or without a main-agent `task`), the API
+proxy classifies each staged role's static prompt conversation once during
+startup after key validation and model discovery finish. Classification reuses
+the existing router classifier pipeline against each role's explicitly bound
+provider catalogue (`copilot`, `openai`, or `anthropic`) under bounded
+concurrency (up to 4 in-flight roles), a boot-anchored 30-second startup
+budget, and `maxRuns` reservation so optional sub-agent classification never
+exhausts the main agent's turn budget. Results are cached as `{ provider,
+conversation, classification }` in proxy memory keyed by role name, and
+`subagents-ready.json` is published before the agent container launches. Any
+classification error, provider-catalogue gap, budget reservation, or timeout
+degrades non-fatally to `classification: null` while retaining the role's
+staged conversation in memory, without affecting main-agent strict startup
+gates. In sub-agent-only mode (no `task`), `GET /reflect` keeps `routing: null`
+while advertising `model_selector.router_backed: true`.
 
 The startup `models.json` snapshot also records `models_fetch_complete` and a
 safe `providers.<provider>.routing_models` projection containing model IDs,

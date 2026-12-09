@@ -2,14 +2,17 @@
 
 const {
   MAX_PLANNING_REQUEST_BYTES,
+  MAX_SUBAGENT_ROLES,
   assertPlanningRequestSize,
   getSerializedByteLength,
+  isValidSubagentRole,
   toRouteCandidates,
   validateCapabilities,
   validateClassifierOutput,
   validateClassifyResponse,
   validateConversation,
   validateRouteResponse,
+  validateSubagents,
 } = require('./routing-contract');
 const { corpusCase, corpusCases } = require('./fixtures/routing-corpus');
 
@@ -260,5 +263,38 @@ describe('routing contracts', () => {
       ],
     }, { goal: 'cost', mode: 'auto' }))
       .toThrow('The router capabilities response is invalid');
+  });
+
+  it('validates sub-agent payloads with explicit providers, role bounds, and reserved main exclusion', () => {
+    const conversation = [{ role: 'user', parts: [{ text: 'Classify failure logs.' }] }];
+    const valid = validateSubagents({
+      'failure-classifier': { provider: 'copilot', conversation },
+      'codex.helper_1': { provider: 'openai', conversation },
+      'claude:review/v1': { provider: 'anthropic', conversation },
+    });
+    expect(Object.getPrototypeOf(valid)).toBeNull();
+    expect(valid['failure-classifier']).toEqual({ provider: 'copilot', conversation });
+
+    expect(isValidSubagentRole('failure-classifier')).toBe(true);
+    for (const invalidRole of ['', 'main', 'MAIN', 'bad role', 'a'.repeat(129), null, 42]) {
+      expect(isValidSubagentRole(invalidRole)).toBe(false);
+    }
+
+    expect(() => validateSubagents(null)).toThrow('must be an object');
+    expect(() => validateSubagents([])).toThrow('must be an object');
+    expect(() => validateSubagents({})).toThrow(`between 1 and ${MAX_SUBAGENT_ROLES}`);
+    const seventeen = Object.fromEntries(
+      Array.from({ length: MAX_SUBAGENT_ROLES + 1 }, (_, i) => [`role-${i}`, { provider: 'copilot', conversation }]),
+    );
+    expect(() => validateSubagents(seventeen)).toThrow(`between 1 and ${MAX_SUBAGENT_ROLES}`);
+    expect(() => validateSubagents({ main: { provider: 'copilot', conversation } })).toThrow('invalid role name');
+    expect(() => validateSubagents({ Main: { provider: 'copilot', conversation } })).toThrow('invalid role name');
+    expect(() => validateSubagents({ helper: { conversation } })).toThrow('only provider and conversation');
+    expect(() => validateSubagents({ helper: { provider: 'copilot', conversation, extra: true } }))
+      .toThrow('only provider and conversation');
+    expect(() => validateSubagents({ helper: { provider: 'gemini', conversation } }))
+      .toThrow('supported provider');
+    expect(() => validateSubagents({ helper: { provider: 'copilot', conversation: [] } }))
+      .toThrow('nonblank user message');
   });
 });

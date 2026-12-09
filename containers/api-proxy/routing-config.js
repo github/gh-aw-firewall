@@ -12,6 +12,15 @@ const {
 const ROUTING_GOALS = new Set(['cost']);
 const ROUTING_MODES = new Set(['economy', 'balanced', 'robust', 'auto']);
 const ROUTING_PROVIDERS = new Set(['copilot', 'openai', 'anthropic']);
+const MAIN_ONLY_KEYS = [
+  'provider',
+  'candidateModels',
+  'endpoints',
+  'supportedEfforts',
+  'allowNoEffort',
+  'topK',
+  'adaptiveSummaryFile',
+];
 
 function configurationError(detail) {
   return createRoutingError('routing_configuration_error', detail);
@@ -40,35 +49,7 @@ function requireNonblankString(value, path) {
   return value;
 }
 
-function parseRoutingConfig(raw) {
-  if (raw === undefined) return null;
-  if (typeof raw !== 'string' || !raw.trim()) {
-    throw configurationError('AWF_ROUTING_CONFIG must contain JSON');
-  }
-
-  let value;
-  try {
-    value = JSON.parse(raw);
-  } catch {
-    throw configurationError('AWF_ROUTING_CONFIG must contain valid JSON');
-  }
-
-  requireClosedObject(
-    value,
-    'routing',
-    ['objective', 'task'],
-    [
-      'objective',
-      'task',
-      'provider',
-      'candidateModels',
-      'endpoints',
-      'supportedEfforts',
-      'allowNoEffort',
-      'topK',
-      'adaptiveSummaryFile',
-    ],
-  );
+function parseMainRoutingFields(value) {
   requireClosedObject(value.objective, 'routing.objective', ['goal', 'mode']);
   requireClosedObject(value.task, 'routing.task', ['conversationFile']);
 
@@ -103,7 +84,7 @@ function parseRoutingConfig(raw) {
   }
   if (Object.hasOwn(value, 'topK')) assertValidTopK(value.topK);
 
-  const config = {
+  return {
     provider,
     ...(candidateModels ? { candidateModels: Object.freeze(candidateModels) } : {}),
     ...(endpoints ? { endpoints } : {}),
@@ -123,6 +104,53 @@ function parseRoutingConfig(raw) {
         'routing.task.conversationFile',
       ),
     }),
+  };
+}
+
+function parseRoutingConfig(raw) {
+  if (raw === undefined) return null;
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw configurationError('AWF_ROUTING_CONFIG must contain JSON');
+  }
+
+  let value;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw configurationError('AWF_ROUTING_CONFIG must contain valid JSON');
+  }
+
+  requireClosedObject(
+    value,
+    'routing',
+    [],
+    ['objective', 'task', 'subagentsFile', ...MAIN_ONLY_KEYS],
+  );
+
+  const hasTask = Object.hasOwn(value, 'task');
+  const hasObjective = Object.hasOwn(value, 'objective');
+  const hasSubagents = Object.hasOwn(value, 'subagentsFile');
+  if (hasTask && !hasObjective) {
+    throw configurationError('routing.objective is required');
+  }
+  if (!hasTask && hasObjective) {
+    throw configurationError('routing.task is required');
+  }
+  if (!hasTask && !hasSubagents) {
+    throw configurationError('routing.task or routing.subagentsFile is required');
+  }
+  if (!hasTask) {
+    const mainOnlyKey = MAIN_ONLY_KEYS.find(key => Object.hasOwn(value, key));
+    if (mainOnlyKey) {
+      throw configurationError(`routing.${mainOnlyKey} requires routing.task`);
+    }
+  }
+
+  const config = {
+    ...(hasTask ? parseMainRoutingFields(value) : {}),
+    ...(hasSubagents ? {
+      subagentsFile: requireNonblankString(value.subagentsFile, 'routing.subagentsFile'),
+    } : {}),
   };
   return Object.freeze(config);
 }

@@ -64,6 +64,25 @@ function recordSelection(observer, {
   });
 }
 
+function recordSubagentClassification(observer, {
+  role, provider, classification, successfulClassifier, conversation, degradedReason, actualAttempts, clock, startedAt,
+}) {
+  safeRecord(observer, {
+    stage: 'subagent_classification',
+    role,
+    provider,
+    labels: classification?.labels ?? null,
+    mode: classification?.mode ?? null,
+    classifier_model: successfulClassifier?.model ?? null,
+    classifier_effort: successfulClassifier?.effort ?? null,
+    conversation_sha256: createHash('sha256').update(JSON.stringify(conversation)).digest('hex'),
+    degraded_classification: classification === null,
+    degraded_reason: degradedReason ?? null,
+    classifier_attempts: actualAttempts ?? 0,
+    latency_ms: Math.max(0, clock.now() - startedAt),
+  });
+}
+
 function recordFailure(observer, { config, failure, catalogueOverlap, clock, startedAt }) {
   safeRecord(observer, {
     stage: 'failure',
@@ -76,4 +95,4 @@ function recordFailure(observer, { config, failure, catalogueOverlap, clock, sta
   });
 }
 
-module.exports = { recordClassifierAttempt, recordSelection, recordFailure };
+module.exports = { recordClassifierAttempt, recordSelection, recordSubagentClassification, recordFailure };

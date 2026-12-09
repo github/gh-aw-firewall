@@ -271,6 +271,7 @@ for shell and GitHub Actions examples.
 - `apiProxy.routing.allowNoEffort` → *(optional boolean, default `true`; set to `false` to exclude naturally effort-free models from the router and fallback candidate pool)*
 - `apiProxy.routing.topK` → *(optional integer from 1 to 32; request this many distinct primary models in the private result, or fewer if the rank runs out)*
 - `apiProxy.routing.adaptiveSummaryFile` → *(optional host path to gh-aw's evidence summary; enables adaptive selection and the selection receipt, see §13a.2)*
+- `apiProxy.routing.subagentsFile` → *(optional host path to a private JSON file mapping routed sub-agent role names to their static prompt conversation and explicit provider binding; may be used with or without `task`)*
 - `apiProxy.modelRouter.providerType` → *(config-only; maps to `COPILOT_PROVIDER_TYPE`)*
 - `apiProxy.modelRouter.baseUrl` → *(config-only; maps to `COPILOT_PROVIDER_BASE_URL`)*
 - `apiProxy.allowedModels` → *(config-only; maps to `AWF_ALLOWED_MODELS` — JSON array of glob patterns; only matching models are permitted)*
@@ -2855,7 +2856,8 @@ apiProxy:
 | `supportedEfforts` | non-empty array of unique reasoning efforts (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) | Unordered allowlist of reasoning effort values the engine driver accepts. Keeps only reasoning choices whose effort is in this list across both router ranking and fallback, while still admitting naturally effort-free models unless `allowNoEffort` is `false`. Omit to keep all provider-supported efforts. |
 | `allowNoEffort` | boolean (default `true`) | Whether naturally effort-free models remain eligible in the candidate pool. Set to `false` when the engine driver cannot omit reasoning effort. |
 | `topK` | integer from 1 to 32 | Reports up to K distinct eligible models in the private result. The pilot requests `3`. Omit for no list. |
-| `adaptiveSummaryFile` | non-empty string | Host path to gh-aw's evidence summary. Enables adaptive selection (§13a.2); must not be in an agent-visible path. |
+| `adaptiveSummaryFile` | non-empty string | Host path to gh-aw's evidence summary. Enables adaptive selection (§13a.2); must not be in an agent-visible path. Requires `task`. |
+| `subagentsFile` | non-empty string | Host path to a private JSON file mapping routed sub-agent role names (1 to 16 entries, excluding reserved `main`) to `{ provider, conversation }` where `provider` is explicitly `copilot`, `openai`, or `anthropic` and `conversation` matches the router conversation contract. Must not be in an agent-visible path. May be configured alongside `task` or on its own without `task`. |
 | `objective.goal` | `cost` | Optimization goal used by the router; `cost-speed` is unsupported and MUST NOT be aliased to `cost` |
 | `objective.mode` | `economy`, `balanced`, `robust`, `auto` | Fixed routing profile, or `auto` classification |
 | `task.conversationFile` | non-empty string | Host path to the task conversation whose description the router classifies |
@@ -2877,11 +2879,28 @@ least one non-blank `user` message and at most 1 MiB. Its user messages form the
 task **description**, which the router classifies once per run. The resulting
 **classification** (task type, scope, complexity, and, for `mode: auto`, the
 routing profile) selects the one model and effort the agent is seeded with for
-the whole run. The router is not invoked again per request or per sub-agent.
+the whole run.
 
-The routing object is closed: `objective` and `task` are required; `provider`,
-`candidateModels`, `endpoints`, `supportedEfforts`, `allowNoEffort`, `topK` and
-`adaptiveSummaryFile` are optional.
+When `subagentsFile` is configured (either alongside `task` or on its own for a
+pinned main agent), AWF stages a private copy in the same routing input
+directory (up to 1 MiB total, 1 to 16 role entries, role names matching
+`^[A-Za-z0-9_.:/-]{1,128}$` and excluding reserved `main`). Each staged role
+must declare its own explicit `provider` (`copilot`, `openai`, or `anthropic`)
+with no implicit inheritance from `apiProxy.routing.provider`. During API-proxy
+startup, AWF starts the same `router` service, classifies each staged sub-agent
+prompt once in parallel (under bounded concurrency and startup timeout) using
+the role's bound provider catalogue, caches `{ provider, conversation,
+classification }` in proxy memory, and signals readiness (`subagents-ready.json`)
+before the agent container launches. Sub-agent classification failures or
+timeouts degrade non-fatally to a `null` classification while keeping the staged
+conversation in memory; when `task` is configured, main-agent routing retains
+its existing strict startup and completion gates unchanged.
+
+The routing object is closed: at least one of `task` (paired with `objective`)
+or `subagentsFile` is required. Main-agent fields (`provider`, `candidateModels`,
+`endpoints`, `supportedEfforts`, `allowNoEffort`, `topK`, and
+`adaptiveSummaryFile`) require `task`; `provider` defaults to `copilot` when
+`task` is present.
 Unknown properties are rejected.
 Omitting `provider` preserves Copilot routing. OpenAI and Anthropic routing
 require the matching provider to be configured for the agent and currently
