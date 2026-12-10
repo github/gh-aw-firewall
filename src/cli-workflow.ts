@@ -34,6 +34,7 @@ export async function runMainWorkflow(
   if (!beginSessionArtifact(config)) {
     throw new Error('Cannot safely collect session evidence: proxy log directory is already in use or unavailable');
   }
+  options.runtimeOutcome?.beginOwnedSession();
   await startWorkflowContainers(context);
   const setupExited = (await releasePrivateHostSocketGate?.()) === 'setup-exited';
   if (!setupExited) {

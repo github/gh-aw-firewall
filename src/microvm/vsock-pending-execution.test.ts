@@ -90,7 +90,13 @@ describe('VsockPendingExecution', () => {
       version: 1, type: 'stdout', requestId: 'request',
       data: Buffer.from('::').toString('base64'),
     });
-    await expect(result).resolves.toEqual({ requestId: 'request', exitCode: 124, signal: null, timedOut: true });
+    await expect(result).resolves.toEqual({
+      requestId: 'request',
+      exitCode: 124,
+      signal: null,
+      timedOut: true,
+      hostTimedOut: true,
+    });
     expect(state.sent).toContainEqual({
       version: 1, type: 'cancel', requestId: 'request', reason: 'host timeout after 10ms',
     });
@@ -98,6 +104,48 @@ describe('VsockPendingExecution', () => {
     expect(state.destroy).toHaveBeenCalledTimes(1);
     expect(state.fail).not.toHaveBeenCalled();
     expect(state.events[state.events.length - 1]).toMatchObject({ phase: 'result', resultReceived: false, timedOut: true });
+  });
+
+  it('omits hostTimedOut when only the guest reports timedOut before the host timer fires', async () => {
+    const state = setup();
+    const result = state.pending.start({ ...state.request, timeoutMs: 60_000 }, 'request', frame);
+    await state.pending.result({
+      version: 1, type: 'result', requestId: 'request',
+      exitCode: 124, signal: null, timedOut: true,
+    });
+    await expect(result).resolves.toEqual({
+      requestId: 'request',
+      exitCode: 124,
+      signal: null,
+      timedOut: true,
+    });
+  });
+
+  it('does not time out while flushing output after receiving a guest result', async () => {
+    jest.useFakeTimers();
+    try {
+      const state = setup();
+      let drain: (() => void) | undefined;
+      const stdout = new Writable({
+        highWaterMark: 1,
+        write: (_chunk, _encoding, callback) => { drain = callback; },
+      });
+      const result = state.pending.start({ ...state.request, stdout, timeoutMs: 10 }, 'request', frame);
+      await state.pending.output({
+        version: 1, type: 'stdout', requestId: 'request', data: Buffer.from('::').toString('base64'),
+      });
+      const flushing = state.pending.result({
+        version: 1, type: 'result', requestId: 'request', exitCode: 0, signal: null, timedOut: false,
+      });
+      await jest.advanceTimersByTimeAsync(11);
+      expect(drain).toBeDefined();
+      drain?.();
+      await flushing;
+      await expect(result).resolves.toMatchObject({ exitCode: 0, timedOut: false });
+      expect(state.sent.some((message) => message.type === 'cancel')).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('preserves the original error when flushing rejected output fails', async () => {

@@ -15,6 +15,7 @@ export async function teardownInfrastructure(
   containersStarted: boolean,
   getHostIptablesSetup: () => boolean,
   publishResolvedConfig: boolean,
+  onBeforeSessionLockRelease?: () => void,
 ): Promise<void> {
   if (containersStarted) {
     await stopContainers(config.workDir, config.keepContainers, {
@@ -28,6 +29,8 @@ export async function teardownInfrastructure(
     await cleanupHostIptables();
   }
 
+  // Stop host outcome writes before releasing the shared log-directory lock.
+  onBeforeSessionLockRelease?.();
   // Sidecars have flushed; do not collect when startup never established a baseline.
   if (hasSessionArtifactCollection(config)) writeSessionArtifact(config);
 

@@ -40,15 +40,32 @@ describe('execInSandbox', () => {
     expect(result.exitCode).toBe(1);
   });
 
-  it('returns exit code 124 on timeout', async () => {
+  it('returns exit code 124 and timedOut true on rejected timeout error', async () => {
     const timeoutError = Object.assign(new Error('timed out'), { timedOut: true });
     mockExecaFn.mockRejectedValueOnce(timeoutError);
 
     const result = await execInSandbox('awf-agent-test', 'sleep 999', { timeoutMinutes: 1 });
-    expect(result.exitCode).toBe(124);
+    expect(result).toEqual({ exitCode: 124, timedOut: true });
     expect(mockedLogger.error).toHaveBeenCalledWith(
       expect.stringContaining('timed out after 1 minutes'),
     );
+  });
+
+  it('returns exit code 124 and timedOut true when execa resolves with timedOut', async () => {
+    mockExecaFn.mockResolvedValueOnce({ exitCode: undefined, timedOut: true });
+
+    const result = await execInSandbox('awf-agent-test', 'sleep 999', { timeoutMinutes: 2 });
+    expect(result).toEqual({ exitCode: 124, timedOut: true });
+    expect(mockedLogger.error).toHaveBeenCalledWith(
+      expect.stringContaining('timed out after 2 minutes'),
+    );
+  });
+
+  it('returns timedOut false when command exits 124 without host timeout', async () => {
+    mockExecaFn.mockResolvedValueOnce({ exitCode: 124, timedOut: false });
+
+    const result = await execInSandbox('awf-agent-test', 'exit 124', { timeoutMinutes: 2 });
+    expect(result).toEqual({ exitCode: 124, timedOut: false });
   });
 
   it('returns exit code 1 on unexpected exec error', async () => {

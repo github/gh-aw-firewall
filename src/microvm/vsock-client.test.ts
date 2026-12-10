@@ -518,6 +518,7 @@ describe('MicrovmVsockClient', () => {
       exitCode: 124,
       signal: null,
       timedOut: true,
+      hostTimedOut: true,
     });
     await server.close();
   });

@@ -101,6 +101,20 @@ describe('agent service', () => {
         .toBe('/var/log/api-proxy/agent-runtime/host-started-at-ms');
     });
 
+    it('masks the standard firewall logs directory from the agent even when /tmp/gh-aw is mounted', () => {
+      const config = {
+        ...mockConfig,
+        enableApiProxy: true,
+        openaiApiKey: 'sk-test-key',
+        proxyLogsDir: '/tmp/gh-aw/sandbox/firewall/logs',
+      };
+      const result = generateDockerCompose(config, mockNetworkConfigWithProxy);
+      const agent = result.services.agent as any;
+
+      expect(agent.tmpfs).toContain('/tmp/gh-aw/sandbox/firewall/logs:rw,noexec,nosuid,size=1m');
+      expect(agent.tmpfs).toContain('/host/tmp/gh-aw/sandbox/firewall/logs:rw,noexec,nosuid,size=1m');
+    });
+
     it('should add apparmor:unconfined security_opt', () => {
       const result = generateDockerCompose(mockConfig, mockNetworkConfig);
       const agent = result.services.agent;

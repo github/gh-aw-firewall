@@ -1,6 +1,7 @@
 import type { Readable, Writable } from 'stream';
 import { promises as fs } from 'fs';
 import type { WorkflowDependencies } from '../cli-workflow';
+import type { AgentRuntimeOutcome } from '../agent-runtime-start';
 import type { ExternalAgentRuntimeBackend } from '../external-runtime-backend';
 import {
   resolveMicrovmInfrastructure,
@@ -367,7 +368,12 @@ class CloudHypervisorRuntimeBackend implements ExternalAgentRuntimeBackend {
         `[cloud-hypervisor] Agent command exited with code ${result.exitCode}` +
         (result.signal ? ` (${result.signal})` : ''),
       );
-      return { exitCode: result.exitCode };
+      const outcome: AgentRuntimeOutcome = this.stopped || this.stopping !== undefined
+        ? 'cancelled'
+        : agentTimeoutMinutes !== undefined && result.hostTimedOut === true
+          ? 'timed_out'
+          : 'exited';
+      return { exitCode: result.exitCode, outcome };
     } finally {
       this.dependencies.stdin.off('data', onData);
       this.dependencies.stdin.off('end', onEnd);

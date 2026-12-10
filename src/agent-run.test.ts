@@ -54,11 +54,20 @@ describe('agent execution module', () => {
     );
 
     await jest.advanceTimersByTimeAsync(1);
-    await expect(result).resolves.toEqual({ exitCode: 124, blockedDomains: [] });
+    await expect(result).resolves.toEqual({ exitCode: 124, outcome: 'timed_out', blockedDomains: [] });
     expect(mockExecaFn).toHaveBeenLastCalledWith(
       'docker', ['stop', '-t', '10', 'awf-agent'], expect.objectContaining({ reject: false }),
     );
     expect(reportSquidBlocks).toHaveBeenCalledWith(workDir, ['github.com'], 124, undefined);
+  });
+
+  it('records exited rather than timed_out when the agent exits 124 before the deadline', async () => {
+    mockExecaFn
+      .mockResolvedValueOnce(ok()) // logs
+      .mockResolvedValueOnce(ok('124')); // docker wait completes before timer
+
+    await expect(runAgentCommand(workDir, ['github.com'], undefined, 5))
+      .resolves.toEqual({ exitCode: 124, outcome: 'exited', blockedDomains: [] });
   });
 
   it('stops without another docker wait if restarting exhausts the deadline', async () => {
@@ -76,7 +85,7 @@ describe('agent execution module', () => {
     const result = runAgentCommand(workDir, [], undefined, 1, 'gvisor');
     await jest.advanceTimersByTimeAsync(60_000);
 
-    await expect(result).resolves.toEqual({ exitCode: 124, blockedDomains: [] });
+    await expect(result).resolves.toEqual({ exitCode: 124, outcome: 'timed_out', blockedDomains: [] });
     expect(mockExecaFn.mock.calls.map(([, args]) => args[0]))
       .toEqual(['logs', 'wait', 'inspect', 'start', 'logs', 'stop']);
   });
@@ -88,7 +97,7 @@ describe('agent execution module', () => {
       .mockResolvedValueOnce(ok('0'));
 
     await expect(runAgentCommand(workDir, []))
-      .resolves.toEqual({ exitCode: 143, blockedDomains: [] });
+      .resolves.toEqual({ exitCode: 143, outcome: 'cancelled', blockedDomains: [] });
     expect(reportSquidBlocks).not.toHaveBeenCalled();
   });
 });

@@ -464,6 +464,8 @@ When `--proxy-logs-dir` is specified (e.g., in GitHub Actions for artifact uploa
 └── router-logs/         # Model router logs in subdirectory (model routing only)
 ```
 
+- `api-proxy-logs/agent-runtime/host-outcome.json`: Host-owned termination outcome record written by AWF before teardown for agent-isolated runtimes and log destinations (Docker/gVisor, Cloud Hypervisor, and NVX under AWF-masked firewall directories or non-agent-exposed log paths; omitted on `sbx` and agent-writable `--proxy-logs-dir` destinations). AWF clears `AWF_AGENT_RUNTIME_INVOCATION_ID` in `GITHUB_ENV` at startup, clears any prior outcome file after acquiring the exclusive log-directory lock, and writes a fresh JSON record (`schemaVersion`, `invocationId`, `outcome` of `exited`, `timed_out`, or `cancelled`, `exitCode`, optional `agentTimeoutMinutes`, and `recordedAt`) using component-by-component no-symlink traversal and read-only (`0444`) file publication inside the owner-writable `agent-runtime/` directory, exporting `AWF_AGENT_RUNTIME_INVOCATION_ID` in `GITHUB_ENV` on success. Only genuine expiry of AWF's configured agent timeout records `timed_out`; external `SIGTERM`/`SIGINT` cancellation records `cancelled`, and backends without authoritative timeout tracking never infer `timed_out` from exit code `124`.
+
 **Note:** Squid logs write directly to `<proxy-logs-dir>` (not a `squid-logs/` subdirectory) for historical compatibility with GitHub Actions workflows that glob `<proxy-logs-dir>/access.log`. The api-proxy, cli-proxy and router logs use subdirectories to avoid filename collisions.
 
 `router-logs/router.jsonl` holds the model router's JSON log records. The router writes them

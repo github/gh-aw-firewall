@@ -29,6 +29,9 @@ export function registerRuntimeSignalHandlers(config: WrapperConfig, state: Main
   registerSignalHandlers({
     getContainersStarted: () => state.containersStarted,
     keepContainers: config.keepContainers,
+    onSignal: (_signal, exitCode) => {
+      state.runtimeOutcome?.finalize('cancelled', exitCode);
+    },
     fastKillAgentContainer: async () => {
       if (state.externalRuntimeBackend) {
         await state.externalRuntimeBackend.stop();
@@ -92,6 +95,9 @@ export function createWorkflowDependencies(
         workDir, allowedDomains, proxyLogsDir, agentTimeoutMinutes, capture,
       )
       : await workflowRunAgentCommand(workDir, allowedDomains, proxyLogsDir, agentTimeoutMinutes);
+    if (result.outcome !== undefined) {
+      state.runtimeOutcome?.finalize(result.outcome, result.exitCode);
+    }
     emitWorkflowExitMarker(config, state, result.exitCode, 'pending');
     return result;
   };

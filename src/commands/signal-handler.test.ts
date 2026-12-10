@@ -164,6 +164,48 @@ describe('registerSignalHandlers', () => {
   it.each([
     ['SIGINT', 130],
     ['SIGTERM', 143],
+  ] as const)('invokes onSignal synchronously before teardown on %s even with keepContainers', async (signal, exitCode) => {
+    const order: string[] = [];
+    const onSignal = jest.fn((sig, code) => { order.push(`onSignal:${sig}:${code}`); });
+    const performCleanup = jest.fn(async () => { order.push('cleanup'); });
+
+    registerSignalHandlers({
+      getContainersStarted: () => true,
+      keepContainers: true,
+      onSignal,
+      fastKillAgentContainer: jest.fn().mockResolvedValue(undefined),
+      performCleanup,
+      cleanupRouting: jest.fn(),
+    });
+
+    harness.handlers[signal]();
+    expect(order[0]).toBe(`onSignal:${signal}:${exitCode}`);
+    await flushPromises();
+    expect(order).toEqual([`onSignal:${signal}:${exitCode}`, 'cleanup']);
+    expect(harness.processExitSpy).toHaveBeenCalledWith(exitCode);
+  });
+
+  it('still cleans up and exits if onSignal throws', async () => {
+    const performCleanup = jest.fn().mockResolvedValue(undefined);
+    registerSignalHandlers({
+      getContainersStarted: () => false,
+      keepContainers: false,
+      onSignal: () => { throw new Error('outcome write failed'); },
+      fastKillAgentContainer: jest.fn().mockResolvedValue(undefined),
+      performCleanup,
+      cleanupRouting: jest.fn(),
+    });
+
+    harness.handlers.SIGTERM();
+    await flushPromises();
+
+    expect(performCleanup).toHaveBeenCalledWith('SIGTERM');
+    expect(harness.processExitSpy).toHaveBeenCalledWith(143);
+  });
+
+  it.each([
+    ['SIGINT', 130],
+    ['SIGTERM', 143],
   ] as const)('swallows errors thrown during %s handling', async (signal, exitCode) => {
     await runSignalScenario({
       signal,

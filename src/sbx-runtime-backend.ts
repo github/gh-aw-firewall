@@ -1,5 +1,6 @@
 import { execSync } from 'child_process';
 import type { WorkflowDependencies } from './cli-workflow';
+import type { AgentRuntimeOutcome } from './agent-runtime-start';
 import type { ExternalAgentRuntimeBackend } from './external-runtime-backend';
 import { logger } from './logger';
 import { withInputPreflight } from './input-preflight';
@@ -222,7 +223,12 @@ export class SbxRuntimeBackend implements ExternalAgentRuntimeBackend {
       await this.collectDiagnostics();
     }
 
-    return { exitCode: result.exitCode };
+    const outcome: AgentRuntimeOutcome = this.stopped
+      ? 'cancelled'
+      : agentTimeoutMinutes !== undefined && result.timedOut === true
+        ? 'timed_out'
+        : 'exited';
+    return { exitCode: result.exitCode, outcome };
   };
 
   async collectDiagnostics(): Promise<void> {

@@ -138,12 +138,43 @@ const runWorkflowWithDefaults = async (
 };
 
 describe('runMainWorkflow', () => {
-  it('does not start containers when session collection cannot obtain its lock', async () => {
+  it('does not start containers or clear prior outcomes when session collection cannot obtain its lock', async () => {
     jest.mocked(beginSessionArtifact).mockReturnValueOnce(false);
     const dependencies = createWorkflowDependencies();
-    await expect(runMainWorkflow(baseConfig, dependencies, createWorkflowOptions()))
+    const beginOwnedSession = jest.fn();
+    const options = createWorkflowOptions({
+      runtimeOutcome: {
+        invocationId: 'inv-lock-fail',
+        clearPrior: jest.fn(),
+        beginOwnedSession,
+        endOwnedSession: jest.fn(),
+        finalize: jest.fn(),
+      },
+    });
+    await expect(runMainWorkflow(baseConfig, dependencies, options))
       .rejects.toThrow('proxy log directory is already in use or unavailable');
+    expect(beginOwnedSession).not.toHaveBeenCalled();
     expect(dependencies.startContainers).not.toHaveBeenCalled();
+  });
+
+  it('clears prior outcomes only after session collection acquires its lock and before starting containers', async () => {
+    const order: string[] = [];
+    jest.mocked(beginSessionArtifact).mockImplementationOnce(() => {
+      order.push('beginSessionArtifact');
+      return true;
+    });
+    const dependencies = createOrderedWorkflowDependencies(order);
+    const options = createOrderedWorkflowOptions(order);
+    options.runtimeOutcome = {
+      invocationId: 'inv-lock-ok',
+      clearPrior: jest.fn(),
+      beginOwnedSession: jest.fn(() => { order.push('beginOwnedSession'); }),
+      endOwnedSession: jest.fn(),
+      finalize: jest.fn(),
+    };
+    await runMainWorkflow(baseConfig, dependencies, options);
+    expect(order.indexOf('beginSessionArtifact')).toBeLessThan(order.indexOf('beginOwnedSession'));
+    expect(order.indexOf('beginOwnedSession')).toBeLessThan(order.indexOf('startContainers'));
   });
   it('verifies private socket isolation after startup and before probing or releasing the harness', async () => {
     const order: string[] = [];
