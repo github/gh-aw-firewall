@@ -121,6 +121,51 @@ describe('Cloud Hypervisor workload profiles', () => {
   });
 
   it.each([
+    ['primary-agent', primaryProfile, { mode: 'none' }],
+    ['script-enclave', scriptProfile, { mode: 'primary' }],
+    ['agent-enclave', agentProfile, { mode: 'none' }],
+  ])('rejects a network mode belonging to another kind for %s', (kind, create, network) => {
+    const profile = create();
+    profile.network = network;
+    expect(() => validateCloudHypervisorWorkloadProfile(profile as never))
+      .toThrow(`Contradictory Cloud Hypervisor ${kind} workload profile`);
+  });
+
+  it.each([
+    [{ ip: 'not-an-ip', port: 8080 }, /GitHub data plane must be an IPv4 address/],
+    [{ ip: '172.31.0.40', port: 0 }, /GitHub data plane port must be in 1-65535/],
+    [{ ip: '172.31.0.41', port: 8080 }, /compiler-owned GitHub data plane/],
+    [{ ip: '172.31.0.40', port: 8081 }, /compiler-owned GitHub data plane/],
+    [{ ip: '172.31.0.40', port: 8080, extra: true }, /Unknown Cloud Hypervisor GitHub data plane field/],
+  ])('rejects an invalid agent GitHub data plane %o', (endpoint, expected) => {
+    const profile = agentProfile();
+    profile.network.githubDataPlane = endpoint;
+    expect(() => validateCloudHypervisorWorkloadProfile(profile as never)).toThrow(expected);
+  });
+
+  it.each([scriptProfile, agentProfile])('requires the enclave guest resource profile to match', (create) => {
+    for (const resources of [undefined, { ...create().resources, memoryMiB: 1 }]) {
+      const profile = create();
+      profile.guest.enclaveResources = resources;
+      expect(() => validateCloudHypervisorWorkloadProfile(profile as never))
+        .toThrow(/guest resource profile is missing or inconsistent/);
+    }
+  });
+
+  it.each([scriptProfile, agentProfile])('requires authorization for enclave raw output', (create) => {
+    const profile = create();
+    profile.publicFixtureDebug = true;
+    profile.rawOutput = 'capture';
+    expect(() => validateCloudHypervisorWorkloadProfile(profile as never)).not.toThrow();
+    profile.publicFixtureDebug = false;
+    expect(() => validateCloudHypervisorWorkloadProfile(profile as never))
+      .toThrow(/Invalid Cloud Hypervisor public fixture debug authorization/);
+    delete profile.publicFixtureDebug;
+    expect(() => validateCloudHypervisorWorkloadProfile(profile as never))
+      .toThrow(/Contradictory Cloud Hypervisor .* workload profile/);
+  });
+
+  it.each([
     [
       'primary-agent',
       createPrimaryAgentProfile,
