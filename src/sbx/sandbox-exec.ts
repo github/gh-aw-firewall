@@ -55,8 +55,8 @@ export async function execInSandbox(
       timeout: options?.timeoutMinutes ? options.timeoutMinutes * 60 * 1000 : undefined,
     });
 
-    const exitCode = result.exitCode ?? 1;
     const timedOut = Boolean(result.timedOut);
+    const exitCode = timedOut ? 124 : (result.exitCode ?? 1);
 
     if (timedOut) {
       logger.error(`Sandbox command timed out after ${options?.timeoutMinutes} minutes`);

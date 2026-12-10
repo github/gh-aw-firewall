@@ -72,7 +72,7 @@ export function clearSessionArtifactDiscovery(): boolean {
   return appendGithubEnv('AWF_SESSION_ARTIFACT=\n');
 }
 
-function appendGithubEnv(record: string): boolean {
+export function appendGithubEnv(record: string): boolean {
   const file = process.env.GITHUB_ENV;
   if (!file) return true;
   if (!path.isAbsolute(file) || /[\r\n]/.test(file)) return false;

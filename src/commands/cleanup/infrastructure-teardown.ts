@@ -15,6 +15,7 @@ export async function teardownInfrastructure(
   containersStarted: boolean,
   getHostIptablesSetup: () => boolean,
   publishResolvedConfig: boolean,
+  onApiProxyLogsPreserved?: (apiProxyLogsDir: string) => void,
 ): Promise<void> {
   if (containersStarted) {
     await stopContainers(config.workDir, config.keepContainers, {
@@ -50,6 +51,7 @@ export async function teardownInfrastructure(
       config.agentImage,
       config.images,
       config.tokenLogDir,
+      ...(onApiProxyLogsPreserved ? [onApiProxyLogsPreserved] : []),
     );
     const resolvedConfigSnapshot = getResolvedConfigSnapshot(config);
     if (publishResolvedConfig && resolvedConfigSnapshot !== undefined) {

@@ -51,11 +51,11 @@ describe('execInSandbox', () => {
     );
   });
 
-  it('propagates timedOut true without altering resolved exitCode when execa resolves with timedOut', async () => {
+  it('returns exit code 124 and timedOut true when execa resolves with timedOut', async () => {
     mockExecaFn.mockResolvedValueOnce({ exitCode: undefined, timedOut: true });
 
     const result = await execInSandbox('awf-agent-test', 'sleep 999', { timeoutMinutes: 2 });
-    expect(result).toEqual({ exitCode: 1, timedOut: true });
+    expect(result).toEqual({ exitCode: 124, timedOut: true });
     expect(mockedLogger.error).toHaveBeenCalledWith(
       expect.stringContaining('timed out after 2 minutes'),
     );

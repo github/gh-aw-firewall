@@ -3,8 +3,10 @@ import * as os from 'os';
 import * as path from 'path';
 import {
   clearAgentRuntimeOutcome,
+  clearAgentRuntimeOutcomeDiscovery,
   createAgentRuntimeOutcomeFinalizer,
   ensureAgentRuntimeStartMarker,
+  isAgentRuntimeOutcomeProtected,
   writeAgentRuntimeOutcome,
 } from './agent-runtime-start';
 import { logger } from './logger';
@@ -275,6 +277,115 @@ describe('agent runtime start marker', () => {
       expect(failingFinalizer.finalize('exited', 0)).toBe(false);
       expect(warnSpy).toHaveBeenCalledWith('Could not clear prior host runtime outcome record');
       expect(warnSpy).toHaveBeenCalledWith('Could not persist host runtime outcome (exited, exitCode=0)');
+    });
+
+    it('rejects a symlinked api-proxy-logs parent without altering the target tree', () => {
+      const otherTree = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-other-tree-'));
+      try {
+        const otherRuntimeDir = path.join(otherTree, 'agent-runtime');
+        fs.mkdirSync(otherRuntimeDir, { recursive: true, mode: 0o700 });
+        const otherOutcome = path.join(otherRuntimeDir, 'host-outcome.json');
+        fs.writeFileSync(otherOutcome, '{"outcome":"timed_out"}\n', { mode: 0o444 });
+        fs.chmodSync(otherRuntimeDir, 0o755);
+
+        fs.symlinkSync(otherTree, path.join(workDir, 'api-proxy-logs'));
+
+        expect(clearAgentRuntimeOutcome(workDir)).toBe(false);
+        expect(writeAgentRuntimeOutcome({
+          workDir,
+          invocationId: 'inv-parent-symlink',
+          outcome: 'cancelled',
+          exitCode: 143,
+        })).toBeUndefined();
+        expect(fs.readFileSync(otherOutcome, 'utf8')).toBe('{"outcome":"timed_out"}\n');
+        expect(fs.statSync(otherRuntimeDir).mode & 0o777).toBe(0o755);
+      } finally {
+        fs.chmodSync(path.join(otherTree, 'agent-runtime'), 0o755);
+        fs.rmSync(otherTree, { recursive: true, force: true });
+      }
+    });
+
+    it('clears and publishes AWF_AGENT_RUNTIME_INVOCATION_ID in GITHUB_ENV for freshness', () => {
+      const envFile = path.join(workDir, 'github-env');
+      fs.writeFileSync(envFile, '', { mode: 0o600 });
+      const prevGithubEnv = process.env.GITHUB_ENV;
+      process.env.GITHUB_ENV = envFile;
+      process.env.AWF_AGENT_RUNTIME_INVOCATION_ID = 'stale-id';
+      try {
+        expect(clearAgentRuntimeOutcomeDiscovery()).toBe(true);
+        expect(process.env.AWF_AGENT_RUNTIME_INVOCATION_ID).toBeUndefined();
+        expect(fs.readFileSync(envFile, 'utf8')).toBe('AWF_AGENT_RUNTIME_INVOCATION_ID=\n');
+
+        const finalizer = createAgentRuntimeOutcomeFinalizer({ workDir }, 'inv-fresh');
+        expect(finalizer.finalize('timed_out', 124)).toBe(true);
+        expect(fs.readFileSync(envFile, 'utf8')).toBe(
+          'AWF_AGENT_RUNTIME_INVOCATION_ID=\nAWF_AGENT_RUNTIME_INVOCATION_ID=inv-fresh\n',
+        );
+      } finally {
+        if (prevGithubEnv === undefined) delete process.env.GITHUB_ENV;
+        else process.env.GITHUB_ENV = prevGithubEnv;
+        delete process.env.AWF_AGENT_RUNTIME_INVOCATION_ID;
+      }
+    });
+
+    it('skips publishing for sbx and agent-writable log destinations while allowing masked roots', () => {
+      const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-workspace-'));
+      try {
+        const env = { GITHUB_WORKSPACE: workspaceDir };
+
+        expect(isAgentRuntimeOutcomeProtected({
+          workDir,
+          proxyLogsDir: '/tmp/gh-aw/sandbox/firewall/logs',
+        }, env, workspaceDir)).toBe(true);
+        expect(isAgentRuntimeOutcomeProtected({
+          workDir,
+          containerRuntime: 'cloud-hypervisor',
+          proxyLogsDir: '/tmp/gh-aw/sandbox/firewall/logs',
+        }, env, workspaceDir)).toBe(true);
+        expect(isAgentRuntimeOutcomeProtected({
+          workDir,
+          containerRuntime: 'sbx',
+          proxyLogsDir: '/tmp/gh-aw/sandbox/firewall/logs',
+        }, env, workspaceDir)).toBe(false);
+        expect(isAgentRuntimeOutcomeProtected({
+          workDir,
+          proxyLogsDir: path.join(workspaceDir, 'logs'),
+        }, env, workspaceDir)).toBe(false);
+        expect(isAgentRuntimeOutcomeProtected({
+          workDir,
+          proxyLogsDir: '/tmp/gh-aw/agent/logs',
+        }, env, workspaceDir)).toBe(false);
+
+        const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+        const sbxFinalizer = createAgentRuntimeOutcomeFinalizer({
+          workDir,
+          containerRuntime: 'sbx',
+        }, 'inv-sbx');
+        expect(sbxFinalizer.finalize('timed_out', 124)).toBe(false);
+        expect(fs.existsSync(path.join(workDir, 'api-proxy-logs', 'agent-runtime', 'host-outcome.json'))).toBe(false);
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('not isolated from the agent runtime'));
+      } finally {
+        fs.rmSync(workspaceDir, { recursive: true, force: true });
+      }
+    });
+
+    it('writes late cancellations to the preserved api-proxy-logs directory after relocation', () => {
+      const preservedLogs = path.join(workDir, 'preserved-api-proxy-logs');
+      const finalizer = createAgentRuntimeOutcomeFinalizer({ workDir, agentTimeout: 10 }, 'inv-relocated');
+
+      expect(finalizer.finalize('timed_out', 124)).toBe(true);
+      fs.renameSync(path.join(workDir, 'api-proxy-logs'), preservedLogs);
+      finalizer.redirectToPreservedLogs(preservedLogs);
+
+      expect(finalizer.finalize('cancelled', 143)).toBe(true);
+      const preservedOutcome = path.join(preservedLogs, 'agent-runtime', 'host-outcome.json');
+      expect(JSON.parse(fs.readFileSync(preservedOutcome, 'utf8'))).toMatchObject({
+        invocationId: 'inv-relocated',
+        outcome: 'cancelled',
+        exitCode: 143,
+        agentTimeoutMinutes: 10,
+      });
+      expect(fs.existsSync(path.join(workDir, 'api-proxy-logs'))).toBe(false);
     });
   });
 });

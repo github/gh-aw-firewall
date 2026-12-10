@@ -1,7 +1,10 @@
 import type { WrapperConfig, ModelRoutingBootstrapState } from '../types';
 import type { HostAccessConfig, CliProxyHostConfig } from '../host-iptables';
 import type { ProtectedCommandOutputCapture } from '../protected-command-output-capture';
-import type { AgentRuntimeOutcome } from '../agent-runtime-start';
+import type {
+  AgentRuntimeOutcome,
+  AgentRuntimeOutcomeFinalizer,
+} from '../agent-runtime-start';
 import type { HarnessProbe } from '../model-information-contract/harness-observation';
 import type { HostPreflightReporter } from '../cloud-hypervisor/host-preflight-progress';
 import type { NetworkAddressing } from '../network-subnet';
@@ -86,6 +89,7 @@ export interface WorkflowOptions extends WorkflowCallbacks {
   logger: WorkflowLogger;
   performCleanup: () => Promise<void>;
   commandOutputCapture?: ProtectedCommandOutputCapture;
+  runtimeOutcome?: AgentRuntimeOutcomeFinalizer;
 }
 
 export interface WorkflowContext {

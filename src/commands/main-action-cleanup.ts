@@ -19,12 +19,20 @@ export function buildCleanupFn(
   getContainersStarted: () => boolean,
   getHostIptablesSetup: () => boolean,
   externalRuntimeBackend?: ExternalAgentRuntimeBackend,
+  onApiProxyLogsPreserved?: (apiProxyLogsDir: string) => void,
 ) {
   // The workflow cleans up before verifying routing completion; the fatal
   // path and signal handlers must not tear down a removed work directory again.
   let cleanupRun: Promise<void> | undefined;
   return (signal?: string): Promise<void> => {
-    cleanupRun ??= runCleanup(config, getContainersStarted, getHostIptablesSetup, externalRuntimeBackend, signal);
+    cleanupRun ??= runCleanup(
+      config,
+      getContainersStarted,
+      getHostIptablesSetup,
+      externalRuntimeBackend,
+      signal,
+      onApiProxyLogsPreserved,
+    );
     return cleanupRun;
   };
 }
@@ -35,6 +43,7 @@ async function runCleanup(
   getHostIptablesSetup: () => boolean,
   externalRuntimeBackend: ExternalAgentRuntimeBackend | undefined,
   signal: string | undefined,
+  onApiProxyLogsPreserved?: (apiProxyLogsDir: string) => void,
 ): Promise<void> {
   const dockerEnclaves = isDockerEnclaveSelected(config);
   if (signal) {
@@ -79,6 +88,12 @@ async function runCleanup(
     markIncompleteEnclaveAudit(config, enclaveAudit);
   }
 
-  await teardownInfrastructure(config, containersStarted, getHostIptablesSetup, !externalRuntimeCleanupError);
+  await teardownInfrastructure(
+    config,
+    containersStarted,
+    getHostIptablesSetup,
+    !externalRuntimeCleanupError,
+    onApiProxyLogsPreserved,
+  );
   if (externalRuntimeCleanupError) throw externalRuntimeCleanupError.error;
 }

@@ -4,7 +4,10 @@ import * as path from 'path';
 import { logger } from '../logger';
 import { assertPersistentDebugArtifactsIsolated } from '../enclave/mount-policy';
 import { runMainWorkflow } from '../cli-workflow';
-import { createAgentRuntimeOutcomeFinalizer } from '../agent-runtime-start';
+import {
+  clearAgentRuntimeOutcomeDiscovery,
+  createAgentRuntimeOutcomeFinalizer,
+} from '../agent-runtime-start';
 import { applyConfigFilePrecedence } from './preflight';
 import { validateOptions } from './validate-options';
 import { withEarlyStartupDiagnostics } from '../logs/early-startup-diagnostics';
@@ -43,6 +46,9 @@ export function createMainAction(getOptionValueSource: OptionSourceResolver) {
     if (!clearSessionArtifactDiscovery()) {
       logger.warn('Could not clear AWF_SESSION_ARTIFACT in GITHUB_ENV; do not use prior discovery.');
     }
+    if (!clearAgentRuntimeOutcomeDiscovery()) {
+      logger.warn('Could not clear AWF_AGENT_RUNTIME_INVOCATION_ID in GITHUB_ENV; do not trust prior outcome records.');
+    }
     const reflect = options.reflect === true;
     const agentCommand = assembleAgentCommand(args, reflect);
 
@@ -73,6 +79,8 @@ export function createMainAction(getOptionValueSource: OptionSourceResolver) {
         config,
         () => state.containersStarted,
         () => state.hostIptablesSetup,
+        undefined,
+        (preservedDir) => state.runtimeOutcome?.redirectToPreservedLogs(preservedDir),
       ),
       startupExitState: {
         startedAt: Date.now(), lastProgressWrite: 'not-attempted', progressWriteFailures: 0,
@@ -82,12 +90,7 @@ export function createMainAction(getOptionValueSource: OptionSourceResolver) {
 
     try {
       initializeStartupProgress(config, state);
-      const initialDockerHostPathPrefix = config.dockerHostPathPrefix;
-      state.runtimeOutcome?.clearPrior();
       await setupDockerHost(config);
-      if (config.dockerHostPathPrefix !== initialDockerHostPathPrefix) {
-        state.runtimeOutcome?.clearPrior();
-      }
       assertPersistentDebugArtifactsIsolated(config);
       state.commandOutputCapture = prepareProtectedCommandOutputCapture(config);
       if (state.commandOutputCapture) {
@@ -134,6 +137,7 @@ export function createMainAction(getOptionValueSource: OptionSourceResolver) {
             }
           },
           commandOutputCapture: state.commandOutputCapture,
+          runtimeOutcome: state.runtimeOutcome,
           onHostIptablesSetup: () => {
             state.hostIptablesSetup = true;
           },

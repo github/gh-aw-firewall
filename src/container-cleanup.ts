@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { logger } from './logger';
+import { preservedArtifactDirectory } from './log-paths';
 import type { ImageManifestConfig } from './image-resolver';
 import { cleanupSslKeyMaterial, unmountSslTmpfs } from './ssl-bump';
 import {
@@ -24,6 +25,7 @@ export async function cleanup(
   agentImage?: string,
   images?: ImageManifestConfig['images'],
   tokenLogDir?: string,
+  onApiProxyLogsPreserved?: (apiProxyLogsDir: string) => void,
 ): Promise<void> {
   if (keepFiles) {
     logger.debug(`Keeping temporary files in: ${workDir}`);
@@ -47,6 +49,12 @@ export async function cleanup(
       agentImage,
       images,
     });
+    if (!proxyLogsDir) {
+      const preservedApiProxyLogs = preservedArtifactDirectory(workDir, 'api-proxy-logs');
+      if (fs.existsSync(preservedApiProxyLogs)) {
+        onApiProxyLogsPreserved?.(preservedApiProxyLogs);
+      }
+    }
 
     cleanupSslKeyMaterial(workDir);
 
