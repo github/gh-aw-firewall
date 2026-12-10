@@ -22,11 +22,11 @@ describe('routing controller', () => {
     const summary = (overrides = {}) => ({
       v: 2, workflow: job.workflow, run: { id: job.run_id, number: 812, attempt: 1 }, generation: '9f2c41d0',
       mode: 'live', scope: 'copilot/cost/shared', level: 'balanced',
-      explore: { allowed: true, reason: 'clear', mode: 'queued', share: true, turn: true, in_flight: 0 },
+      explore: { allowed: true, reason: 'clear', mode: 'queued', turn: true, in_flight: 0 },
       incumbent: 'github-copilot/model-b@high',
       pairs: [{
         pair: 'github-copilot/model-b@high', wins: discounted(40), losses: 0, runs: 40, credits: 28,
-        model_credits: 28, bills: 40, tokens, streak: 0, tests: 0, suspended: null,
+        model_credits: 28, bills: 40, tokens, tests: 0, last_ok: true,
       }],
       ...overrides,
     });
@@ -74,7 +74,7 @@ describe('routing controller', () => {
     it('keeps the ordinary pick in observe mode and reports what live mode would run', async () => {
       const observe = summary({
         mode: 'observe', incumbent: null,
-        explore: { allowed: false, reason: 'observe', mode: 'queued', share: true, turn: true, in_flight: 0 },
+        explore: { allowed: false, reason: 'observe', mode: 'queued', turn: true, in_flight: 0 },
       });
       const { controller, writeAdaptiveReceipt } = run(observe);
       const result = await controller.run();
@@ -107,7 +107,7 @@ describe('routing controller', () => {
         const withoutSummary = await replayRank({ config: { topK: 2 }, checkBeforePrimary }).controller.run();
         const observe = summary({
           mode: 'observe', incumbent: null,
-          explore: { allowed: false, reason: 'observe', mode: 'queued', share: true, turn: true, in_flight: 0 },
+          explore: { allowed: false, reason: 'observe', mode: 'queued', turn: true, in_flight: 0 },
         });
         const { controller, calls, executor, writeAdaptiveReceipt } = run(observe, {
           config: { topK: 2 },
@@ -156,7 +156,7 @@ describe('routing controller', () => {
       const withoutSummary = await replayRank({ config: { topK: 2 }, checkBeforePrimary }).controller.run();
       const observe = summary({
         mode: 'observe', incumbent: null,
-        explore: { allowed: false, reason: 'observe', mode: 'queued', share: true, turn: true, in_flight: 0 },
+        explore: { allowed: false, reason: 'observe', mode: 'queued', turn: true, in_flight: 0 },
       });
       const { controller, calls, executor, writeAdaptiveReceipt } = run(observe, {
         config: { topK: 2 },
@@ -210,7 +210,7 @@ describe('routing controller', () => {
       };
       const observe = summary({
         mode: 'observe',
-        explore: { allowed: false, reason: 'observe', mode: 'queued', share: true, turn: true, in_flight: 0 },
+        explore: { allowed: false, reason: 'observe', mode: 'queued', turn: true, in_flight: 0 },
       });
       const { controller, writeAdaptiveReceipt } = run(observe, {
         config: { topK: 3 },
@@ -579,9 +579,8 @@ describe('routing controller', () => {
             model_credits: 28,
             bills: 2,
             tokens,
-            streak: 0,
             tests: 0,
-            suspended: null,
+            last_ok: true,
           },
         ],
       });
@@ -873,9 +872,8 @@ describe('routing controller', () => {
             model_credits: null,
             bills: 0,
             tokens: null,
-            streak: wins === 0 ? losses : 0,
             tests: 1,
-            suspended: null,
+            last_ok: true,
           },
         ],
         ...overrides,
