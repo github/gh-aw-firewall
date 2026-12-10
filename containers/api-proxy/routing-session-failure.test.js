@@ -32,6 +32,8 @@ describe('routing session runtime failure', () => {
     const { state, publishRoutingResult } = setup({ observer: { record: () => { throw new Error('log'); } } });
     state.recordFailure('failed');
     state.publishRuntimeFailure();
+    state.recordFailure('later');
+    state.publishRuntimeFailure();
     state.recordSuccess();
     state.publishRuntimeFailure();
     expect(state.getTerminalFailure()).toMatchObject({ code: 'failed', retryable: false });
