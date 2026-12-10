@@ -388,6 +388,12 @@ describe('shared tier-fallback core and POST /select-model', () => {
           { provider: 'copilot', supported_efforts: [], effort_override: 'ultra' },
           { provider: 'copilot', supported_efforts: [], effort_override: ['high'] },
           { provider: 'copilot', supported_efforts: [], objective: 'fastest' },
+          { provider: 'copilot', supported_efforts: [], role: 123 },
+          { provider: 'copilot', supported_efforts: [], role: '' },
+          { provider: 'copilot', supported_efforts: [], role: 'bad role' },
+          { provider: 'copilot', supported_efforts: [], role: 'main' },
+          { provider: 'copilot', supported_efforts: [], role: 'MAIN' },
+          { provider: 'copilot', supported_efforts: [], role: 'a'.repeat(129) },
         ];
         for (const invalid of invalidBodies) {
           const resp = await sendHttpRequest(srv.port, { body: invalid });
@@ -985,6 +991,373 @@ describe('shared tier-fallback core and POST /select-model', () => {
         });
       } finally {
         await srv.close();
+      }
+    });
+
+    it('uses provider-bound cached sub-agent classifications for routing and tier fallback, degrades unstaged or mismatched roles, and audits only matching host-staged selections', async () => {
+      const copilot = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
+      const classifySpy = jest.fn(() => { throw new Error('must never classify on /select-model'); });
+      const stagedConversation = [{ role: 'user', parts: [{ text: 'Classify CI failure logs.' }] }];
+      const degradedConversation = [{ role: 'user', parts: [{ text: 'Summarize changed files.' }] }];
+      const economyClassification = {
+        labels: { task_type: 'analyze', scope: 'local', task_complexity: 'trivial' },
+        mode: 'economy',
+      };
+      const stagedRoles = new Map([
+        ['failure-classifier', {
+          provider: 'copilot',
+          conversation: stagedConversation,
+          classification: economyClassification,
+        }],
+        ['degraded-helper', {
+          provider: 'copilot',
+          conversation: degradedConversation,
+          classification: null,
+        }],
+        ['openai-helper', {
+          provider: 'openai',
+          conversation: stagedConversation,
+          classification: economyClassification,
+        }],
+      ]);
+
+      let failRouter = false;
+      const seenRouteCalls = [];
+      const routeSpy = jest.fn(async (req, opts) => {
+        seenRouteCalls.push({ req, trace: opts?.trace });
+        if (failRouter) {
+          throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED', transient: true });
+        }
+        const effectiveMode = req.objective.mode === 'auto'
+          ? (req.classification?.mode && req.classification.mode !== 'unknown' ? req.classification.mode : 'balanced')
+          : req.objective.mode;
+        const wanted = effectiveMode === 'economy'
+          ? { model: 'github-copilot/claude-haiku-5.5', effort: 'high' }
+          : effectiveMode === 'robust'
+            ? { model: 'github-copilot/claude-opus-5.5', effort: 'high' }
+            : { model: 'github-copilot/gpt-6.2-sol', effort: 'medium' };
+        const match = req.models.find(c => c.model === wanted.model && c.effort === wanted.effort);
+        return { ranked_choices: [{ id: match.id, model: match.model, effort: match.effort }] };
+      });
+      const auditRecords = [];
+      let throwOnAudit = false;
+      const recordSubagentSelection = jest.fn(record => {
+        if (throwOnAudit) throw new Error('audit sink failed');
+        auditRecords.push(record);
+      });
+
+      const handlers = makeManagementHandlers({
+        adapters: [copilot],
+        cachedModels: { copilot: [...copilotModels, 'claude-haiku-4.5'] },
+        routingModelMetadata: {
+          copilot: [
+            ...copilotMetadata,
+            { id: 'claude-haiku-4.5', supportedEndpoints: ['/chat/completions'], supportedReasoningEfforts: [] },
+          ],
+        },
+        discoveryStates: { copilot: 'ready' },
+        routerClient: { route: routeSpy, classify: classifySpy },
+        getSubagentClassification: role => stagedRoles.get(role) ?? null,
+        recordSubagentSelection,
+      });
+      const srv = await createTestServer(handlers);
+      try {
+        // 1. Matching staged role + auto: passes staged conversation and classification, resolves to economy, records audit.
+        const autoRouter = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'copilot',
+            supported_efforts: ['low', 'medium', 'high'],
+            objective: 'auto',
+            role: 'failure-classifier',
+          },
+        });
+        expect(autoRouter.statusCode).toBe(200);
+        expect(autoRouter.json).toMatchObject({
+          status: 'selected',
+          provider: 'copilot',
+          wire_model: 'claude-haiku-5.5',
+          effort: 'high',
+          tier: 'lightweight',
+          selection_source: 'router',
+        });
+        expect(seenRouteCalls[0].req.objective).toEqual({ goal: 'cost', mode: 'auto' });
+        expect(seenRouteCalls[0].req.conversation).toEqual(stagedConversation);
+        expect(seenRouteCalls[0].req.classification).toEqual(economyClassification);
+        expect(seenRouteCalls[0].trace.attributes['gh_aw_router.classification.present']).toBe(true);
+        expect(auditRecords).toEqual([{
+          role: 'failure-classifier',
+          provider: 'copilot',
+          wire_model: 'claude-haiku-5.5',
+          effort: 'high',
+          selection_source: 'router',
+        }]);
+
+        // 2. Explicit objective override (robust) on economy-classified role uses robust mode with cached labels.
+        const robustOverride = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'copilot',
+            supported_efforts: ['low', 'medium', 'high'],
+            objective: 'robust',
+            role: 'failure-classifier',
+          },
+        });
+        expect(robustOverride.json).toMatchObject({
+          status: 'selected',
+          wire_model: 'claude-opus-5.5',
+          effort: 'high',
+          selection_source: 'router',
+        });
+        expect(seenRouteCalls[1].req.objective).toEqual({ goal: 'cost', mode: 'robust' });
+        expect(seenRouteCalls[1].req.classification).toEqual(economyClassification);
+
+        // 3. Degraded startup classification (null) preserves staged conversation, omits classification, and records audit.
+        const degradedRole = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'copilot',
+            supported_efforts: ['low', 'medium', 'high'],
+            objective: 'auto',
+            role: 'degraded-helper',
+          },
+        });
+        expect(degradedRole.json).toMatchObject({
+          status: 'selected',
+          wire_model: 'gpt-6.2-sol',
+          effort: 'medium',
+          selection_source: 'router',
+        });
+        expect(seenRouteCalls[2].req.conversation).toEqual(degradedConversation);
+        expect(seenRouteCalls[2].req.classification).toBeUndefined();
+        expect(seenRouteCalls[2].trace.attributes['gh_aw_router.classification.present']).toBe(false);
+
+        // 4. Unstaged role and provider-mismatched role use neutral conversation, omit classification, and write no audit record.
+        const auditCountBeforeUnmatched = auditRecords.length;
+        for (const role of ['repo-agent', 'openai-helper']) {
+          const resp = await sendHttpRequest(srv.port, {
+            body: {
+              provider: 'copilot',
+              supported_efforts: ['low', 'medium', 'high'],
+              objective: 'auto',
+              role,
+            },
+          });
+          expect(resp.statusCode).toBe(200);
+          expect(resp.json).toMatchObject({
+            status: 'selected',
+            wire_model: 'gpt-6.2-sol',
+            selection_source: 'router',
+          });
+          const lastCall = seenRouteCalls[seenRouteCalls.length - 1];
+          expect(lastCall.req.conversation).toEqual([{ role: 'user', parts: [{ text: 'Neutral model selection.' }] }]);
+          expect(lastCall.req.classification).toBeUndefined();
+        }
+        expect(auditRecords).toHaveLength(auditCountBeforeUnmatched);
+
+        // 5. Router outage: auto falls back using cached economy level (lightweight-first) and records tier_fallback;
+        //    explicit robust falls back premium-first; unstaged/degraded auto falls back standard-first.
+        failRouter = true;
+        const autoFallback = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'copilot',
+            supported_efforts: ['low', 'medium', 'high'],
+            objective: 'auto',
+            role: 'failure-classifier',
+          },
+        });
+        expect(autoFallback.json).toMatchObject({
+          status: 'selected',
+          wire_model: 'claude-haiku-5.5',
+          effort: 'medium',
+          tier: 'lightweight',
+          selection_source: 'tier_fallback',
+        });
+        expect(auditRecords[auditRecords.length - 1]).toEqual({
+          role: 'failure-classifier',
+          provider: 'copilot',
+          wire_model: 'claude-haiku-5.5',
+          effort: 'medium',
+          selection_source: 'tier_fallback',
+        });
+
+        const robustFallback = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'copilot',
+            supported_efforts: ['low', 'medium', 'high'],
+            objective: 'robust',
+            role: 'failure-classifier',
+          },
+        });
+        expect(robustFallback.json).toMatchObject({
+          status: 'selected',
+          wire_model: 'claude-opus-5.5',
+          effort: 'medium',
+          tier: 'premium',
+          selection_source: 'tier_fallback',
+        });
+
+        const mismatchedFallback = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'copilot',
+            supported_efforts: ['low', 'medium', 'high'],
+            objective: 'auto',
+            role: 'openai-helper',
+          },
+        });
+        expect(mismatchedFallback.json).toMatchObject({
+          status: 'selected',
+          wire_model: 'gpt-6.2-sol',
+          tier: 'standard',
+          selection_source: 'tier_fallback',
+        });
+
+        // 6. Effortless selection for staged role records effort: null.
+        const effortlessResp = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'copilot',
+            endpoints: ['/chat/completions'],
+            candidate_models: ['claude-haiku-4.5'],
+            supported_efforts: null,
+            objective: 'auto',
+            role: 'failure-classifier',
+          },
+        });
+        expect(effortlessResp.json).toMatchObject({
+          status: 'selected',
+          wire_model: 'claude-haiku-4.5',
+          effort: null,
+          selection_source: 'tier_fallback',
+        });
+        expect(auditRecords[auditRecords.length - 1]).toEqual({
+          role: 'failure-classifier',
+          provider: 'copilot',
+          wire_model: 'claude-haiku-4.5',
+          effort: null,
+          selection_source: 'tier_fallback',
+        });
+
+        // 7. no_eligible_candidate writes no audit record; throwing audit sink never breaks 200 response.
+        const countBeforeEmpty = auditRecords.length;
+        const noMatch = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'copilot',
+            candidate_models: ['does-not-exist'],
+            supported_efforts: ['medium'],
+            objective: 'auto',
+            role: 'failure-classifier',
+          },
+        });
+        expect(noMatch.json).toEqual({ status: 'no_eligible_candidate', provider: 'copilot' });
+        expect(auditRecords).toHaveLength(countBeforeEmpty);
+
+        throwOnAudit = true;
+        const resilientResp = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'copilot',
+            supported_efforts: ['low', 'medium', 'high'],
+            objective: 'auto',
+            role: 'failure-classifier',
+          },
+        });
+        expect(resilientResp.statusCode).toBe(200);
+        expect(resilientResp.json).toMatchObject({
+          status: 'selected',
+          wire_model: 'claude-haiku-5.5',
+          selection_source: 'tier_fallback',
+        });
+
+        // 8. Client disconnect during router ranking writes no phantom subagent_selection record.
+        throwOnAudit = false;
+        failRouter = false;
+        const countBeforeDisconnect = auditRecords.length;
+        let disconnectStarted;
+        const disconnectInFlight = new Promise(resolve => { disconnectStarted = resolve; });
+        let disconnectAborted;
+        const aborted = new Promise(resolve => { disconnectAborted = resolve; });
+        routeSpy.mockImplementationOnce((_req, { signal }) => {
+          disconnectStarted();
+          return new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => {
+              disconnectAborted(true);
+              reject(new Error('aborted'));
+            }, { once: true });
+          });
+        });
+        const disconnectedReq = http.request({
+          hostname: '127.0.0.1',
+          port: srv.port,
+          path: '/select-model',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+        });
+        disconnectedReq.on('error', () => {});
+        disconnectedReq.end(JSON.stringify({
+          provider: 'copilot',
+          supported_efforts: ['low', 'medium', 'high'],
+          objective: 'auto',
+          role: 'failure-classifier',
+        }));
+        await disconnectInFlight;
+        disconnectedReq.destroy();
+        await Promise.race([aborted, new Promise(resolve => setTimeout(resolve, 500))]);
+        await new Promise(resolve => setImmediate(resolve));
+        expect(auditRecords).toHaveLength(countBeforeDisconnect);
+        expect(classifySpy).not.toHaveBeenCalled();
+      } finally {
+        await srv.close();
+      }
+    });
+
+    routerTest('routes a host-staged role via POST /select-model with cached classification against the shipped Go router binary', async () => {
+      const copilot = createCopilotAdapter({ COPILOT_GITHUB_TOKEN: 'gho_test' });
+      const router = await startFixtureRouter(
+        process.env.AWF_TEST_ROUTER,
+        path.resolve(__dirname, '../router/routing'),
+      );
+      const stagedConversation = [{ role: 'user', parts: [{ text: 'Classify CI failure logs.' }] }];
+      const economyClassification = {
+        labels: { task_type: 'analyze', scope: 'local', task_complexity: 'trivial' },
+        mode: 'economy',
+      };
+      const auditRecords = [];
+      const handlers = makeManagementHandlers({
+        adapters: [copilot],
+        cachedModels: { copilot: copilotModels },
+        routingModelMetadata: { copilot: copilotMetadata },
+        discoveryStates: { copilot: 'ready' },
+        routerClient: createRoutingRouterClient({ baseUrl: router.baseUrl }),
+        getSubagentClassification: role => (role === 'failure-classifier' ? {
+          provider: 'copilot',
+          conversation: stagedConversation,
+          classification: economyClassification,
+        } : null),
+        recordSubagentSelection: record => auditRecords.push(record),
+      });
+      const srv = await createTestServer(handlers);
+      try {
+        const resp = await sendHttpRequest(srv.port, {
+          body: {
+            provider: 'copilot',
+            supported_efforts: ['low', 'medium', 'high'],
+            objective: 'auto',
+            role: 'failure-classifier',
+          },
+        });
+        expect(resp.statusCode).toBe(200);
+        expect(resp.json).toMatchObject({
+          status: 'selected',
+          provider: 'copilot',
+          selection_source: 'router',
+        });
+        expect(copilotModels).toContain(resp.json.wire_model);
+        expect(auditRecords).toEqual([{
+          role: 'failure-classifier',
+          provider: 'copilot',
+          wire_model: resp.json.wire_model,
+          effort: resp.json.effort,
+          selection_source: 'router',
+        }]);
+      } finally {
+        await srv.close();
+        await router.stop();
       }
     });
   });

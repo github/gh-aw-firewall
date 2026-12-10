@@ -39,8 +39,16 @@ test('standalone validation wraps routing errors but preserves unrelated errors'
     supported_efforts: ['medium'],
     candidate_models: [' gpt-* '],
   });
-  expect(request).toMatchObject({ provider: 'openai', candidateModels: ['gpt-*'], objective: 'default' });
+  expect(request).toMatchObject({ provider: 'openai', candidateModels: ['gpt-*'], objective: 'default', role: null });
   expect(Object.isFrozen(request)).toBe(true);
+  expect(validation.validateSelectModelRequest({
+    provider: 'openai',
+    supported_efforts: ['medium'],
+    role: 'failure-classifier',
+  }).role).toBe('failure-classifier');
+  expect(() => validation.validateSelectModelRequest({
+    provider: 'openai', supported_efforts: ['medium'], role: 'main',
+  })).toThrow(validation.SelectModelValidationError);
   expect(() => validation.validateSelectModelRequest({
     provider: 'openai', supported_efforts: ['invalid'],
   })).toThrow(validation.SelectModelValidationError);
@@ -62,20 +70,29 @@ test.each([
       model, { provider: 'openai', wireModel: model, protocol: 'chat-completions' },
     ])),
   };
-  const ranked = ranking.rankTierFallbackPool(pool, {
-    codingTiers: {
-      standard: { tier: 'standard' },
-      premium: { tier: 'premium' },
-      lightweight: { tier: 'lightweight' },
-    },
-    objective: { mode: 'auto' },
-    classification: { mode },
-    applyPreflight: false,
-  });
-  expect(ranked.map(entry => entry.wireModel)).toEqual(expected);
-  expect(ranked.every(entry => entry.endpoint === '/chat/completions' && entry.effort === 'medium')).toBe(true);
-  expect(Object.isFrozen(ranked)).toBe(true);
-  expect(ranked.every(Object.isFrozen)).toBe(true);
+  for (const objective of [{ mode: 'auto' }, 'auto']) {
+    const ranked = ranking.rankTierFallbackPool(pool, {
+      codingTiers: {
+        standard: { tier: 'standard' },
+        premium: { tier: 'premium' },
+        lightweight: { tier: 'lightweight' },
+      },
+      objective,
+      classification: { mode },
+      applyPreflight: false,
+    });
+    expect(ranked.map(entry => entry.wireModel)).toEqual(expected);
+    expect(ranked.every(entry => entry.endpoint === '/chat/completions' && entry.effort === 'medium')).toBe(true);
+    expect(Object.isFrozen(ranked)).toBe(true);
+    expect(ranked.every(Object.isFrozen)).toBe(true);
+  }
+});
+
+test('resolveEffectiveFallbackObjective keeps explicit string objectives and falls back on unknown/null auto classification', () => {
+  expect(ranking.resolveEffectiveFallbackObjective('auto', null)).toBe('auto');
+  expect(ranking.resolveEffectiveFallbackObjective('auto', { mode: 'unknown' })).toBe('auto');
+  expect(ranking.resolveEffectiveFallbackObjective('economy', { mode: 'robust' })).toBe('economy');
+  expect(ranking.resolveEffectiveFallbackObjective('default', { mode: 'economy' })).toBe('default');
 });
 
 test.each([

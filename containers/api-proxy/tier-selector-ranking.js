@@ -43,11 +43,15 @@ function passesStaticModelPreflight(wireModel, provider, options = {}) {
 }
 
 function resolveEffectiveFallbackObjective(objective, classification) {
-  if (typeof objective === 'string') return objective;
-  if (!objective || typeof objective !== 'object') return 'default';
-  const effectiveMode = objective.mode === 'auto' &&
-    classification?.mode && classification.mode !== 'unknown'
+  const recommendedMode = classification?.mode && classification.mode !== 'unknown'
     ? classification.mode
+    : null;
+  if (typeof objective === 'string') {
+    return objective === 'auto' && recommendedMode ? recommendedMode : objective;
+  }
+  if (!objective || typeof objective !== 'object') return 'default';
+  const effectiveMode = objective.mode === 'auto' && recommendedMode
+    ? recommendedMode
     : objective.mode;
   return { ...objective, mode: effectiveMode };
 }

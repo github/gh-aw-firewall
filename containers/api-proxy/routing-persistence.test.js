@@ -4,6 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { writeAdaptiveSelection, writeRoutingRecord } = require('./routing-persistence');
+const { recordSubagentSelection } = require('./routing-observation-records');
 const { resetCopilotInteractionIdForTests } = require('./request-headers');
 const { createRoutingObserver } = require('./routing-runtime');
 
@@ -98,6 +99,48 @@ describe('routing persistence', () => {
       fallback_tier: 'standard',
       router: null,
       ranked_choices: null,
+    });
+  });
+
+  test('persists protected subagent_selection records with effort and selection_source', () => {
+    const observer = createRoutingObserver(jest.fn());
+    recordSubagentSelection(observer, {
+      role: 'failure-classifier',
+      provider: 'copilot',
+      wire_model: 'claude-haiku-5.5',
+      effort: 'medium',
+      selection_source: 'router',
+    });
+    recordSubagentSelection(observer, {
+      role: 'fallback-helper',
+      provider: 'openai',
+      wire_model: 'gpt-5.4-mini',
+      effort: null,
+      selection_source: 'tier_fallback',
+    });
+
+    const [routerRec, fallbackRec] = readRecords();
+    expect(routerRec).toEqual({
+      _schema: 'model-routing/v1.2.3',
+      timestamp: expect.any(String),
+      event: 'model_routing',
+      stage: 'subagent_selection',
+      role: 'failure-classifier',
+      provider: 'copilot',
+      wire_model: 'claude-haiku-5.5',
+      effort: 'medium',
+      selection_source: 'router',
+    });
+    expect(fallbackRec).toEqual({
+      _schema: 'model-routing/v1.2.3',
+      timestamp: expect.any(String),
+      event: 'model_routing',
+      stage: 'subagent_selection',
+      role: 'fallback-helper',
+      provider: 'openai',
+      wire_model: 'gpt-5.4-mini',
+      effort: null,
+      selection_source: 'tier_fallback',
     });
   });
 

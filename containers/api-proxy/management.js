@@ -103,6 +103,8 @@ function createManagementHandlers(deps) {
     selectModelMaxBodyBytes: deps.selectModelMaxBodyBytes,
     routerClient: selectorRouterClient,
     selectModelRouterTimeoutMs: deps.selectModelRouterTimeoutMs,
+    getSubagentClassification: deps.getSubagentClassification,
+    recordSubagentSelection: deps.recordSubagentSelection,
     codingTiers: deps.codingTiers,
     eligibilityStore: deps.eligibilityStore,
   });

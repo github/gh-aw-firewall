@@ -7,6 +7,7 @@ const {
   normalizeRoutingEndpoints,
   normalizeRoutingSupportedEfforts,
 } = require('./routing-candidates');
+const { isValidSubagentRole } = require('./routing-contract');
 const { RoutingError } = require('./routing-errors');
 
 const SELECTOR_OBJECTIVES = Object.freeze(['default', 'balanced', 'economy', 'robust', 'auto']);
@@ -20,6 +21,7 @@ const SELECT_MODEL_ALLOWED_KEYS = new Set([
   'allow_no_effort',
   'effort_override',
   'objective',
+  'role',
 ]);
 
 const MAX_PROVIDER_LENGTH = 64;
@@ -139,6 +141,16 @@ function validateSelectModelRequest(raw) {
     objective = raw.objective;
   }
 
+  let role = null;
+  if (raw.role !== undefined && raw.role !== null) {
+    if (!isValidSubagentRole(raw.role)) {
+      throw new SelectModelValidationError(
+        'role must be a valid sub-agent role identifier and cannot be "main"',
+      );
+    }
+    role = raw.role;
+  }
+
   return Object.freeze({
     provider,
     endpoints,
@@ -147,6 +159,7 @@ function validateSelectModelRequest(raw) {
     allowNoEffort,
     effortOverride,
     objective,
+    role,
   });
 }
 

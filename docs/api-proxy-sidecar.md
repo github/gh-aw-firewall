@@ -1624,7 +1624,7 @@ The management port (10000) exposes a sandbox-local, read-only `POST /select-mod
 
 `POST /select-model` is strictly read-only over the pinned discovery catalogue and server-derived policy: it never triggers upstream catalogue refreshes, classifier or upstream inference calls, routing state commits, or credit debits, and never invokes live per-invocation dispatch counters. If discovery for a supported provider is still `pending`, the endpoint awaits the bounded discovery readiness window before returning `catalog_unavailable`.
 
-**Router-backed ranking and fallback:** When `router_backed` is `true` and `objective` is `"auto"`, `"economy"`, `"balanced"`, or `"robust"`, the proxy sends the selector's tool-capable eligible candidate pool to `awf-router` `POST /route` using a fixed neutral message (unclassified `"auto"` resolves to `"balanced"` via `awf-router`), translating selector provider identities to router-table identities (including native Gemini `gemini/...` to `google/...` and back). Management router lookups use an independent concurrency cap (4 in-flight requests; busy requests fall back immediately without starving main-agent routing), a short 1.5-second timeout, and cancel immediately on client disconnect. The proxy checks static admission and budget preflight on the router's ranked choices and returns the first passing choice with `selection_source: "router"`. If `awf-router` is unreachable, busy, times out, returns an error or `no_route`, or no ranked choice passes preflight, the proxy falls straight through to coding-tier fallback over the same candidate pool (`selection_source: "tier_fallback"`). Requests with `objective: "default"` (including omitted `objective`) or no router-compatible candidate with an explicit reasoning effort stay on tier fallback without contacting `awf-router`.
+**Router-backed ranking and fallback:** When `router_backed` is `true` and `objective` is `"auto"`, `"economy"`, `"balanced"`, or `"robust"`, the proxy sends the selector's tool-capable eligible candidate pool to `awf-router` `POST /route`, translating selector provider identities to router-table identities (including native Gemini `gemini/...` to `google/...` and back). When `role` names a host-staged sub-agent whose bound provider matches `provider`, the proxy supplies that role's staged conversation and startup-cached classification (if available) to `POST /route` with zero LLM inference calls on port 10000, and resolves `"auto"` to the cached classification's recommended level for both router ranking and coding-tier fallback. When `role` is omitted, not host-staged, or bound to a different provider, the proxy falls back cleanly to a fixed neutral message and no classification (unclassified `"auto"` routes as `"balanced"`). Management router lookups use an independent concurrency cap (4 in-flight requests; busy requests fall back immediately without starving main-agent routing), a short 1.5-second timeout, and cancel immediately on client disconnect. The proxy checks static admission and budget preflight on the router's ranked choices and returns the first passing choice with `selection_source: "router"`. If `awf-router` is unreachable, busy, times out, returns an error or `no_route`, or no ranked choice passes preflight, the proxy falls straight through to coding-tier fallback over the same candidate pool (`selection_source: "tier_fallback"`). Requests with `objective: "default"` (including omitted `objective`) or no router-compatible candidate with an explicit reasoning effort stay on tier fallback without contacting `awf-router`. For host-staged roles whose bound provider matches `provider`, each `selected` response appends a protected `stage: "subagent_selection"` audit record to `model-routing.jsonl` outside the agent container; unstaged or provider-mismatched roles write no `subagent_selection` record.
 
 **Supported providers:** `copilot` (GitHub Copilot catalog target), native `openai` (`https://api.openai.com`), native `anthropic` (`https://api.anthropic.com`), and native `gemini` (`https://generativelanguage.googleapis.com` with static `GEMINI_API_KEY` and no custom base path). Custom or unsupported deployments (Vertex, Gemini GCP OIDC, custom Gemini/OpenAI/Anthropic hosts, Foundry, Copilot BYOK) return `unsupported_provider` and never inherit native provider facts. Native Gemini selection is scoped to `POST /select-model` and does not extend `apiProxy.routing` router classification.
 
@@ -1672,7 +1672,8 @@ curl -sS -X POST http://172.30.0.30:10000/select-model \
 - `candidate_models` *(optional)*: `null` or non-empty array of literal wildcard narrowing patterns (intersected with server `allowedModels` / `disallowedModels`; never widens server policy)
 - `allow_no_effort` *(optional, default `true`)*: when `false`, excludes omitted-effort choices and models that forbid reasoning effort; when `true` and `effort_override` is `null`, effort-optional models (`mode: "optional"`) with no overlap with `supported_efforts` yield a valid omitted-effort (`effort: null`) choice
 - `effort_override` *(optional)*: `null` or a single effort level validated against `supported_efforts` and the model's reasoning capabilities before protocol selection
-- `objective` *(optional, default `"default"`)*: `"default"`, `"balanced"`, `"economy"`, `"robust"`, or `"auto"`. When `model_selector.router_backed` is `true`, `"auto"`, `"economy"`, `"balanced"`, and `"robust"` rank via `awf-router` `POST /route` first, while `"default"` (or omitted) stays tier-only. For coding-tier fallback, `"economy"` orders `lightweight`, `standard`, `unclassified`, `premium`, `none`; `"robust"` orders `premium`, `standard`, `unclassified`, `lightweight`, `none`; and `"balanced"`, `"auto"`, and `"default"` order `standard`, `premium`, `unclassified`, `lightweight`, `none`.
+- `objective` *(optional, default `"default"`)*: `"default"`, `"balanced"`, `"economy"`, `"robust"`, or `"auto"`. When `model_selector.router_backed` is `true`, `"auto"`, `"economy"`, `"balanced"`, and `"robust"` rank via `awf-router` `POST /route` first, while `"default"` (or omitted) stays tier-only. For coding-tier fallback, `"economy"` orders `lightweight`, `standard`, `unclassified`, `premium`, `none`; `"robust"` orders `premium`, `standard`, `unclassified`, `lightweight`, `none`; and `"balanced"`, unclassified `"auto"`, and `"default"` order `standard`, `premium`, `unclassified`, `lightweight`, `none`. When `"auto"` matches a host-staged `role` with a cached classification mode (`"economy"`, `"balanced"`, or `"robust"`), both router ranking and tier fallback use that classified mode.
+- `role` *(optional)*: `null` or a bounded sub-agent role identifier (`^[A-Za-z0-9_.:/-]+$`, 1 to 128 characters, excluding reserved `"main"` case-insensitively). When `role` matches a host-staged sub-agent in `apiProxy.routing.subagentsFile` with the same bound `provider`, `POST /select-model` reuses that role's cached startup conversation and classification (without running classification on port 10000) and appends one protected `stage: "subagent_selection"` record to `model-routing.jsonl` on `selected` outcomes. Unstaged or provider-mismatched roles degrade to the neutral conversation and `null` classification and write no `subagent_selection` record.
 
 **Response statuses (HTTP `200`):**
 - `selected`: one concrete validated tuple (`selection_source` is `"router"` when chosen from `awf-router`'s validated rank, or `"tier_fallback"` when chosen by coding-tier fallback):
@@ -1957,7 +1958,8 @@ owner-only file permissions (`0600`) and refuses symbolic links.
 
 Every record includes `_schema: "model-routing/v<AWF_VERSION>"`, an ISO 8601
 UTC `timestamp`, `event: "model_routing"`, and a `stage` of `classification`,
-`selection`, `failure`, or `request`.
+`selection`, `subagent_classification`, `subagent_selection`, `failure`, or
+`request`.
 
 If startup cannot load a configured provider's model catalogue and key validation
 reports an authentication rejection, the CLI and the failure record report
@@ -1984,6 +1986,18 @@ Selection records describe the decision, not merely the winning model:
 | `conversation_sha256` | SHA-256 digest of `JSON.stringify` of the validated staged conversation, not the original file bytes. |
 | `interaction_id` | ID produced by the existing Copilot interaction-ID builder. |
 | `github_repository`, `github_workflow_ref` | GitHub run context, when available. |
+
+Protected `subagent_selection` records are appended by `POST /select-model` only
+for host-staged roles whose bound provider matches the request and only on
+`selected` outcomes:
+
+| Field | Meaning |
+|-------|---------|
+| `role` | Host-staged sub-agent role name. |
+| `provider` | Selected provider matching the role's trusted startup binding. |
+| `wire_model` | Concrete wire model returned by `POST /select-model`. |
+| `effort` | Selected reasoning effort, or `null` when omitted. |
+| `selection_source` | `router` when `awf-router`'s validated rank chose, or `tier_fallback` when coding-tier fallback chose. |
 
 Request records retain `routed` (`as_selected`, `deviated`, or `unobserved`),
 `deviations`, and `unavailable`. If a request is rejected before its body is

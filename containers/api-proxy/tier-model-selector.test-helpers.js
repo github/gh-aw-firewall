@@ -82,6 +82,8 @@ function makeManagementHandlers({
   selectModelMaxBodyBytes = MAX_SELECT_MODEL_BODY_BYTES,
   routerClient = null,
   selectModelRouterTimeoutMs,
+  getSubagentClassification,
+  recordSubagentSelection,
   codingTiers,
 } = {}) {
   return createManagementHandlers({
@@ -98,6 +100,8 @@ function makeManagementHandlers({
     selectModelMaxBodyBytes,
     routerClient,
     ...(selectModelRouterTimeoutMs !== undefined ? { selectModelRouterTimeoutMs } : {}),
+    ...(getSubagentClassification !== undefined ? { getSubagentClassification } : {}),
+    ...(recordSubagentSelection !== undefined ? { recordSubagentSelection } : {}),
     modelPolicy,
     codingTiers,
     getKeyValidationState: () => ({ complete: true, results: {} }),

@@ -83,6 +83,19 @@ function recordSubagentClassification(observer, {
   });
 }
 
+function recordSubagentSelection(observer, {
+  role, provider, wire_model, effort, selection_source,
+}) {
+  safeRecord(observer, {
+    stage: 'subagent_selection',
+    role,
+    provider,
+    wire_model,
+    effort: effort ?? null,
+    selection_source,
+  });
+}
+
 function recordFailure(observer, { config, failure, catalogueOverlap, clock, startedAt }) {
   safeRecord(observer, {
     stage: 'failure',
@@ -95,4 +108,10 @@ function recordFailure(observer, { config, failure, catalogueOverlap, clock, sta
   });
 }
 
-module.exports = { recordClassifierAttempt, recordSelection, recordSubagentClassification, recordFailure };
+module.exports = {
+  recordClassifierAttempt,
+  recordSelection,
+  recordSubagentClassification,
+  recordSubagentSelection,
+  recordFailure,
+};

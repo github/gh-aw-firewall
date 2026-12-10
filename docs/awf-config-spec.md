@@ -3034,12 +3034,12 @@ for the exact input and output pairs.
 
 ### 13a.1 Model-routing audit records
 
-When task-level routing is active, the proxy MUST attempt to persist `model-routing.jsonl`
+When task-level or sub-agent routing is active, the proxy MUST attempt to persist `model-routing.jsonl`
 in `apiProxy.logging.tokenLogDir` (`AWF_TOKEN_LOG_DIR`, default
 `/var/log/api-proxy`) independently of diagnostic logging. Records MUST include
 `_schema: "model-routing/v<AWF_VERSION>"`, `timestamp` as specified in §13.4,
 `event: "model_routing"`, and `stage` equal to `classification`, `selection`,
-`failure`, or `request`.
+`subagent_classification`, `subagent_selection`, `failure`, or `request`.
 
 Every selection record MUST include:
 
@@ -3070,6 +3070,12 @@ Every selection record MUST include:
 `ranked_choices` records the original router order, not the bounded options.
 Inspect `selected_model` and `selected_effort`
 for the guarded primary pick.
+
+Protected `subagent_selection` records are written only by `POST /select-model`
+when a `selected` response matches a host-staged role in `subagentsFile` on its
+bound provider, carrying `role`, `provider`, `wire_model`, `effort` (or `null`),
+and `selection_source` (`router` or `tier_fallback`). Unstaged or
+provider-mismatched roles MUST NOT write `subagent_selection` records.
 
 Every request record MUST retain the advisory comparison (`routed`,
 `deviations`, `unavailable`, `selected_model`, `selected_effort`, `selected_provider`,
