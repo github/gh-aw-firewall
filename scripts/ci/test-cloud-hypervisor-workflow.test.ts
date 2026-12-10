@@ -27,7 +27,7 @@ interface WorkflowJob {
 interface WorkflowDoc {
   on: Record<string, unknown>;
   permissions: Record<string, string>;
-  concurrency: { group: string; 'cancel-in-progress': boolean };
+  concurrency: { group: string; 'cancel-in-progress': string };
   jobs: Record<string, WorkflowJob>;
 }
 
@@ -56,10 +56,11 @@ describe('Cloud Hypervisor CI workflow', () => {
     }
   });
 
-  it('uses a non-cancelling concurrency group scoped to the ref', () => {
+  it('cancels superseded PR runs without cancelling acceptance runs', () => {
     const doc = loadWorkflow();
-    expect(doc.concurrency.group).toBe('cloud-hypervisor-preview-${{ github.ref }}');
-    expect(doc.concurrency['cancel-in-progress']).toBe(false);
+    expect(doc.concurrency.group)
+      .toBe("cloud-hypervisor-preview-${{ github.event_name == 'pull_request' && 'pr' || 'acceptance' }}-${{ github.ref }}");
+    expect(doc.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
   });
 
   it('supports manual/PR preview builds and explicit reusable candidate builds', () => {
@@ -221,6 +222,40 @@ describe('Cloud Hypervisor CI workflow', () => {
     const usesSteps = (build.steps ?? []).map((step) => step.uses).filter(Boolean) as string[];
     expect(usesSteps.some((uses) => uses.startsWith('actions/attest-build-provenance@'))).toBe(true);
     expect(usesSteps.some((uses) => uses.startsWith('actions/upload-artifact@'))).toBe(true);
+  });
+
+  it('publishes artifacts and their attestations only for PRs with a live KVM consumer or non-PR runs', () => {
+    const doc = loadWorkflow();
+    const condition = "github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'cloud-hypervisor-kvm')";
+    const steps = doc.jobs['build-test-artifacts'].steps!;
+    for (const name of [
+      'Attest guest artifact provenance',
+      'Attest enclave rootfs bundle provenance',
+      'Attest shared enclave rootfs provenance',
+      'Attest enclave rootfs manifest',
+      'Bundle enclave attestations for offline verification',
+      'Upload guest artifacts',
+    ]) {
+      expect(steps.find(step => step.name === name)?.if).toBe(condition);
+    }
+    expect(doc.jobs['live-kvm'].if)
+      .toContain("contains(github.event.pull_request.labels.*.name, 'cloud-hypervisor-kvm')");
+  });
+
+  it('records build phase timings without skipping artifact verification', () => {
+    const build = loadWorkflow().jobs['build-test-artifacts'].steps!
+      .find(step => step.name === 'Build and verify pinned artifacts')!.run!;
+    for (const phase of ['build-tools image', 'enclave-agent image', 'artifact build', 'artifact verification']) {
+      expect(build).toContain(`[timing] ${phase}: %R s`);
+    }
+    expect(build).toContain('time ./guest/cloud-hypervisor/verify-test-artifacts.sh');
+    const script = fs.readFileSync(path.resolve(__dirname, '../../guest/cloud-hypervisor/build-test-artifacts.sh'), 'utf8');
+    for (const phase of [
+      'virtiofsd cargo build', 'kernel bzImage build', '$target image', 'guest-base image',
+      'enclave-agent image', 'guest bundle packaging', 'enclave bundle packaging',
+    ]) {
+      expect(script).toContain(`[timing] ${phase}: %R s`);
+    }
   });
 
   it('binds candidate artifacts to the caller commit and signs the manifests consumed by AWF', () => {

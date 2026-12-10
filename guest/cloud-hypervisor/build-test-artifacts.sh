@@ -148,7 +148,8 @@ test -f "$virtiofsd_src/Cargo.lock" || {
 virtiofsd_cargo_lock_sha256=$(sha256sum "$virtiofsd_src/Cargo.lock" | awk '{print $1}')
 rustup toolchain install "$VIRTIOFSD_RUST_TOOLCHAIN" --profile minimal --no-self-update
 virtiofsd_rustc_version=$(rustup run "$VIRTIOFSD_RUST_TOOLCHAIN" rustc --version)
-env \
+TIMEFORMAT='[timing] virtiofsd cargo build: %R s'
+time env \
   CARGO_HOME="$BUILD/cargo-home" \
   CARGO_TARGET_DIR="$BUILD/virtiofsd-target" \
   CARGO_INCREMENTAL=0 \
@@ -186,7 +187,8 @@ make -C "$BUILD/linux-${LINUX_VERSION}" \
   LOCALVERSION=-awf-cloud-hypervisor \
   olddefconfig
 grep -Fx 'CONFIG_VIRTIO_FS=y' "$BUILD/linux-${LINUX_VERSION}/.config"
-make -C "$BUILD/linux-${LINUX_VERSION}" \
+TIMEFORMAT='[timing] kernel bzImage build: %R s'
+time make -C "$BUILD/linux-${LINUX_VERSION}" \
   -j"$JOBS" \
   ARCH=x86_64 \
   KBUILD_BUILD_TIMESTAMP="@${SOURCE_DATE_EPOCH}" \
@@ -238,7 +240,8 @@ resolve_guest_image() {
     fi
   else
     if ! docker image inspect "$resolved_image" >/dev/null 2>&1; then
-      docker build \
+      TIMEFORMAT="[timing] $target image: %R s"
+      time docker build \
         --platform linux/amd64 \
         --file "$ROOT/containers/cloud-hypervisor/Dockerfile" \
         --target "$target" \
@@ -256,7 +259,8 @@ if ! docker image inspect "$GUEST_BASE_IMAGE" >/dev/null 2>&1; then
   if [[ "$GUEST_BASE_IMAGE" == *@sha256:* ]]; then
     docker pull --platform linux/amd64 "$GUEST_BASE_IMAGE"
   else
-    docker build --platform linux/amd64 \
+    TIMEFORMAT='[timing] guest-base image: %R s'
+    time docker build --platform linux/amd64 \
       --build-context "supervisor=$OUTPUT" \
       --file "$ROOT/containers/cloud-hypervisor/Dockerfile" \
       --target guest-base --tag "$GUEST_BASE_IMAGE" "$ROOT/containers"
@@ -274,7 +278,8 @@ if ! docker image inspect "$ENCLAVE_AGENT_IMAGE" >/dev/null 2>&1; then
   if [[ "$ENCLAVE_AGENT_IMAGE" == *@sha256:* ]]; then
     docker pull --platform linux/amd64 "$ENCLAVE_AGENT_IMAGE"
   elif [[ "$ENCLAVE_IMAGE" != *@sha256:* && "$ENCLAVE_AGENT_IMAGE" == "awf-enclave-agent:local" ]]; then
-    docker build \
+    TIMEFORMAT='[timing] enclave-agent image: %R s'
+    time docker build \
       --platform linux/amd64 \
       --file "$ROOT/containers/enclave/Dockerfile" \
       --target enclave-agent \
@@ -778,7 +783,8 @@ cat >"$OUTPUT/sbom.spdx.json" <<EOF
 }
 EOF
 
-tar \
+TIMEFORMAT='[timing] guest bundle packaging: %R s'
+time tar \
   --sort=name \
   --mtime="@${SOURCE_DATE_EPOCH}" \
   --owner=0 \
@@ -799,7 +805,8 @@ tar \
   manifest.json \
   sbom.spdx.json
 
-tar \
+TIMEFORMAT='[timing] enclave bundle packaging: %R s'
+time tar \
   --sort=name \
   --mtime="@${SOURCE_DATE_EPOCH}" \
   --owner=0 \
