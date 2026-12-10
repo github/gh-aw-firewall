@@ -812,10 +812,12 @@ describe('createProductionRoutingSession', () => {
       classification: { labels: { task_type: 'analyze', scope: 'local', task_complexity: 'easy' }, mode: 'economy' },
     });
     const createController = jest.fn();
+    const observed = [];
     const session = createProductionRoutingSession({
       rawConfig: JSON.stringify({ subagentsFile: '/run/awf-routing/input/subagents.json' }),
       outputDir,
       createController,
+      observer: { record: record => observed.push(record) },
       createSubagents: () => ({
         run: async () => ({ status: 'ready' }),
         get: role => (role === 'failure-classifier' ? cachedEntry : null),
@@ -831,6 +833,21 @@ describe('createProductionRoutingSession', () => {
     expect(session.getSelection()).toBeNull();
     expect(session.getSubagentClassification('failure-classifier')).toEqual(cachedEntry);
     expect(session.getSubagentClassification('other')).toBeNull();
+    session.recordSubagentSelection({
+      role: 'failure-classifier',
+      provider: 'copilot',
+      wire_model: 'claude-haiku-5.5',
+      effort: 'medium',
+      selection_source: 'router',
+    });
+    expect(observed).toEqual([{
+      stage: 'subagent_selection',
+      role: 'failure-classifier',
+      provider: 'copilot',
+      wire_model: 'claude-haiku-5.5',
+      effort: 'medium',
+      selection_source: 'router',
+    }]);
     expect(readResult(outputDir, 'subagents-ready.json')).toEqual({
       schema: 'awf-routing-subagents-ready/v1',
       status: 'ready',

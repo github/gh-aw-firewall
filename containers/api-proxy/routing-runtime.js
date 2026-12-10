@@ -31,6 +31,7 @@ const { MAX_SUBAGENTS_FILE_BYTES } = require('./routing-contract');
 const { createRoutingController } = require('./routing-controller');
 const { createRoutingError, RoutingError, toRoutingFailure } = require('./routing-errors');
 const { createRoutingObservation } = require('./routing-observation');
+const { recordSubagentSelection } = require('./routing-observation-records');
 const { writeRoutingRecord } = require('./routing-persistence');
 const { createRoutingProviderExecutor } = require('./routing-provider-executor');
 const { createRoutingRouterClient } = require('./routing-router-client');
@@ -632,6 +633,7 @@ function createProductionRoutingSession({
     getFailure,
     getReflectState,
     getSubagentClassification,
+    recordSubagentSelection: selection => recordSubagentSelection(observer, selection),
     getConfiguredEndpointScope: () => configuredEndpointScope,
     getSelectorRouterClient: () => selectorRouterClient,
     ...observation,

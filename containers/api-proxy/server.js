@@ -240,6 +240,8 @@ const { healthResponse, reflectEndpoints, handleManagementEndpoint } = createMan
   getRoutingState: () => routing?.getReflectState() ?? null,
   getRoutingEndpointScope: () => routing?.getConfiguredEndpointScope?.() ?? null,
   routerClient: routing?.getSelectorRouterClient?.() ?? null,
+  getSubagentClassification: role => routing?.getSubagentClassification?.(role) ?? null,
+  recordSubagentSelection: selection => routing?.recordSubagentSelection?.(selection),
   diagnosticsContext,
   getRecentModelDecisions: () => modelDecisionObservation.getRecent(),
   modelBudgetEnabled: Boolean(process.env.AWF_ENCLAVE_AGENT_MODEL_BUDGET_SECRET),

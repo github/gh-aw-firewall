@@ -8,7 +8,7 @@ const { resolveCopilotInteractionId } = require('./request-headers');
 const FIELDS = new Set([
   'stage', 'purpose', 'attempt', 'role', 'classifier_model', 'classifier_effort',
   'objective', 'provider', 'selected_id', 'selected_model', 'selected_effort',
-  'selected_provider', 'selected_endpoint', 'wire_model', 'endpoint',
+  'selected_provider', 'selected_endpoint', 'wire_model', 'endpoint', 'effort',
   'selection_source', 'fallback_reason', 'fallback_tier',
   'degraded_classification', 'degraded_reason', 'classifier_attempts',
   'eligible_choices', 'catalogue_overlap', 'latency_ms', 'labels', 'mode',
