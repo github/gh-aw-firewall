@@ -277,20 +277,26 @@ describe('normalizeSessionEvidence', () => {
       .toBe('firewall.model_routing');
   });
 
-  it('projects actual adaptive-selection receipts with fixed nested metadata only', () => {
+  it.each([
+    [{ event: 'adaptive_selection' }, false],
+    [{ type: 'firewall.routing_learning' }, false],
+    [{ type: 'firewall.routing_learning' }, true],
+    [{ type: 'firewall.adaptive_routing' }, true],
+  ] as const)('projects %j receipts with only allowlisted metadata (envelope: %s)', (kind, enveloped) => {
     const pair = 'github-copilot/gpt-5@high';
-    const source = {
-      timestamp, event: 'adaptive_selection', v: 2, workflow: 'pr-sous-chef',
+    const receipt = {
+      v: 2, workflow: 'pr-sous-chef',
       run: { id: '00045000000812', attempt: 1, prompt: 'secret' },
       generation: 'generation-1', mode: 'live', scope: 'repository', role: 'serve', explore_allowed: false,
       selected: pair, ordinary: pair, would: null, incumbent: { before: null, after: pair, private: 'secret' },
       costs: { [pair]: { credits: 0, basis: 'measured', tokens: 'secret' } },
       concurrency: { turn: false, in_flight: 0, capacity: null, private: 'secret' },
-      reason: 'incumbent_chosen', pairs: [{ prompt: 'secret' }], detail: 'secret',
+      reason: 'incumbent_chosen', pairs: [{ prompt: 'secret' }], data: { prompt: 'secret' },
     };
+    const source = { timestamp, ...kind, ...(enveloped ? { data: receipt } : receipt) };
     const before = JSON.stringify(source);
     expect(normalizeSessionEvidence('proxy', source)).toEqual([{
-      type: 'firewall.routing_learning', timestamp, data: {
+      type: 'firewall.adaptive_routing', timestamp, data: {
         v: 2, workflow: 'pr-sous-chef', run: { id: '45000000812', attempt: 1 },
         generation: 'generation-1', mode: 'live', scope: 'repository', role: 'serve', exploreAllowed: false,
         selected: pair, ordinary: pair, would: null, incumbent: { before: null, after: pair },

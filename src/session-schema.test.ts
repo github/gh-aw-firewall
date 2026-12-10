@@ -27,12 +27,21 @@ import { normalizeSessionEvidence, type SessionEvidenceKind } from './session-ev
  * SOFTWARE.
  */
 // Exact generated upstream schema:
-// github/gh-aw@02877e26fc81e0dc559f8ae740808edde40d572e (UAS v2.18.0):
+// github/gh-aw@69e3b1b1f4664dba94012bbdd8fa3f0b27f34208 (UAS v2.20.2):
 // docs/public/schemas/unified-session.schema.json
 // Source fragments have no collector-owned session.format header (T-UAS-064).
 const validate = new Ajv({ strict: false }).compile({
   ...schema.items, definitions: schema.definitions,
 });
+
+const adaptiveReceipt = {
+  v: 2, workflow: 'pr-sous-chef', run: { id: '45000000812', attempt: 1 },
+  generation: null, mode: 'observe', scope: null, role: 'ordinary', exploreAllowed: false,
+  selected: 'github-copilot/gpt-5@high', ordinary: 'github-copilot/gpt-5@high', would: null,
+  incumbent: { before: null, after: 'github-copilot/gpt-5@high' },
+  costs: { 'github-copilot/gpt-5@high': { credits: 0.1, basis: 'estimated' } },
+  concurrency: { turn: false, in_flight: 0, capacity: null }, reason: 'summary_missing',
+};
 
 const examples: Array<[SessionEvidenceKind, unknown, string]> = [
   ['http', { host: 'github.com', method: 'CONNECT', status: 200, decision: 'TCP_TUNNEL' }, 'firewall.http_access'],
@@ -73,17 +82,11 @@ const examples: Array<[SessionEvidenceKind, unknown, string]> = [
         context_window_tokens: 100000 },
     ] }], models_fetch_complete: true,
   }, 'model.inventory'],
-  ['proxy', {
-    event: 'adaptive_selection', v: 2, workflow: 'pr-sous-chef', run: { id: 45000000812, attempt: 1 },
-    generation: null, mode: 'observe', scope: null, role: 'ordinary', explore_allowed: false,
-    selected: 'github-copilot/gpt-5@high', ordinary: 'github-copilot/gpt-5@high', would: null,
-    incumbent: { before: null, after: 'github-copilot/gpt-5@high' },
-    costs: { 'github-copilot/gpt-5@high': { credits: 0.1, basis: 'estimated' } },
-    concurrency: { turn: false, in_flight: 0, capacity: null }, reason: 'summary_missing',
-  }, 'firewall.routing_learning'],
+  ['proxy', { event: 'adaptive_selection', ...adaptiveReceipt }, 'firewall.adaptive_routing'],
+  ['proxy', { type: 'firewall.routing_learning', data: adaptiveReceipt }, 'firewall.adaptive_routing'],
 ];
 
-describe('pinned UAS v2.18.0 schema conformance', () => {
+describe('pinned UAS v2.20.2 schema conformance', () => {
   it.each(examples)('validates %s evidence as %s', (kind, source, type) => {
     const events = normalizeSessionEvidence(kind, source);
     expect(events).toHaveLength(1);
@@ -101,6 +104,7 @@ describe('pinned UAS v2.18.0 schema conformance', () => {
     };
     expect(validate({ ...base, data: { input_tokens: 1 } })).toBe(false);
     expect(validate({ ...base, data: { usage: { inputTokens: Number.MAX_SAFE_INTEGER + 1 } } })).toBe(false);
+    expect(validate({ ...base, type: 'firewall.adaptive_routing', data: { prompt: 'private' } })).toBe(false);
     expect(validate({ type: base.type, data: {} })).toBe(false);
   });
 
