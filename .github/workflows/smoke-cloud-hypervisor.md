@@ -129,7 +129,8 @@ for a focused rerun without reapplying the shared `ready-for-aw` label.
 
 The guest startup script already ran the four checks inside the Cloud Hypervisor
 sandbox and wrote `/tmp/gh-aw/agent/comment-body.md`. Do not rerun the checks or
-edit the file. Read and publish the existing summary using the block below.
+edit the file. Run the block below as your first and only shell command. Do not
+read files or run `--help` first.
 A PR comment is mandatory even when a check fails. The success label is never
 a replacement for the comment.
 
