@@ -60,8 +60,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: cloud-hypervisor-preview-${{ github.ref }}
-  cancel-in-progress: false
+  group: cloud-hypervisor-preview-${{ github.event_name == 'pull_request' && 'pr' || 'acceptance' }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   NPM_CONFIG_REGISTRY: https://packagefeedproxy.microsoft.io/npm/
@@ -160,38 +160,46 @@ jobs:
           VERSION: ${{ steps.candidate.outputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'v0.0.0-development' }}
           ARTIFACT_SIGNER_WORKFLOW: github/gh-aw-firewall/.github/workflows/test-cloud-hypervisor.yml
         run: |
-          docker build \
+          TIMEFORMAT='[timing] build-tools image: %R s'
+          time docker build \
             --platform linux/amd64 \
             --tag awf-cloud-hypervisor-build-tools:test \
             containers/build-tools
-          docker build --platform linux/amd64 \
+          TIMEFORMAT='[timing] enclave-agent image: %R s'
+          time docker build --platform linux/amd64 \
             --file containers/enclave/Dockerfile --target enclave-agent \
             --build-arg BUILD_TOOLS_IMAGE=awf-cloud-hypervisor-build-tools:test \
             --tag awf-cloud-hypervisor-enclave-agent:test containers
-          BUILD_TOOLS_IMAGE=awf-cloud-hypervisor-build-tools:test \
+          TIMEFORMAT='[timing] artifact build: %R s'
+          time BUILD_TOOLS_IMAGE=awf-cloud-hypervisor-build-tools:test \
             ENCLAVE_AGENT_IMAGE=awf-cloud-hypervisor-enclave-agent:test \
             AWF_CH_PRUNE_DOCKER_BUILD_CACHE=1 \
             ./guest/cloud-hypervisor/build-test-artifacts.sh
-          ./guest/cloud-hypervisor/verify-test-artifacts.sh \
+          TIMEFORMAT='[timing] artifact verification: %R s'
+          time ./guest/cloud-hypervisor/verify-test-artifacts.sh \
             release/cloud-hypervisor-test-x86_64
 
       - name: Attest guest artifact provenance
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'cloud-hypervisor-kvm')
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: release/cloud-hypervisor-test-x86_64/awf-cloud-hypervisor-test-x86_64.tar.gz
 
       - name: Attest enclave rootfs bundle provenance
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'cloud-hypervisor-kvm')
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: release/cloud-hypervisor-test-x86_64/awf-cloud-hypervisor-enclave-rootfs-x86_64.tar.gz
 
       - name: Attest shared enclave rootfs provenance
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'cloud-hypervisor-kvm')
         id: attest_enclave_rootfs
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: release/cloud-hypervisor-test-x86_64/enclave-rootfs.ext4
 
       - name: Attest enclave rootfs manifest
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'cloud-hypervisor-kvm')
         id: attest_enclave_manifest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -205,6 +213,7 @@ jobs:
           subject-path: release/cloud-hypervisor-test-x86_64/manifest.json
 
       - name: Bundle enclave attestations for offline verification
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'cloud-hypervisor-kvm')
         env:
           ROOTFS_BUNDLE: ${{ steps.attest_enclave_rootfs.outputs.bundle-path }}
           MANIFEST_BUNDLE: ${{ steps.attest_enclave_manifest.outputs.bundle-path }}
@@ -229,6 +238,7 @@ jobs:
           cp "$ENCLAVE_BUNDLE" "$directory/cloud-hypervisor-enclave-rootfs-x86_64.manifest.sigstore.jsonl"
 
       - name: Upload guest artifacts
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'cloud-hypervisor-kvm')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cloud-hypervisor-test-x86_64
