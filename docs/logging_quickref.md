@@ -33,8 +33,8 @@ existing stdout logging is unchanged.
 AWF claims the **P (parser/normalizer) conformance class** for its emitted
 `firewall.http_access`, `firewall.token_usage`, `firewall.model_routing`,
 `firewall.upstream_error`, `firewall.steering`, `firewall.event`,
-`firewall.routing_learning`, `model_routing.outcome`, and `model.inventory` source observations under the
-[Unified Agent Session specification v2.18.0](https://github.github.com/gh-aw/specs/unified-agent-session-specification/).
+`firewall.adaptive_routing`, `model_routing.outcome`, and `model.inventory` source observations under the
+[Unified Agent Session specification v2.20.2](https://github.github.com/gh-aw/specs/unified-agent-session-specification/).
 Records use compact JSONL with source component, execution phase (from
 `GH_AW_AWF_EXECUTION_COMPONENT`, or `agent` by default), relative source
 path, and a zero-based **normalized event index**, not a raw line number.

@@ -277,10 +277,15 @@ describe('normalizeSessionEvidence', () => {
       .toBe('firewall.model_routing');
   });
 
-  it('projects actual adaptive-selection receipts with fixed nested metadata only', () => {
+  it.each([
+    [{ event: 'adaptive_selection', data: { prompt: 'secret' } }, false],
+    [{ type: 'firewall.routing_learning' }, false],
+    [{ type: 'firewall.routing_learning' }, true],
+    [{ type: 'firewall.adaptive_routing' }, true],
+  ] as const)('projects %j receipts with only allowlisted metadata (envelope: %s)', (kind, enveloped) => {
     const pair = 'github-copilot/gpt-5@high';
-    const source = {
-      timestamp, event: 'adaptive_selection', v: 2, workflow: 'pr-sous-chef',
+    const receipt = {
+      v: 2, workflow: 'pr-sous-chef',
       run: { id: '00045000000812', attempt: 1, prompt: 'secret' },
       generation: 'generation-1', mode: 'live', scope: 'repository', role: 'serve', explore_allowed: false,
       selected: pair, ordinary: pair, would: null, incumbent: { before: null, after: pair, private: 'secret' },
@@ -288,9 +293,10 @@ describe('normalizeSessionEvidence', () => {
       concurrency: { turn: false, in_flight: 0, capacity: null, private: 'secret' },
       reason: 'incumbent_chosen', pairs: [{ prompt: 'secret' }], detail: 'secret',
     };
+    const source = { timestamp, ...kind, ...(enveloped ? { data: receipt } : receipt) };
     const before = JSON.stringify(source);
     expect(normalizeSessionEvidence('proxy', source)).toEqual([{
-      type: 'firewall.routing_learning', timestamp, data: {
+      type: 'firewall.adaptive_routing', timestamp, data: {
         v: 2, workflow: 'pr-sous-chef', run: { id: '45000000812', attempt: 1 },
         generation: 'generation-1', mode: 'live', scope: 'repository', role: 'serve', exploreAllowed: false,
         selected: pair, ordinary: pair, would: null, incumbent: { before: null, after: pair },
@@ -299,6 +305,13 @@ describe('normalizeSessionEvidence', () => {
       },
     }]);
     expect(JSON.stringify(source)).toBe(before);
+  });
+
+  it.each(['firewall.routing_learning', 'firewall.adaptive_routing'])('retains valid millisecond clocks on %s envelopes', type => {
+    const timestamp = 1761074374646;
+    const source = { type, timestamp, data: { v: 2 } };
+    expect(normalizeSessionEvidence('proxy', source)[0]).toHaveProperty('timestamp', timestamp);
+    expect(normalizeSessionEvidence('proxy', { ...source, timestamp: -1 })[0]).not.toHaveProperty('timestamp');
   });
 
   it('drops unsafe adaptive IDs, malformed pairs, and unknown nested payloads', () => {
