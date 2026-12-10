@@ -199,6 +199,18 @@ manual invocation. Overdue records fail with a JSON artifact/step summary naming
 their owner; dates are never automatically extended. `reviewBy` is inclusive in
 UTC, and superseded records are excluded from deadline alerts.
 
+### Review snapshot: 2026-12-10 (network)
+
+Reviewed against default-branch source revision
+`5afc737`. NET-002, NET-003 and NET-004 were overdue (`reviewBy` 2026-12-09);
+their claims were re-confirmed in code and tests, so only `reviewBy` moved to
+2027-06-10. Status, version scope (`unknown`) and probes are unchanged.
+Backing tests: `src/squid/config-sections.test.ts`,
+`src/host-iptables-shared.test.ts`, `src/squid/api-proxy-upstreams.test.ts` and
+`src/trusted-service.test.ts` (146 passing). The network intake batch of merged
+PRs was not reviewed in this run; it remains pending in the `diagnosis-intake`
+artifact.
+
 ### Review snapshot: 2026-11-09
 
 Reviewed against default-branch source revision

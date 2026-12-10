@@ -719,10 +719,10 @@ ignore:
   #     Unpack stream, not UnpackSync; the impact is a process-only hang, not
   #     code execution or path escape.
   #
-  #   No fix is shippable today: tar 8.0.0 is not published on npm as of
-  #   2026-12-02 (latest 7.5.23), and npm 12.2.3 still depends on ^7.5.22.
-  #   Revisit when npm bundles tar >= 8.0.0, then update the npm pin and
-  #   delete this version-scoped entry.
+  #   tar 8 is now published, but npm 12.2.1's pacote requires tar 7's Node
+  #   stream API (npm pack fails with tar 8.1.2: source.once is not a function).
+  #   npm 12.2.3 still depends on ^7.5.22. Revisit when npm supports tar >= 8,
+  #   then update the npm pin and delete this version-scoped entry.
   #   Advisory: https://github.com/advisories/GHSA-25mm-r35j-6hgm
   - vulnerability: GHSA-25mm-r35j-6hgm
     package:
