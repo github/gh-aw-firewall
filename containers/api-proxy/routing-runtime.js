@@ -35,6 +35,9 @@ const { recordSubagentSelection } = require('./routing-observation-records');
 const { writeRoutingRecord } = require('./routing-persistence');
 const { createRoutingProviderExecutor } = require('./routing-provider-executor');
 const { createRoutingRouterClient } = require('./routing-router-client');
+const { createRoutingSessionFailure } = require('./routing-session-failure');
+const { getReflectState: deriveReflectState } = require('./routing-session-reflect');
+const { createRoutingSessionSubagents } = require('./routing-session-subagents');
 const { createSubagentClassifier, SUBAGENT_STARTUP_TIMEOUT_MS } = require('./routing-subagents');
 const { cachedModels, keyValidationResults } = require('./key-validation');
 const { logRequest } = require('./logging');
@@ -424,123 +427,35 @@ function createProductionRoutingSession({
   const hasMainRouting = parsedConfig === null || Boolean(parsedConfig.task);
   const hasSubagents = Boolean(parsedConfig?.subagentsFile);
   const abortController = new AbortController();
-  const subagentAbortController = new AbortController();
   const bootTime = Date.now();
   const deadline = bootTime + 90_000;
   const subagentDeadline = bootTime + subagentStartupTimeoutMs;
   let runPromise;
   let result;
   let mainDone = false;
-  let subagentClassifier = null;
-  let subagentDeadlineTimer = null;
-  let terminalFailure;
-  let pendingFailure;
   let drained = false;
 
-  function publishSubagentsReady(status) {
-    try {
-      if (!privateFs.existsSync(path.join(outputDir, 'subagents-ready.json'))) {
-        publishRoutingResult(outputDir, 'subagents-ready.json', {
-          schema: 'awf-routing-subagents-ready/v1',
-          status: status === 'ready' ? 'ready' : 'degraded',
-        });
-      }
-    } catch {
-      // Non-fatal: host wait degrades cleanly on timeout if readiness cannot be written.
-    }
-  }
-
-  function clearSubagentDeadlineTimer() {
-    if (subagentDeadlineTimer !== null) {
-      clearTimeout(subagentDeadlineTimer);
-      subagentDeadlineTimer = null;
-    }
-  }
-
-  if (hasSubagents) {
-    let initialSubagents;
-    try {
-      initialSubagents = readPrivateRoutingJson(parsedConfig.subagentsFile, MAX_SUBAGENTS_FILE_BYTES);
-    } catch {
-      initialSubagents = undefined;
-    }
-    try {
-      subagentClassifier = createSubagents({
-        subagentsFile: parsedConfig.subagentsFile,
-        initialSubagents,
-        getAdapter,
-        getCopilotAdapter,
-        routerTransport,
-        routerTracing,
-        observer,
-        // Keep room for main-agent classification + first primary turn while main routing is active.
-        getReservedRuns: () => (hasMainRouting && !mainDone ? 3 : 1),
-      });
-    } catch {
-      subagentClassifier = null;
-    }
-    // Anchor sub-agent startup readiness to proxy boot so slow OIDC/discovery never outlives the host wait.
-    subagentDeadlineTimer = setTimeout(() => {
-      subagentDeadlineTimer = null;
-      subagentAbortController.abort();
-      publishSubagentsReady('degraded');
-    }, Math.max(0, subagentDeadline - Date.now()));
-    subagentDeadlineTimer.unref?.();
-  }
-
-  // A request failure is provisional until all responses (including decoded
-  // SSE inspection) drain. Only a later completed selected-model request can
-  // recover it; cancellation is neither failure nor recovery evidence.
-  function recordFailure(code) {
-    pendingFailure = toRoutingFailure(createRoutingError(code, 'Routed execution failed'));
-  }
-
-  function publishRuntimeFailure() {
-    if (!hasMainRouting || !pendingFailure || terminalFailure || !result?.ok) return;
-    terminalFailure = pendingFailure;
-    try {
-      observer.record({ stage: 'failure', phase: 'primary', code: terminalFailure.code });
-    } catch {
-      // Observability must not change the routing decision or the live response.
-    }
-    try {
-      publishRoutingResult(outputDir, 'runtime-failure.json', terminalFailure);
-    } catch {
-      // Unpublishable: exit 78 (routing-failure) rather than leave the host
-      // waiting on a claim nobody verified.
-      fatalExit(78);
-    }
-  }
+  const subagents = createRoutingSessionSubagents({
+    hasSubagents, parsedConfig, createSubagents, readPrivateRoutingJson, publishRoutingResult,
+    outputDir, getAdapter, getCopilotAdapter, routerTransport, routerTracing, observer,
+    // Keep room for main-agent classification + first primary turn while main routing is active.
+    getReservedRuns: () => (hasMainRouting && !mainDone ? 3 : 1),
+    subagentDeadline,
+  });
+  const failureState = createRoutingSessionFailure({
+    hasMainRouting, getResult: () => result, observer, publishRoutingResult, outputDir, fatalExit,
+  });
 
   const getSelection = () => hasMainRouting && result?.ok ? result.selection : null;
   const getFailure = () => hasMainRouting
-    ? (terminalFailure || (result && !result.ok ? result.failure : null))
+    ? (failureState.getTerminalFailure() || (result && !result.ok ? result.failure : null))
     : null;
-  const getSubagentClassification = role => subagentClassifier?.get(role) ?? null;
 
   // Agent-visible view of the selection. Advisory: the agent/harness seeds its
   // model, effort, and endpoint from it, but may send any policy-permitted model.
-  function getReflectState() {
-    if (!hasMainRouting) return null;
-    const failure = getFailure();
-    if (failure) return { status: 'failed', failure_code: failure.code, selection: null };
-    const selection = getSelection();
-    if (!selection) return { status: 'pending', selection: null };
-    const provider = selection.provider || 'copilot';
-    const effort = Object.hasOwn(selection.choice, 'effort') ? selection.choice.effort : null;
-    return {
-      status: 'selected',
-      selection: {
-        provider,
-        model: selection.choice.model,
-        wire_model: selection.wire_model,
-        effort,
-        endpoint: selection.endpoint || (provider === 'anthropic' ? '/v1/messages' : (effort === null ? '/chat/completions' : '/responses')),
-      },
-    };
-  }
+  const getReflectState = () => deriveReflectState(hasMainRouting, getFailure(), getSelection());
   const observation = createRoutingObservation({
-    getSelection, recordFailure, recordSuccess: () => { pendingFailure = null; }, observer,
+    getSelection, recordFailure: failureState.recordFailure, recordSuccess: failureState.recordSuccess, observer,
   });
 
   async function executeMain() {
@@ -557,13 +472,11 @@ function createProductionRoutingSession({
         publishRoutingResult(outputDir, 'selection.json', result.routeOptions
           ? { ...result.selection, routeOptions: result.routeOptions } : result.selection);
       } else {
-        clearSubagentDeadlineTimer();
-        subagentAbortController.abort();
+        subagents.abort();
         publishRoutingResult(outputDir, 'failure.json', result.failure);
       }
     } catch (error) {
-      clearSubagentDeadlineTimer();
-      subagentAbortController.abort();
+      subagents.abort();
       result = Object.freeze({ ok: false, failure: toRoutingFailure(error instanceof RoutingError ? error :
         createRoutingError('routing_configuration_error', 'Private routing bootstrap failed')) });
       try {
@@ -582,29 +495,9 @@ function createProductionRoutingSession({
     return result;
   }
 
-  async function executeSubagents() {
-    let summary = { status: 'degraded' };
-    try {
-      if (subagentClassifier && !subagentAbortController.signal.aborted) {
-        summary = await subagentClassifier.run({
-          signal: subagentAbortController.signal,
-          jobDeadlineMs: subagentDeadline,
-        });
-      }
-    } catch {
-      // Sub-agent startup classification is non-fatal; keep degraded readiness.
-    } finally {
-      clearSubagentDeadlineTimer();
-    }
-    if (!subagentAbortController.signal.aborted) {
-      publishSubagentsReady(summary?.status);
-    }
-    return summary;
-  }
-
   async function execute() {
     const mainPromise = hasMainRouting ? executeMain() : Promise.resolve(null);
-    const subagentsPromise = hasSubagents ? executeSubagents() : Promise.resolve(null);
+    const subagentsPromise = hasSubagents ? subagents.execute() : Promise.resolve(null);
     const [mainResult, subagentsResult] = await Promise.all([mainPromise, subagentsPromise]);
     return hasMainRouting ? mainResult : subagentsResult;
   }
@@ -615,12 +508,12 @@ function createProductionRoutingSession({
       return runPromise;
     },
     async shutdown() {
-      clearSubagentDeadlineTimer();
+      subagents.clearDeadlineTimer();
       abortController.abort();
-      subagentAbortController.abort();
+      subagents.abort();
       await runPromise;
       await observation.drain();
-      publishRuntimeFailure();
+      failureState.publishRuntimeFailure();
       drained = true;
     },
     completeShutdown() {
@@ -632,7 +525,7 @@ function createProductionRoutingSession({
     getSelection,
     getFailure,
     getReflectState,
-    getSubagentClassification,
+    getSubagentClassification: subagents.getClassification,
     recordSubagentSelection: selection => recordSubagentSelection(observer, selection),
     getConfiguredEndpointScope: () => configuredEndpointScope,
     getSelectorRouterClient: () => selectorRouterClient,
