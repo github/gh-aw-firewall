@@ -285,7 +285,7 @@ function routingPair(value: unknown): string | undefined {
     /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.:/-]+@[A-Za-z0-9_.-]+$/.test(value) ? value : undefined;
 }
 
-function routingLearning(source: Fields): Fields {
+function adaptiveRouting(source: Fields): Fields {
   return fields(source, [
     ['v', 'v', count], ['workflow', 'workflow', identifier],
     ['run', 'run', value => {
@@ -334,8 +334,13 @@ function routingLearning(source: Fields): Fields {
 }
 
 function proxy(source: Fields): SessionEvent[] {
-  if (source.event === 'adaptive_selection' || source.type === 'firewall.routing_learning') {
-    return normalized('firewall.routing_learning', routingLearning(source), source);
+  const rawAdaptiveSelection = source.event === 'adaptive_selection';
+  if (rawAdaptiveSelection || source.type === 'firewall.adaptive_routing' ||
+      source.type === 'firewall.routing_learning') {
+    const receipt = rawAdaptiveSelection ? source : record(source.data) ?? source;
+    const epochMilliseconds = rawAdaptiveSelection ? undefined : epoch(source.timestamp, 1);
+    const clock = epochMilliseconds === undefined ? source : { ts: epochMilliseconds };
+    return normalized('firewall.adaptive_routing', adaptiveRouting(receipt), clock);
   }
   if (source.event === 'token_usage' || source.type === 'firewall.token_usage' || source.type === 'usage.report') {
     return normalized('firewall.token_usage', usage(source), source);
