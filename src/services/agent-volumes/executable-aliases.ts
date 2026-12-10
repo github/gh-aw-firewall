@@ -18,14 +18,16 @@ function* files(
   root: string,
   excluded: string[] = [],
   ancestors = new Set<string>(),
-): Generator<[string, fs.Stats]> {
+): Generator<[string, fs.BigIntStats]> {
   if (excluded.some(protectedRoot => root === protectedRoot ||
     root.startsWith(protectedRoot === '/' ? '/' : `${protectedRoot}/`))) return;
-  let stat: fs.Stats;
+  let stat: fs.BigIntStats;
   try {
-    stat = fs.lstatSync(root);
+    stat = fs.lstatSync(root, { bigint: true });
   } catch (error) {
-    if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return;
+    if (['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(
+      (error as NodeJS.ErrnoException).code ?? '',
+    )) return;
     throw error;
   }
   if (stat.isFile()) yield [root, stat];
@@ -40,7 +42,7 @@ function* files(
       try {
         entries = fs.readdirSync(root);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'EACCES') return;
+        if (['EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) return;
         throw error;
       }
       for (const entry of entries) {
@@ -82,16 +84,16 @@ export function executableAliases(
     }
   }
 
-  // Only inspect protected trees for hardlinks when writable shares contain
-  // multiply-linked files. Ordinary files cannot be inode aliases.
+  // Only inspect protected trees when writable shares contain hardlink candidates.
   const candidates = new Map<string, string[]>();
   const excluded = [...new Set([...roots, ...aliases])].sort((left, right) => left.length - right.length)
     .filter((root, index, all) => !all.slice(0, index).some(parent => contains(parent, root)));
-  for (const source of sources.filter((source, index) =>
+  const writableRoots = sources.filter((source, index) =>
     !sources.some((other, otherIndex) => otherIndex !== index &&
-      contains(other, source) && (other !== source || otherIndex < index)))) {
+      contains(other, source) && (other !== source || otherIndex < index)));
+  for (const source of writableRoots) {
     for (const [file, stat] of files(source, excluded)) {
-      if (stat.nlink < 2) continue;
+      if (stat.nlink < 2n) continue;
       const key = `${stat.dev}:${stat.ino}`;
       candidates.set(key, [...(candidates.get(key) ?? []), file]);
     }
