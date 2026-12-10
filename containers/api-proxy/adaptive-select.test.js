@@ -136,9 +136,8 @@ describe('cost estimate guards', () => {
     model_credits: 10,
     bills: 2,
     tokens,
-    streak: 0,
     tests: 0,
-    suspended: null,
+    last_ok: true,
     ...overrides,
   });
 
@@ -238,7 +237,6 @@ describe('simplified selector and last_ok incumbent guard', () => {
   const job = cheaperCase.job;
   const price = priceFrom(vectors.tariffs);
   const tokens = cheaperCase.summary.pairs[0].tokens;
-  const stripLegacy = pairs => pairs.map(({ streak: _s, suspended: _u, ...rest }) => rest);
 
   const minimalExplore = (overrides = {}) => ({
     allowed: true,
@@ -259,6 +257,7 @@ describe('simplified selector and last_ok incumbent guard', () => {
     bills: 0,
     tokens: null,
     tests: 0,
+    last_ok: null,
     ...overrides,
   });
 
@@ -301,71 +300,25 @@ describe('simplified selector and last_ok incumbent guard', () => {
     });
   });
 
-  it('accepts and ignores legacy held, share, streak, and suspended fields without blocking or probing', () => {
-    const inc = stripLegacy(cheaperCase.summary.pairs)[0];
-    const summary = {
-      ...minimalSummary({
-        explore: { ...minimalExplore(), share: false },
-        pairs: [
-          { ...inc, streak: 5, suspended: { pending: 5, probe_due: false } },
-          {
-            ...minimalPair('github-copilot/model-a@high', { wins: 0, losses: 0, runs: 0, tests: 0 }),
-            streak: 3,
-            suspended: { pending: 3, probe_due: true },
-          },
-          {
-            ...minimalPair('github-copilot/model-c@high', { wins: 0, losses: 3, runs: 3, tests: 3 }),
-            streak: 3,
-            suspended: { pending: 3, probe_due: false },
-          },
-          {
-            ...minimalPair('github-copilot/model-d@high', { wins: 0, losses: 3, runs: 3, tests: 3 }),
-            streak: 3,
-            suspended: { pending: 3, probe_due: false },
-          },
-        ],
-      }),
-      held: true,
-    };
-
-    expect(validSummary(summary, job)).toBe(true);
-    expect(selectAdaptive({
-      summary,
-      rank: ['github-copilot/model-a@high', 'github-copilot/model-b@high', 'github-copilot/model-c@high'],
-      job,
-      price,
-    })).toMatchObject({
-      role: 'test',
-      selected: 'github-copilot/model-a@high',
-      incumbent: { before: 'github-copilot/model-b@high', after: 'github-copilot/model-b@high' },
-      concurrency: { turn: true, in_flight: 0, capacity: 1 },
-      reason: 'challenger_hopeful_clears_need',
-    });
-  });
-
   it.each([
     ['omitted', {}],
-    ['true', { last_ok: true }],
     ['null', { last_ok: null }],
-  ])('allows takeover when rival last_ok is %s', (_label, lastOkOverride) => {
-    const [inc, rival] = stripLegacy(switchCase.summary.pairs);
-    const summary = minimalSummary({
-      level: switchCase.summary.level,
-      incumbent: inc.pair,
-      pairs: [inc, { ...rival, ...lastOkOverride }],
-    });
+  ])('allows takeover when rival last_ok is %s', (label, lastOkOverride) => {
+    const [inc, rival] = switchCase.summary.pairs;
+    const { last_ok: _omitted, ...rivalWithoutLastOk } = rival;
+    const candidate = { ...rivalWithoutLastOk, ...lastOkOverride };
+    expect(Object.hasOwn(candidate, 'last_ok')).toBe(label !== 'omitted');
+    const summary = { ...switchCase.summary, pairs: [inc, candidate] };
 
     expect(validSummary(summary, switchCase.job)).toBe(true);
-    expect(selectAdaptive({ summary, rank: switchCase.rank, job: switchCase.job, price })).toMatchObject({
-      role: 'serve',
-      selected: rival.pair,
-      incumbent: { before: inc.pair, after: rival.pair },
-      reason: 'incumbent_switched',
-    });
+    expectSame(
+      selectAdaptive({ summary, rank: switchCase.rank, job: switchCase.job, price }),
+      switchCase.receipt,
+    );
   });
 
   it('does not let a cheaper last_ok: false rival shadow another qualifying takeover candidate', () => {
-    const [inc, rival] = stripLegacy(switchCase.summary.pairs);
+    const [inc, rival] = switchCase.summary.pairs;
     const cheaperBlocked = { ...rival, credits: 8, model_credits: 8, tests: 20, last_ok: false };
     const secondRival = { ...rival, pair: 'github-copilot/model-h@high', last_ok: true };
     const skipToQualifying = minimalSummary({
@@ -391,7 +344,7 @@ describe('simplified selector and last_ok incumbent guard', () => {
   });
 
   it('keeps an existing usable incumbent sticky even when its own last_ok is false', () => {
-    const inc = { ...stripLegacy(cheaperCase.summary.pairs)[0], last_ok: false };
+    const inc = { ...cheaperCase.summary.pairs[0], last_ok: false };
     const summary = minimalSummary({
       incumbent: inc.pair,
       pairs: [
@@ -644,12 +597,14 @@ describe('simplified selector and last_ok incumbent guard', () => {
       'github-copilot/model-b@high',
       'github-copilot/model-c@high',
     ];
+    const { last_ok: _omitted, ...legacyFailedPair } = minimalPair('github-copilot/model-a@high', {
+      wins: 0, losses: 1, runs: 1,
+    });
+    expect(Object.hasOwn(legacyFailedPair, 'last_ok')).toBe(false);
     expect(selectAdaptive({
       summary: minimalSummary({
         incumbent: null,
-        pairs: [
-          minimalPair('github-copilot/model-a@high', { wins: 0, losses: 1, runs: 1 }),
-        ],
+        pairs: [legacyFailedPair],
       }),
       rank,
       job,
@@ -710,8 +665,8 @@ describe('simplified selector and last_ok incumbent guard', () => {
         incumbent,
         explore: minimalExplore({ allowed: false, reason: 'unexplained_runs' }),
         pairs: [
-          minimalPair(incumbent, { wins: 1, losses: 5, runs: 6, tokens }),
-          minimalPair(rival, { wins: 2, runs: 2, credits: 1, bills: 1 }),
+          minimalPair(incumbent, { wins: 1, losses: 5, runs: 6, tokens, last_ok: false }),
+          minimalPair(rival, { wins: 2, runs: 2, credits: 1, bills: 1, last_ok: true }),
         ],
       }),
       rank: [incumbent, rival],
@@ -733,7 +688,7 @@ describe('simplified selector and last_ok incumbent guard', () => {
       'github-copilot/model-a@high',
     ];
     const zeroWinRival = minimalPair('github-copilot/model-a@high', {
-      wins: 0, losses: 1, runs: 1, credits: 12, model_credits: 12, bills: 1, tokens, tests: 20,
+      wins: 0, losses: 1, runs: 1, credits: 12, model_credits: 12, bills: 1, tokens, tests: 20, last_ok: false,
     });
     const strugglingBaseline = minimalPair('github-copilot/model-b@high', {
       wins: 0, losses: 5, runs: 5, credits: 28, model_credits: 28, bills: 5, tokens, tests: 0, last_ok: false,
@@ -789,7 +744,7 @@ describe('simplified selector and last_ok incumbent guard', () => {
     ['undefined own last_ok', undefined],
   ])('rejects %s as invalid_evidence', (_label, badLastOk) => {
     const summary = minimalSummary({
-      pairs: [{ ...stripLegacy(cheaperCase.summary.pairs)[0], last_ok: badLastOk }],
+      pairs: [{ ...cheaperCase.summary.pairs[0], last_ok: badLastOk }],
     });
     expect(validSummary(summary, job)).toBe(false);
     expect(selectAdaptive({ summary, rank: cheaperCase.rank, job, price })).toMatchObject({
