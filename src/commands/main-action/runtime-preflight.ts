@@ -20,7 +20,7 @@ export function initializeRuntimePreflight(config: WrapperConfig, state: MainAct
       () => state.containersStarted,
       () => state.hostIptablesSetup,
       state.externalRuntimeBackend,
-      (preservedDir) => state.runtimeOutcome?.redirectToPreservedLogs(preservedDir),
+      () => state.runtimeOutcome?.endOwnedSession(),
     )
     : buildCleanupFn(
       config,
@@ -57,7 +57,7 @@ export async function runRuntimePreflight(config: WrapperConfig, state: MainActi
             () => state.containersStarted,
             () => state.hostIptablesSetup,
             undefined,
-            (preservedDir) => state.runtimeOutcome?.redirectToPreservedLogs(preservedDir),
+            () => state.runtimeOutcome?.endOwnedSession(),
           )
           : buildCleanupFn(
             config,

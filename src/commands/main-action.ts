@@ -80,12 +80,12 @@ export function createMainAction(getOptionValueSource: OptionSourceResolver) {
         () => state.containersStarted,
         () => state.hostIptablesSetup,
         undefined,
-        (preservedDir) => state.runtimeOutcome?.redirectToPreservedLogs(preservedDir),
+        () => state.runtimeOutcome?.endOwnedSession(),
       ),
       startupExitState: {
         startedAt: Date.now(), lastProgressWrite: 'not-attempted', progressWriteFailures: 0,
       },
-      runtimeOutcome: createAgentRuntimeOutcomeFinalizer(config),
+      runtimeOutcome: createAgentRuntimeOutcomeFinalizer(config, undefined, { requireOwnership: true }),
     };
 
     try {

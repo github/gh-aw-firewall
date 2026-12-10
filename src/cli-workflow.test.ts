@@ -141,18 +141,19 @@ describe('runMainWorkflow', () => {
   it('does not start containers or clear prior outcomes when session collection cannot obtain its lock', async () => {
     jest.mocked(beginSessionArtifact).mockReturnValueOnce(false);
     const dependencies = createWorkflowDependencies();
-    const clearPrior = jest.fn();
+    const beginOwnedSession = jest.fn();
     const options = createWorkflowOptions({
       runtimeOutcome: {
         invocationId: 'inv-lock-fail',
-        clearPrior,
-        redirectToPreservedLogs: jest.fn(),
+        clearPrior: jest.fn(),
+        beginOwnedSession,
+        endOwnedSession: jest.fn(),
         finalize: jest.fn(),
       },
     });
     await expect(runMainWorkflow(baseConfig, dependencies, options))
       .rejects.toThrow('proxy log directory is already in use or unavailable');
-    expect(clearPrior).not.toHaveBeenCalled();
+    expect(beginOwnedSession).not.toHaveBeenCalled();
     expect(dependencies.startContainers).not.toHaveBeenCalled();
   });
 
@@ -166,13 +167,14 @@ describe('runMainWorkflow', () => {
     const options = createOrderedWorkflowOptions(order);
     options.runtimeOutcome = {
       invocationId: 'inv-lock-ok',
-      clearPrior: jest.fn(() => { order.push('clearPrior'); }),
-      redirectToPreservedLogs: jest.fn(),
+      clearPrior: jest.fn(),
+      beginOwnedSession: jest.fn(() => { order.push('beginOwnedSession'); }),
+      endOwnedSession: jest.fn(),
       finalize: jest.fn(),
     };
     await runMainWorkflow(baseConfig, dependencies, options);
-    expect(order.indexOf('beginSessionArtifact')).toBeLessThan(order.indexOf('clearPrior'));
-    expect(order.indexOf('clearPrior')).toBeLessThan(order.indexOf('startContainers'));
+    expect(order.indexOf('beginSessionArtifact')).toBeLessThan(order.indexOf('beginOwnedSession'));
+    expect(order.indexOf('beginOwnedSession')).toBeLessThan(order.indexOf('startContainers'));
   });
   it('verifies private socket isolation after startup and before probing or releasing the harness', async () => {
     const order: string[] = [];

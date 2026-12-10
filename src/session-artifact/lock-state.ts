@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { logger } from '../logger';
-import { openArtifactDirectory } from '../resolved-config-artifact';
+import { openArtifactDirectory, resolveArtifactOwner } from '../resolved-config-artifact';
 import { preservedArtifactDirectory } from '../log-paths';
 import { roots, snapshotEvidenceBaseline, type Config, type EvidenceBaseline } from './evidence-reader';
 
@@ -78,16 +78,24 @@ export function appendGithubEnv(record: string): boolean {
   if (!path.isAbsolute(file) || /[\r\n]/.test(file)) return false;
   const uid = process.geteuid?.();
   if (uid === undefined) return false;
+  let ownerUid = uid;
+  try {
+    ownerUid = resolveArtifactOwner().uid;
+  } catch {
+    return false;
+  }
+  const allowedUid = (candidate: number): boolean =>
+    candidate === uid || candidate === ownerUid || candidate === 0;
   let directory: number | undefined;
   let fd: number | undefined;
   try {
     directory = openArtifactDirectory(path.dirname(file));
     const directoryStat = fs.fstatSync(directory);
-    if (directoryStat.uid !== uid && directoryStat.uid !== 0) return false;
+    if (!allowedUid(directoryStat.uid)) return false;
     fd = fs.openSync(`/proc/self/fd/${directory}/${path.basename(file)}`,
       fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.nlink !== 1 || (stat.uid !== uid && stat.uid !== 0)) return false;
+    if (!stat.isFile() || stat.nlink !== 1 || !allowedUid(stat.uid)) return false;
     fs.writeFileSync(fd, record);
     return true;
   } catch { return false; }

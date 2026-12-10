@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { resolveAgentHome } from './agent-home';
 import { HOME_TOOL_PATHS } from './config/mount-policy';
+import { runtimeUsesComposeAgent } from './container-runtime';
 import { logger } from './logger';
 import { openArtifactDirectory } from './resolved-config-artifact';
 import { resolveSensitivePaths, type SensitivePathRuntime } from './sensitive-paths';
@@ -29,7 +30,6 @@ export interface AgentRuntimeOutcomeWriteOptions {
   workDir: string;
   proxyLogsDir?: string;
   dockerHostPathPrefix?: string;
-  apiProxyLogsDirOverride?: string;
   invocationId: string;
   outcome: AgentRuntimeOutcome;
   exitCode: number;
@@ -39,7 +39,8 @@ export interface AgentRuntimeOutcomeWriteOptions {
 export interface AgentRuntimeOutcomeFinalizer {
   readonly invocationId: string;
   clearPrior(): void;
-  redirectToPreservedLogs(apiProxyLogsDir: string): void;
+  beginOwnedSession(): void;
+  endOwnedSession(): void;
   finalize(outcome: AgentRuntimeOutcome, exitCode: number): boolean;
 }
 
@@ -49,6 +50,7 @@ export interface AgentRuntimeOutcomeConfig {
   agentTimeout?: number;
   dockerHostPathPrefix?: string;
   containerRuntime?: string;
+  enableDind?: boolean;
   containerWorkDir?: string;
   sessionStateDir?: string;
   volumeMounts?: string[];
@@ -104,17 +106,13 @@ function resolveAgentRuntimeDir(
   workDir: string,
   proxyLogsDir?: string,
   dockerHostPathPrefix?: string,
-  apiProxyLogsDirOverride?: string,
 ): string {
-  if (apiProxyLogsDirOverride) {
-    return path.join(apiProxyLogsDirOverride, 'agent-runtime');
-  }
   const logsDir = path.join(proxyLogsDir || workDir, 'api-proxy-logs');
   return path.join(resolveRunnerVisibleHostPath(logsDir, dockerHostPathPrefix), 'agent-runtime');
 }
 
 function toSensitivePathRuntime(containerRuntime: string | undefined): SensitivePathRuntime | undefined {
-  if (!containerRuntime || containerRuntime === 'docker' || containerRuntime === 'gvisor') {
+  if (runtimeUsesComposeAgent(containerRuntime)) {
     return 'docker';
   }
   if (containerRuntime === 'cloud-hypervisor' || containerRuntime === 'nvx') {
@@ -123,9 +121,48 @@ function toSensitivePathRuntime(containerRuntime: string | undefined): Sensitive
   return undefined;
 }
 
-function customMountSource(volume: string): string | undefined {
-  const source = volume.split(':', 1)[0];
-  return source && path.isAbsolute(source) ? source : undefined;
+function parseCustomMount(volume: string): { source: string; target?: string; readOnly: boolean } | undefined {
+  const parts = volume.split(':');
+  const source = parts[0];
+  if (!source || !path.isAbsolute(source)) return undefined;
+  const target = parts[1] && path.isAbsolute(parts[1]) ? parts[1] : undefined;
+  const options = parts[2]?.split(',') ?? [];
+  return { source, target, readOnly: options.includes('ro') };
+}
+
+function candidatePaths(rawPath: string, dockerHostPathPrefix?: string): string[] {
+  const raw = path.resolve(rawPath);
+  const translated = path.resolve(resolveRunnerVisibleHostPath(rawPath, dockerHostPathPrefix));
+  return [...new Set([
+    raw,
+    resolvePathThroughExistingAncestor(raw),
+    translated,
+    resolvePathThroughExistingAncestor(translated),
+  ])];
+}
+
+function customMountExposesTarget(
+  volume: string,
+  targetCandidates: readonly string[],
+  maskedRoots: readonly string[],
+  dockerHostPathPrefix?: string,
+): boolean {
+  const parsed = parseCustomMount(volume);
+  if (!parsed || parsed.readOnly) return false;
+  const sourceCandidates = candidatePaths(parsed.source, dockerHostPathPrefix);
+  const overlaps = sourceCandidates.some((src) => targetCandidates.some((tgt) => pathsOverlap(src, tgt)));
+  if (!overlaps) return false;
+  if (!parsed.target) return true;
+  // A custom bind exposes an unmasked alias unless its container target maps
+  // back onto the same canonical path that is covered by a sensitive-path mask.
+  const canonicalTarget = parsed.target.startsWith('/host/')
+    ? parsed.target.slice('/host'.length)
+    : parsed.target;
+  const canonicalSource = path.resolve(parsed.source);
+  if (path.resolve(canonicalTarget) !== canonicalSource) {
+    return true;
+  }
+  return !maskedRoots.some((masked) => isPathWithin(path.resolve(masked), targetCandidates[0]));
 }
 
 /**
@@ -137,17 +174,27 @@ export function isAgentRuntimeOutcomeProtected(
   env: NodeJS.ProcessEnv = process.env,
   cwd: string = process.cwd(),
 ): boolean {
+  if (config.enableDind) return false;
   const sensitiveRuntime = toSensitivePathRuntime(config.containerRuntime);
   if (!sensitiveRuntime) return false;
 
-  const apiProxyLogsDir = path.dirname(
-    resolveAgentRuntimeDir(config.workDir, config.proxyLogsDir, config.dockerHostPathPrefix),
-  );
-  const literalTarget = path.resolve(apiProxyLogsDir);
-  const resolvedTarget = resolvePathThroughExistingAncestor(apiProxyLogsDir);
-
+  const rawApiProxyLogsDir = path.join(config.proxyLogsDir || config.workDir, 'api-proxy-logs');
+  const targetCandidates = candidatePaths(rawApiProxyLogsDir, config.dockerHostPathPrefix);
   const maskedRoots = resolveSensitivePaths(sensitiveRuntime, { workDir: config.workDir })
     .map((entry) => entry.path);
+
+  // Reject any writable custom mount that exposes the destination through an unmasked alias.
+  for (const volume of config.volumeMounts ?? []) {
+    if (customMountExposesTarget(volume, targetCandidates, maskedRoots, config.dockerHostPathPrefix)) {
+      return false;
+    }
+  }
+
+  const runnerVisibleApiProxyLogsDir = path.dirname(
+    resolveAgentRuntimeDir(config.workDir, config.proxyLogsDir, config.dockerHostPathPrefix),
+  );
+  const literalTarget = path.resolve(runnerVisibleApiProxyLogsDir);
+  const resolvedTarget = resolvePathThroughExistingAncestor(runnerVisibleApiProxyLogsDir);
   for (const maskedRoot of maskedRoots) {
     const literalMasked = path.resolve(maskedRoot);
     const resolvedMasked = resolvePathThroughExistingAncestor(maskedRoot);
@@ -169,15 +216,10 @@ export function isAgentRuntimeOutcomeProtected(
   if (config.sessionStateDir && path.isAbsolute(config.sessionStateDir)) {
     exposedRoots.push(config.sessionStateDir);
   }
-  for (const volume of config.volumeMounts ?? []) {
-    const source = customMountSource(volume);
-    if (source) exposedRoots.push(source);
-  }
 
   for (const exposed of exposedRoots) {
-    const literalExposed = path.resolve(exposed);
-    const resolvedExposed = resolvePathThroughExistingAncestor(exposed);
-    if (pathsOverlap(literalExposed, literalTarget) || pathsOverlap(resolvedExposed, resolvedTarget)) {
+    const exposedCandidates = candidatePaths(exposed, config.dockerHostPathPrefix);
+    if (exposedCandidates.some((src) => targetCandidates.some((tgt) => pathsOverlap(src, tgt)))) {
       return false;
     }
   }
@@ -352,7 +394,6 @@ export function writeAgentRuntimeOutcome(
     options.workDir,
     options.proxyLogsDir,
     options.dockerHostPathPrefix,
-    options.apiProxyLogsDirOverride,
   );
   return writePinnedAgentRuntimeFile(
     markerDir,
@@ -366,15 +407,26 @@ export function writeAgentRuntimeOutcome(
 export function createAgentRuntimeOutcomeFinalizer(
   config: AgentRuntimeOutcomeConfig,
   invocationId: string = randomUUID(),
+  options: { requireOwnership?: boolean } = {},
 ): AgentRuntimeOutcomeFinalizer {
+  const requireOwnership = options.requireOwnership === true;
   let finalizedOutcome: AgentRuntimeOutcome | undefined;
-  let preservedApiProxyLogsDir: string | undefined;
+  let owned = !requireOwnership;
+  let closed = false;
+  let pendingCancellationExitCode: number | undefined;
   let warnedUnprotected = false;
   let publishedInvocationId = false;
 
   const ensureProtected = (): boolean => {
-    if (preservedApiProxyLogsDir) return true;
-    if (isAgentRuntimeOutcomeProtected(config)) return true;
+    try {
+      if (isAgentRuntimeOutcomeProtected(config)) return true;
+    } catch (error) {
+      if (!warnedUnprotected) {
+        warnedUnprotected = true;
+        logger.warn('Could not verify host runtime outcome isolation; skipping record:', error);
+      }
+      return false;
+    }
     if (!warnedUnprotected) {
       warnedUnprotected = true;
       logger.warn(
@@ -384,44 +436,82 @@ export function createAgentRuntimeOutcomeFinalizer(
     return false;
   };
 
+  const writeFinal = (outcome: AgentRuntimeOutcome, exitCode: number): boolean => {
+    if (!ensureProtected()) {
+      if (outcome === 'cancelled' && publishedInvocationId) {
+        clearAgentRuntimeOutcomeDiscovery();
+        publishedInvocationId = false;
+      }
+      return false;
+    }
+    const record = writeAgentRuntimeOutcome({
+      workDir: config.workDir,
+      proxyLogsDir: config.proxyLogsDir,
+      dockerHostPathPrefix: config.dockerHostPathPrefix,
+      invocationId,
+      outcome,
+      exitCode,
+      agentTimeoutMinutes: config.agentTimeout,
+    });
+    if (record === undefined) {
+      logger.warn(`Could not persist host runtime outcome (${outcome}, exitCode=${exitCode})`);
+      if (outcome === 'cancelled' && publishedInvocationId) {
+        clearAgentRuntimeOutcomeDiscovery();
+        publishedInvocationId = false;
+      }
+      return false;
+    }
+    if (!publishedInvocationId) {
+      publishedInvocationId = true;
+      if (!publishAgentRuntimeInvocationId(invocationId)) {
+        logger.warn('Could not publish AWF_AGENT_RUNTIME_INVOCATION_ID in GITHUB_ENV');
+      }
+    }
+    return true;
+  };
+
+  const clearPrior = (): void => {
+    if (!ensureProtected()) return;
+    if (!clearAgentRuntimeOutcome(config.workDir, config.proxyLogsDir, config.dockerHostPathPrefix)) {
+      logger.warn('Could not clear prior host runtime outcome record');
+    }
+  };
+
   return {
     invocationId,
-    clearPrior(): void {
-      if (!ensureProtected()) return;
-      if (!clearAgentRuntimeOutcome(config.workDir, config.proxyLogsDir, config.dockerHostPathPrefix)) {
-        logger.warn('Could not clear prior host runtime outcome record');
+    clearPrior,
+    beginOwnedSession(): void {
+      if (closed) return;
+      owned = true;
+      clearPrior();
+      if (pendingCancellationExitCode !== undefined) {
+        const exitCode = pendingCancellationExitCode;
+        pendingCancellationExitCode = undefined;
+        writeFinal('cancelled', exitCode);
       }
     },
-    redirectToPreservedLogs(apiProxyLogsDir: string): void {
-      if (!ensureProtected()) return;
-      preservedApiProxyLogsDir = apiProxyLogsDir;
+    endOwnedSession(): void {
+      owned = false;
+      closed = true;
     },
     finalize(outcome: AgentRuntimeOutcome, exitCode: number): boolean {
       if (finalizedOutcome === 'cancelled') return false;
       if (finalizedOutcome !== undefined && outcome !== 'cancelled') return false;
       finalizedOutcome = outcome;
-      if (!ensureProtected()) return false;
-      const record = writeAgentRuntimeOutcome({
-        workDir: config.workDir,
-        proxyLogsDir: config.proxyLogsDir,
-        dockerHostPathPrefix: config.dockerHostPathPrefix,
-        apiProxyLogsDirOverride: preservedApiProxyLogsDir,
-        invocationId,
-        outcome,
-        exitCode,
-        agentTimeoutMinutes: config.agentTimeout,
-      });
-      if (record === undefined) {
-        logger.warn(`Could not persist host runtime outcome (${outcome}, exitCode=${exitCode})`);
+      if (closed) {
+        if (outcome === 'cancelled' && publishedInvocationId) {
+          clearAgentRuntimeOutcomeDiscovery();
+          publishedInvocationId = false;
+        }
         return false;
       }
-      if (!publishedInvocationId) {
-        publishedInvocationId = true;
-        if (!publishAgentRuntimeInvocationId(invocationId)) {
-          logger.warn('Could not publish AWF_AGENT_RUNTIME_INVOCATION_ID in GITHUB_ENV');
+      if (!owned) {
+        if (outcome === 'cancelled') {
+          pendingCancellationExitCode = exitCode;
         }
+        return false;
       }
-      return true;
+      return writeFinal(outcome, exitCode);
     },
   };
 }

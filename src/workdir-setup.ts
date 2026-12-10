@@ -1,4 +1,3 @@
-import * as fs from 'fs';
 import * as path from 'path';
 import { WrapperConfig } from './types';
 import { LogPaths } from './log-paths';
@@ -42,10 +41,7 @@ export function prepareWorkDirectories(config: WrapperConfig, logPaths: LogPaths
   );
   const agentRuntimeDir = path.join(runnerVisibleApiProxyLogs, 'agent-runtime');
   try {
-    ensureDirectory(agentRuntimeDir, {
-      mode: 0o700,
-      onCreate: () => fs.chmodSync(agentRuntimeDir, 0o700),
-    });
+    ensureDirectory(agentRuntimeDir, { mode: 0o700 });
   } catch (error) {
     logger.warn(`Could not prepare host agent-runtime directory at ${agentRuntimeDir}:`, error);
   }

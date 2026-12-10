@@ -465,7 +465,6 @@ describeMainAction(({
         MAIN_ACTION_STUB_CONFIG.agentImage,
         MAIN_ACTION_STUB_CONFIG.images,
         MAIN_ACTION_STUB_CONFIG.tokenLogDir,
-        expect.any(Function),
       );
       expect(mockedHostIptables.cleanupHostIptables).not.toHaveBeenCalled();
       expect(processExitSpy).toHaveBeenCalledWith(1);

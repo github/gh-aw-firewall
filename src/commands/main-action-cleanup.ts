@@ -19,7 +19,7 @@ export function buildCleanupFn(
   getContainersStarted: () => boolean,
   getHostIptablesSetup: () => boolean,
   externalRuntimeBackend?: ExternalAgentRuntimeBackend,
-  onApiProxyLogsPreserved?: (apiProxyLogsDir: string) => void,
+  onBeforeSessionLockRelease?: () => void,
 ) {
   // The workflow cleans up before verifying routing completion; the fatal
   // path and signal handlers must not tear down a removed work directory again.
@@ -31,7 +31,7 @@ export function buildCleanupFn(
       getHostIptablesSetup,
       externalRuntimeBackend,
       signal,
-      onApiProxyLogsPreserved,
+      onBeforeSessionLockRelease,
     );
     return cleanupRun;
   };
@@ -43,7 +43,7 @@ async function runCleanup(
   getHostIptablesSetup: () => boolean,
   externalRuntimeBackend: ExternalAgentRuntimeBackend | undefined,
   signal: string | undefined,
-  onApiProxyLogsPreserved?: (apiProxyLogsDir: string) => void,
+  onBeforeSessionLockRelease?: () => void,
 ): Promise<void> {
   const dockerEnclaves = isDockerEnclaveSelected(config);
   if (signal) {
@@ -93,7 +93,7 @@ async function runCleanup(
     containersStarted,
     getHostIptablesSetup,
     !externalRuntimeCleanupError,
-    onApiProxyLogsPreserved,
+    onBeforeSessionLockRelease,
   );
   if (externalRuntimeCleanupError) throw externalRuntimeCleanupError.error;
 }

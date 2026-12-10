@@ -309,6 +309,8 @@ describe('agent runtime start marker', () => {
       const envFile = path.join(workDir, 'github-env');
       fs.writeFileSync(envFile, '', { mode: 0o600 });
       const prevGithubEnv = process.env.GITHUB_ENV;
+      const prevSudoUid = process.env.SUDO_UID;
+      const prevSudoGid = process.env.SUDO_GID;
       process.env.GITHUB_ENV = envFile;
       process.env.AWF_AGENT_RUNTIME_INVOCATION_ID = 'stale-id';
       try {
@@ -321,20 +323,41 @@ describe('agent runtime start marker', () => {
         expect(fs.readFileSync(envFile, 'utf8')).toBe(
           'AWF_AGENT_RUNTIME_INVOCATION_ID=\nAWF_AGENT_RUNTIME_INVOCATION_ID=inv-fresh\n',
         );
+
+        // Simulate `sudo -E awf`: effective UID 0 writing to the invoking runner's GITHUB_ENV.
+        const fileStat = fs.statSync(envFile);
+        process.env.SUDO_UID = String(fileStat.uid);
+        process.env.SUDO_GID = String(fileStat.gid);
+        jest.spyOn(process, 'getuid').mockReturnValue(0);
+        jest.spyOn(process, 'getgid').mockReturnValue(0);
+        jest.spyOn(process, 'geteuid').mockReturnValue(0);
+        expect(clearAgentRuntimeOutcomeDiscovery()).toBe(true);
+        expect(fs.readFileSync(envFile, 'utf8')).toBe(
+          'AWF_AGENT_RUNTIME_INVOCATION_ID=\nAWF_AGENT_RUNTIME_INVOCATION_ID=inv-fresh\nAWF_AGENT_RUNTIME_INVOCATION_ID=\n',
+        );
       } finally {
         if (prevGithubEnv === undefined) delete process.env.GITHUB_ENV;
         else process.env.GITHUB_ENV = prevGithubEnv;
+        if (prevSudoUid === undefined) delete process.env.SUDO_UID;
+        else process.env.SUDO_UID = prevSudoUid;
+        if (prevSudoGid === undefined) delete process.env.SUDO_GID;
+        else process.env.SUDO_GID = prevSudoGid;
         delete process.env.AWF_AGENT_RUNTIME_INVOCATION_ID;
       }
     });
 
-    it('skips publishing for sbx and agent-writable log destinations while allowing masked roots', () => {
+    it('skips publishing for sbx, dind, mount aliases, and agent-writable paths while allowing runsc and masked roots', () => {
       const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-workspace-'));
       try {
         const env = { GITHUB_WORKSPACE: workspaceDir };
 
         expect(isAgentRuntimeOutcomeProtected({
           workDir,
+          proxyLogsDir: '/tmp/gh-aw/sandbox/firewall/logs',
+        }, env, workspaceDir)).toBe(true);
+        expect(isAgentRuntimeOutcomeProtected({
+          workDir,
+          containerRuntime: 'runsc',
           proxyLogsDir: '/tmp/gh-aw/sandbox/firewall/logs',
         }, env, workspaceDir)).toBe(true);
         expect(isAgentRuntimeOutcomeProtected({
@@ -349,8 +372,23 @@ describe('agent runtime start marker', () => {
         }, env, workspaceDir)).toBe(false);
         expect(isAgentRuntimeOutcomeProtected({
           workDir,
+          enableDind: true,
+          proxyLogsDir: '/tmp/gh-aw/sandbox/firewall/logs',
+        }, env, workspaceDir)).toBe(false);
+        expect(isAgentRuntimeOutcomeProtected({
+          workDir,
+          proxyLogsDir: '/tmp/gh-aw/sandbox/firewall/logs',
+          volumeMounts: ['/tmp/gh-aw:/alias:rw'],
+        }, env, workspaceDir)).toBe(false);
+        expect(isAgentRuntimeOutcomeProtected({
+          workDir,
           proxyLogsDir: path.join(workspaceDir, 'logs'),
         }, env, workspaceDir)).toBe(false);
+        expect(isAgentRuntimeOutcomeProtected({
+          workDir,
+          dockerHostPathPrefix: '/tmp',
+          proxyLogsDir: '/home/runner/work/repo/logs',
+        }, { GITHUB_WORKSPACE: '/home/runner/work/repo' }, '/home/runner/work/repo')).toBe(false);
         expect(isAgentRuntimeOutcomeProtected({
           workDir,
           proxyLogsDir: '/tmp/gh-aw/agent/logs',
@@ -364,28 +402,71 @@ describe('agent runtime start marker', () => {
         expect(sbxFinalizer.finalize('timed_out', 124)).toBe(false);
         expect(fs.existsSync(path.join(workDir, 'api-proxy-logs', 'agent-runtime', 'host-outcome.json'))).toBe(false);
         expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('not isolated from the agent runtime'));
+
+        // Protection check errors (for example invalid custom home validation) degrade cleanly.
+        const customLogs = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-custom-logs-'));
+        try {
+          const throwingFinalizer = createAgentRuntimeOutcomeFinalizer({
+            workDir,
+            proxyLogsDir: customLogs,
+            homeDir: 'relative/invalid-home',
+          }, 'inv-throw');
+          expect(() => throwingFinalizer.finalize('exited', 0)).not.toThrow();
+        } finally {
+          fs.rmSync(customLogs, { recursive: true, force: true });
+        }
       } finally {
         fs.rmSync(workspaceDir, { recursive: true, force: true });
       }
     });
 
-    it('writes late cancellations to the preserved api-proxy-logs directory after relocation', () => {
-      const preservedLogs = path.join(workDir, 'preserved-api-proxy-logs');
-      const finalizer = createAgentRuntimeOutcomeFinalizer({ workDir, agentTimeout: 10 }, 'inv-relocated');
+    it('gates writes on exclusive log-directory ownership and invalidates discovery on failed late cancellation', () => {
+      const envFile = path.join(workDir, 'github-env-owned');
+      fs.writeFileSync(envFile, '', { mode: 0o600 });
+      const prevGithubEnv = process.env.GITHUB_ENV;
+      process.env.GITHUB_ENV = envFile;
+      try {
+        const outcomePath = path.join(workDir, 'api-proxy-logs', 'agent-runtime', 'host-outcome.json');
+        // Pre-existing file from another run must not be touched before beginOwnedSession.
+        expect(writeAgentRuntimeOutcome({
+          workDir,
+          invocationId: 'inv-other',
+          outcome: 'exited',
+          exitCode: 0,
+        })).toBeDefined();
 
-      expect(finalizer.finalize('timed_out', 124)).toBe(true);
-      fs.renameSync(path.join(workDir, 'api-proxy-logs'), preservedLogs);
-      finalizer.redirectToPreservedLogs(preservedLogs);
+        const preLockCancel = createAgentRuntimeOutcomeFinalizer(
+          { workDir, agentTimeout: 10 },
+          'inv-pre-lock',
+          { requireOwnership: true },
+        );
+        expect(preLockCancel.finalize('cancelled', 143)).toBe(false);
+        expect(JSON.parse(fs.readFileSync(outcomePath, 'utf8')).invocationId).toBe('inv-other');
 
-      expect(finalizer.finalize('cancelled', 143)).toBe(true);
-      const preservedOutcome = path.join(preservedLogs, 'agent-runtime', 'host-outcome.json');
-      expect(JSON.parse(fs.readFileSync(preservedOutcome, 'utf8'))).toMatchObject({
-        invocationId: 'inv-relocated',
-        outcome: 'cancelled',
-        exitCode: 143,
-        agentTimeoutMinutes: 10,
-      });
-      expect(fs.existsSync(path.join(workDir, 'api-proxy-logs'))).toBe(false);
+        // Acquiring ownership clears prior record and flushes the buffered cancellation.
+        preLockCancel.beginOwnedSession();
+        expect(JSON.parse(fs.readFileSync(outcomePath, 'utf8'))).toMatchObject({
+          invocationId: 'inv-pre-lock',
+          outcome: 'cancelled',
+          exitCode: 143,
+        });
+
+        // After releasing ownership, late cancellation does not write to the unlocked directory
+        // and clears GITHUB_ENV discovery if a non-cancelled outcome had been published.
+        const released = createAgentRuntimeOutcomeFinalizer(
+          { workDir, agentTimeout: 10 },
+          'inv-released',
+          { requireOwnership: true },
+        );
+        released.beginOwnedSession();
+        expect(released.finalize('timed_out', 124)).toBe(true);
+        released.endOwnedSession();
+        expect(released.finalize('cancelled', 143)).toBe(false);
+        expect(fs.readFileSync(envFile, 'utf8')).toMatch(/AWF_AGENT_RUNTIME_INVOCATION_ID=\n$/);
+      } finally {
+        if (prevGithubEnv === undefined) delete process.env.GITHUB_ENV;
+        else process.env.GITHUB_ENV = prevGithubEnv;
+      }
     });
   });
 });

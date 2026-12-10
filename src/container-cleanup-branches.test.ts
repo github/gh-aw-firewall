@@ -9,8 +9,6 @@
 
 import { cleanup } from './container-cleanup';
 import { collectDiagnosticLogs } from './diagnostic-collector';
-import { createAgentRuntimeOutcomeFinalizer } from './agent-runtime-start';
-import { unmountSslTmpfs } from './ssl-bump';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -470,46 +468,6 @@ describe('cleanup - audit dir', () => {
     const timestamp = path.basename(getDir()).replace('awf-', '');
     const destination = path.join(os.tmpdir(), `awf-audit-${timestamp}`);
     expect(fs.existsSync(destination)).toBe(false);
-  });
-
-  it('redirects late signal cancellation to the preserved api-proxy-logs dir during SSL unmount', async () => {
-    const workDir = getDir();
-    const finalizer = createAgentRuntimeOutcomeFinalizer({ workDir, agentTimeout: 10 }, 'inv-late-cleanup');
-    expect(finalizer.finalize('timed_out', 124)).toBe(true);
-    fs.mkdirSync(path.join(workDir, 'ssl'), { recursive: true });
-
-    jest.mocked(unmountSslTmpfs).mockImplementationOnce(async () => {
-      // Simulate SIGTERM arriving after preserveCleanupArtifacts renamed api-proxy-logs.
-      expect(finalizer.finalize('cancelled', 143)).toBe(true);
-    });
-
-    const timestamp = path.basename(workDir).replace('awf-', '');
-    const preserved = path.join(os.tmpdir(), `api-proxy-logs-${timestamp}`);
-    try {
-      await cleanup(
-        workDir,
-        false,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        (dir) => finalizer.redirectToPreservedLogs(dir),
-      );
-      const outcomeFile = path.join(preserved, 'agent-runtime', 'host-outcome.json');
-      expect(JSON.parse(fs.readFileSync(outcomeFile, 'utf8'))).toMatchObject({
-        invocationId: 'inv-late-cleanup',
-        outcome: 'cancelled',
-        exitCode: 143,
-        agentTimeoutMinutes: 10,
-      });
-    } finally {
-      fs.rmSync(preserved, { recursive: true, force: true });
-    }
   });
 });
 
