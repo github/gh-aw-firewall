@@ -278,7 +278,7 @@ describe('normalizeSessionEvidence', () => {
   });
 
   it.each([
-    [{ event: 'adaptive_selection' }, false],
+    [{ event: 'adaptive_selection', data: { prompt: 'secret' } }, false],
     [{ type: 'firewall.routing_learning' }, false],
     [{ type: 'firewall.routing_learning' }, true],
     [{ type: 'firewall.adaptive_routing' }, true],
@@ -291,7 +291,7 @@ describe('normalizeSessionEvidence', () => {
       selected: pair, ordinary: pair, would: null, incumbent: { before: null, after: pair, private: 'secret' },
       costs: { [pair]: { credits: 0, basis: 'measured', tokens: 'secret' } },
       concurrency: { turn: false, in_flight: 0, capacity: null, private: 'secret' },
-      reason: 'incumbent_chosen', pairs: [{ prompt: 'secret' }], data: { prompt: 'secret' },
+      reason: 'incumbent_chosen', pairs: [{ prompt: 'secret' }], detail: 'secret',
     };
     const source = { timestamp, ...kind, ...(enveloped ? { data: receipt } : receipt) };
     const before = JSON.stringify(source);
