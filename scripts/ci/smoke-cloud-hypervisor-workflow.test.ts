@@ -191,6 +191,10 @@ describe('Smoke Cloud Hypervisor token-usage verification', () => {
     const source = fs.readFileSync(workflowFiles[0], 'utf8');
     const frontmatter = loadFrontmatter(workflowFiles[0]);
 
+    it('instructs the agent to publish without preliminary tool calls', () => {
+      expect(source).toMatch(/Run the block below as your first and only shell command\. Do not\s+read files or run `--help` first\./);
+    });
+
     it('bounds comments, labels and noops and fixes the comment target', () => {
       expect(frontmatter['safe-outputs']?.['add-comment']).toEqual({
         max: 1, target: 'triggering', 'hide-older-comments': true,
