@@ -4,6 +4,7 @@ import * as path from 'path';
 import { normalizeEnclavesConfig } from '../parsers/enclave-parser';
 import type { WrapperConfig } from '../types';
 import { runMainWorkflow } from '../cli-workflow';
+import { createStartContainers, createWorkflowDependencies, createWorkflowOptions } from '../workflow.test-utils';
 import { typedDynamicEnclavePolicyFixture } from './dynamic-policy.test-utils';
 import { getEnclaveStartupProgress } from './startup-progress';
 
@@ -66,27 +67,13 @@ describe('unified enclave workflow integration', () => {
     ['writeConfigs', 'compose-config'],
     ['startContainers', 'containers'],
     ['connectEnclaveGateway', 'gateway-attach'],
-  ])('retains a not-attempted readiness record when %s fails', async (dependency, stage) => {
+  ] as const)('retains a not-attempted readiness record when %s fails', async (dependency, stage) => {
     const wrapper = config();
     const failure = new Error('PRIVATE_PATH_TOKEN_HOSTNAME\nrepository-sentinel');
-    const dependencies = {
-      ensureFirewallNetwork: jest.fn(),
-      setupHostIptables: jest.fn(),
-      prepareEnclaves: jest.fn(),
-      writeConfigs: jest.fn(),
-      connectEnclaveGateway: jest.fn(),
-      assertEnclaveGatewayReady: jest.fn(),
-      startContainers: jest.fn(async (
-        _workDir: string, _domains: string[], _logs?: string, _skipPull?: boolean,
-        _networkReady?: () => Promise<void>, infrastructureReady?: () => Promise<void>,
-      ) => infrastructureReady?.()),
-      runAgentCommand: jest.fn(),
-    };
-    dependencies[dependency as keyof typeof dependencies].mockRejectedValueOnce(failure);
-    await expect(runMainWorkflow(wrapper, dependencies, {
-      logger: { info: jest.fn(), success: jest.fn(), warn: jest.fn() },
-      performCleanup: jest.fn(),
-    })).rejects.toBe(failure);
+    const dependencies = createWorkflowDependencies({
+      [dependency]: jest.fn().mockRejectedValueOnce(failure),
+    });
+    await expect(runMainWorkflow(wrapper, dependencies, createWorkflowOptions())).rejects.toBe(failure);
     expect(getEnclaveStartupProgress(wrapper)).toMatchObject({
       stage, readiness: 'not-attempted', code: 'none', attempts: 0,
     });
@@ -95,61 +82,34 @@ describe('unified enclave workflow integration', () => {
     expect(dependencies.runAgentCommand).not.toHaveBeenCalled();
   });
 
+  it('completes script enclave readiness with the default workflow dependencies', async () => {
+    const wrapper = config();
+    const dependencies = createWorkflowDependencies();
+    await expect(runMainWorkflow(wrapper, dependencies, createWorkflowOptions())).resolves.toBe(0);
+    expect(dependencies.assertEnclaveGatewayReady).toHaveBeenCalledWith(wrapper);
+    expect(getEnclaveStartupProgress(wrapper)?.startupChecks?.ready).toBe(true);
+  });
+
   it('stages before config generation and container startup', async () => {
     const order: string[] = [];
-    await runMainWorkflow(config(), {
-      ensureFirewallNetwork: jest.fn(),
-      setupHostIptables: jest.fn(),
+    await runMainWorkflow(config(), createWorkflowDependencies({
       prepareEnclaves: jest.fn(async () => { order.push('prepareEnclaves'); }),
       writeConfigs: jest.fn(async () => { order.push('writeConfigs'); }),
-      startContainers: jest.fn(async (
-        _workDir: string, _domains: string[], _logs?: string, _skipPull?: boolean,
-        _networkReady?: () => Promise<void>, infrastructureReady?: () => Promise<void>,
-      ) => {
-        order.push('startContainers');
-        await infrastructureReady?.();
-      }),
-      connectEnclaveGateway: jest.fn(),
-      assertEnclaveGatewayReady: jest.fn(),
-      runAgentCommand: jest.fn(async () => ({ exitCode: 0 })),
-    }, {
-      logger: { info: jest.fn(), success: jest.fn(), warn: jest.fn() },
-      performCleanup: jest.fn(),
-    });
+      startContainers: createStartContainers(() => order.push('startContainers')),
+    }), createWorkflowOptions());
     expect(order.slice(0, 3)).toEqual(['prepareEnclaves', 'writeConfigs', 'startContainers']);
   });
 
   it('fails closed when lifecycle staging is absent', async () => {
-    await expect(runMainWorkflow(config(), {
-      ensureFirewallNetwork: jest.fn(),
-      setupHostIptables: jest.fn(),
-      writeConfigs: jest.fn(),
-      startContainers: jest.fn(),
-      runAgentCommand: jest.fn(),
-    }, {
-      logger: { info: jest.fn(), success: jest.fn(), warn: jest.fn() },
-      performCleanup: jest.fn(),
-    })).rejects.toThrow(/no staging implementation/);
+    const dependencies = createWorkflowDependencies({ prepareEnclaves: undefined });
+    await expect(runMainWorkflow(config(), dependencies, createWorkflowOptions()))
+      .rejects.toThrow(/no staging implementation/);
   });
 
   it('attaches and proves both private gateways before primary-agent startup', async () => {
     const order: string[] = [];
-    await runMainWorkflow(githubConfig(), {
-      ensureFirewallNetwork: jest.fn(),
-      setupHostIptables: jest.fn(),
-      prepareEnclaves: jest.fn(),
-      writeConfigs: jest.fn(),
-      startContainers: jest.fn(async (
-        _workDir: string,
-        _domains: string[],
-        _logs?: string,
-        _skipPull?: boolean,
-        _networkReady?: () => Promise<void>,
-        infrastructureReady?: () => Promise<void>,
-      ) => {
-        order.push('infrastructure');
-        await infrastructureReady?.();
-      }),
+    await runMainWorkflow(githubConfig(), createWorkflowDependencies({
+      startContainers: createStartContainers(() => order.push('infrastructure')),
       connectEnclaveGateway: jest.fn(async () => { order.push('mcp-connect'); }),
       connectEnclaveGithubGateway: jest.fn(async () => { order.push('github-connect'); }),
       assertEnclaveGithubGatewayReady: jest.fn(async () => { order.push('github-ready'); }),
@@ -158,10 +118,7 @@ describe('unified enclave workflow integration', () => {
         order.push('agent');
         return { exitCode: 0 };
       }),
-    }, {
-      logger: { info: jest.fn(), success: jest.fn(), warn: jest.fn() },
-      performCleanup: jest.fn(),
-    });
+    }), createWorkflowOptions());
     expect(order).toEqual([
       'infrastructure',
       'mcp-connect',
@@ -173,63 +130,28 @@ describe('unified enclave workflow integration', () => {
   });
 
   it('fails before agent startup when the GitHub gateway lifecycle is absent', async () => {
-    const runAgentCommand = jest.fn();
-    await expect(runMainWorkflow(githubConfig(), {
-      ensureFirewallNetwork: jest.fn(),
-      setupHostIptables: jest.fn(),
-      prepareEnclaves: jest.fn(),
-      writeConfigs: jest.fn(),
-      startContainers: jest.fn(async (
-        _workDir: string,
-        _domains: string[],
-        _logs?: string,
-        _skipPull?: boolean,
-        _networkReady?: () => Promise<void>,
-        infrastructureReady?: () => Promise<void>,
-      ) => infrastructureReady?.()),
-      connectEnclaveGateway: jest.fn(),
-      assertEnclaveGatewayReady: jest.fn(),
-      runAgentCommand,
-    }, {
-      logger: { info: jest.fn(), success: jest.fn(), warn: jest.fn() },
-      performCleanup: jest.fn(),
-    })).rejects.toThrow(/enclave GitHub gateway .* requires/);
-    expect(runAgentCommand).not.toHaveBeenCalled();
+    const dependencies = createWorkflowDependencies();
+    await expect(runMainWorkflow(githubConfig(), dependencies, createWorkflowOptions()))
+      .rejects.toThrow(/enclave GitHub gateway .* requires/);
+    expect(dependencies.runAgentCommand).not.toHaveBeenCalled();
   });
 
   it('defers the dynamic handoff check to the single custodian in prepareEnclaves', async () => {
     // The handoff can be read exactly once, so the early structural gate must
     // not reject a dynamic entry before prepareEnclaves has taken custody.
     const order: string[] = [];
-    await runMainWorkflow(dynamicConfig(), {
-      ensureFirewallNetwork: jest.fn(),
-      setupHostIptables: jest.fn(),
+    await runMainWorkflow(dynamicConfig(), createWorkflowDependencies({
       prepareEnclaves: jest.fn(async () => { order.push('prepareEnclaves'); }),
       writeConfigs: jest.fn(async () => { order.push('writeConfigs'); }),
-      startContainers: jest.fn(async (
-        _workDir: string,
-        _domains: string[],
-        _logs?: string,
-        _skipPull?: boolean,
-        _networkReady?: () => Promise<void>,
-        infrastructureReady?: () => Promise<void>,
-      ) => {
-        order.push('startContainers');
-        await infrastructureReady?.();
-      }),
-      connectEnclaveGateway: jest.fn(),
+      startContainers: createStartContainers(() => order.push('startContainers')),
       connectEnclaveGithubGateway: jest.fn(async () => { order.push('github-connect'); }),
       assertEnclaveGithubGatewayReady: jest.fn(),
-      assertEnclaveGatewayReady: jest.fn(),
       startEnclaveDynamicDelegation: jest.fn(async () => { order.push('delegation'); }),
       runAgentCommand: jest.fn(async () => {
         order.push('agent');
         return { exitCode: 0 };
       }),
-    }, {
-      logger: { info: jest.fn(), success: jest.fn(), warn: jest.fn() },
-      performCleanup: jest.fn(),
-    });
+    }), createWorkflowOptions());
     expect(order).toEqual([
       'prepareEnclaves',
       'writeConfigs',
@@ -241,30 +163,13 @@ describe('unified enclave workflow integration', () => {
   });
 
   it('fails before agent startup when the dynamic admission authority is absent', async () => {
-    const runAgentCommand = jest.fn();
-    await expect(runMainWorkflow(dynamicConfig(), {
-      ensureFirewallNetwork: jest.fn(),
-      setupHostIptables: jest.fn(),
-      prepareEnclaves: jest.fn(),
-      writeConfigs: jest.fn(),
-      startContainers: jest.fn(async (
-        _workDir: string,
-        _domains: string[],
-        _logs?: string,
-        _skipPull?: boolean,
-        _networkReady?: () => Promise<void>,
-        infrastructureReady?: () => Promise<void>,
-      ) => infrastructureReady?.()),
-      connectEnclaveGateway: jest.fn(),
+    const dependencies = createWorkflowDependencies({
       connectEnclaveGithubGateway: jest.fn(),
       assertEnclaveGithubGatewayReady: jest.fn(),
-      assertEnclaveGatewayReady: jest.fn(),
-      runAgentCommand,
-    }, {
-      logger: { info: jest.fn(), success: jest.fn(), warn: jest.fn() },
-      performCleanup: jest.fn(),
-    })).rejects.toThrow(/dynamic requires the AWF-private delegation admission authority/);
-    expect(runAgentCommand).not.toHaveBeenCalled();
+    });
+    await expect(runMainWorkflow(dynamicConfig(), dependencies, createWorkflowOptions()))
+      .rejects.toThrow(/dynamic requires the AWF-private delegation admission authority/);
+    expect(dependencies.runAgentCommand).not.toHaveBeenCalled();
   });
 });
 jest.mock('../session-artifact', () => ({
