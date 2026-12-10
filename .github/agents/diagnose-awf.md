@@ -295,8 +295,8 @@ Reuse these instead of duplicating their commands:
 - **Safe probe:** `docker info --format '{{.OperatingSystem}}'` → Read the configured daemon's OS label and compare with the operator-managed DinD image. A generic label is inconclusive; starting an Alpine probe container would describe that container, not prove the daemon host's libc.
 - **Action:** Use a glibc DinD image such as ghcr.io/github/gh-aw-firewall/dind-ubuntu:latest for the Docker-in-Docker sidecar.
 - **Related:** A1
-- **Provenance:** doc: DinD image requirements (docs/arc-dind.md) · doc: Runner failure-mode catalog (A4) (.github/workflows/shared/self-hosted-failure-modes.md) · code: chroot setup (containers/agent/entrypoint.sh)
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Provenance:** doc: DinD image requirements (docs/arc-dind.md) · doc: Runner failure-mode catalog (A4) (.github/workflows/shared/self-hosted-failure-modes.md) · code: run_chroot_command capsh chain (reviewed at b95840e) (containers/agent/lib/execution.sh) · test: tests/integration/chroot-capsh-chain.test.ts
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
 
 ### B36 — setup-uv paths under RUNNER_TEMP are unwritable with --env-all
 
