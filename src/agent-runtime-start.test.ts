@@ -325,9 +325,10 @@ describe('agent runtime start marker', () => {
         );
 
         // Simulate `sudo -E awf`: effective UID 0 writing to the invoking runner's GITHUB_ENV.
-        const fileStat = fs.statSync(envFile);
-        process.env.SUDO_UID = String(fileStat.uid);
-        process.env.SUDO_GID = String(fileStat.gid);
+        const currentUid = process.getuid?.() ?? 1000;
+        const currentGid = process.getgid?.() ?? 1000;
+        process.env.SUDO_UID = String(currentUid);
+        process.env.SUDO_GID = String(currentGid);
         jest.spyOn(process, 'getuid').mockReturnValue(0);
         jest.spyOn(process, 'getgid').mockReturnValue(0);
         jest.spyOn(process, 'geteuid').mockReturnValue(0);
