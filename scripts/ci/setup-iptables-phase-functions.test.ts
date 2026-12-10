@@ -193,9 +193,11 @@ describe('setup-iptables DNS allowlist (behavioral)', () => {
     ]);
   });
 
-  it('filter: only trusted DNS destinations are accepted, and default-deny UDP drop comes last', () => {
+  it('filter: only trusted DNS destinations are accepted, and default-deny TCP/UDP drops come after every ACCEPT', () => {
     const calls = runSetupFunctions(['configure_dns_nat_rules', 'configure_filter_chain'], {
       AWF_DNS_SERVERS: '1.1.1.1',
+      AWF_API_PROXY_IP: '172.30.0.30',
+      AWF_CLI_PROXY_IP: '172.30.0.50',
     });
     const filterCalls = calls.filter((call) => call.startsWith('iptables -A OUTPUT'));
 
@@ -206,7 +208,17 @@ describe('setup-iptables DNS allowlist (behavioral)', () => {
       'iptables -A OUTPUT -p udp -d 127.0.0.11 --dport 53 -j ACCEPT',
       'iptables -A OUTPUT -p tcp -d 127.0.0.11 --dport 53 -j ACCEPT',
       'iptables -A OUTPUT -p tcp -d 172.30.0.10 -j ACCEPT',
+      'iptables -A OUTPUT -p tcp -d 172.30.0.30 -j ACCEPT',
+      'iptables -A OUTPUT -p tcp -d 172.30.0.50 -j ACCEPT',
     ]);
-    expect(filterCalls[filterCalls.length - 1]).toBe('iptables -A OUTPUT -p udp -j DROP');
+    // The default-deny drops are what block non-allowlisted egress, so each must
+    // exist and sit after every ACCEPT (an earlier drop would shadow the allowlist).
+    const lastAcceptIndex = Math.max(
+      ...filterCalls.map((call, index) => (call.endsWith(' -j ACCEPT') ? index : -1))
+    );
+    const tcpDropIndex = filterCalls.indexOf('iptables -A OUTPUT -p tcp -j DROP');
+    const udpDropIndex = filterCalls.indexOf('iptables -A OUTPUT -p udp -j DROP');
+    expect(tcpDropIndex).toBeGreaterThan(lastAcceptIndex);
+    expect(udpDropIndex).toBe(filterCalls.length - 1);
   });
 });
