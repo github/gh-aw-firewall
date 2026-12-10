@@ -9,7 +9,7 @@
   ],
   "conditions": [
     "The resolved Copilot target is the enterprise or business host, or GHES is detected (AWF_PLATFORM_TYPE=ghes, or GITHUB_SERVER_URL is neither github.com nor *.ghe.com)",
-    "A classic PAT or OAuth GitHub token is used (fine-grained github_pat_* tokens and BYOK keys always use Bearer)"
+    "A classic PAT or OAuth GitHub token is used (fine-grained github_pat_* tokens, GitHub App installation tokens such as ghs_* including Actions job tokens, and BYOK keys always use Bearer)"
   ],
   "affects": {
     "runner": "any",
