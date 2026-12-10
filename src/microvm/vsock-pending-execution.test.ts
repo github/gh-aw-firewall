@@ -90,7 +90,13 @@ describe('VsockPendingExecution', () => {
       version: 1, type: 'stdout', requestId: 'request',
       data: Buffer.from('::').toString('base64'),
     });
-    await expect(result).resolves.toEqual({ requestId: 'request', exitCode: 124, signal: null, timedOut: true });
+    await expect(result).resolves.toEqual({
+      requestId: 'request',
+      exitCode: 124,
+      signal: null,
+      timedOut: true,
+      hostTimedOut: true,
+    });
     expect(state.sent).toContainEqual({
       version: 1, type: 'cancel', requestId: 'request', reason: 'host timeout after 10ms',
     });
@@ -98,6 +104,21 @@ describe('VsockPendingExecution', () => {
     expect(state.destroy).toHaveBeenCalledTimes(1);
     expect(state.fail).not.toHaveBeenCalled();
     expect(state.events[state.events.length - 1]).toMatchObject({ phase: 'result', resultReceived: false, timedOut: true });
+  });
+
+  it('omits hostTimedOut when only the guest reports timedOut before the host timer fires', async () => {
+    const state = setup();
+    const result = state.pending.start({ ...state.request, timeoutMs: 60_000 }, 'request', frame);
+    await state.pending.result({
+      version: 1, type: 'result', requestId: 'request',
+      exitCode: 124, signal: null, timedOut: true,
+    });
+    await expect(result).resolves.toEqual({
+      requestId: 'request',
+      exitCode: 124,
+      signal: null,
+      timedOut: true,
+    });
   });
 
   it('preserves the original error when flushing rejected output fails', async () => {

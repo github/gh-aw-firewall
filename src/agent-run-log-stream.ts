@@ -1,13 +1,14 @@
 import execa from 'execa';
 import { AGENT_CONTAINER_NAME } from './constants';
 import { getLocalDockerEnv } from './docker-host';
-import type { CommandAttemptOutcome, ProtectedCommandOutputCapture } from './protected-command-output-capture';
+import type { ProtectedCommandOutputCapture } from './protected-command-output-capture';
+import type { AgentRuntimeOutcome } from './agent-runtime-start';
 import { createCredentialStop } from './agent-run-credential-stop';
 import { forwardStream } from './agent-run-output-forwarder';
 
 export interface AgentAttemptResult {
   exitCode: number;
-  outcome: Exclude<CommandAttemptOutcome, 'running'>;
+  outcome: AgentRuntimeOutcome;
 }
 
 export function streamAgentLogs(

@@ -4,6 +4,7 @@ import * as path from 'path';
 import { logger } from '../logger';
 import { assertPersistentDebugArtifactsIsolated } from '../enclave/mount-policy';
 import { runMainWorkflow } from '../cli-workflow';
+import { createAgentRuntimeOutcomeFinalizer } from '../agent-runtime-start';
 import { applyConfigFilePrecedence } from './preflight';
 import { validateOptions } from './validate-options';
 import { withEarlyStartupDiagnostics } from '../logs/early-startup-diagnostics';
@@ -76,11 +77,17 @@ export function createMainAction(getOptionValueSource: OptionSourceResolver) {
       startupExitState: {
         startedAt: Date.now(), lastProgressWrite: 'not-attempted', progressWriteFailures: 0,
       },
+      runtimeOutcome: createAgentRuntimeOutcomeFinalizer(config),
     };
 
     try {
       initializeStartupProgress(config, state);
+      const initialDockerHostPathPrefix = config.dockerHostPathPrefix;
+      state.runtimeOutcome?.clearPrior();
       await setupDockerHost(config);
+      if (config.dockerHostPathPrefix !== initialDockerHostPathPrefix) {
+        state.runtimeOutcome?.clearPrior();
+      }
       assertPersistentDebugArtifactsIsolated(config);
       state.commandOutputCapture = prepareProtectedCommandOutputCapture(config);
       if (state.commandOutputCapture) {

@@ -1,6 +1,7 @@
 import * as path from 'path';
 import { randomBytes } from 'crypto';
 import type { WorkflowDependencies } from '../cli-workflow';
+import type { AgentRuntimeOutcome } from '../agent-runtime-start';
 import type { ExternalAgentRuntimeBackend } from '../external-runtime-backend';
 import { getSafeHostGid, getSafeHostUid } from '../host-identity';
 import { logger } from '../logger';
@@ -331,7 +332,12 @@ export class NvxRuntimeBackend implements ExternalAgentRuntimeBackend {
         `[nvx] Agent command exited with code ${result.exitCode}` +
         (result.signal ? ` (${result.signal})` : ''),
       );
-      return { exitCode: result.exitCode };
+      const outcome: AgentRuntimeOutcome = this.stopped || result.category === 'cancelled'
+        ? 'cancelled'
+        : agentTimeoutMinutes !== undefined && (result.timedOut || result.category === 'timeout')
+          ? 'timed_out'
+          : 'exited';
+      return { exitCode: result.exitCode, outcome };
     } finally {
       this.activeExecution = undefined;
       this.abortController = undefined;

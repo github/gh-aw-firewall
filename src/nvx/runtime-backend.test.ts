@@ -191,7 +191,7 @@ describe('NvxRuntimeBackend', () => {
     await backend.start('/tmp/awf-work', ['example.com'], '/tmp/awf-work/logs', false, jest.fn(), jest.fn());
     const result = await backend.exec('/tmp/awf-work', ['example.com'], '/tmp/awf-work/logs', 10);
 
-    expect(result).toEqual({ exitCode: 42 });
+    expect(result).toEqual({ exitCode: 42, outcome: 'exited' });
     expect(snapshot.revalidate).toHaveBeenCalled();
     expect(createManager).toHaveBeenCalledTimes(1);
     const [managerConfig] = (createManager as unknown as jest.Mock).mock.calls[0];
@@ -343,5 +343,40 @@ describe('NvxRuntimeBackend', () => {
       '/usr/sbin/ip',
       ['awf-enclave-github-mcp'],
     );
+  });
+
+  it.each([
+    {
+      name: 'propagates timed_out on host timeout',
+      timeoutMinutes: 10,
+      execResult: { exitCode: 124, category: 'timeout' as const, timedOut: true },
+      expected: { exitCode: 124, outcome: 'timed_out' },
+    },
+    {
+      name: 'propagates cancelled on host cancellation',
+      timeoutMinutes: 10,
+      execResult: { exitCode: 130, category: 'cancelled' as const, timedOut: false },
+      expected: { exitCode: 130, outcome: 'cancelled' },
+    },
+    {
+      name: 'records exited when guest exits 124 without host timeout',
+      timeoutMinutes: 10,
+      execResult: { exitCode: 124, category: 'exit' as const, timedOut: false },
+      expected: { exitCode: 124, outcome: 'exited' },
+    },
+  ])('$name', async ({ timeoutMinutes, execResult, expected }) => {
+    const { dependencies, executeMock } = harness();
+    executeMock.mockResolvedValueOnce({
+      ...execResult,
+      signal: null,
+      rawStdoutTail: Buffer.alloc(0),
+      rawStderrTail: Buffer.alloc(0),
+    } as NvxOneShotExecutionResult);
+    const backend = nvxRuntimeTestHelpers.createBackendWithDependencies(nvxConfig(), dependencies);
+    await backend.start('/tmp/awf-work', ['example.com'], '/tmp/awf-work/logs', false, jest.fn(), jest.fn());
+
+    await expect(
+      backend.exec('/tmp/awf-work', ['example.com'], '/tmp/awf-work/logs', timeoutMinutes),
+    ).resolves.toEqual(expected);
   });
 });

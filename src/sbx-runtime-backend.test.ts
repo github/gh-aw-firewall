@@ -56,8 +56,8 @@ describe('SbxRuntimeBackend', () => {
     const dependencies = createDependencies();
     const backend = new SbxRuntimeBackend(config, dependencies);
     await backend.start(config.workDir, config.allowedDomains);
-    (dependencies.execInSandbox as jest.Mock).mockResolvedValue({ exitCode: 1 });
-    expect(await backend.exec(config.workDir, config.allowedDomains)).toEqual({ exitCode: 1 });
+    (dependencies.execInSandbox as jest.Mock).mockResolvedValue({ exitCode: 1, timedOut: false });
+    expect(await backend.exec(config.workDir, config.allowedDomains)).toEqual({ exitCode: 1, outcome: 'exited' });
     expect(dependencies.execInSandbox).toHaveBeenLastCalledWith(
       'awf-agent-created',
       withInputPreflight(config.agentCommand, config.inputDirs),
@@ -125,7 +125,7 @@ describe('SbxRuntimeBackend', () => {
         tty: true,
       }),
     );
-    expect(result).toEqual({ exitCode: 42 });
+    expect(result).toEqual({ exitCode: 42, outcome: 'exited' });
     expect(dependencies.execHostCommand).toHaveBeenNthCalledWith(
       1,
       'docker logs --tail 80 awf-api-proxy 2>&1',
@@ -226,5 +226,21 @@ describe('SbxRuntimeBackend', () => {
     await backend.collectDiagnostics();
 
     expect(dependencies.execHostCommand).not.toHaveBeenCalled();
+  });
+
+  it('propagates timed_out only on authoritative timeout and never infers it from exit code 124', async () => {
+    const dependencies = createDependencies({
+      execInSandbox: jest.fn()
+        .mockResolvedValueOnce({ exitCode: 0, timedOut: false }) // startup connectivity check
+        .mockResolvedValueOnce({ exitCode: 124, timedOut: true })
+        .mockResolvedValueOnce({ exitCode: 124, timedOut: false }),
+    });
+    const backend = new SbxRuntimeBackend(createConfig(), dependencies);
+    await backend.start('/tmp/awf-test', ['github.com']);
+
+    expect(await backend.exec('/tmp/awf-test', ['github.com'], undefined, 10))
+      .toEqual({ exitCode: 124, outcome: 'timed_out' });
+    expect(await backend.exec('/tmp/awf-test', ['github.com'], undefined, 10))
+      .toEqual({ exitCode: 124, outcome: 'exited' });
   });
 });

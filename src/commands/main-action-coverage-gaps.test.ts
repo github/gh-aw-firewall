@@ -205,7 +205,7 @@ describe('createMainAction coverage gaps', () => {
         containerRuntime: 'docker',
       } as unknown as import('../types').WrapperConfig;
       mockedValidateOptions.validateOptions.mockReturnValue(dockerConfig);
-      mockedDockerManager.runAgentCommand.mockResolvedValue({ exitCode: 0, blockedDomains: [] });
+      mockedDockerManager.runAgentCommand.mockResolvedValue({ exitCode: 0, outcome: 'exited', blockedDomains: [] });
       mockedCliWorkflow.runMainWorkflow.mockImplementation(async (_config, deps) => {
         const result = await deps.runAgentCommand('/tmp/awf-test', ['github.com'], undefined, 5);
         return result.exitCode;

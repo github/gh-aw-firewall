@@ -6,6 +6,8 @@ interface SignalHandlerDependencies {
   getContainersStarted: () => boolean;
   /** Whether to preserve containers on exit (--keep-containers flag). */
   keepContainers: boolean;
+  /** Runs synchronously when a termination signal arrives, before teardown begins. */
+  onSignal?: (signal: 'SIGINT' | 'SIGTERM', exitCode: number) => void;
   /** Fast-kills the agent container before the slower compose-down cleanup. */
   fastKillAgentContainer: () => Promise<void>;
   /** Runs the full cleanup sequence (stop containers, remove host iptables rules, etc.). */
@@ -25,45 +27,35 @@ interface SignalHandlerDependencies {
 export function registerSignalHandlers({
   getContainersStarted,
   keepContainers,
+  onSignal,
   fastKillAgentContainer,
   performCleanup,
   cleanupRouting,
 }: SignalHandlerDependencies): void {
-  process.on('SIGINT', () => {
+  const handleSignal = (signal: 'SIGINT' | 'SIGTERM', exitCode: number): void => {
+    try {
+      onSignal?.(signal, exitCode);
+    } catch {
+      // Signal pre-hook failure must not prevent teardown or change exit status.
+    }
     (async () => {
       try {
         if (getContainersStarted() && !keepContainers) {
           await fastKillAgentContainer();
         }
-        await performCleanup('SIGINT');
+        await performCleanup(signal);
       } finally {
         try {
           cleanupRouting();
         } catch {
           // Cleanup failure must not change the signal exit status.
         }
-        console.error(`Process exiting with code: 130`);
-        process.exit(130); // Standard exit code for SIGINT
+        console.error(`Process exiting with code: ${exitCode}`);
+        process.exit(exitCode);
       }
     })().catch(() => undefined);
-  });
+  };
 
-  process.on('SIGTERM', () => {
-    (async () => {
-      try {
-        if (getContainersStarted() && !keepContainers) {
-          await fastKillAgentContainer();
-        }
-        await performCleanup('SIGTERM');
-      } finally {
-        try {
-          cleanupRouting();
-        } catch {
-          // Cleanup failure must not change the signal exit status.
-        }
-        console.error(`Process exiting with code: 143`);
-        process.exit(143); // Standard exit code for SIGTERM
-      }
-    })().catch(() => undefined);
-  });
+  process.on('SIGINT', () => handleSignal('SIGINT', 130));
+  process.on('SIGTERM', () => handleSignal('SIGTERM', 143));
 }

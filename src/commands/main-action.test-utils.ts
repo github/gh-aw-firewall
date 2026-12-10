@@ -135,7 +135,11 @@ export function describeMainAction(tests: (context: MainActionSuiteContext) => v
 
     beforeEach(() => {
       mockedEnclaveManager.prepareEnclaves.mockResolvedValue(undefined);
-      mocks.mockedDockerManager.runAgentCommand.mockResolvedValue({ exitCode: 0, blockedDomains: [] });
+      mocks.mockedDockerManager.runAgentCommand.mockResolvedValue({
+        exitCode: 0,
+        outcome: 'exited',
+        blockedDomains: [],
+      });
       mocks.mockedRedactSecrets.deriveSensitiveEndpointForms.mockImplementation((domains?: string[]) =>
         domains ?? []
       );

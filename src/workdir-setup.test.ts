@@ -116,8 +116,8 @@ describe('prepareWorkDirectories', () => {
       expect(fs.statSync(logPaths.apiProxyLogs).isDirectory()).toBe(true);
     });
 
-    it('creates a private runtime marker directory only when timeout steering can be used', () => {
-      const config = buildConfig({ enableApiProxy: true, agentTimeout: 10 });
+    it('creates a private runtime marker directory even when agentTimeout is unset', () => {
+      const config = buildConfig({ enableApiProxy: false, agentTimeout: undefined });
       const logPaths = resolveLogPaths(config);
       const runtimeDir = path.join(logPaths.apiProxyLogs, 'agent-runtime');
 
@@ -125,6 +125,19 @@ describe('prepareWorkDirectories', () => {
 
       expect(fs.statSync(runtimeDir).isDirectory()).toBe(true);
       expect(fs.statSync(runtimeDir).mode & 0o777).toBe(0o700);
+    });
+
+    it('degrades with a warning when agent-runtime is a stale symlink instead of aborting startup', () => {
+      const config = buildConfig({ enableApiProxy: false, agentTimeout: undefined });
+      const logPaths = resolveLogPaths(config);
+      const outsideTarget = path.join(config.workDir, 'outside-target');
+      fs.mkdirSync(logPaths.apiProxyLogs, { recursive: true });
+      fs.mkdirSync(outsideTarget, { recursive: true });
+      fs.symlinkSync(outsideTarget, path.join(logPaths.apiProxyLogs, 'agent-runtime'));
+
+      expect(() => prepareWorkDirectories(config, logPaths)).not.toThrow();
+      expect(fs.lstatSync(path.join(logPaths.apiProxyLogs, 'agent-runtime')).isSymbolicLink()).toBe(true);
+      expect(fs.readdirSync(outsideTarget)).toEqual([]);
     });
 
     it('creates cli-proxy logs directory', () => {

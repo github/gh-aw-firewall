@@ -23,7 +23,7 @@ export async function execInSandbox(
     environment?: Record<string, string>;
     tty?: boolean;
   },
-): Promise<{ exitCode: number }> {
+): Promise<{ exitCode: number; timedOut?: boolean }> {
   logger.info(
     `Executing in sandbox "${name}"` +
       `${options?.workDir ? ` (workdir: ${options.workDir})` : ''}` +
@@ -56,20 +56,23 @@ export async function execInSandbox(
     });
 
     const exitCode = result.exitCode ?? 1;
+    const timedOut = Boolean(result.timedOut);
 
-    if (exitCode === 0) {
+    if (timedOut) {
+      logger.error(`Sandbox command timed out after ${options?.timeoutMinutes} minutes`);
+    } else if (exitCode === 0) {
       logger.info(`Sandbox command completed successfully`);
     } else {
       logger.warn(`Sandbox command exited with code ${exitCode}`);
     }
 
-    return { exitCode };
+    return { exitCode, timedOut };
   } catch (error: any) {
     if (error.timedOut) {
       logger.error(`Sandbox command timed out after ${options?.timeoutMinutes} minutes`);
-      return { exitCode: 124 }; // match timeout convention
+      return { exitCode: 124, timedOut: true }; // match timeout convention
     }
     logger.error(`Sandbox exec failed: ${error.message}`);
-    return { exitCode: 1 };
+    return { exitCode: 1, timedOut: false };
   }
 }

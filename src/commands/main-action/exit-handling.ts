@@ -1,5 +1,6 @@
 import { logger } from '../../logger';
 import type { WrapperConfig } from '../../types';
+import type { AgentRuntimeOutcomeFinalizer } from '../../agent-runtime-start';
 import type { ExternalAgentRuntimeBackend } from '../../external-runtime-backend';
 import type { ProtectedCommandOutputCapture } from '../../protected-command-output-capture';
 import { cleanupRoutingState, RoutingFailureExitError } from '../../routing/bootstrap';
@@ -19,6 +20,7 @@ export interface MainActionLifecycleState {
   hostIptablesSetup: boolean;
   externalRuntimeBackend?: ExternalAgentRuntimeBackend;
   commandOutputCapture?: ProtectedCommandOutputCapture;
+  runtimeOutcome?: AgentRuntimeOutcomeFinalizer;
   cloudHypervisorPrimaryPreflightPassed: boolean;
   performCleanup: (signal?: string) => Promise<void>;
   startupExitState: StartupExitState;

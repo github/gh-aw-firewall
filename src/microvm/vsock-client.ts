@@ -46,6 +46,7 @@ export interface GuestExecutionResult {
   readonly exitCode: number;
   readonly signal: string | null;
   readonly timedOut: boolean;
+  readonly hostTimedOut?: boolean;
 }
 
 function socketFailure(error: NodeJS.ErrnoException): GuestTransportError {

@@ -708,7 +708,7 @@ describe('Cloud Hypervisor runtime backend', () => {
       await backend.start('/tmp/awf', ['github.com']);
       const execution = backend.exec('/tmp/awf', ['github.com'], undefined, 1);
       stdin.end('input');
-      await expect(execution).resolves.toEqual({ exitCode: 23 });
+      await expect(execution).resolves.toEqual({ exitCode: 23, outcome: 'exited' });
       await backend.stop();
 
       expect(order).toEqual([
@@ -776,7 +776,7 @@ describe('Cloud Hypervisor runtime backend', () => {
       await backend.start('/tmp/awf', ['github.com']);
       const execution = backend.exec('/tmp/awf', ['github.com']);
       stdin.end();
-      await expect(execution).resolves.toEqual({ exitCode: 23 });
+      await expect(execution).resolves.toEqual({ exitCode: 23, outcome: 'exited' });
 
       expect(manager.collectGuestOutputAudit).toHaveBeenCalledWith(
         '/tmp/audit/cloud-hypervisor',
@@ -1092,7 +1092,7 @@ describe('Cloud Hypervisor runtime backend', () => {
       const execution = backend.exec('/tmp/awf', ['github.com']);
       stdin.end();
 
-      await expect(execution).resolves.toEqual({ exitCode: 23 });
+      await expect(execution).resolves.toEqual({ exitCode: 23, outcome: 'exited' });
       expect(deps.createManager).toHaveBeenCalledTimes(1);
       expect(deps.sleep).not.toHaveBeenCalled();
     });
@@ -1214,7 +1214,7 @@ describe('Cloud Hypervisor runtime backend', () => {
       const execution = backend.exec('/tmp/awf', ['github.com']);
 
       await backend.stop();
-      await expect(execution).resolves.toEqual({ exitCode: 130 });
+      await expect(execution).resolves.toEqual({ exitCode: 130, outcome: 'cancelled' });
       await backend.stop();
       expect(manager.cancel).toHaveBeenCalledWith(
         'AWF cleanup',
@@ -1233,7 +1233,7 @@ describe('Cloud Hypervisor runtime backend', () => {
       stdin.write('input');
       await new Promise<void>((resolve) => setImmediate(resolve));
 
-      await expect(execution).resolves.toEqual({ exitCode: 23 });
+      await expect(execution).resolves.toEqual({ exitCode: 23, outcome: 'exited' });
       expect(deps.logger.warn).toHaveBeenCalledWith(
         expect.stringContaining('stdin forwarding failed'),
       );
@@ -1241,6 +1241,32 @@ describe('Cloud Hypervisor runtime backend', () => {
         'stdin forwarding failure',
         expect.stringMatching(/^agent-/),
       );
+      await backend.stop();
+    });
+
+    it('propagates timed_out only on authoritative host timeout and not on guest-only timeout or bare exit 124', async () => {
+      const { manager, deps, stdin } = harness();
+      const backend = createBackend(config(), deps);
+      await backend.start('/tmp/awf', ['github.com']);
+      manager.execute
+        .mockReset()
+        .mockResolvedValueOnce({
+          requestId: 'agent-1', exitCode: 124, signal: null, timedOut: true, hostTimedOut: true,
+        })
+        .mockResolvedValueOnce({
+          requestId: 'agent-2', exitCode: 124, signal: null, timedOut: true, hostTimedOut: false,
+        })
+        .mockResolvedValueOnce({
+          requestId: 'agent-3', exitCode: 124, signal: null, timedOut: false,
+        });
+      stdin.end();
+
+      await expect(backend.exec('/tmp/awf', ['github.com'], undefined, 5))
+        .resolves.toEqual({ exitCode: 124, outcome: 'timed_out' });
+      await expect(backend.exec('/tmp/awf', ['github.com'], undefined, 5))
+        .resolves.toEqual({ exitCode: 124, outcome: 'exited' });
+      await expect(backend.exec('/tmp/awf', ['github.com'], undefined, 5))
+        .resolves.toEqual({ exitCode: 124, outcome: 'exited' });
       await backend.stop();
     });
 

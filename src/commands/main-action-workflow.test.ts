@@ -383,7 +383,7 @@ describeMainAction(({
         ]),
       } as unknown as import('../types').WrapperConfig;
       mockedValidateOptions.validateOptions.mockReturnValue(config);
-      mockedDockerManager.runAgentCommand.mockResolvedValue({ exitCode: 42, blockedDomains: [] });
+      mockedDockerManager.runAgentCommand.mockResolvedValue({ exitCode: 42, outcome: 'exited', blockedDomains: [] });
       mockedCliWorkflow.runMainWorkflow.mockImplementation(async (_config, dependencies) => {
         const result = await dependencies.runAgentCommand('/tmp/awf-test', ['github.com']);
         return result.exitCode;

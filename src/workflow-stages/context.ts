@@ -1,6 +1,7 @@
 import type { WrapperConfig, ModelRoutingBootstrapState } from '../types';
 import type { HostAccessConfig, CliProxyHostConfig } from '../host-iptables';
 import type { ProtectedCommandOutputCapture } from '../protected-command-output-capture';
+import type { AgentRuntimeOutcome } from '../agent-runtime-start';
 import type { HarnessProbe } from '../model-information-contract/harness-observation';
 import type { HostPreflightReporter } from '../cloud-hypervisor/host-preflight-progress';
 import type { NetworkAddressing } from '../network-subnet';
@@ -33,7 +34,7 @@ export interface WorkflowDependencies {
     proxyLogsDir?: string,
     agentTimeoutMinutes?: number,
     commandOutputCapture?: ProtectedCommandOutputCapture,
-  ) => Promise<{ exitCode: number }>;
+  ) => Promise<{ exitCode: number; outcome?: AgentRuntimeOutcome }>;
   collectDiagnosticLogs?: (workDir: string) => Promise<void>;
   /** Trusted unified enclave preflight and staging. */
   prepareEnclaves?: (config: WrapperConfig) => Promise<void>;

@@ -6,7 +6,10 @@ import { isAgentExternallyKilled, markAgentExternallyKilled } from './container-
 import { isGvisorRuntime } from './container-runtime';
 import { reportSquidBlocks } from './squid-block-report';
 import type { ProtectedCommandOutputCapture } from './protected-command-output-capture';
-import { ensureAgentRuntimeStartMarker } from './agent-runtime-start';
+import {
+  ensureAgentRuntimeStartMarker,
+  type AgentRuntimeOutcome,
+} from './agent-runtime-start';
 import { streamAgentLogs, type AgentAttemptResult } from './agent-run-log-stream';
 
 const GVISOR_RETRYABLE_AGENT_EXIT_CODES = new Set([134, 139]);
@@ -101,7 +104,7 @@ export async function runAgentCommand(
   containerRuntime?: string,
   commandOutputCapture?: ProtectedCommandOutputCapture,
   dockerHostPathPrefix?: string,
-): Promise<{ exitCode: number; blockedDomains: string[] }> {
+): Promise<{ exitCode: number; outcome: AgentRuntimeOutcome; blockedDomains: string[] }> {
   logger.info('Executing agent command...');
 
   try {
@@ -177,7 +180,7 @@ export async function runAgentCommand(
     if (isAgentExternallyKilled()) {
       logger.debug('Agent was externally killed, skipping post-run analysis');
       commandOutputCapture?.finishCommand(exitCode || 143, 'cancelled');
-      return { exitCode: exitCode || 143, blockedDomains: [] };
+      return { exitCode: exitCode || 143, outcome: 'cancelled', blockedDomains: [] };
     }
 
     commandOutputCapture?.finishCommand(
@@ -187,7 +190,7 @@ export async function runAgentCommand(
     logger.debug(`Agent exit code: ${exitCode}`);
 
     const blockedDomains = await reportSquidBlocks(workDir, allowedDomains, exitCode, proxyLogsDir);
-    return { exitCode, blockedDomains };
+    return { exitCode, outcome: attemptResult.outcome, blockedDomains };
   } catch (error) {
     logger.error('Failed to run agent command:', error);
     throw error;

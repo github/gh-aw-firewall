@@ -174,7 +174,13 @@ export class VsockPendingExecution {
     clearTimeout(pending.cancellation);
     this.pending = undefined;
     if (pending.hostTimedOut || frame.timedOut) {
-      pending.resolve({ requestId: frame.requestId, exitCode: 124, signal: frame.signal, timedOut: true });
+      pending.resolve({
+        requestId: frame.requestId,
+        exitCode: 124,
+        signal: frame.signal,
+        timedOut: true,
+        ...(pending.hostTimedOut ? { hostTimedOut: true } : {}),
+      });
       return;
     }
     pending.resolve({

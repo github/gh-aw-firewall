@@ -99,7 +99,7 @@ describeMainAction(({
     await expect(mockedEnclaveManager.prepareEnclaves(MAIN_ACTION_STUB_CONFIG))
       .resolves.toBeUndefined();
     await expect(mockedDockerManager.runAgentCommand('/synthetic/awf-test', ['github.com']))
-      .resolves.toEqual({ exitCode: 0, blockedDomains: [] });
+      .resolves.toEqual({ exitCode: 0, outcome: 'exited', blockedDomains: [] });
     expect(mockedRedactSecrets.deriveSensitiveEndpointForms()).toEqual([]);
     expect(mockedRedactSecrets.deriveSensitiveEndpointForms(['private.example']))
       .toEqual(['private.example']);
@@ -108,7 +108,11 @@ describeMainAction(({
     previousExitSpy = platformHarness.processExitSpy;
     if (testCase === 1) {
       mockedEnclaveManager.prepareEnclaves.mockRejectedValue(new Error('overridden'));
-      mockedDockerManager.runAgentCommand.mockResolvedValue({ exitCode: 42, blockedDomains: ['example.com'] });
+      mockedDockerManager.runAgentCommand.mockResolvedValue({
+        exitCode: 42,
+        outcome: 'exited',
+        blockedDomains: ['example.com'],
+      });
       mockedRedactSecrets.deriveSensitiveEndpointForms.mockReturnValue(['overridden']);
       mockedRedactSecrets.redactSensitiveValues.mockReturnValue('overridden');
     }
