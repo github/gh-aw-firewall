@@ -1,7 +1,5 @@
 import { CLI_PROXY_CONTAINER_NAME } from '../constants';
-import { EXTERNAL_BRIDGE_NAME, NETWORK_SUBNET, SQUID_PORT } from '../config/network-policy';
-import { isValidIPv4, isValidIPv6 } from '../domain-utils';
-import { parseDifcProxyHost } from '../host-env';
+import { SQUID_PORT } from '../config/network-policy';
 import { assignImageSource } from '../image-tag';
 import { getSafeHostGid, getSafeHostUid } from '../host-identity';
 import { logger } from '../logger';
@@ -10,6 +8,11 @@ import { NetworkConfig, ImageBuildConfig } from './squid-service';
 import { applyHostPathPrefixToVolumes } from './host-path-prefix';
 import { buildContainerSecurityHardening } from './service-security';
 import { buildNoProxyEnv } from './no-proxy-utils';
+import { buildCliProxyEgressRelayService } from './cli-proxy-egress-relay-service';
+import { CLI_PROXY_EGRESS_SERVICE_NAME, resolveCliProxyUpstream } from './cli-proxy-upstream';
+
+export { isExternalDifcProxyHost, normalizeLoopbackDifcHost } from './cli-proxy-upstream';
+export { CLI_PROXY_EGRESS_SERVICE_NAME } from './cli-proxy-upstream';
 
 interface CliProxyBuildResult {
   /** The cli-proxy service definition to add to Docker Compose services. */
@@ -23,7 +26,6 @@ interface CliProxyBuildResult {
   agentEnvAdditions: Record<string, string>;
 }
 
-export const CLI_PROXY_EGRESS_SERVICE_NAME = 'cli-proxy-egress';
 export const CLI_PROXY_AUTH_PLACEHOLDER = 'awf-cli-proxy-placeholder';
 
 interface CliProxyServiceParams {
@@ -31,82 +33,6 @@ interface CliProxyServiceParams {
   networkConfig: NetworkConfig;
   cliProxyLogsPath: string;
   imageConfig: ImageBuildConfig;
-}
-
-/**
- * Returns true when `ip` (a dotted-quad IPv4 literal) falls inside `cidr`
- * (e.g. `172.30.0.0/24`). Used to recognize a DIFC proxy that was given a
- * static address on `awf-net` itself — such a host is a Compose sibling, not
- * an external endpoint, regardless of it being spelled as an IP literal.
- */
-function isIPv4InCidr(ip: string, cidr: string): boolean {
-  const [rangeIp, prefixLenStr] = cidr.split('/');
-  const prefixLen = Number(prefixLenStr);
-  const toInt = (addr: string): number | null => {
-    const octets = addr.split('.').map(Number);
-    if (octets.length !== 4 || octets.some((o) => Number.isNaN(o) || o < 0 || o > 255)) return null;
-    return octets.reduce((acc, o) => (acc << 8) + o, 0) >>> 0;
-  };
-  const ipInt = toInt(ip);
-  const rangeInt = toInt(rangeIp);
-  if (ipInt === null || rangeInt === null || Number.isNaN(prefixLen)) return false;
-  const mask = prefixLen === 0 ? 0 : (0xffffffff << (32 - prefixLen)) >>> 0;
-  return (ipInt & mask) === (rangeInt & mask);
-}
-
-/**
- * Rewrites a DIFC proxy host that refers to the cli-proxy container's own
- * loopback interface (`localhost`, `127.0.0.0/8`, `::1`) to
- * `host.docker.internal`.
- *
- * `tcp-tunnel.js` binds `localhost:<port>` inside the cli-proxy container and
- * forwards to `AWF_DIFC_PROXY_HOST`. If that host were left as a loopback
- * literal, the tunnel would dial itself instead of the runner-host proxy it
- * is meant to reach — a self-connect, not a route to the host. Any loopback
- * spelling can only sensibly mean "the DIFC proxy on the runner host", so it
- * is normalized to the host gateway name rather than merely classified as
- * external.
- */
-export function normalizeLoopbackDifcHost(host: string): string {
-  const normalized = host.trim().toLowerCase();
-  if (normalized === 'localhost' || normalized === '::1' || normalized.startsWith('127.')) {
-    return 'host.docker.internal';
-  }
-  return host;
-}
-
-/**
- * Returns true when the DIFC proxy lives outside the AWF Compose project — on
- * the runner host (`host.docker.internal`, a bare non-`awf-net` IP) or behind
- * a public DNS name — rather than as a sibling container attached to
- * `awf-net`.
- *
- * In network-isolation mode `awf-net` is `internal: true`, so an external DIFC
- * endpoint must be reached through a credential-free fixed-target relay. The
- * credential-bearing cli-proxy itself must remain on `awf-net`.
- *
- * Callers must pass the host through {@link normalizeLoopbackDifcHost} first
- * so loopback spellings are already resolved to `host.docker.internal`.
- *
- * Caveat: a single-label host (no dot, e.g. `difcproxy`) is always treated as
- * an attached sibling. A genuinely external DIFC proxy addressed by a bare,
- * search-domain-resolved DNS label would be misclassified and remain
- * unreachable — that host must be given a dotted name (or a literal IP
- * outside `awf-net`'s subnet) to be recognized as external.
- *
- * `subnet` defaults to the fixed policy `NETWORK_SUBNET`, but callers must
- * pass the effective (possibly `--network-subnet`-relocated) subnet so an IP
- * literal inside a relocated `awf-net` is still recognized as an attached
- * sibling rather than misclassified as external.
- */
-export function isExternalDifcProxyHost(host: string, subnet: string = NETWORK_SUBNET): boolean {
-  const normalized = host.trim().toLowerCase();
-  if (!normalized) return false;
-  if (isValidIPv4(normalized)) return !isIPv4InCidr(normalized, subnet);
-  if (isValidIPv6(normalized)) return true;
-  // Dotted names (host.docker.internal, difc.example.com) resolve outside the
-  // Compose project; bare labels are Docker service/container names.
-  return normalized.includes('.');
 }
 
 /**
@@ -123,15 +49,12 @@ export function buildCliProxyService(params: CliProxyServiceParams): CliProxyBui
 
   const cliProxyIp = networkConfig.cliProxyIp;
 
-  // Parse host:port from difcProxyHost (supports IPv6, e.g. [::1]:18443).
-  // Loopback spellings refer to the cli-proxy container's own interface, not
-  // the runner host, so normalize them before use anywhere below (env vars,
-  // network attachment classification).
-  const { host: parsedDifcProxyHost, port: difcProxyPort } = parseDifcProxyHost(config.difcProxyHost);
-  const difcProxyHost = normalizeLoopbackDifcHost(parsedDifcProxyHost);
-  const needsEgressRelay =
-    !!config.networkIsolation && isExternalDifcProxyHost(difcProxyHost, networkConfig.subnet);
-  const cliProxyUpstreamHost = needsEgressRelay ? CLI_PROXY_EGRESS_SERVICE_NAME : difcProxyHost;
+  const {
+    difcProxyHost,
+    difcProxyPort,
+    needsEgressRelay,
+    cliProxyUpstreamHost,
+  } = resolveCliProxyUpstream(config.difcProxyHost, config.networkIsolation, networkConfig.subnet);
 
   // --- CLI proxy HTTP server (Node.js + gh CLI) ---
   // Connects to external DIFC proxy via TCP tunnel for TLS hostname matching.
@@ -212,41 +135,9 @@ export function buildCliProxyService(params: CliProxyServiceParams): CliProxyBui
   });
   if (useGHCR && resolveImage) cliProxyService.image = resolveImage('cli-proxy');
 
-  let relayService: any;
-  if (needsEgressRelay) {
-    relayService = {
-      container_name: 'awf-cli-proxy-egress',
-      networks: {
-        'awf-net': {},
-        [EXTERNAL_BRIDGE_NAME]: {},
-      },
-      extra_hosts: { 'host.docker.internal': 'host-gateway' },
-      environment: {
-        AWF_CLI_PROXY_RELAY_ONLY: '1',
-        AWF_DIFC_PROXY_HOST: difcProxyHost,
-        AWF_DIFC_PROXY_PORT: difcProxyPort,
-      },
-      healthcheck: {
-        test: [
-          'CMD',
-          'node',
-          '-e',
-          `const s=require('net').connect(${difcProxyPort},'127.0.0.1',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1))`,
-        ],
-        interval: '5s',
-        timeout: '3s',
-        retries: 5,
-        start_period: '5s',
-      },
-      read_only: true,
-      ...buildContainerSecurityHardening({ memLimit: '64m', pidsLimit: 20, cpuShares: 128 }),
-      stop_grace_period: '2s',
-    };
-    assignImageSource(relayService, {
-      useGHCR, registry, imageName: 'cli-proxy', parsedTag, projectRoot, containerDir: 'cli-proxy',
-    });
-    if (useGHCR && resolveImage) relayService.image = resolveImage('cli-proxy');
-  }
+  const relayService = needsEgressRelay
+    ? buildCliProxyEgressRelayService({ difcProxyHost, difcProxyPort, imageConfig })
+    : undefined;
 
   // Tell the agent how to reach the CLI proxy (use cli-proxy's own IP)
   const agentEnvAdditions: Record<string, string> = {
