@@ -571,8 +571,16 @@ jobs:
           OPENAI_API_KEY: ${{ matrix.agent == 'codex' && (secrets.CODEX_API_KEY || secrets.OPENAI_API_KEY) || '' }}
           ANTHROPIC_API_KEY: ${{ matrix.agent == 'claude' && secrets.ANTHROPIC_API_KEY || '' }}
         run: |
-          sudo --preserve-env=AGENT,RUNTIME,SOURCE_SHA,GH_TOKEN,COPILOT_GITHUB_TOKEN,OPENAI_API_KEY,ANTHROPIC_API_KEY,ACTIONS_ID_TOKEN_REQUEST_URL,ACTIONS_ID_TOKEN_REQUEST_TOKEN,GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_WORKSPACE,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT,GITHUB_EVENT_NAME,GITHUB_REF,GITHUB_SHA,GITHUB_WORKFLOW_REF,GITHUB_WORKFLOW_SHA,RUNNER_ENVIRONMENT,ImageOS,RUNNER_TEMP,RUNNER_TOOL_CACHE,AGENT_TOOLSDIRECTORY \
-            "$(command -v node)" scripts/ci/run-enclave-agent-regression.js
+          if sudo --preserve-env=AGENT,RUNTIME,SOURCE_SHA,GH_TOKEN,COPILOT_GITHUB_TOKEN,OPENAI_API_KEY,ANTHROPIC_API_KEY,ACTIONS_ID_TOKEN_REQUEST_URL,ACTIONS_ID_TOKEN_REQUEST_TOKEN,GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_WORKSPACE,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT,GITHUB_EVENT_NAME,GITHUB_REF,GITHUB_SHA,GITHUB_WORKFLOW_REF,GITHUB_WORKFLOW_SHA,RUNNER_ENVIRONMENT,ImageOS,RUNNER_TEMP,RUNNER_TOOL_CACHE,AGENT_TOOLSDIRECTORY \
+            "$(command -v node)" scripts/ci/run-enclave-agent-regression.js; then
+            :
+          else
+            status=$?
+            if [ "$RUNTIME" = cloud-hypervisor ]; then
+              echo 'AWF_ENCLAVE_REGRESSION_STEP {"gate":"entrypoint","reason":"nonzero-exit"}' >&2
+            fi
+            exit "$status"
+          fi
       - name: Collect protected public enclave diagnostics
         if: always()
         env:

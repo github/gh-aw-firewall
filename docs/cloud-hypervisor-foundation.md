@@ -358,6 +358,13 @@ If subsequent invocation collection fails, `startup.json` remains separate from
 `collection-status.txt`; successful collection alone does not establish startup
 or inference success.
 
+Before the harness can create its startup record, `AWF_ENCLAVE_REGRESSION_PREFLIGHT`
+reports a fixed gate and reason for runner validation or harness setup failures,
+without paths, credentials, or exception text. If the Cloud Hypervisor step exits
+nonzero, `AWF_ENCLAVE_REGRESSION_STEP` additionally reports an `entrypoint` /
+`nonzero-exit` fallback. This fallback does not identify the first failing gate;
+prefer the preflight, startup, and finalization classifications when available.
+
 Before the startup record exists, the CLI emits a bounded
 `AWF_EARLY_STARTUP_FAILURE` marker containing only a version, fixed phase
 (`configuration`, `validation`, or `backend-selection`), and allowlisted reason.

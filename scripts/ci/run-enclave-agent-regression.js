@@ -247,23 +247,42 @@ function assertCleanup(workDir, auditDir) {
   }
 }
 
-async function main(environment = process.env) {
+function prepareRegression(environment) {
   const { AGENT: agent, RUNTIME: runtime, SOURCE_SHA: source } = environment;
-  if (process.getuid() !== 0 || !ENGINES[agent] || !environment[ENGINES[agent].credential]
-    || environment.GITHUB_ACTIONS !== 'true' || environment.RUNNER_ENVIRONMENT !== 'github-hosted') {
-    throw new Error('Enclave regression requires a hosted Linux runner and the selected provider credential');
+  let gate = 'runner';
+  let reason = 'unknown';
+  try {
+    if (process.getuid() !== 0) { reason = 'not-root'; throw new Error(); }
+    if (!ENGINES[agent]) { reason = 'invalid-agent'; throw new Error(); }
+    if (!environment[ENGINES[agent].credential]) { reason = 'missing-credential'; throw new Error(); }
+    if (environment.GITHUB_ACTIONS !== 'true' || environment.RUNNER_ENVIRONMENT !== 'github-hosted') {
+      reason = 'not-hosted-runner'; throw new Error();
+    }
+    gate = 'temporary-directory';
+    reason = 'setup-failed';
+    const workspace = environment.GITHUB_WORKSPACE;
+    const directory = fs.mkdtempSync(path.join(environment.RUNNER_TEMP, 'awf-enclave-regression-'));
+    fs.chmodSync(directory, 0o700);
+    const workDir = path.join(directory, 'work');
+    gate = 'stop-file';
+    const stop = path.join(workspace, '.awf-enclave-regression-stop');
+    fs.mkdirSync(path.dirname(stop), { recursive: true, mode: 0o700 });
+    fs.rmSync(stop, { force: true });
+    gate = 'identity';
+    const identity = `gh-aw-${environment.GITHUB_RUN_ID}-${environment.GITHUB_RUN_ATTEMPT}-enclave-regression`;
+    const capability = randomBytes(32).toString('hex');
+    const gatewayKey = randomBytes(36).toString('base64url');
+    const ready = `AWF_DOCKER_PRIMARY_READY_${randomBytes(24).toString('hex')}`;
+    return { agent, runtime, source, workspace, directory, workDir, stop, identity, capability, gatewayKey, ready };
+  } catch {
+    process.stderr.write(`AWF_ENCLAVE_REGRESSION_PREFLIGHT ${JSON.stringify({ gate, reason })}\n`);
+    throw new Error('Enclave regression preflight failed');
   }
-  const workspace = environment.GITHUB_WORKSPACE;
-  const directory = fs.mkdtempSync(path.join(environment.RUNNER_TEMP, 'awf-enclave-regression-'));
-  fs.chmodSync(directory, 0o700);
-  const workDir = path.join(directory, 'work');
-  const stop = path.join(workspace, '.awf-enclave-regression-stop');
-  fs.mkdirSync(path.dirname(stop), { recursive: true, mode: 0o700 });
-  fs.rmSync(stop, { force: true });
-  const identity = `gh-aw-${environment.GITHUB_RUN_ID}-${environment.GITHUB_RUN_ATTEMPT}-enclave-regression`;
-  const capability = randomBytes(32).toString('hex');
-  const gatewayKey = randomBytes(36).toString('base64url');
-  const ready = `AWF_DOCKER_PRIMARY_READY_${randomBytes(24).toString('hex')}`;
+}
+
+async function main(environment = process.env) {
+  const { agent, runtime, source, workspace, directory, workDir, stop, identity, capability, gatewayKey, ready } =
+    prepareRegression(environment);
   const stdout = path.join(directory, 'awf.stdout.log');
   const stderr = path.join(directory, 'awf.stderr.log');
   const startupErrorFile = path.join(directory, 'proxy-logs', 'awf-startup-error.json');

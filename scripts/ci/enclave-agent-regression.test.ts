@@ -13,7 +13,7 @@ import { removeWorkDirectories } from '../../src/artifact-preservation';
 import { buildMinimalBuildConfigInput } from '../../src/test-helpers/build-config.test-utils';
 
 /* eslint-disable @typescript-eslint/no-require-imports */
-const { configuration, probe, assertAudit } = require('./run-enclave-agent-regression');
+const { configuration, probe, assertAudit, main } = require('./run-enclave-agent-regression');
 const live = require('./cloud-hypervisor-enclave-live-smoke');
 const collector = require('./collect-enclave-smoke-debug.cjs');
 const { createProtectedAuditLog } = require('../../containers/bounded-execution/protected-audit');
@@ -111,6 +111,56 @@ it('fans out six real enclave agents from exactly the broader matrix shared buil
   expect(run.env?.OPENAI_API_KEY).toContain("matrix.agent == 'codex'");
   expect(run.env?.ANTHROPIC_API_KEY).toContain("matrix.agent == 'claude'");
   expect(run.env?.COPILOT_GITHUB_TOKEN).toContain("matrix.agent == 'copilot'");
+});
+
+it.each([['cloud-hypervisor', 73, true], ['docker', 73, false], ['cloud-hypervisor', 0, false]] as const)(
+  'preserves the entrypoint exit status and emits only the Cloud Hypervisor failure fallback',
+  (runtime, status, marker) => {
+    const script = find('Run real coding agent inside enclave').run!;
+    const result = spawnSync('bash', ['-c', `sudo() { return ${status}; }\n${script}`], {
+      encoding: 'utf8', env: { ...process.env, RUNTIME: runtime },
+    });
+    expect(result.status).toBe(status);
+    expect(result.stderr).toBe(marker
+      ? 'AWF_ENCLAVE_REGRESSION_STEP {"gate":"entrypoint","reason":"nonzero-exit"}\n' : '');
+  },
+);
+
+describe('enclave regression preflight classification', () => {
+  let directory: string;
+  let stderr: jest.SpyInstance;
+  beforeEach(() => {
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-regression-preflight-'));
+    jest.spyOn(process, 'getuid').mockReturnValue(0);
+    stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  it.each([
+    [{ AGENT: 'invalid' }, 'runner', 'invalid-agent'],
+    [{ COPILOT_GITHUB_TOKEN: '' }, 'runner', 'missing-credential'],
+    [{ RUNNER_ENVIRONMENT: 'self-hosted' }, 'runner', 'not-hosted-runner'],
+    [{ RUNNER_TEMP: '/missing/PRIVATE_PATH' }, 'temporary-directory', 'setup-failed'],
+    [{ GITHUB_WORKSPACE: undefined }, 'stop-file', 'setup-failed'],
+  ])('emits a bounded classification for %s', async (overrides, gate, reason) => {
+    await expect(main({
+      AGENT: 'copilot', RUNTIME: 'cloud-hypervisor', SOURCE_SHA: source,
+      GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted',
+      GITHUB_WORKSPACE: directory, RUNNER_TEMP: directory,
+      COPILOT_GITHUB_TOKEN: 'PRIVATE_CREDENTIAL', ...overrides,
+    })).rejects.toThrow('Enclave regression preflight failed');
+    expect(stderr.mock.calls.map(call => call[0]).join('')).toBe(
+      `AWF_ENCLAVE_REGRESSION_PREFLIGHT ${JSON.stringify({ gate, reason })}\n`);
+  });
+  it('classifies a non-root runner without exposing environment values', async () => {
+    jest.spyOn(process, 'getuid').mockReturnValue(1000);
+    await expect(main({ AGENT: 'copilot', COPILOT_GITHUB_TOKEN: 'PRIVATE_CREDENTIAL' }))
+      .rejects.toThrow('Enclave regression preflight failed');
+    expect(stderr.mock.calls.map(call => call[0]).join('')).toBe(
+      'AWF_ENCLAVE_REGRESSION_PREFLIGHT {"gate":"runner","reason":"not-root"}\n');
+  });
 });
 
 it('waits for a real unprivileged primary HTTP listener before signaling readiness', () => {
