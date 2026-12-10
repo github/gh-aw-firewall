@@ -506,7 +506,7 @@ Reuse these instead of duplicating their commands:
 - **Action:** For a proven resolver-list mismatch, pass the environment's resolver explicitly with --dns-servers instead of disabling DNS filtering. If resolvers match, investigate reachability, daemon topology and upstream SERVFAIL separately. Current Squid config limits negative DNS caching to one second and DNS timeout to ten seconds; an allowlisted-domain failure is not automatically an ACL denial.
 - **Related:** NET-001
 - **Provenance:** doc: Network issues (docs/troubleshooting.md) · code: addDnsRules() UDP/TCP port-53 ACCEPT pair (src/host-iptables-shared.ts) · code: setupHostIptables() DNS allowlist for --dns-servers (src/host-iptables-rules.ts) · code: AWF_DNS_SERVERS handling (containers/agent/setup-iptables.sh) · test: addDnsRules() rule pairing and rollback (src/host-iptables-shared.test.ts) · pull-request: https://github.com/github/gh-aw-firewall/pull/8171 · code: src/squid/config-sections.ts · test: src/squid/config-sections.test.ts
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-06-10
 
 ### NET-003 — Custom provider upstream port is lost or rejected by Squid
 
@@ -520,7 +520,7 @@ Reuse these instead of duplicating their commands:
 - **Action:** Use source containing end-to-end scheme/port/base-path preservation and exact API-proxy-source host/port ACLs, then regenerate configuration. Keep Safe_ports, dangerous-port rejection, agent isolation, destination blocklists and DLP unchanged. A denial from an untrusted source or mismatched host/port is not this regression.
 - **Related:** NET-001
 - **Provenance:** pull-request: https://github.com/github/gh-aw-firewall/pull/10776 · code: src/squid/api-proxy-upstreams.ts · test: src/squid/api-proxy-upstreams.test.ts · test: containers/api-proxy/server.target-ports.test.js · doc: docs/awf-config-spec.md · pull-request: Trusted LLM service routing keeps the sidecar upstream exact and proxy-only (https://github.com/github/gh-aw-firewall/pull/11345) · pull-request: Azure Foundry target shares the exact custom-port sidecar upstream path (https://github.com/github/gh-aw-firewall/pull/11363) · code: resolveApiProxyUpstreams() emits custom-port and trusted-service proxyOnly upstreams (src/services/api-proxy-env-config.ts) · test: Trusted service admits only the proxy source to the exact HTTPS service (src/trusted-service.test.ts)
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-06-10
 
 ### NET-004 — Proxy-unaware HTTPS client sends raw TLS to the forward proxy
 
@@ -534,7 +534,7 @@ Reuse these instead of duplicating their commands:
 - **Action:** Configure the client to use AWF's explicit HTTPS forward proxy. JVM clients can use injected system properties, while Maven needs settings.xml proxy configuration. Do not treat raw-TLS rejection as a reason to bypass Squid, open direct egress or disable certificate checks.
 - **Related:** NET-001, RT-001
 - **Provenance:** code: containers/agent/setup-iptables.sh · code: containers/agent/entrypoint.sh · code: Java and sbt proxy setup (JAVA_TOOL_OPTIONS) (containers/agent/lib/agent-config.sh) · code: src/services/agent-environment/core-environment.ts · doc: docs/troubleshooting.md
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-06-10
 
 ### NET-005 — Published host-service port is rejected after Docker DNAT despite --allow-host-service-ports
 
