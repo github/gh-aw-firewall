@@ -307,6 +307,13 @@ describe('normalizeSessionEvidence', () => {
     expect(JSON.stringify(source)).toBe(before);
   });
 
+  it.each(['firewall.routing_learning', 'firewall.adaptive_routing'])('retains valid millisecond clocks on %s envelopes', type => {
+    const timestamp = 1761074374646;
+    const source = { type, timestamp, data: { v: 2 } };
+    expect(normalizeSessionEvidence('proxy', source)[0]).toHaveProperty('timestamp', timestamp);
+    expect(normalizeSessionEvidence('proxy', { ...source, timestamp: -1 })[0]).not.toHaveProperty('timestamp');
+  });
+
   it('drops unsafe adaptive IDs, malformed pairs, and unknown nested payloads', () => {
     expect(data('proxy', {
       event: 'adaptive_selection', v: 2, run: { id: Number.MAX_SAFE_INTEGER + 1, attempt: 1 },

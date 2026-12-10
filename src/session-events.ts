@@ -338,7 +338,9 @@ function proxy(source: Fields): SessionEvent[] {
   if (rawAdaptiveSelection || source.type === 'firewall.adaptive_routing' ||
       source.type === 'firewall.routing_learning') {
     const receipt = rawAdaptiveSelection ? source : record(source.data) ?? source;
-    return normalized('firewall.adaptive_routing', adaptiveRouting(receipt), source);
+    const epochMilliseconds = rawAdaptiveSelection ? undefined : epoch(source.timestamp, 1);
+    const clock = epochMilliseconds === undefined ? source : { ts: epochMilliseconds };
+    return normalized('firewall.adaptive_routing', adaptiveRouting(receipt), clock);
   }
   if (source.event === 'token_usage' || source.type === 'firewall.token_usage' || source.type === 'usage.report') {
     return normalized('firewall.token_usage', usage(source), source);
