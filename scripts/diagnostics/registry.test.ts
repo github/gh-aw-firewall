@@ -127,6 +127,13 @@ describe('diagnosis registry', () => {
     const doctor = fs.readFileSync(
       path.join(REPO_ROOT, '.github/workflows/self-hosted-runner-doctor.md'), 'utf8'
     );
+    const b3 = catalog.split('\n').find((line) => line.startsWith('| B3 |'));
+    expect(b3?.match(/(?<!\\)\|/g)).toHaveLength(7);
+    for (const note of [catalog.match(/^\| B9 \|.*$/m)?.[0], doctor.match(/^B9 \/.*$/m)?.[0]]) {
+      expect(note).toContain('/run/awf-lib/trust');
+      expect(note).toContain('SSL_CERT_DIR');
+      expect(note).not.toContain('/tmp/awf-lib/system-ca-certificates.crt');
+    }
     for (const id of ['A30', 'A31', 'C11']) {
       const row = catalog.split('\n').find((line) => line.startsWith(`| ${id} |`))!;
       expect(row).toBeDefined();
