@@ -6,10 +6,9 @@ import { resolveAgentHome } from './agent-home';
 import { HOME_TOOL_PATHS } from './config/mount-policy';
 import { runtimeUsesComposeAgent } from './container-runtime';
 import { logger } from './logger';
-import { openArtifactDirectory } from './resolved-config-artifact';
+import { openArtifactDirectory, resolveArtifactOwner } from './resolved-config-artifact';
 import { resolveSensitivePaths, type SensitivePathRuntime } from './sensitive-paths';
 import { resolveRunnerVisibleHostPath } from './services/host-path-prefix';
-import { appendGithubEnv } from './session-artifact/lock-state';
 
 const AGENT_RUNTIME_START_FILE = 'host-started-at-ms';
 const AGENT_RUNTIME_OUTCOME_FILE = 'host-outcome.json';
@@ -336,14 +335,46 @@ function writePinnedAgentRuntimeFile(markerDir: string, fileName: string, conten
   });
 }
 
+function appendAgentRuntimeGithubEnv(record: string): boolean {
+  const file = process.env.GITHUB_ENV;
+  if (!file) return true;
+  if (!path.isAbsolute(file) || /[\r\n]/.test(file)) return false;
+  let ownerUid: number;
+  try {
+    ownerUid = resolveArtifactOwner().uid;
+  } catch {
+    return false;
+  }
+  let directory: number | undefined;
+  let fd: number | undefined;
+  try {
+    directory = openArtifactDirectory(path.dirname(file));
+    const directoryStat = fs.fstatSync(directory);
+    if (directoryStat.uid !== ownerUid && directoryStat.uid !== 0) return false;
+    fd = fs.openSync(
+      `/proc/self/fd/${directory}/${path.basename(file)}`,
+      fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
+    );
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1 || (stat.uid !== ownerUid && stat.uid !== 0)) return false;
+    fs.writeFileSync(fd, record);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+    if (directory !== undefined) fs.closeSync(directory);
+  }
+}
+
 export function clearAgentRuntimeOutcomeDiscovery(): boolean {
   delete process.env[AGENT_RUNTIME_INVOCATION_ENV];
-  return appendGithubEnv(`${AGENT_RUNTIME_INVOCATION_ENV}=\n`);
+  return appendAgentRuntimeGithubEnv(`${AGENT_RUNTIME_INVOCATION_ENV}=\n`);
 }
 
 function publishAgentRuntimeInvocationId(invocationId: string): boolean {
   if (/[\r\n]/.test(invocationId)) return false;
-  return appendGithubEnv(`${AGENT_RUNTIME_INVOCATION_ENV}=${invocationId}\n`);
+  return appendAgentRuntimeGithubEnv(`${AGENT_RUNTIME_INVOCATION_ENV}=${invocationId}\n`);
 }
 
 export function ensureAgentRuntimeStartMarker(
