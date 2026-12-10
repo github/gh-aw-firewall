@@ -133,6 +133,8 @@ export class VsockPendingExecution {
 
   async result(frame: GuestResultFrame): Promise<void> {
     const pending = this.require(frame.requestId);
+    clearTimeout(pending.timeout);
+    clearTimeout(pending.cancellation);
     pending.diagnostics.resultReceived = true;
     pending.diagnostics.exitCode = frame.exitCode;
     pending.diagnostics.signal = frame.signal === null || Object.prototype.hasOwnProperty.call(osConstants.signals, frame.signal)

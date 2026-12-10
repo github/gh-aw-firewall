@@ -124,7 +124,7 @@ export class DirectOpenvmmLaunchExecutor implements NvxLaunchExecutor {
     );
     const stderrPump = pump(launch.stderr, (chunk) => prepared.onStderr(chunk));
     const sandboxStatus = readSandboxStatus(launch.sandboxStatus);
-    const supervision = this.supervise(options.request);
+    const supervision = this.supervise(options.request, launch.hasExited);
 
     try {
       await this.waitForReadiness(options, launch, sandboxStatus.pid, supervision);
@@ -252,7 +252,7 @@ export class DirectOpenvmmLaunchExecutor implements NvxLaunchExecutor {
     await options.hooks.openvmmReady(openvmmPid, mountNamespaceInode);
   }
 
-  private supervise(request: NvxOneShotExecutionRequest): LaunchSupervision {
+  private supervise(request: NvxOneShotExecutionRequest, hasExited: () => boolean): LaunchSupervision {
     let timedOut = false;
     let cancelled = false;
     let timeout: NodeJS.Timeout | undefined;
@@ -263,7 +263,9 @@ export class DirectOpenvmmLaunchExecutor implements NvxLaunchExecutor {
       void this.terminate().catch(() => undefined);
     };
     if (request.timeoutMs !== undefined) {
-      timeout = setTimeout(() => terminateFor('timeout'), request.timeoutMs);
+      timeout = setTimeout(() => {
+        if (!hasExited()) terminateFor('timeout');
+      }, request.timeoutMs);
     }
     const onAbort = (): void => terminateFor('cancelled');
     request.abortSignal?.addEventListener('abort', onAbort, { once: true });

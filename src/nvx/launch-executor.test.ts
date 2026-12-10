@@ -596,6 +596,34 @@ describe('direct OpenVMM launch executor', () => {
     );
   });
 
+  it('does not time out while draining stderr after the launcher exits', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    try {
+      const value = harness({ status: '{"child-pid":4200}\n', timeoutMs: 100 });
+      let release = () => {};
+      const drain = new Promise<void>((resolve) => { release = resolve; });
+      const prepareExecution = value.dependencies.prepareExecution;
+      value.dependencies.prepareExecution = async (...args) => ({
+        ...await prepareExecution(...args),
+        onStderr: () => drain,
+      });
+      const exited = new Promise<void>((resolve) => value.child.once('exit', () => resolve()));
+      value.child.stderr.write('trailing output');
+      const execution = value.executor.execute({
+        plan: plan(),
+        request: value.executionRequest,
+        hooks: value.hooks,
+      });
+      await exited;
+      await jest.advanceTimersByTimeAsync(101);
+      release();
+      await expect(execution).resolves.toMatchObject({ exitCode: 0, timedOut: false });
+      expect(value.dependencies.kill).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('terminates the process group and cgroup on timeout before readiness', async () => {
     const value = harness({ timeoutMs: 1 });
     await expect(value.executor.execute({
