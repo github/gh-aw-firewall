@@ -95,7 +95,9 @@ describe('microVM infrastructure discovery', () => {
     try {
       const snapshot = await resolveMicrovmInfrastructure(true);
       await snapshot.revalidate();
-      expect(mockedExeca.mock.calls.filter(call => call[1]?.[0] === 'network').map(call => call[0]))
+      const networkCalls = mockedExeca.mock.calls.filter(([, args]) =>
+        Array.isArray(args) && args[0] === 'network');
+      expect(networkCalls.map(([command]) => command))
         .toEqual(['/usr/bin/docker', '/usr/bin/docker']);
     } finally {
       setAwfDockerBinary(undefined);
