@@ -3,7 +3,7 @@ import * as path from 'path';
 import execa from 'execa';
 import * as yaml from 'js-yaml';
 import { logger } from './logger';
-import { getLocalDockerEnv } from './docker-host';
+import { getAwfDockerBinary, getLocalDockerEnv } from './docker-host';
 
 const COMPOSE_PROJECT_LABEL = 'com.docker.compose.project';
 
@@ -58,7 +58,7 @@ function getFixedComposeNetworkNames(workDir: string): string[] {
 }
 
 async function inspectNetwork(name: string, format: string): Promise<string | null> {
-  const result = await execa('docker', ['network', 'inspect', name, '--format', format], {
+  const result = await execa(getAwfDockerBinary(), ['network', 'inspect', name, '--format', format], {
     reject: false,
     env: getLocalDockerEnv(),
   });
@@ -66,7 +66,7 @@ async function inspectNetwork(name: string, format: string): Promise<string | nu
 }
 
 async function inspectContainer(id: string, format: string): Promise<string | null> {
-  const result = await execa('docker', ['inspect', id, '--format', format], {
+  const result = await execa(getAwfDockerBinary(), ['inspect', id, '--format', format], {
     reject: false,
     env: getLocalDockerEnv(),
   });
@@ -95,7 +95,7 @@ async function disconnectStaleContainers(name: string, projectName: string): Pro
     if (labels?.[COMPOSE_PROJECT_LABEL] !== projectName || status.trim() === 'running') {
       continue;
     }
-    await execa('docker', ['network', 'disconnect', '-f', name, containerId], {
+    await execa(getAwfDockerBinary(), ['network', 'disconnect', '-f', name, containerId], {
       reject: false,
       env: getLocalDockerEnv(),
     });
@@ -136,7 +136,7 @@ export async function removeConflictingComposeNetworks(workDir: string): Promise
         `Removing orphaned Docker network '${name}' left over from a previous run ` +
         `(owned by project '${labels.trim() || '<none>'}', current project '${projectName}')`
       );
-      let removal = await execa('docker', ['network', 'rm', name], {
+      let removal = await execa(getAwfDockerBinary(), ['network', 'rm', name], {
         reject: false,
         env: getLocalDockerEnv(),
       });
@@ -145,7 +145,7 @@ export async function removeConflictingComposeNetworks(workDir: string): Promise
         // and retry once — leftover endpoints from killed containers otherwise
         // pin the network forever.
         await disconnectStaleContainers(name, labels.trim());
-        removal = await execa('docker', ['network', 'rm', name], {
+        removal = await execa(getAwfDockerBinary(), ['network', 'rm', name], {
           reject: false,
           env: getLocalDockerEnv(),
         });

@@ -8,7 +8,7 @@ import {
   IPTABLES_INIT_CONTAINER_NAME,
   API_PROXY_CONTAINER_NAME,
 } from './constants';
-import { getLocalDockerEnv } from './docker-host';
+import { getAwfDockerBinary, getLocalDockerEnv } from './docker-host';
 import { sanitizeDockerComposeYaml } from './compose-sanitizer';
 
 /**
@@ -49,7 +49,7 @@ export async function collectDiagnosticLogs(workDir: string): Promise<void> {
 
   for (const container of containers) {
     try {
-      const result = await execa('docker', ['logs', '--tail', '200', container], {
+      const result = await execa(getAwfDockerBinary(), ['logs', '--tail', '200', container], {
         reject: false,
         env: getLocalDockerEnv(),
       });
@@ -65,7 +65,7 @@ export async function collectDiagnosticLogs(workDir: string): Promise<void> {
 
     try {
       const result = await execa(
-        'docker',
+        getAwfDockerBinary(),
         ['inspect', '--format', '{{.State.ExitCode}} {{.State.Error}}', container],
         { reject: false, env: getLocalDockerEnv() }
       );
@@ -79,7 +79,7 @@ export async function collectDiagnosticLogs(workDir: string): Promise<void> {
 
     try {
       const result = await execa(
-        'docker',
+        getAwfDockerBinary(),
         ['inspect', '--format', '{{json .Mounts}}', container],
         { reject: false, env: getLocalDockerEnv() }
       );

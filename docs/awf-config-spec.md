@@ -148,11 +148,12 @@ release-pinned GitHub-attested manifest. It requires explicit
 GitHub-hosted Ubuntu `x86_64` runners with KVM. Runner eligibility, missing KVM
 access, and unsupported host-policy failures warn and fall back to the standard
 Docker backend; invalid configuration and artifact trust, integrity, digest, or
-version failures remain fatal. Direct AWF invocations can opt into the
-[self-hosted primary-agent profile](cloud-hypervisor-runner-guide.md) with
-`cloudHypervisor.selfHosted: true`. It requires self-hosted Ubuntu 24.04
-x86_64 Actions runners with KVM and attested release artifacts, excludes
-enclaves, and never falls back to Docker. Host eligibility is enforced by
+version failures remain fatal. On self-hosted Actions runners, direct AWF
+invocations automatically use the
+[self-hosted primary-agent profile](cloud-hypervisor-runner-guide.md), which is
+shared with NVX; `cloudHypervisor.selfHosted: true` additionally requires a
+self-hosted runner. The profile requires Ubuntu 24.04 x86_64 with KVM and
+attested release artifacts, excludes enclaves, and never falls back to Docker. Host eligibility is enforced by
 [`src/cloud-hypervisor/host-eligibility.ts`](../src/cloud-hypervisor/host-eligibility.ts).
 See
 [`src/cloud-hypervisor/preflight.ts`](../src/cloud-hypervisor/preflight.ts)
@@ -353,8 +354,8 @@ for shell and GitHub Actions examples.
 - `container.containerRuntime` → `--container-runtime` *(user-facing runtime name: `"gvisor"` for an OCI runtime in Compose, `"sbx"` for a Docker sbx microVM, `"cloud-hypervisor"` for the explicit Cloud Hypervisor v53.0 workload preview (Ubuntu x86_64 KVM; see §4.2), or `"nvx"` for the explicit NVX/OpenVMM one-shot workload preview (Linux x86_64 KVM-only; see [docs/nvx-security-design.md](./nvx-security-design.md#runtime-registration-opt-in-preview)). gVisor translates to `"runsc"` and injects `extra_hosts` for its DNS workaround. For sbx, Cloud Hypervisor, and NVX, infrastructure stays in Compose while the primary agent runs in a microVM.)*
 - `filesystem.allowWrite[]` → *(config-only; no CLI equivalent; narrows existing writable host binds to the listed guest-visible absolute paths, see §4.1)*
 - `filesystem.privateHostSocketDirs[]` → `--private-host-socket-dir` *(repeatable; each entry is an existing absolute trusted host socket directory that must not overlap any final agent mount, including read-only binds and aliases. Supported only by local Linux Docker/runc without Docker-in-Docker or host-path translation; other topologies fail closed. Protects the AWF agent boundary, not other same-UID host processes. See [docs/mount-policy.md](./mount-policy.md).)*
-- `cloudHypervisor.previewEnabled` → `--cloud-hypervisor-preview` *(requires `container.containerRuntime: "cloud-hypervisor"` or at least one `enclaves[].runtime: "cloud-hypervisor"` entry; defaults to the GitHub-hosted runner profile)*
-- `cloudHypervisor.selfHosted` → `--cloud-hypervisor-self-hosted` *(requires a self-hosted Ubuntu 24.04 x86_64 KVM Actions runner, primary Cloud Hypervisor, `previewEnabled`, and attested artifacts; no enclaves or Docker fallback)*
+- `cloudHypervisor.previewEnabled` → `--cloud-hypervisor-preview` *(requires `container.containerRuntime: "cloud-hypervisor"` or at least one `enclaves[].runtime: "cloud-hypervisor"` entry; uses the GitHub-hosted runner profile, or the self-hosted profile automatically on self-hosted runners)*
+- `cloudHypervisor.selfHosted` → `--cloud-hypervisor-self-hosted` *(optional; the profile is auto-selected on self-hosted runners, and this field makes a self-hosted runner mandatory. Requires a self-hosted Ubuntu 24.04 x86_64 KVM Actions runner, primary Cloud Hypervisor, `previewEnabled`, and attested artifacts; no enclaves or Docker fallback)*
 - `cloudHypervisor.mountPolicy` → `--cloud-hypervisor-mount-policy` *(`workspace-only` by default; use `workspace-and-tool-cache` only when the workload needs the runner tool cache)*
 - `cloudHypervisor.cloudHypervisorBinary` → `--cloud-hypervisor-binary`
 - `cloudHypervisor.kernelPath` → `--cloud-hypervisor-kernel`

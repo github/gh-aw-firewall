@@ -2,6 +2,7 @@ import { getLocalDockerEnv } from '../docker-host';
 import type { CloudHypervisorOptions, WrapperConfig } from '../types';
 import { CLOUD_HYPERVISOR_MOUNT_POLICIES } from '../types/runtime-options';
 import { assertGithubHostedRunnerEligibility, assertSelfHostedRunnerEligibility } from './host-eligibility';
+import { isSelfHostedActionsRunner, resolveSelfHostedLocalDockerHost } from '../microvm/self-hosted-runner';
 import { assertDevelopmentArtifactBypassAllowed } from './artifact-trust';
 import {
   isCloudHypervisorAgentAcceptanceWorkflow,
@@ -19,7 +20,8 @@ import { validateRunSandboxBackend } from '../enclave/run-backend';
  * Explicit, fail-closed compatibility guards for the Cloud Hypervisor
  * v53.0 microVM runtime. This module enforces security-mode
  * and Docker-host requirements. Enclaves keep their GitHub-hosted eligibility
- * policy; the self-hosted profile is primary-agent-only.
+ * policy; the self-hosted profile is primary-agent-only and is selected
+ * automatically on self-hosted Actions runners.
  */
 
 export function isPrimaryCloudHypervisorRuntime(
@@ -28,13 +30,21 @@ export function isPrimaryCloudHypervisorRuntime(
   return config.containerRuntime === 'cloud-hypervisor';
 }
 
-export function resolveSelfHostedCloudHypervisorDockerHost(config: WrapperConfig): string | undefined {
-  if (!config.cloudHypervisor?.selfHosted) return undefined;
-  const host = config.awfDockerHost ?? (process.env.DOCKER_HOST || 'unix:///var/run/docker.sock');
-  if (process.env.DOCKER_CONTEXT || !/^unix:\/\/\/[^/\s][^\s]*$/.test(host)) {
-    throw new Error('--cloud-hypervisor-self-hosted requires a local Docker Unix socket without DOCKER_CONTEXT');
-  }
-  return host;
+/**
+ * Selects the self-hosted primary profile on self-hosted Actions runners, so
+ * Cloud Hypervisor attempts execution there with strict checks and no Docker
+ * fallback. Enclaves keep the GitHub-hosted gate.
+ */
+export function applyDetectedSelfHostedCloudHypervisorProfile(
+  config: WrapperConfig,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (
+    !isPrimaryCloudHypervisorRuntime(config) || !config.cloudHypervisor || config.cloudHypervisor.selfHosted ||
+    config.enclaves?.enabled || !isSelfHostedActionsRunner(env)
+  ) return false;
+  config.cloudHypervisor.selfHosted = true;
+  return true;
 }
 
 export function usesCloudHypervisorEnclaveRuntime(
@@ -151,12 +161,12 @@ export function assertCloudHypervisorPreSecurityCompatibility(config: WrapperCon
   const primaryCloudHypervisor = isPrimaryCloudHypervisorRuntime(config);
   if (config.cloudHypervisor?.selfHosted) {
     if (!primaryCloudHypervisor || config.enclaves?.enabled) {
-      throw new Error('--cloud-hypervisor-self-hosted requires a Cloud Hypervisor primary agent without enclaves');
+      throw new Error('Self-hosted Cloud Hypervisor requires a Cloud Hypervisor primary agent without enclaves');
     }
     if (config.cloudHypervisor.developmentAllowUnattestedArtifacts) {
-      throw new Error('--cloud-hypervisor-self-hosted requires attested release artifacts');
+      throw new Error('Self-hosted Cloud Hypervisor requires attested release artifacts');
     }
-    resolveSelfHostedCloudHypervisorDockerHost(config);
+    resolveSelfHostedLocalDockerHost(config.awfDockerHost, 'Cloud Hypervisor');
   }
   if (config.networkIsolation === false) {
     throw new Error('Cloud Hypervisor preview cannot disable --network-isolation');

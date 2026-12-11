@@ -19,11 +19,12 @@ for readiness, export isolation, shutdown ownership, and the remaining gates.
 
 :::caution[Preview support]
 This runtime requires both `--container-runtime cloud-hypervisor` and
-`--cloud-hypervisor-preview`. It defaults to GitHub-hosted Ubuntu x86_64
-runners with KVM. Direct AWF invocations can opt into the
-[self-hosted primary-agent profile](cloud-hypervisor-runner-guide.md) on Ubuntu
-24.04 x86_64 with KVM, which fails closed rather than falling back to Docker.
-Enclaves and gh-aw's generated setup remain GitHub-hosted-only.
+`--cloud-hypervisor-preview`. It runs on GitHub-hosted Ubuntu x86_64 runners
+with KVM. On self-hosted Actions runners, direct AWF invocations automatically
+use the [self-hosted primary-agent profile](cloud-hypervisor-runner-guide.md),
+shared with NVX, on Ubuntu 24.04 x86_64 with KVM; it fails closed rather than
+falling back to Docker. Enclaves and gh-aw's generated setup remain
+GitHub-hosted-only.
 :::
 
 ## Architecture overview
@@ -993,9 +994,11 @@ invocation; it launches no VM and introduces no new protocol operation.
 ### Host eligibility and artifact trust
 
 The default runtime profile accepts GitHub-hosted Ubuntu x86_64 runners.
-The self-hosted opt-in is primary-agent-only and requires Ubuntu 24.04
-x86_64, enabled Landlock, writable cgroup v2 controls, accessible KVM/TUN
-devices, and rootful local Docker. It does not change artifact provenance
+On self-hosted Actions runners, AWF selects the self-hosted profile
+automatically (`--cloud-hypervisor-self-hosted` additionally requires one).
+It is primary-agent-only and requires the checks shared with NVX (Ubuntu 24.04
+x86_64, writable cgroup v2 controls, accessible KVM/TUN devices, and rootful
+local Docker) plus enabled Landlock. It does not change artifact provenance
 requirements or relax confinement. See the [runner checklist](cloud-hypervisor-runner-guide.md).
 
 AWF never downloads runtime artifacts automatically. Each AWF release publishes
@@ -1749,7 +1752,7 @@ read-only.
 The preview rejects configurations that weaken or conflict with its boundary,
 including:
 
-- self-hosted runners outside the opt-in primary profile, non-Ubuntu,
+- self-hosted runners outside the primary self-hosted profile, non-Ubuntu,
   non-x86_64, or non-KVM hosts;
 - remote Docker daemons;
 - TTY mode;
@@ -1762,7 +1765,8 @@ In the default profile, if runner eligibility or runtime preflight detects an un
 such as an ineligible runner, missing KVM access, or unsupported host policy, AWF
 warns and falls back to the standard Docker backend. It does not fall back to
 gVisor or sbx. Invalid Cloud Hypervisor configuration and artifact trust,
-integrity, digest, or version failures remain fatal. With
+integrity, digest, or version failures remain fatal. On the self-hosted
+profile, whether detected automatically or required with
 `--cloud-hypervisor-self-hosted`, host eligibility and capability failures
 also remain fatal.
 
@@ -3183,7 +3187,7 @@ test -r /dev/kvm && test -w /dev/kvm
 stat -c '%A %U %G %n' /dev/kvm
 ```
 
-For self-hosted jobs, use the direct AWF opt-in and check the
+For self-hosted jobs, invoke AWF directly and check the
 [runner requirements](cloud-hypervisor-runner-guide.md) rather than changing
 runner metadata or disabling any preflight check.
 

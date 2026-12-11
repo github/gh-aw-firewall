@@ -89,6 +89,9 @@ function harness(overrides: Partial<NvxRuntimeBackendDependencies> = {}) {
       stage: jest.fn().mockResolvedValue('/tmp/awf-work/nvx-guest-layer/custom-layer'),
       cleanup: jest.fn().mockResolvedValue(undefined),
     }) as unknown as NvxRuntimeBackendDependencies['createGuestConfigLayer'],
+    isSelfHostedRunner: jest.fn().mockReturnValue(false),
+    assertSelfHostedOperatorIdentity: jest.fn(),
+    checkSelfHostedHost: jest.fn().mockResolvedValue(undefined),
     randomRunId: jest.fn().mockReturnValue('a'.repeat(32)),
     logger: {
       debug: jest.fn(),
@@ -159,6 +162,56 @@ describe('NvxRuntimeBackend', () => {
 
     await expect(backend.preflight()).rejects.toThrow(/explicit --nvx-preview opt-in/);
     expect(dependencies.startInfrastructure).not.toHaveBeenCalled();
+  });
+
+  it('runs self-hosted host checks only on self-hosted runners, before infrastructure starts', async () => {
+    const hosted = harness();
+    await nvxRuntimeTestHelpers.createBackendWithDependencies(nvxConfig(), hosted.dependencies)
+      .start('/tmp/awf-work', ['example.com']);
+    expect(hosted.dependencies.checkSelfHostedHost).not.toHaveBeenCalled();
+
+    const failure = new Error('Self-hosted NVX requires Ubuntu 24.04');
+    const selfHosted = harness({
+      isSelfHostedRunner: jest.fn().mockReturnValue(true),
+      checkSelfHostedHost: jest.fn().mockRejectedValue(failure),
+    });
+
+    const backend = nvxRuntimeTestHelpers.createBackendWithDependencies(nvxConfig(), selfHosted.dependencies);
+    await expect(backend.start('/tmp/awf-work', ['example.com'])).rejects.toBe(failure);
+    expect(selfHosted.dependencies.startInfrastructure).not.toHaveBeenCalled();
+  });
+
+  it('rejects a remapped self-hosted operator before starting infrastructure', async () => {
+    const selfHosted = harness({
+      isSelfHostedRunner: jest.fn().mockReturnValue(true),
+      assertSelfHostedOperatorIdentity: jest.fn(() => { throw new Error('remapped identity'); }),
+    });
+    const backend = nvxRuntimeTestHelpers.createBackendWithDependencies(nvxConfig(), selfHosted.dependencies);
+    await expect(backend.start('/tmp/awf-work', ['example.com'])).rejects.toThrow('remapped identity');
+    expect(selfHosted.dependencies.startInfrastructure).not.toHaveBeenCalled();
+    expect(selfHosted.dependencies.checkSelfHostedHost).not.toHaveBeenCalled();
+  });
+
+  it.each<[string | undefined, string | undefined, boolean]>([
+    ['1000', '1000', false],
+    ['999', '1000', true],
+    ['1000', '999', true],
+    [undefined, undefined, true],
+  ])('checks the actual sudo identity %s:%s for remapping', (uid, gid, rejected) => {
+    const environment = jest.replaceProperty(process, 'env', {
+      ...process.env, SUDO_UID: uid, SUDO_GID: gid,
+    });
+    const getuid = jest.spyOn(process, 'getuid').mockReturnValue(0);
+    const getgid = jest.spyOn(process, 'getgid').mockReturnValue(0);
+    try {
+      const check = nvxRuntimeTestHelpers.defaultDependencies(jest.fn()).assertSelfHostedOperatorIdentity;
+      if (rejected) expect(check).toThrow(/not remapped/);
+      else expect(check).not.toThrow();
+    } finally {
+      getuid.mockRestore();
+      getgid.mockRestore();
+      environment.restore();
+    }
   });
 
   it('rejects an agent timeout beyond the supported maximum', async () => {

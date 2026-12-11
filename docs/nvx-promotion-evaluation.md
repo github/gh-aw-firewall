@@ -135,7 +135,7 @@ None of these may be weakened to improve success rates.
 | Topic                                 | Assessment                                                                                                                                                 |
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Artifact stability and cadence        | NVX is pinned to `microsoft/nvx` release `v0.1.0-dev.8fb0f1d64f2f`, a development pre-release. No stable release cadence exists yet.                       |
-| Supported runners                     | GitHub-hosted Ubuntu x86_64 runners with `/dev/kvm`; no ARM, self-hosted or nested-virtualization guarantees.                                              |
+| Supported runners                     | GitHub-hosted Ubuntu x86_64 runners with `/dev/kvm`. Self-hosted Ubuntu 24.04 runners are attempted with strict checks but unqualified; no ARM or nested-virtualization guarantees. |
 | Diagnostics and retention             | Guest output, manager evidence and cleanup records are collected as workflow artifacts; retention quality is to be reviewed with the first benchmark data. |
 | Upgrade                               | Update the pinned release tag and SHA-256, rebuild the attested artifacts, and rerun the live-KVM and smoke workflows.                                     |
 | Rollback                              | Revert the pin; no data migration is involved because runs are one-shot.                                                                                   |

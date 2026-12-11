@@ -6,6 +6,15 @@ import { isLoopbackTcpDockerHostUri } from './option-parsers';
  * When undefined, AWF auto-selects the local socket (see getLocalDockerEnv).
  */
 let awfDockerHostOverride: string | undefined;
+let awfDockerBinary = 'docker';
+
+export function setAwfDockerBinary(binary: string | undefined): void {
+  awfDockerBinary = binary ?? 'docker';
+}
+
+export function getAwfDockerBinary(): string {
+  return awfDockerBinary;
+}
 
 /**
  * Sets the Docker host to use for AWF's own container operations.
