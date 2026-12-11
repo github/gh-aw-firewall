@@ -1,32 +1,18 @@
 'use strict';
 
 const { pinRequestEligibility, proxyEligibilityStore } = require('./model-eligibility');
-const { classifyRouting } = require('./routing-classify');
-const { CLASSIFIER_MAX_ATTEMPTS, PURPOSE } = require('./routing-classifier-attempts');
+const { CLASSIFIER_MAX_ATTEMPTS } = require('./routing-classifier-attempts');
 const { validateSubagents } = require('./routing-contract');
-const { RoutingError } = require('./routing-errors');
 const { recordSubagentClassification } = require('./routing-observation-records');
 const { createSystemClock } = require('./routing-planner');
 const { createRoutingStages, deepFreezeJson } = require('./routing-stages');
+const { createAttemptReservation } = require('./routing-subagent-budget');
+const { classifyErrorReason, classifyStagedRoles } = require('./routing-subagent-workers');
 
 const SUBAGENT_CLASSIFICATION_CONCURRENCY = 4;
 const SUBAGENT_STARTUP_TIMEOUT_MS = 30_000;
 const SUBAGENT_CLASSIFIER_ATTEMPT_TIMEOUT_MS = 15_000;
 const SUBAGENT_CAPABILITIES_OBJECTIVE = Object.freeze({ goal: 'cost', mode: 'auto' });
-
-function classifyErrorReason(error, fallback) {
-  if (error instanceof RoutingError) return error.code;
-  if (error?.code === 'ETIMEDOUT') return 'routing_timeout';
-  return fallback;
-}
-
-function freezeCacheEntry(provider, conversation, classification) {
-  return Object.freeze({
-    provider,
-    conversation,
-    classification: classification === null ? null : deepFreezeJson(classification),
-  });
-}
 
 function normalizeStagedRoles(raw) {
   const validated = validateSubagents(raw);
@@ -78,88 +64,23 @@ function createSubagentClassifier(dependencies) {
   let preloadedRoles = null;
   let runPromise;
 
+  function setClassification({ role, provider, conversation }, classification) {
+    cache.set(role, Object.freeze({
+      provider,
+      conversation,
+      classification: classification === null ? null : deepFreezeJson(classification),
+    }));
+  }
+
   if (initialSubagents !== undefined) {
     try {
       preloadedRoles = normalizeStagedRoles(initialSubagents);
       for (const item of preloadedRoles) {
-        cache.set(item.role, freezeCacheEntry(item.provider, item.conversation, null));
+        setClassification(item, null);
       }
     } catch {
       preloadedRoles = null;
     }
-  }
-
-  async function buildProviderPools(providers, stages, eligibilityRequest) {
-    const pools = new Map();
-    await Promise.all(providers.map(async provider => {
-      try {
-        const pool = await stages.getCandidates(catalogue, { provider }, policy, eligibilityRequest);
-        pools.set(provider, { ok: true, pool });
-      } catch (error) {
-        pools.set(provider, { ok: false, reason: classifyErrorReason(error, 'provider_unavailable') });
-      }
-    }));
-    return pools;
-  }
-
-  async function classifyOneRole(item, { pools, stages, eligibilityRequest, signal, deadline, reserveAttempt }) {
-    const startedAt = clock.now();
-    let classification = null;
-    let successfulClassifier = null;
-    let degradedReason = null;
-    let actualAttempts = 0;
-
-    if (signal?.aborted) {
-      degradedReason = 'routing_cancelled';
-    } else if (clock.now() >= deadline) {
-      degradedReason = 'routing_timeout';
-    } else {
-      const providerPool = pools.get(item.provider);
-      if (!providerPool?.ok) {
-        degradedReason = providerPool?.reason || 'provider_unavailable';
-      } else {
-        try {
-          const classified = await classifyRouting({
-            conversation: item.conversation,
-            pool: providerPool.pool,
-            planner,
-            executor,
-            observer,
-            eligibilityRequest,
-            policy,
-            callPlanner: stages.callPlanner,
-            signal,
-            deadline,
-            clock,
-            attemptTimeoutMs,
-            maxAttempts,
-            purpose: PURPOSE,
-            onAttempt: count => { actualAttempts = count; },
-            reserveAttempt,
-          });
-          ({ classification, successfulClassifier, degradedReason, actualAttempts } = classified);
-        } catch (error) {
-          classification = null;
-          degradedReason = classifyErrorReason(error, 'provider_unavailable');
-        }
-      }
-    }
-
-    if (!signal?.aborted) {
-      cache.set(item.role, freezeCacheEntry(item.provider, item.conversation, classification));
-    }
-    recordSubagentClassification(observer, {
-      role: item.role,
-      provider: item.provider,
-      classification,
-      successfulClassifier,
-      conversation: item.conversation,
-      degradedReason,
-      actualAttempts,
-      clock,
-      startedAt,
-    });
-    return classification !== null;
   }
 
   async function execute(options = {}) {
@@ -174,7 +95,7 @@ function createSubagentClassifier(dependencies) {
       }
       // Seed every staged role immediately so timeout or failure always retains its conversation.
       for (const item of staged) {
-        cache.set(item.role, freezeCacheEntry(item.provider, item.conversation, null));
+        setClassification(item, null);
       }
     }
 
@@ -198,34 +119,10 @@ function createSubagentClassifier(dependencies) {
 
     const eligibilityRequest = { awfEligibility: eligibilityStore.pin(), awfEligibilityScope: eligibilityScope };
     pinRequestEligibility(eligibilityRequest);
-    const providers = [...new Set(staged.map(item => item.provider))];
-    const pools = await buildProviderPools(providers, stages, eligibilityRequest);
-
-    const workerCount = Math.max(1, Math.min(concurrency, staged.length));
-    let inFlight = 0;
-    const reserveAttempt = () => {
-      const state = getMaxRunsState?.();
-      if (state && Number.isInteger(state.maxRuns) &&
-          state.invocationCount + inFlight + getReservedRuns() >= state.maxRuns) {
-        return null;
-      }
-      // The proxy charges upstream calls on completion, so concurrent attempts need a reservation.
-      inFlight++;
-      return () => { inFlight--; };
-    };
-    let nextIndex = 0;
-    let anyDegraded = false;
-    const worker = async () => {
-      while (nextIndex < staged.length) {
-        const current = staged[nextIndex++];
-        const ok = await classifyOneRole(current, { pools, stages, eligibilityRequest, signal, deadline, reserveAttempt });
-        if (!ok) anyDegraded = true;
-      }
-    };
-    await Promise.all(Array.from({ length: workerCount }, worker));
-
-    return Object.freeze({
-      status: anyDegraded ? 'degraded' : 'ready',
+    return classifyStagedRoles(staged, {
+      stages, catalogue, eligibilityRequest, policy, planner, executor, observer, signal, deadline,
+      clock, attemptTimeoutMs, maxAttempts, concurrency, setClassification,
+      reserveAttempt: createAttemptReservation(getMaxRunsState, getReservedRuns),
     });
   }
 
