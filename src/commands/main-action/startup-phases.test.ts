@@ -13,6 +13,8 @@ import { buildCleanupFn } from '../main-action-cleanup';
 import type { MainActionLifecycleState } from './exit-handling';
 import { initializeStartupProgress } from './startup-progress';
 import { setupDockerHost } from './docker-host-setup';
+import { getAwfDockerBinary, setAwfDockerBinary } from '../../docker-host';
+import { resolveTrustedNvxHostTool } from '../../nvx/preflight';
 import { initializeRuntimePreflight, runRuntimePreflight } from './runtime-preflight';
 
 jest.mock('../../logger');
@@ -20,6 +22,7 @@ jest.mock('../../docker-manager', () => ({ setAwfDockerHost: jest.fn(), startCon
 jest.mock('../../private-host-sockets');
 jest.mock('../../dind-probe');
 jest.mock('../../dind-bootstrap');
+jest.mock('../../nvx/preflight', () => ({ resolveTrustedNvxHostTool: jest.fn() }));
 jest.mock('../../enclave/static-github-handoff');
 jest.mock('../../enclave/startup-progress');
 jest.mock('../../external-runtime-backend-resolver');
@@ -51,6 +54,8 @@ describe('main action startup phases', () => {
     jest.mocked(probeSplitFilesystem).mockResolvedValue({
       prefix: undefined, splitDetected: false, inconclusive: false,
     });
+    jest.mocked(resolveTrustedNvxHostTool).mockResolvedValue('/usr/bin/docker');
+    setAwfDockerBinary(undefined);
     jest.mocked(buildCleanupFn).mockReturnValue(jest.fn().mockResolvedValue(undefined));
   });
 
@@ -142,10 +147,33 @@ describe('main action startup phases', () => {
       try {
         jest.mocked(probeSplitFilesystem).mockImplementationOnce(async () => {
           expect(setAwfDockerHost).toHaveBeenCalledWith(config.awfDockerHost);
+          expect(getAwfDockerBinary()).toBe('/usr/bin/docker');
           return { prefix: '/host', splitDetected: true, inconclusive: false };
         });
+
         await expect(setupDockerHost(config)).rejects.toThrow(/split runner\/Docker filesystem/);
         expect(runDindBootstrap).not.toHaveBeenCalled();
+      } finally {
+        environment.restore();
+      }
+    });
+
+    it('passes skip-pull to the shared filesystem probe', async () => {
+      config.skipPull = true;
+      await setupDockerHost(config);
+      expect(probeSplitFilesystem).toHaveBeenCalledWith(config.workDir, { skipPull: true });
+    });
+
+    it('fails before probing when the trusted NVX Docker client cannot be resolved', async () => {
+      config.containerRuntime = 'nvx';
+      const environment = jest.replaceProperty(process, 'env', {
+        ...process.env, GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'self-hosted',
+      });
+      delete process.env.DOCKER_CONTEXT;
+      jest.mocked(resolveTrustedNvxHostTool).mockRejectedValueOnce(new Error('untrusted Docker'));
+      try {
+        await expect(setupDockerHost(config)).rejects.toThrow('untrusted Docker');
+        expect(probeSplitFilesystem).not.toHaveBeenCalled();
       } finally {
         environment.restore();
       }

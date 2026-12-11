@@ -47,6 +47,10 @@ marked with a runtime apply only to that runtime.
 | Network and secrets | Strict network isolation, explicit egress allowlist, and mandatory API proxy credential isolation for the primary agent. |
 | Capacity | No validated minimum total host CPU, RAM, or disk. For one light job, start with 4 host vCPUs and 8 GiB RAM as a planning estimate, not a requirement; measure on the actual workload. Size disk for images, artifact copies, workspace, and logs. |
 
+The shared-filesystem probe uses `busybox:latest`. For `--skip-pull`, preload
+that image on the local daemon (for example with `docker load`) before running
+AWF. A missing image makes the probe inconclusive and startup fails.
+
 ### Sizing without confusing defaults with minimums
 
 For Cloud Hypervisor, the checked-in compiled smoke workflow requests **2 guest

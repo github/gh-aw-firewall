@@ -1,5 +1,5 @@
 import execa from 'execa';
-import { getLocalDockerEnv } from '../docker-host';
+import { getAwfDockerBinary, getLocalDockerEnv } from '../docker-host';
 import {
   assertRootfulDockerSecurityOptions,
   defaultSelfHostedHostDependencies,
@@ -15,7 +15,10 @@ export interface NvxSelfHostedHostDependencies extends SelfHostedHostDependencie
 const defaultDependencies: NvxSelfHostedHostDependencies = {
   ...defaultSelfHostedHostDependencies,
   readDockerSecurityOptions: async () => {
-    const docker = await resolveTrustedNvxHostTool('docker');
+    const docker = getAwfDockerBinary();
+    if (docker !== await resolveTrustedNvxHostTool('docker')) {
+      throw new Error('Self-hosted NVX requires the trusted Docker client for all operations');
+    }
     const result = await execa(docker, ['info', '--format', '{{json .SecurityOptions}}'], {
       env: getLocalDockerEnv(),
       extendEnv: false,

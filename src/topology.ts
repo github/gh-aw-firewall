@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import execa from 'execa';
 import * as yaml from 'js-yaml';
-import { getLocalDockerEnv } from './docker-host';
+import { getAwfDockerBinary, getLocalDockerEnv } from './docker-host';
 import { logger } from './logger';
 import { NETWORK_NAME } from './config/network-policy';
 
@@ -34,7 +34,7 @@ async function isDockerDaemonReachable(): Promise<boolean> {
   for (let attempt = 1; attempt <= DAEMON_PING_RETRIES; attempt++) {
     try {
       const result = await execa(
-        'docker',
+        getAwfDockerBinary(),
         ['info', '--format', '{{.ServerVersion}}'],
         {
           env: getLocalDockerEnv(),
@@ -114,7 +114,7 @@ export async function connectTopologyContainers(
   for (const name of containerNames) {
     log.info(`Network-isolation: connecting container "${name}" to "${networkName}"...`);
     const result = await execa(
-      'docker',
+      getAwfDockerBinary(),
       ['network', 'connect', networkName, name],
       {
         env: getLocalDockerEnv(),
@@ -149,7 +149,7 @@ export async function disconnectTopologyContainers(
   for (const name of containerNames) {
     try {
       const result = await execa(
-        'docker',
+        getAwfDockerBinary(),
         ['network', 'disconnect', '-f', networkName, name],
         { env: getLocalDockerEnv(), reject: false },
       );
@@ -172,7 +172,7 @@ export async function removeEmptyTopologyNetwork(
 ): Promise<void> {
   try {
     const inspection = await execa(
-      'docker',
+      getAwfDockerBinary(),
       ['network', 'inspect', networkName, '--format', '{{len .Containers}}'],
       { env: getLocalDockerEnv(), reject: false },
     );
@@ -180,7 +180,7 @@ export async function removeEmptyTopologyNetwork(
       return;
     }
     const removal = await execa(
-      'docker',
+      getAwfDockerBinary(),
       ['network', 'rm', networkName],
       { env: getLocalDockerEnv(), reject: false },
     );
@@ -224,7 +224,7 @@ export async function getTopologyContainerIps(
   for (const name of containerNames) {
     try {
       const result = await execa(
-        'docker',
+        getAwfDockerBinary(),
         [
           'inspect',
           '--format',

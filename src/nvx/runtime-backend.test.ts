@@ -176,19 +176,42 @@ describe('NvxRuntimeBackend', () => {
       checkSelfHostedHost: jest.fn().mockRejectedValue(failure),
     });
 
-    it('rejects a remapped self-hosted operator before starting infrastructure', async () => {
-      const selfHosted = harness({
-        isSelfHostedRunner: jest.fn().mockReturnValue(true),
-        assertSelfHostedOperatorIdentity: jest.fn(() => { throw new Error('remapped identity'); }),
-      });
-      const backend = nvxRuntimeTestHelpers.createBackendWithDependencies(nvxConfig(), selfHosted.dependencies);
-      await expect(backend.start('/tmp/awf-work', ['example.com'])).rejects.toThrow('remapped identity');
-      expect(selfHosted.dependencies.startInfrastructure).not.toHaveBeenCalled();
-      expect(selfHosted.dependencies.checkSelfHostedHost).not.toHaveBeenCalled();
-    });
     const backend = nvxRuntimeTestHelpers.createBackendWithDependencies(nvxConfig(), selfHosted.dependencies);
     await expect(backend.start('/tmp/awf-work', ['example.com'])).rejects.toBe(failure);
     expect(selfHosted.dependencies.startInfrastructure).not.toHaveBeenCalled();
+  });
+
+  it('rejects a remapped self-hosted operator before starting infrastructure', async () => {
+    const selfHosted = harness({
+      isSelfHostedRunner: jest.fn().mockReturnValue(true),
+      assertSelfHostedOperatorIdentity: jest.fn(() => { throw new Error('remapped identity'); }),
+    });
+    const backend = nvxRuntimeTestHelpers.createBackendWithDependencies(nvxConfig(), selfHosted.dependencies);
+    await expect(backend.start('/tmp/awf-work', ['example.com'])).rejects.toThrow('remapped identity');
+    expect(selfHosted.dependencies.startInfrastructure).not.toHaveBeenCalled();
+    expect(selfHosted.dependencies.checkSelfHostedHost).not.toHaveBeenCalled();
+  });
+
+  it.each<[string | undefined, string | undefined, boolean]>([
+    ['1000', '1000', false],
+    ['999', '1000', true],
+    ['1000', '999', true],
+    [undefined, undefined, true],
+  ])('checks the actual sudo identity %s:%s for remapping', (uid, gid, rejected) => {
+    const environment = jest.replaceProperty(process, 'env', {
+      ...process.env, SUDO_UID: uid, SUDO_GID: gid,
+    });
+    const getuid = jest.spyOn(process, 'getuid').mockReturnValue(0);
+    const getgid = jest.spyOn(process, 'getgid').mockReturnValue(0);
+    try {
+      const check = nvxRuntimeTestHelpers.defaultDependencies(jest.fn()).assertSelfHostedOperatorIdentity;
+      if (rejected) expect(check).toThrow(/not remapped/);
+      else expect(check).not.toThrow();
+    } finally {
+      getuid.mockRestore();
+      getgid.mockRestore();
+      environment.restore();
+    }
   });
 
   it('rejects an agent timeout beyond the supported maximum', async () => {

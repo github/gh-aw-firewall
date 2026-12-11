@@ -6,11 +6,29 @@ import * as path from 'path';
 import { mockExecaFn } from './test-helpers/mock-execa.test-utils';
 import { useTempDir } from './test-helpers/docker-test-fixtures.test-utils';
 import { mockStartupRetry, expectComposeUpAttempts } from './test-helpers/startup-retry.test-utils';
+import { setAwfDockerBinary } from './docker-host';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock('execa', () => require('./test-helpers/mock-execa.test-utils').execaMockFactory());
 
 describe('startContainers', () => {
   const { getDir } = useTempDir();
+
+  it('uses the selected Docker client for removal and Compose', async () => {
+    setAwfDockerBinary('/usr/bin/docker');
+    mockExecaFn.mockResolvedValueOnce({ stdout: '', stderr: '', exitCode: 0 } as any);
+    mockExecaFn.mockResolvedValueOnce({ stdout: '', stderr: '', exitCode: 0 } as any);
+    try {
+      await startContainers(getDir(), ['github.com']);
+      expect(mockExecaFn).toHaveBeenCalledWith(
+        '/usr/bin/docker', expect.arrayContaining(['rm', '-f']), expect.any(Object),
+      );
+      expect(mockExecaFn).toHaveBeenCalledWith(
+        '/usr/bin/docker', ['compose', 'up', '-d'], expect.any(Object),
+      );
+    } finally {
+      setAwfDockerBinary(undefined);
+    }
+  });
 
   it('should remove existing containers before starting', async () => {
     mockExecaFn.mockResolvedValueOnce({ stdout: '', stderr: '', exitCode: 0 } as any);
