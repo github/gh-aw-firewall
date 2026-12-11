@@ -121,6 +121,17 @@ describe('planNvxFilesystemWrites', () => {
       .rejects.toThrow(/not inside any writable NVX guest export/);
   });
 
+  it('rejects a symlink in an intermediate component even when the leaf is a directory', async () => {
+    await expect(planNvxFilesystemWrites([workspace], ['/workspace/link/dist'], {
+      realpath: directories.realpath,
+      lstat: async (target) => ({
+        isDirectory: () => target !== `${WORKSPACE_SOURCE}/link`,
+        isFile: () => false,
+        isSymbolicLink: () => target === `${WORKSPACE_SOURCE}/link`,
+      }),
+    })).rejects.toThrow('filesystem.allowWrite path must not contain symlinks: /workspace/link/dist');
+  });
+
   it('rejects allowlist entries that do not exist, are symlinks, or escape the export', async () => {
     await expect(planNvxFilesystemWrites([workspace], ['/workspace/missing'], {
       realpath: async () => { throw new Error('ENOENT'); },
