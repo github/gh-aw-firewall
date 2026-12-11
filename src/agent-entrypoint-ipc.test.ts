@@ -81,13 +81,53 @@ describe('agent entrypoint host runtime IPC check', () => {
     ]);
   });
 
-  it('runs the check before both command launch paths', () => {
-    const script = fs.readFileSync(path.join(path.dirname(entrypoint), 'lib/execution.sh'), 'utf8');
-    for (const name of ['run_chroot_command', 'run_non_chroot_command']) {
-      const body = script.split(`${name}() {`)[1].split('\n}\n')[0];
-      expect(body).toContain('check_host_runtime_ipc || exit 1');
-      expect(body.indexOf('check_host_runtime_ipc || exit 1'))
-        .toBeLessThan(body.lastIndexOf('run_command_with_stdout'));
+  describe('command launch gate', () => {
+    const launchers = ['run_chroot_command', 'run_non_chroot_command'];
+
+    function launch(launcher: string) {
+      return spawnSync('/bin/bash', ['-c', [
+        'source "$1"',
+        // Replace the token-protected launcher so a launch attempt is recorded
+        // instead of executed, and stub chroot/mount preparation so the real
+        // launcher runs up to its IPC gate.
+        'run_agent_with_token_protection() { echo "LAUNCHED:$*"; }',
+        // Keep the real IPC check, but limit filesystem scans to the test root.
+        'find() { [ "$2" = "$TMPDIR" ] || return 0; command find "$@"; }',
+        // Never create the real /host tree when the test runs as root.
+        'mkdir() { case "$*" in *" /host"*) return 0 ;; esac; command mkdir "$@"; }',
+        ...[
+          'mount_host_procfs', 'mount_host_cgroupfs', 'check_chroot_prereqs',
+          'copy_preload_libs', 'copy_browser_libs', 'copy_agent_helper_scripts',
+          'copy_dind_runner_binary', 'ensure_usr_local_bin_shims', 'copy_awf_ca_cert',
+          'copy_system_ca_bundle', 'setup_chroot_etc', 'build_path_script',
+        ].map((name) => `${name}() { :; }`),
+        `${launcher} /bin/echo user-command`,
+      ].join('\n'), 'ipc-test', entrypoint], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          TMPDIR: directory,
+          HOME: directory,
+          RUNNER_TEMP: directory,
+          AWF_CAPTURE_COMMAND_OUTPUT: '',
+          AWF_COMMAND_STDOUT_ONLY: '',
+        },
+      });
     }
+
+    it.each(launchers)('%s launches the command when no host IPC is visible', (launcher) => {
+      const result = launch(launcher);
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain('LAUNCHED:');
+    });
+
+    it.each(launchers)('%s refuses before any launch when host IPC is visible', (launcher) => {
+      const fifo = path.join(directory, 'clr-debug-pipe-123-456-in');
+      expect(spawnSync('mkfifo', ['-m', '600', fifo]).status).toBe(0);
+      const result = launch(launcher);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('CoreCLR debug/diagnostic IPC is visible');
+      expect(result.stdout).not.toContain('LAUNCHED:');
+    });
   });
 });
