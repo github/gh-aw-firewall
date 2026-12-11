@@ -1,5 +1,7 @@
 import { WrapperConfig, API_PROXY_PORTS } from '../../types';
-import { getLowerCaseProcessEnvValue } from '../../env-utils';
+import { getConfigEnvValue, getLowerCaseProcessEnvValue } from '../../env-utils';
+import { ANTHROPIC_ENV, COPILOT_ENV, GEMINI_ENV, OPENAI_ENV, VERTEX_ENV } from '../../api-proxy-env-constants';
+import { buildProviderTargetEnv } from '../api-proxy-target-env';
 import { buildProviderCredentialIsolationEnv, isDatabricksAdapterConfigured } from './provider-credential-isolation';
 
 interface AnthropicCredentialEnvParams {
@@ -8,12 +10,54 @@ interface AnthropicCredentialEnvParams {
 }
 
 export function isAnthropicAzureOidcConfigured(config: WrapperConfig): boolean {
-  // The sidecar only binds cloud OIDC credentials to an explicit Anthropic target.
-  return !!config.anthropicApiTarget?.trim()
-    && (config.authType || process.env.AWF_AUTH_TYPE)?.trim().toLowerCase() === 'github-oidc'
-    && (config.authProvider || process.env.AWF_AUTH_PROVIDER)?.trim().toLowerCase() === 'azure'
-    && !!(config.authAzureTenantId || process.env.AWF_AUTH_AZURE_TENANT_ID)?.trim()
-    && !!(config.authAzureClientId || process.env.AWF_AUTH_AZURE_CLIENT_ID)?.trim();
+  const resolveAuthValue = (configValue: unknown, envVar: string, hostValue?: string): string | undefined => {
+    if (typeof configValue === 'string' && configValue.trim()) return configValue.trim();
+    return getConfigEnvValue(config, envVar)?.trim() || hostValue?.trim() || undefined;
+  };
+  const authType = resolveAuthValue(config.authType, 'AWF_AUTH_TYPE', process.env.AWF_AUTH_TYPE)?.toLowerCase();
+  const authProvider = resolveAuthValue(config.authProvider, 'AWF_AUTH_PROVIDER', process.env.AWF_AUTH_PROVIDER)
+    ?.toLowerCase() || 'azure';
+  if (authType !== 'github-oidc' || authProvider !== 'azure'
+    || !resolveAuthValue(config.authAzureTenantId, 'AWF_AUTH_AZURE_TENANT_ID', process.env.AWF_AUTH_AZURE_TENANT_ID)
+    || !resolveAuthValue(config.authAzureClientId, 'AWF_AUTH_AZURE_CLIENT_ID', process.env.AWF_AUTH_AZURE_CLIENT_ID)) {
+    return false;
+  }
+
+  const targets = buildProviderTargetEnv(config);
+  const anthropicTarget = targets[ANTHROPIC_ENV.TARGET];
+  const targetOrigin = (value: string | undefined): string | undefined => {
+    if (!value?.trim()) return undefined;
+    try {
+      const input = value.trim();
+      const url = new URL(/^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(input) ? input : `https://${input}`);
+      if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password) return undefined;
+      return url.origin;
+    } catch {
+      return undefined;
+    }
+  };
+  const origin = targetOrigin(anthropicTarget);
+  if (!origin || !anthropicTarget) return false;
+
+  const hostname = new URL(origin).hostname.toLowerCase().replace(/\.$/, '');
+  if (['api.openai.com', 'api.anthropic.com', 'githubcopilot.com'].includes(hostname)
+    || hostname.endsWith('.githubcopilot.com')
+    || (hostname.startsWith('copilot-api.') && hostname.endsWith('.ghe.com'))) {
+    return false;
+  }
+
+  const byokTarget = targets[COPILOT_ENV.PROVIDER_BASE_URL];
+  if (byokTarget?.trim()) return origin === targetOrigin(byokTarget);
+
+  const explicitTargets = [
+    targets[OPENAI_ENV.TARGET],
+    anthropicTarget,
+    targets[COPILOT_ENV.API_TARGET],
+    targets[GEMINI_ENV.TARGET],
+    targets[VERTEX_ENV.TARGET],
+  ].filter((target): target is string => !!target?.trim());
+  const origins = explicitTargets.map(targetOrigin);
+  return origins.every(target => !!target && target === origins[0]) && origin === origins[0];
 }
 
 function shouldProxyAnthropic(config: WrapperConfig): boolean {

@@ -1,10 +1,14 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
 jest.mock('../../logger', () => ({
   logger: { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() },
 }));
 
 jest.mock('../../env-utils', () => ({
+  ...jest.requireActual('../../env-utils'),
   getLowerCaseProcessEnvValue: jest.fn(),
-  getConfigEnvValue: jest.fn(),
 }));
 
 import { buildAnthropicCredentialEnv } from './anthropic-credential-env';
@@ -83,6 +87,50 @@ describe('buildAnthropicCredentialEnv', () => {
         ANTHROPIC_AUTH_TOKEN: 'sk-ant-placeholder-key-for-credential-isolation',
         CLAUDE_CODE_API_KEY_HELPER: '/usr/local/bin/get-claude-key.sh',
       });
+    });
+
+    it('resolves Azure OIDC settings and Anthropic target supplied through --env, defaulting the provider to Azure', () => {
+      const envConfig = {
+        ...baseConfig,
+        additionalEnv: {
+          AWF_AUTH_TYPE: 'github-oidc',
+          AWF_AUTH_AZURE_TENANT_ID: 'tenant',
+          AWF_AUTH_AZURE_CLIENT_ID: 'client',
+          ANTHROPIC_API_TARGET: 'gateway.example.com',
+        },
+      } as WrapperConfig;
+
+      expect(buildAnthropicCredentialEnv({ config: envConfig, proxyIp }).ANTHROPIC_BASE_URL)
+        .toBe(`http://${proxyIp}:10001`);
+    });
+
+    it('resolves Azure OIDC settings and Anthropic target supplied through an env-file', () => {
+      const testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-anthropic-env-'));
+      const envFile = path.join(testDir, '.env');
+      try {
+        // eslint-disable-next-line security/detect-non-literal-fs-filename -- Test fixture path
+        fs.writeFileSync(envFile, [
+          'AWF_AUTH_TYPE=github-oidc',
+          'AWF_AUTH_AZURE_TENANT_ID=tenant',
+          'AWF_AUTH_AZURE_CLIENT_ID=client',
+          'ANTHROPIC_API_TARGET=gateway.example.com',
+        ].join('\n'));
+
+        expect(buildAnthropicCredentialEnv({
+          config: { ...baseConfig, envFile } as WrapperConfig,
+          proxyIp,
+        }).ANTHROPIC_BASE_URL).toBe(`http://${proxyIp}:10001`);
+      } finally {
+        fs.rmSync(testDir, { recursive: true, force: true });
+      }
+    });
+
+    it.each([
+      { anthropicApiTarget: 'api.anthropic.com' },
+      { openaiApiTarget: 'different.example.com' },
+      { copilotProviderBaseUrl: 'https://different.example.com/openai' },
+    ])('does not route Claude when the sidecar rejects Azure target binding: %o', override => {
+      expect(buildAnthropicCredentialEnv({ config: { ...config, ...override }, proxyIp })).toEqual({});
     });
 
     it.each([

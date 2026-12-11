@@ -182,6 +182,36 @@ describe('config-assembly', () => {
       expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('no API keys found'));
     });
 
+    it('recognizes Azure OIDC from --env with the sidecar Azure provider default', () => {
+      jest.mocked(validateApiProxyConfig).mockImplementationOnce(validateCredentials);
+      mockBuildConfigOnce({
+        enableApiProxy: true,
+        additionalEnv: {
+          AWF_AUTH_TYPE: 'github-oidc',
+          AWF_AUTH_AZURE_TENANT_ID: 'tenant',
+          AWF_AUTH_AZURE_CLIENT_ID: 'client',
+          ANTHROPIC_API_TARGET: 'gateway.example.com',
+        },
+      });
+      callAssembleWith();
+      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('Anthropic=true (azure-oidc)'));
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('no API keys found'));
+    });
+
+    it('does not report Azure OIDC for an Anthropic target refused by the sidecar', () => {
+      jest.mocked(validateApiProxyConfig).mockImplementationOnce(validateCredentials);
+      mockBuildConfigOnce({
+        enableApiProxy: true,
+        authType: 'github-oidc',
+        authAzureTenantId: 'tenant',
+        authAzureClientId: 'client',
+        anthropicApiTarget: 'api.anthropic.com',
+      });
+      callAssembleWith();
+      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('Anthropic=false'));
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('no API keys found'));
+    });
+
     it('should log API proxy status when enabled', () => {
       mockBuildConfigOnce({
         enableApiProxy: true,
