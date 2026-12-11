@@ -344,6 +344,15 @@ does not weaken any Phase 3f invariant above.
   mounts, `--network-subnet` (see below), DIFC proxies, DNS-over-HTTPS, and
   primary-agent execution with enclaves enabled. `--network-isolation` (strict mode) and
   `--enable-api-proxy` are required.
+- **Self-hosted runners**: NVX attempts execution on self-hosted GitHub
+  Actions runners. When `RUNNER_ENVIRONMENT=self-hosted`, it runs the
+  self-hosted profile shared with Cloud Hypervisor
+  (`src/microvm/self-hosted-runner.ts`) before infrastructure starts: Ubuntu
+  24.04, writable cgroup v2 CPU/memory/PID controllers, read/write opens of
+  `/dev/kvm` and `/dev/net/tun`, a local Unix Docker socket without
+  `DOCKER_CONTEXT`, rootful Docker without userns-remap, and a confirmed
+  shared runner/daemon filesystem. Any failure aborts the run. See the
+  [self-hosted runner checklist](cloud-hypervisor-runner-guide.md).
 - **Live host workspace export**: `$GITHUB_WORKSPACE` (falling back to the
   current working directory) is exported into the guest at the fixed guest path
   `/workspace` as an OpenVMM-enforced live virtio-fs share. OpenVMM receives

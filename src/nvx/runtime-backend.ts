@@ -11,6 +11,7 @@ import {
   type MicrovmInfrastructureSnapshot,
 } from '../microvm/infrastructure';
 import { createMicrovmNetworkPlan, type MicrovmControlPeer } from '../microvm/network';
+import { isSelfHostedActionsRunner } from '../microvm/self-hosted-runner';
 import { MCP_GATEWAY_PORT } from '../cloud-hypervisor/backend-utils';
 import type { NvxOptions, WrapperConfig } from '../types';
 import {
@@ -20,6 +21,7 @@ import {
   type NvxOneShotExecutionResult,
 } from '../nvx';
 import { resolveTrustedNvxHostTool } from './preflight';
+import { checkNvxSelfHostedHost } from './self-hosted-host';
 import {
   assertNvxRuntimeCompatibility,
   assertNvxContainerWorkDirResolvesWithinWorkspace,
@@ -61,6 +63,8 @@ export interface NvxRuntimeBackendDependencies {
     config: ConstructorParameters<typeof NvxGuestConfigLayer>[0],
   ): NvxGuestConfigLayer;
   identity(): { uid: number; gid: number };
+  isSelfHostedRunner(): boolean;
+  checkSelfHostedHost(): Promise<void>;
   randomRunId(): string;
   logger: {
     debug(message: string, ...args: unknown[]): void;
@@ -85,6 +89,8 @@ function defaultDependencies(
       uid: Number(getSafeHostUid()),
       gid: Number(getSafeHostGid()),
     }),
+    isSelfHostedRunner: () => isSelfHostedActionsRunner(),
+    checkSelfHostedHost: () => checkNvxSelfHostedHost(),
     randomRunId: () => randomBytes(16).toString('hex'),
     logger,
   };
@@ -159,6 +165,10 @@ export class NvxRuntimeBackend implements ExternalAgentRuntimeBackend {
     // Without this, an auto-detected ARC/DinD configuration that NVX
     // explicitly rejects could slip through undetected.
     assertNvxRuntimeCompatibility(this.config, nvx);
+    if (this.dependencies.isSelfHostedRunner()) {
+      this.dependencies.logger.info('Self-hosted GitHub Actions runner detected; running self-hosted NVX host checks');
+      await this.dependencies.checkSelfHostedHost();
+    }
   }
 
   readonly start: WorkflowDependencies['startContainers'] = async (

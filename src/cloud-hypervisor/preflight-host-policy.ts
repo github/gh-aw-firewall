@@ -1,6 +1,9 @@
 import { constants, promises as fs } from 'fs';
 import execa from 'execa';
 import { getLocalDockerEnv } from '../docker-host';
+import {
+  SelfHostedRequirementError, assertHostCharacterDevice, assertRootfulDockerSecurityOptions, selfHostedHostChecks,
+} from '../microvm/self-hosted-runner';
 import { CloudHypervisorUnsupportedHostError } from './errors';
 import {
   HostPreflightReporter, hostPreflightReason, markHostPreflightError,
@@ -58,16 +61,7 @@ export const defaultHostPolicyDependencies: Pick<CloudHypervisorPreflightDepende
       ), hostPreflightReason(error));
     }
   },
-  assertHostCharacterDevice: async (device) => {
-    const fd = await fs.open(device, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-      if (!(await fd.stat()).isCharacterDevice()) {
-        throw markHostPreflightError(new Error(`${device} must be a character device`), 'requirement-not-met');
-      }
-    } finally {
-      await fd.close();
-    }
-  },
+  assertHostCharacterDevice: (device) => markSelfHostedRequirement(assertHostCharacterDevice(device)),
   assertDockerInfrastructure: async (dockerBinaryPath, report = new HostPreflightReporter('bounded-runtime'), selfHosted) => {
     const infoArgs = selfHosted ? ['info', '--format', '{{json .SecurityOptions}}'] : ['info'];
     for (const args of [infoArgs, ['compose', 'version']]) {
@@ -84,14 +78,8 @@ export const defaultHostPolicyDependencies: Pick<CloudHypervisorPreflightDepende
           ), 'command-failed');
         }
         if (selfHosted && args[0] === 'info') {
-          const securityOptions: unknown = JSON.parse(result.stdout);
-          if (!Array.isArray(securityOptions) || securityOptions.some((value: unknown) =>
-            typeof value !== 'string' || /^name=(?:rootless|userns)(?:,|$)/.test(value))) {
-            throw markHostPreflightError(
-              new Error('Self-hosted Cloud Hypervisor requires a rootful Docker Engine without userns-remap and with valid security options'),
-              'requirement-not-met',
-            );
-          }
+          await markSelfHostedRequirement(Promise.resolve().then(() =>
+            assertRootfulDockerSecurityOptions(result.stdout, 'Cloud Hypervisor')));
         }
       });
     }
@@ -102,35 +90,30 @@ export const defaultHostPolicyDependencies: Pick<CloudHypervisorPreflightDepende
   },
 };
 
+async function markSelfHostedRequirement(check: Promise<void>): Promise<void> {
+  try {
+    await check;
+  } catch (error) {
+    throw error instanceof SelfHostedRequirementError ? markHostPreflightError(error, 'requirement-not-met') : error;
+  }
+}
+
 async function checkSelfHostedHostPolicy(
   report: HostPreflightReporter,
   dependencies: CloudHypervisorPreflightDependencies,
 ): Promise<void> {
-  await report.check('ubuntu-distribution', async () => {
-    const release = await dependencies.readFile('/etc/os-release');
-    if (!/^ID=(?:ubuntu|"ubuntu"|'ubuntu')$/m.test(release) ||
-        !/^VERSION_ID=(?:24\.04|"24\.04"|'24\.04')$/m.test(release)) {
-      throw markHostPreflightError(new Error('Self-hosted Cloud Hypervisor requires Ubuntu 24.04'), 'requirement-not-met');
+  for (const check of selfHostedHostChecks(dependencies, 'Cloud Hypervisor')) {
+    await report.check(check.id, () => markSelfHostedRequirement(check.run()));
+    if (check.id === 'ubuntu-distribution') {
+      // The Cloud Hypervisor launcher confines the VMM with Landlock; NVX does not.
+      await report.check('landlock', async () => {
+        const lsms = (await dependencies.readFile('/sys/kernel/security/lsm')).trim().split(',');
+        if (!lsms.includes('landlock')) {
+          throw markHostPreflightError(new Error('Self-hosted Cloud Hypervisor requires enabled Landlock'), 'requirement-not-met');
+        }
+      });
     }
-  });
-  await report.check('landlock', async () => {
-    const lsms = (await dependencies.readFile('/sys/kernel/security/lsm')).trim().split(',');
-    if (!lsms.includes('landlock')) {
-      throw markHostPreflightError(new Error('Self-hosted Cloud Hypervisor requires enabled Landlock'), 'requirement-not-met');
-    }
-  });
-  await report.check('cgroup-controllers', async () => {
-    await dependencies.access('/sys/fs/cgroup/cgroup.subtree_control', constants.W_OK);
-    const controllers = (await dependencies.readFile('/sys/fs/cgroup/cgroup.controllers')).trim().split(/\s+/);
-    if (['cpu', 'memory', 'pids'].some(controller => !controllers.includes(controller))) {
-      throw markHostPreflightError(
-        new Error('Self-hosted Cloud Hypervisor requires cgroup v2 CPU, memory, and PID controllers'),
-        'requirement-not-met',
-      );
-    }
-  });
-  await report.check('kvm-open', () => dependencies.assertHostCharacterDevice('/dev/kvm'));
-  await report.check('tun-open', () => dependencies.assertHostCharacterDevice('/dev/net/tun'));
+  }
 }
 
 export async function resolvePreflightHostTools(

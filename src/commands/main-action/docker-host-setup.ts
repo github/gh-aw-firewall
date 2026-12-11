@@ -4,15 +4,15 @@ import { setAwfDockerHost } from '../../docker-manager';
 import { privateSocketDockerHost } from '../../private-host-sockets';
 import { probeSplitFilesystem } from '../../dind-probe';
 import { runDindBootstrap } from '../../dind-bootstrap';
-import { resolveSelfHostedCloudHypervisorDockerHost } from '../../cloud-hypervisor/runtime-validation';
+import { resolveSelfHostedMicrovmDockerHost } from '../../microvm/self-hosted-runner';
 
 export async function setupDockerHost(config: WrapperConfig): Promise<void> {
   // Apply --docker-host override for AWF's own container operations.
   // This must be called before startContainers/stopContainers/runAgentCommand.
-  const selfHostedDockerHost = resolveSelfHostedCloudHypervisorDockerHost(config);
+  const selfHostedDockerHost = resolveSelfHostedMicrovmDockerHost(config);
   setAwfDockerHost(privateSocketDockerHost(config) ?? selfHostedDockerHost ?? config.awfDockerHost);
   if (selfHostedDockerHost && config.dockerHostPathPrefix) {
-    throw new Error('--cloud-hypervisor-self-hosted does not support a split runner/Docker filesystem');
+    throw new Error('Self-hosted microVM runtimes do not support a split runner/Docker filesystem');
   }
 
   // Auto-detect split filesystem in DinD environments when no explicit prefix is set.
@@ -21,10 +21,10 @@ export async function setupDockerHost(config: WrapperConfig): Promise<void> {
     const probeResult = await probeSplitFilesystem(config.workDir);
     if (selfHostedDockerHost) {
       if (probeResult.splitDetected || probeResult.prefix) {
-        throw new Error('--cloud-hypervisor-self-hosted does not support a split runner/Docker filesystem');
+        throw new Error('Self-hosted microVM runtimes do not support a split runner/Docker filesystem');
       }
       if (probeResult.inconclusive) {
-        throw new Error('--cloud-hypervisor-self-hosted could not verify the shared runner/Docker filesystem');
+        throw new Error('Self-hosted microVM runtimes could not verify the shared runner/Docker filesystem');
       }
       return;
     }

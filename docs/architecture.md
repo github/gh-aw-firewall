@@ -257,9 +257,11 @@ runs the agent in a hardware-isolated microVM:
   environment.
 - The VMM runs as a non-root identity with `no_new_privs`, empty capability
   sets, Landlock filesystem rules, seccomp, and explicit cgroup v2 limits.
-- The default runner profile is GitHub-hosted Ubuntu x86_64 with KVM. The
-  [self-hosted primary-agent opt-in](./cloud-hypervisor-runner-guide.md)
-  requires Ubuntu 24.04 x86_64 with KVM and never falls back to Docker.
+- The default runner profile is GitHub-hosted Ubuntu x86_64 with KVM. On
+  self-hosted runners, the
+  [self-hosted primary-agent profile](./cloud-hypervisor-runner-guide.md),
+  shared with NVX, is selected automatically; it requires Ubuntu 24.04 x86_64
+  with KVM and never falls back to Docker.
   Missing or invalid artifacts stop startup in either profile.
 
 See [Cloud Hypervisor integration](./cloud-hypervisor-foundation.md) for the

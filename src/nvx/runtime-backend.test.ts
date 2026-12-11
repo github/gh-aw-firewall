@@ -89,6 +89,8 @@ function harness(overrides: Partial<NvxRuntimeBackendDependencies> = {}) {
       stage: jest.fn().mockResolvedValue('/tmp/awf-work/nvx-guest-layer/custom-layer'),
       cleanup: jest.fn().mockResolvedValue(undefined),
     }) as unknown as NvxRuntimeBackendDependencies['createGuestConfigLayer'],
+    isSelfHostedRunner: jest.fn().mockReturnValue(false),
+    checkSelfHostedHost: jest.fn().mockResolvedValue(undefined),
     randomRunId: jest.fn().mockReturnValue('a'.repeat(32)),
     logger: {
       debug: jest.fn(),
@@ -159,6 +161,22 @@ describe('NvxRuntimeBackend', () => {
 
     await expect(backend.preflight()).rejects.toThrow(/explicit --nvx-preview opt-in/);
     expect(dependencies.startInfrastructure).not.toHaveBeenCalled();
+  });
+
+  it('runs self-hosted host checks only on self-hosted runners, before infrastructure starts', async () => {
+    const hosted = harness();
+    await nvxRuntimeTestHelpers.createBackendWithDependencies(nvxConfig(), hosted.dependencies)
+      .start('/tmp/awf-work', ['example.com']);
+    expect(hosted.dependencies.checkSelfHostedHost).not.toHaveBeenCalled();
+
+    const failure = new Error('Self-hosted NVX requires Ubuntu 24.04');
+    const selfHosted = harness({
+      isSelfHostedRunner: jest.fn().mockReturnValue(true),
+      checkSelfHostedHost: jest.fn().mockRejectedValue(failure),
+    });
+    const backend = nvxRuntimeTestHelpers.createBackendWithDependencies(nvxConfig(), selfHosted.dependencies);
+    await expect(backend.start('/tmp/awf-work', ['example.com'])).rejects.toBe(failure);
+    expect(selfHosted.dependencies.startInfrastructure).not.toHaveBeenCalled();
   });
 
   it('rejects an agent timeout beyond the supported maximum', async () => {

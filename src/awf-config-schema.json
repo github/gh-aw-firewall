@@ -1324,12 +1324,12 @@
         "previewEnabled": {
           "type": "boolean",
           "default": false,
-          "description": "Enable the Cloud Hypervisor v53.0 workload-execution preview. GitHub-hosted Ubuntu x86_64 KVM is the default runner profile."
+          "description": "Enable the Cloud Hypervisor v53.0 workload-execution preview. Runs on GitHub-hosted Ubuntu x86_64 KVM runners; self-hosted Actions runners automatically use the strict self-hosted profile."
         },
         "selfHosted": {
           "type": "boolean",
           "default": false,
-          "description": "Require an explicitly self-hosted Ubuntu 24.04 x86_64 GitHub Actions runner with KVM. Primary agent only, without enclaves or unattested artifacts. Never falls back to Docker."
+          "description": "Require a self-hosted Ubuntu 24.04 x86_64 GitHub Actions runner with KVM. The same profile is selected automatically on self-hosted runners. Primary agent only, without enclaves or unattested artifacts. Never falls back to Docker."
         },
         "mountPolicy": {
           "type": "string",

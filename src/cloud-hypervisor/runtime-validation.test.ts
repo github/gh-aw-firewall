@@ -3,13 +3,13 @@ import { normalizeEnclavesConfig } from '../parsers/enclave-parser';
 import { validateEnclavesConfig } from '../enclave/preflight';
 import * as hostEligibility from './host-eligibility';
 import {
+  applyDetectedSelfHostedCloudHypervisorProfile,
   assertCloudHypervisorPreSecurityCompatibility,
   assertCloudHypervisorRuntimeCompatibility,
   assertCloudHypervisorSelection,
   isPrimaryCloudHypervisorRuntime,
   requiresCloudHypervisorInfrastructure,
   requireCloudHypervisorConfig,
-  resolveSelfHostedCloudHypervisorDockerHost,
   usesCloudHypervisorEnclaveRuntime,
 } from './runtime-validation';
 
@@ -240,21 +240,19 @@ describe('Cloud Hypervisor runtime validation', () => {
     }))).toThrow(/requires attested release artifacts/);
   });
 
-  it('pins the self-hosted Docker socket rather than inheriting a remote context', () => {
-    const flags = config({ cloudHypervisor: { ...config().cloudHypervisor!, selfHosted: true } });
-    const environment = jest.replaceProperty(process, 'env', { ...process.env });
-    try {
-      delete process.env.DOCKER_CONTEXT;
-      delete process.env.DOCKER_HOST;
-      expect(resolveSelfHostedCloudHypervisorDockerHost(flags)).toBe('unix:///var/run/docker.sock');
-      process.env.DOCKER_HOST = 'tcp://remote.example:2375';
-      expect(() => resolveSelfHostedCloudHypervisorDockerHost(flags)).toThrow(/requires a local Docker Unix socket/);
-      flags.awfDockerHost = 'unix:///run/docker.sock';
-      expect(resolveSelfHostedCloudHypervisorDockerHost(flags)).toBe(flags.awfDockerHost);
-      process.env.DOCKER_CONTEXT = 'remote';
-      expect(() => resolveSelfHostedCloudHypervisorDockerHost(flags)).toThrow(/without DOCKER_CONTEXT/);
-    } finally {
-      environment.restore();
+  it('selects the self-hosted profile automatically only for a primary agent on a self-hosted runner', () => {
+    const selfHosted = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'self-hosted' };
+    const primary = config();
+    expect(applyDetectedSelfHostedCloudHypervisorProfile(primary, selfHosted)).toBe(true);
+    expect(primary.cloudHypervisor?.selfHosted).toBe(true);
+    for (const [candidate, env] of [
+      [config(), { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted' }],
+      [config(), { RUNNER_ENVIRONMENT: 'self-hosted' }],
+      [acceptanceConfig('v0.23.1'), selfHosted],
+      [config({ containerRuntime: undefined }), selfHosted],
+    ] as const) {
+      expect(applyDetectedSelfHostedCloudHypervisorProfile(candidate, env)).toBe(false);
+      expect(candidate.cloudHypervisor?.selfHosted).toBeUndefined();
     }
   });
 

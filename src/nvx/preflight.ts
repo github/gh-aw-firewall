@@ -368,7 +368,7 @@ async function createArtifactSnapshot(
 }
 
 export async function resolveTrustedNvxHostTool(
-  name: NvxHostToolName,
+  name: NvxHostToolName | 'docker',
   dependencies: NvxTrustedToolResolutionDependencies = fs,
 ): Promise<string> {
   for (const directory of TRUSTED_TOOL_DIRECTORIES) {

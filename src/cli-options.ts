@@ -186,13 +186,13 @@ program
    '--cloud-hypervisor-preview',
    `Enable the Cloud Hypervisor v${CLOUD_HYPERVISOR_RELEASE_VERSION} workload-execution preview.\n` +
    '                                       Requires Ubuntu x86_64 KVM, local Docker and pinned guest artifacts.\n' +
-   '                                       GitHub-hosted by default; see --cloud-hypervisor-self-hosted.',
+   '                                       Self-hosted Actions runners use a strict profile automatically.',
    false
   )
   .option(
     '--cloud-hypervisor-self-hosted',
-    'Require a self-hosted Ubuntu 24.04 x86_64 Actions runner for the primary microVM.\n' +
-    '                                       Requires attested artifacts, no enclaves, and never falls back to Docker.',
+    'Require a self-hosted Ubuntu 24.04 x86_64 Actions runner for the primary microVM\n' +
+    '                                       (auto-selected on self-hosted runners). Attested artifacts, no enclaves, no Docker fallback.',
     false,
   )
   .option(

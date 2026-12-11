@@ -132,10 +132,12 @@ describe('main action startup phases', () => {
       expect(runDindBootstrap).toHaveBeenCalledWith(config);
     });
 
-    it('sets the validated self-hosted endpoint before probing and rejects a detected split topology', async () => {
-      config.cloudHypervisor = { selfHosted: true } as WrapperConfig['cloudHypervisor'];
+    it('sets the validated NVX self-hosted endpoint before probing and rejects a detected split topology', async () => {
+      config.containerRuntime = 'nvx';
       config.awfDockerHost = 'unix:///run/docker.sock';
-      const environment = jest.replaceProperty(process, 'env', { ...process.env });
+      const environment = jest.replaceProperty(process, 'env', {
+        ...process.env, GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'self-hosted',
+      });
       delete process.env.DOCKER_CONTEXT;
       try {
         jest.mocked(probeSplitFilesystem).mockImplementationOnce(async () => {
@@ -155,6 +157,7 @@ describe('main action startup phases', () => {
       [{ prefix: '/host', splitDetected: false, inconclusive: false }, /split runner\/Docker filesystem/],
       [{ prefix: undefined, splitDetected: false, inconclusive: true }, /could not verify the shared/],
     ])('requires confirmed shared storage for self-hosted runners: %j', async (result, error) => {
+      config.containerRuntime = 'cloud-hypervisor';
       config.cloudHypervisor = { selfHosted: true } as WrapperConfig['cloudHypervisor'];
       const environment = jest.replaceProperty(process, 'env', { ...process.env });
       delete process.env.DOCKER_CONTEXT;
@@ -170,6 +173,7 @@ describe('main action startup phases', () => {
     });
 
     it('rejects an explicit filesystem prefix for self-hosted runners', async () => {
+      config.containerRuntime = 'cloud-hypervisor';
       config.cloudHypervisor = { selfHosted: true } as WrapperConfig['cloudHypervisor'];
       config.dockerHostPathPrefix = '/host';
       const environment = jest.replaceProperty(process, 'env', { ...process.env });
