@@ -66,7 +66,10 @@ The implementation is divided into focused modules:
   runtime contract, builds the credential-safe guest environment, probes Squid
   and the API proxy, executes the command, and preserves diagnostics.
 - `src/cloud-hypervisor/manager.ts` orchestrates preflight, networking, rootfs
-  preparation, VMM startup, virtio-fs, guest execution, and cleanup.
+  preparation, VMM startup, virtio-fs, guest execution, and cleanup. Startup
+  and teardown share one per-manager resource record (`manager-state.ts`).
+  `manager-diagnostics.ts` uses that state to collect VM evidence and guest
+  output, including during teardown before diagnostic sources are removed.
 - `src/cloud-hypervisor/api-client.ts` implements the REST client over the Unix
   socket.
 - `src/cloud-hypervisor/launcher.ts` builds the non-shell VMM command and

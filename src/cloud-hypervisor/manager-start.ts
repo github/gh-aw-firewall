@@ -1,32 +1,22 @@
 import * as path from 'path';
-import type { ExecaChildProcess } from 'execa';
 import type { CloudHypervisorOptions } from '../types/runtime-options';
-import type { MicrovmRootfsPreparer } from '../microvm/rootfs';
-import type {
-  MicrovmNetworkLifecycle,
-  MicrovmNetworkPlan,
-} from '../microvm/network';
 import type { CloudHypervisorApiClient } from './api-client';
 import {
   preserveVirtiofsdStartupEvidence,
 } from './diagnostics';
-import type { CloudHypervisorCgroup } from './launcher';
+import type { CloudHypervisorRuntimeState } from './manager-state';
 import {
   formatError,
   type CloudHypervisorManagerDependencies,
   type CloudHypervisorIdentity,
   type CloudHypervisorRunPaths,
 } from './manager-types';
-import type { VirtiofsdManager, VirtiofsdDevice } from './virtiofsd';
-import type { BoundedOutputCapture } from './diagnostics';
 import type { CloudHypervisorCleanupHandle } from './cleanup-registry';
-import type { CloudHypervisorConfinementEvidence } from './confinement-verifier';
 import type {
   CloudHypervisorVmmIdentity,
   CloudHypervisorVmmIdentityManager,
 } from './vmm-identity';
 import type { CloudHypervisorPreflightResult } from './preflight';
-import type { CloudHypervisorNetworkLifecycle } from './network-namespace';
 import {
   assertCloudHypervisorWorkloadLaunchable,
   type CloudHypervisorWorkloadProfile,
@@ -63,20 +53,7 @@ export interface CloudHypervisorStartContext {
   verifiedArtifacts?: CloudHypervisorPreflightResult;
   launchReport?: HostPreflightReporter;
   managerStartReport?: HostPreflightReporter;
-  stdoutCapture: BoundedOutputCapture;
-  stderrCapture: BoundedOutputCapture;
-  setNetworkPlan(plan: MicrovmNetworkPlan | undefined): void;
-  setNetwork(network: MicrovmNetworkLifecycle | CloudHypervisorNetworkLifecycle | undefined): void;
-  setRootfsPreparer(preparer: MicrovmRootfsPreparer | undefined): void;
-  setCgroup(cgroup: CloudHypervisorCgroup | undefined): void;
-  setVmmIdentity(identity: CloudHypervisorVmmIdentityManager | undefined): void;
-  setProcess(process: ExecaChildProcess<string> | undefined): void;
-  setClient(client: CloudHypervisorApiClient | undefined): void;
-  setConfinementEvidence(evidence: CloudHypervisorConfinementEvidence | undefined): void;
-  setVirtiofsd(virtiofsd: VirtiofsdManager | undefined): void;
-  setFsDevices(devices: VirtiofsdDevice[]): void;
-  setCleanupRecord(record: CloudHypervisorCleanupHandle | undefined): void;
-  getFsDevices(): VirtiofsdDevice[];
+  state: CloudHypervisorRuntimeState;
   stop(): Promise<void>;
 }
 
@@ -85,7 +62,7 @@ export async function startCloudHypervisor(
 ): Promise<CloudHypervisorApiClient> {
   const {
     config, workDir, dependencies, paths, workloadProfile, verifiedArtifacts,
-    managerStartReport,
+    state, managerStartReport,
     allowTrustedEnclaveExecution,
   } = context;
   assertCloudHypervisorWorkloadLaunchable(workloadProfile, allowTrustedEnclaveExecution);
@@ -119,7 +96,7 @@ export async function startCloudHypervisor(
       artifacts.cloudHypervisorBinary,
       artifacts.tools.ip,
     );
-    context.setCleanupRecord(cleanupRecord);
+    state.cleanupRecord = cleanupRecord;
     await cleanupRecord.captureArtifactSnapshot(artifacts.artifactSnapshotDirectory);
     const vmmIdentityManager = dependencies.createVmmIdentity(paths.runId, vmmTools, {
       prepareAccount: (name) => cleanupRecord.prepareVmmAccount(name),
@@ -128,7 +105,7 @@ export async function startCloudHypervisor(
         cleanupRecord.prepareVmmAcl(aclPath, baseline, temporaryUids),
       releaseAcl: (aclPath) => cleanupRecord.releaseVmmAcl(aclPath),
     });
-    context.setVmmIdentity(vmmIdentityManager);
+    state.vmmIdentity = vmmIdentityManager;
     const identity = await check('identity', () => vmmIdentityManager.allocate());
     const resources: CloudHypervisorStartResources = {
       artifacts, cleanupRecord, vmmIdentityManager, identity, guestIdentity,
@@ -151,7 +128,7 @@ export async function startCloudHypervisor(
   try {
     await preserveVirtiofsdStartupEvidence(
       dependencies,
-      context.getFsDevices(),
+      state.fsDevices,
       startupEvidenceDirectory,
     );
   } catch (evidenceError) {

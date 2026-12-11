@@ -20,7 +20,7 @@ export async function stageCloudHypervisorStart(
   network: CloudHypervisorStartNetwork,
   check: CloudHypervisorStartCheck,
 ): Promise<CloudHypervisorCgroup> {
-  const { config, workDir, dependencies, paths, workloadProfile } = context;
+  const { config, workDir, dependencies, paths, workloadProfile, state } = context;
   const { artifacts, cleanupRecord, identity, vmmIdentityManager } = resources;
   const { networkConfig, networkPlan } = network;
   const guestConfig = workloadProfile.guest;
@@ -49,7 +49,7 @@ export async function stageCloudHypervisorStart(
       },
     }, artifacts.tools, (source, destination) =>
       dependencies.copySparseFile(artifacts.tools.rsync, source, destination));
-    context.setRootfsPreparer(rootfsPreparer);
+    state.rootfsPreparer = rootfsPreparer;
     rootfsSource = await check('rootfs', () => rootfsPreparer.prepare());
   }
 
@@ -66,7 +66,7 @@ export async function stageCloudHypervisorStart(
         }
       : { memoryMib: config.memoryMib, vcpuCount: config.vcpuCount },
   );
-  context.setCgroup(cgroup);
+  state.cgroup = cgroup;
   await check('cgroup', () => cgroup.setup());
   await cleanupRecord.captureCgroup();
   await check('kernel-stage', () => stageArtifact(dependencies, artifacts.kernelPath, paths.kernelPath, 0o400, identity));

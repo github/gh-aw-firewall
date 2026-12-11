@@ -1,87 +1,53 @@
 import * as path from 'path';
 import type { ExecaChildProcess } from 'execa';
-import type { CloudHypervisorOptions } from '../types/runtime-options';
-import type { MicrovmNetworkLifecycle, MicrovmNetworkPlan } from '../microvm/network';
-import type { CloudHypervisorApiClient, CloudHypervisorVmCounters, CloudHypervisorVmInfo } from './api-client';
+import type { CloudHypervisorRuntimeState } from './manager-state';
 import {
   formatError,
   type CloudHypervisorManagerDependencies,
   type CloudHypervisorRunPaths,
 } from './manager-types';
-import type { CloudHypervisorCgroup } from './launcher';
-import type { MicrovmRootfsPreparer } from '../microvm/rootfs';
-import type { VirtiofsdManager, VirtiofsdDevice } from './virtiofsd';
-import type { CloudHypervisorGuestChannel } from './guest-execution';
-import type { CloudHypervisorCleanupHandle } from './cleanup-registry';
-import type { CloudHypervisorVmmIdentityManager } from './vmm-identity';
-import type { CloudHypervisorNetworkLifecycle } from './network-namespace';
 
 const SHUTDOWN_GRACE_MS = 5_000;
 
 export interface CloudHypervisorStopContext {
-  config: CloudHypervisorOptions;
   dependencies: CloudHypervisorManagerDependencies;
   paths: CloudHypervisorRunPaths;
-  process?: ExecaChildProcess<string>;
-  client?: CloudHypervisorApiClient;
-  network?: MicrovmNetworkLifecycle | CloudHypervisorNetworkLifecycle;
-  networkPlan?: MicrovmNetworkPlan;
-  rootfsPreparer?: MicrovmRootfsPreparer;
-  virtiofsd?: VirtiofsdManager;
-  fsDevices: VirtiofsdDevice[];
-  guest?: CloudHypervisorGuestChannel;
-  cgroup?: CloudHypervisorCgroup;
-  cleanupRecord?: CloudHypervisorCleanupHandle;
+  state: CloudHypervisorRuntimeState;
   deferCleanupRecordCompletion: boolean;
-  vmmIdentity?: CloudHypervisorVmmIdentityManager;
-  instanceStarted: boolean;
-  lastVmInfo?: CloudHypervisorVmInfo;
-  lastVmCounters?: CloudHypervisorVmCounters;
   preserve?: boolean;
   beforeCleanup?: () => Promise<void>;
   preserveSourcesOnBeforeCleanupFailure?: boolean;
-  setProcess(process: ExecaChildProcess<string> | undefined): void;
-  setClient(client: CloudHypervisorApiClient | undefined): void;
-  setNetwork(network: MicrovmNetworkLifecycle | undefined): void;
-  setNetworkPlan(plan: MicrovmNetworkPlan | undefined): void;
-  setRootfsPreparer(preparer: MicrovmRootfsPreparer | undefined): void;
-  setVirtiofsd(virtiofsd: VirtiofsdManager | undefined): void;
-  setFsDevices(devices: VirtiofsdDevice[]): void;
-  setGuest(guest: CloudHypervisorGuestChannel | undefined): void;
-  setCgroup(cgroup: CloudHypervisorCgroup | undefined): void;
-  setVmmIdentity(identity: CloudHypervisorVmmIdentityManager | undefined): void;
-  setCleanupRecordReady(ready: boolean): void;
-  setInstanceStarted(started: boolean): void;
-  setLastVmInfo(info: CloudHypervisorVmInfo | undefined): void;
-  setLastVmCounters(counters: CloudHypervisorVmCounters | undefined): void;
 }
 
 export async function stopCloudHypervisor(context: CloudHypervisorStopContext): Promise<void> {
   const errors: unknown[] = [];
   let identityResourcesRemoved = true;
-  const instanceWasStarted = context.instanceStarted;
-  if (context.client && instanceWasStarted) {
-    try { context.setLastVmInfo(await context.client.vmInfo()); } catch { context.setLastVmInfo(undefined); }
-    try { context.setLastVmCounters(await context.client.vmCounters()); } catch { context.setLastVmCounters(undefined); }
+  const { state } = context;
+  // Tear down the resources present at entry; publish progress to the live state for diagnostics and retries.
+  const {
+    instanceStarted: instanceWasStarted, client, guest, process: child, virtiofsd,
+    rootfsPreparer, cgroup, cleanupRecord, network, vmmIdentity,
+  } = state;
+  if (client && instanceWasStarted) {
+    try { state.lastVmInfo = await client.vmInfo(); } catch { state.lastVmInfo = undefined; }
+    try { state.lastVmCounters = await client.vmCounters(); } catch { state.lastVmCounters = undefined; }
   }
   let guestShutdownAcknowledged = false;
-  if (context.guest) {
-    const outcome = await context.guest.shutdown();
+  if (guest) {
+    const outcome = await guest.shutdown();
     guestShutdownAcknowledged = outcome.acknowledged;
     if (outcome.error !== undefined) errors.push(outcome.error);
   }
-  context.setGuest(undefined);
-  if (context.client && instanceWasStarted && guestShutdownAcknowledged) {
-    try { await context.client.vmShutdown(); } catch { /* process termination is authoritative */ }
+  state.guest = undefined;
+  if (client && instanceWasStarted && guestShutdownAcknowledged) {
+    try { await client.vmShutdown(); } catch { /* process termination is authoritative */ }
   }
-  if (context.client) {
-    try { await context.client.vmmShutdown(); } catch { /* process termination is authoritative */ }
+  if (client) {
+    try { await client.vmmShutdown(); } catch { /* process termination is authoritative */ }
   }
 
-  let terminationConfirmed = !context.process ||
-    context.process.exitCode !== null || context.process.signalCode !== null;
-  if (context.process && context.process.exitCode === null && context.process.signalCode === null) {
-    const child = context.process;
+  let terminationConfirmed = !child || child.exitCode !== null || child.signalCode !== null;
+  if (child && child.exitCode === null && child.signalCode === null) {
     try {
       terminationConfirmed = await waitForProcessExit(child, context.dependencies, SHUTDOWN_GRACE_MS);
       if (!child.killed && child.exitCode === null && child.signalCode === null) {
@@ -99,16 +65,16 @@ export async function stopCloudHypervisor(context: CloudHypervisorStopContext): 
       errors.push(error);
     }
   }
-  if (!terminationConfirmed && context.process) {
+  if (!terminationConfirmed && child) {
     if (errors.length === 0) errors.push(new Error('Cloud Hypervisor process termination was not confirmed'));
-    try { await context.virtiofsd?.stop(); context.setVirtiofsd(undefined); }
+    try { await virtiofsd?.stop(); state.virtiofsd = undefined; }
     catch (error) { errors.push(error); }
     throw new Error(`Cloud Hypervisor cleanup stopped before network/run-directory removal: ${errors.map(formatError).join('; ')}`);
   }
-  context.setProcess(undefined);
-  context.setClient(undefined);
+  state.process = undefined;
+  state.client = undefined;
   let virtiofsdTerminationConfirmed = true;
-  try { await context.virtiofsd?.stop(); context.setVirtiofsd(undefined); }
+  try { await virtiofsd?.stop(); state.virtiofsd = undefined; }
   catch (error) { virtiofsdTerminationConfirmed = false; errors.push(error); }
   if (context.beforeCleanup) {
     try {
@@ -125,26 +91,26 @@ export async function stopCloudHypervisor(context: CloudHypervisorStopContext): 
   if (!virtiofsdTerminationConfirmed) {
     throw new Error(`Cloud Hypervisor cleanup stopped before cgroup/run-directory removal: ${errors.map(formatError).join('; ')}`);
   }
-  context.setFsDevices([]);
-  context.setInstanceStarted(false);
-  if (context.rootfsPreparer) {
+  state.fsDevices = [];
+  state.instanceStarted = false;
+  if (rootfsPreparer) {
     try {
-      await context.dependencies.rm(path.dirname(context.rootfsPreparer.rootfsImagePath), { recursive: true, force: true });
+      await context.dependencies.rm(path.dirname(rootfsPreparer.rootfsImagePath), { recursive: true, force: true });
     } catch (error) { errors.push(error); }
   }
-  context.setRootfsPreparer(undefined);
+  state.rootfsPreparer = undefined;
   if (context.preserve) {
-    try { await context.cgroup?.cleanup(); } catch (error) { errors.push(error); }
-    context.setCgroup(undefined);
-    if (errors.length === 0) await context.cleanupRecord?.complete();
-    if (errors.length === 0) context.setCleanupRecordReady(false);
+    try { await cgroup?.cleanup(); } catch (error) { errors.push(error); }
+    state.cgroup = undefined;
+    if (errors.length === 0) await cleanupRecord?.complete();
+    if (errors.length === 0) state.cleanupRecordReady = false;
     throwCleanupErrors(errors, 'Cloud Hypervisor preservation failed: ');
     return;
   }
-  try { await context.network?.cleanup(); context.setNetwork(undefined); context.setNetworkPlan(undefined); }
+  try { await network?.cleanup(); state.network = undefined; state.networkPlan = undefined; }
   catch (error) { identityResourcesRemoved = false; errors.push(error); }
-  try { await context.cgroup?.cleanup(); } catch (error) { errors.push(error); }
-  context.setCgroup(undefined);
+  try { await cgroup?.cleanup(); } catch (error) { errors.push(error); }
+  state.cgroup = undefined;
   if (!instanceWasStarted || terminationConfirmed) {
     try {
       await context.dependencies.rm(
@@ -155,22 +121,22 @@ export async function stopCloudHypervisor(context: CloudHypervisorStopContext): 
   }
   if (identityResourcesRemoved) {
     try {
-      await context.vmmIdentity?.cleanup();
-      context.setVmmIdentity(undefined);
+      await vmmIdentity?.cleanup();
+      state.vmmIdentity = undefined;
     } catch (error) {
       errors.push(error);
     }
-  } else if (context.vmmIdentity) {
+  } else if (vmmIdentity) {
     errors.push(new Error(
       'Cloud Hypervisor VMM identity retained because owned run resources could not be fully removed',
     ));
   }
   if (errors.length === 0) {
     if (context.deferCleanupRecordCompletion) {
-      context.setCleanupRecordReady(true);
+      state.cleanupRecordReady = true;
     } else {
-      await context.cleanupRecord?.complete();
-      context.setCleanupRecordReady(false);
+      await cleanupRecord?.complete();
+      state.cleanupRecordReady = false;
     }
   }
   throwCleanupErrors(errors, 'Cloud Hypervisor cleanup failed: ');

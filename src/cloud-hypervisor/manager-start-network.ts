@@ -57,7 +57,7 @@ export async function setupCloudHypervisorStartNetwork(
   networkConfig: StartNetworkConfig | undefined,
   check: CloudHypervisorStartCheck,
 ): Promise<CloudHypervisorStartNetwork> {
-  const { dependencies, paths, workloadProfile } = context;
+  const { dependencies, paths, workloadProfile, state } = context;
   const { artifacts, cleanupRecord, identity } = resources;
   let networkPlan: MicrovmNetworkPlan | undefined;
   let networkNamespace: string;
@@ -78,7 +78,7 @@ export async function setupCloudHypervisorStartNetwork(
       tapVnetHdr: true,
     }, artifacts.tools);
     networkPlan = reservation.plan;
-    context.setNetworkPlan(networkPlan);
+    state.networkPlan = networkPlan;
     try {
       await cleanupRecord.captureNetworkPlan(networkPlan);
     } catch (error) {
@@ -95,7 +95,7 @@ export async function setupCloudHypervisorStartNetwork(
     const network = dependencies.createNetwork(networkPlan, artifacts.tools, reservation, {
       resourceCreated: (resource) => cleanupRecord.captureNetworkResource(resource),
     });
-    context.setNetwork(network);
+    state.network = network;
     await check('network', () => network.setup());
     networkNamespace = networkPlan.namespaceName;
   } else {
@@ -106,7 +106,7 @@ export async function setupCloudHypervisorStartNetwork(
       artifacts.tools,
       { resourceCreated: (resource) => cleanupRecord.captureNetworkResource(resource) },
     );
-    context.setNetwork(network);
+    state.network = network;
     await check('network', () => network.setup());
     networkNamespace = namespacePlan.namespaceName;
   }
