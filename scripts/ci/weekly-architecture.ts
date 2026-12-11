@@ -47,7 +47,7 @@ function callFamily(call: ts.CallExpression): string {
 export function isProductionSource(file: string): boolean {
   return /^(src\/|containers\/|scripts\/ci\/)/.test(file)
     && /\.(ts|js|cjs)$/.test(file)
-    && !/\.d\.ts$|\.(test|spec|test-utils)\.|(^|\/)(__tests__|fixtures|node_modules|dist|generated)(\/|$)/.test(file);
+    && !/\.d\.ts$|\.(test|spec|test-utils|test-helpers)\.|(^|\/)(__tests__|test-helpers|fixtures|node_modules|dist|generated)(\/|$)/.test(file);
 }
 
 function inspectSource(input: SourceInput): ModuleInfo {
