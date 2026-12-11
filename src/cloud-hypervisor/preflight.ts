@@ -1,4 +1,6 @@
 import { promises as fs } from 'fs';
+import { getSafeHostGid, getSafeHostUid } from '../host-identity';
+import { resolveOperatorIdentity } from '../sudo-identity';
 import type { CloudHypervisorArtifactDigests, CloudHypervisorOptions } from '../types/runtime-options';
 import {
   buildExecutionFailureDiagnostics,
@@ -89,6 +91,7 @@ export interface CloudHypervisorPreflightDependencies extends CloudHypervisorArt
   assertToolAvailable(tool: string): Promise<string>;
   assertHostPolicy(report?: HostPreflightReporter): Promise<2>;
   assertHostCharacterDevice(device: string): Promise<void>;
+  assertSelfHostedOperatorIdentity(): void;
   assertDockerInfrastructure(dockerBinaryPath: string, report?: HostPreflightReporter, selfHosted?: boolean): Promise<void>;
   /** Resolves the group ID that owns `/dev/kvm`, so the launcher can retain
    * exactly that supplementary group instead of the full operator group set. */
@@ -129,6 +132,12 @@ const defaultDependencies: CloudHypervisorPreflightDependencies = {
   platform: process.platform,
   arch: process.arch,
   uid: -1,
+  assertSelfHostedOperatorIdentity: () => {
+    const identity = resolveOperatorIdentity();
+    if (!identity || identity.uid !== Number(getSafeHostUid()) || identity.gid !== Number(getSafeHostGid())) {
+      throw new Error('Self-hosted Cloud Hypervisor requires an operator UID and GID that are not remapped');
+    }
+  },
   access: fs.access,
   lstat: fs.lstat,
   runVersion,
@@ -278,7 +287,10 @@ async function runPreflight(
   const dependencies = {
     ...defaultDependencies,
     ...overrides,
-    uid: await report.check('operator-identity', () => overrides.uid ?? resolveTrustedOperatorUid()),
+    uid: await report.check('operator-identity', () => {
+      if (config.selfHosted) (overrides.assertSelfHostedOperatorIdentity ?? defaultDependencies.assertSelfHostedOperatorIdentity)();
+      return overrides.uid ?? resolveTrustedOperatorUid();
+    }),
   };
   const artifactConfig = { ...config, commonOnly };
   const virtiofsdBinary = await checkArtifactBinaryTrust(report, dependencies, artifactConfig);

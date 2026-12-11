@@ -11,6 +11,9 @@ export async function setupDockerHost(config: WrapperConfig): Promise<void> {
   // This must be called before startContainers/stopContainers/runAgentCommand.
   const selfHostedDockerHost = resolveSelfHostedCloudHypervisorDockerHost(config);
   setAwfDockerHost(privateSocketDockerHost(config) ?? selfHostedDockerHost ?? config.awfDockerHost);
+  if (selfHostedDockerHost && config.dockerHostPathPrefix) {
+    throw new Error('--cloud-hypervisor-self-hosted does not support a split runner/Docker filesystem');
+  }
 
   // Auto-detect split filesystem in DinD environments when no explicit prefix is set.
   // This probe runs a lightweight container to check if the daemon can see runner paths.
@@ -19,6 +22,9 @@ export async function setupDockerHost(config: WrapperConfig): Promise<void> {
     if (selfHostedDockerHost) {
       if (probeResult.splitDetected || probeResult.prefix) {
         throw new Error('--cloud-hypervisor-self-hosted does not support a split runner/Docker filesystem');
+      }
+      if (probeResult.inconclusive) {
+        throw new Error('--cloud-hypervisor-self-hosted could not verify the shared runner/Docker filesystem');
       }
       return;
     }

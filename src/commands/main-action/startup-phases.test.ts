@@ -149,6 +149,41 @@ describe('main action startup phases', () => {
       }
     });
 
+    it.each([
+      [{ prefix: undefined, splitDetected: false, inconclusive: false }, undefined],
+      [{ prefix: undefined, splitDetected: true, inconclusive: false }, /split runner\/Docker filesystem/],
+      [{ prefix: '/host', splitDetected: false, inconclusive: false }, /split runner\/Docker filesystem/],
+      [{ prefix: undefined, splitDetected: false, inconclusive: true }, /could not verify the shared/],
+    ])('requires confirmed shared storage for self-hosted runners: %j', async (result, error) => {
+      config.cloudHypervisor = { selfHosted: true } as WrapperConfig['cloudHypervisor'];
+      const environment = jest.replaceProperty(process, 'env', { ...process.env });
+      delete process.env.DOCKER_CONTEXT;
+      delete process.env.DOCKER_HOST;
+      try {
+        jest.mocked(probeSplitFilesystem).mockResolvedValueOnce(result);
+        if (error) await expect(setupDockerHost(config)).rejects.toThrow(error);
+        else await expect(setupDockerHost(config)).resolves.toBeUndefined();
+        expect(runDindBootstrap).not.toHaveBeenCalled();
+      } finally {
+        environment.restore();
+      }
+    });
+
+    it('rejects an explicit filesystem prefix for self-hosted runners', async () => {
+      config.cloudHypervisor = { selfHosted: true } as WrapperConfig['cloudHypervisor'];
+      config.dockerHostPathPrefix = '/host';
+      const environment = jest.replaceProperty(process, 'env', { ...process.env });
+      delete process.env.DOCKER_CONTEXT;
+      delete process.env.DOCKER_HOST;
+      try {
+        await expect(setupDockerHost(config)).rejects.toThrow(/split runner\/Docker filesystem/);
+        expect(probeSplitFilesystem).not.toHaveBeenCalled();
+        expect(runDindBootstrap).not.toHaveBeenCalled();
+      } finally {
+        environment.restore();
+      }
+    });
+
     it('propagates probe failures without bootstrapping', async () => {
       const failure = new Error('probe failed');
       jest.mocked(probeSplitFilesystem).mockRejectedValueOnce(failure);

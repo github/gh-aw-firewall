@@ -134,6 +134,7 @@ function selfHostedDependencies(files: Record<string, string> = {}) {
   return dependencies({
     readFile: jest.fn(async (file: string) => hostFiles[file] ?? manifest()),
     assertHostCharacterDevice: jest.fn().mockResolvedValue(undefined),
+    assertSelfHostedOperatorIdentity: jest.fn(),
   });
 }
 
@@ -147,6 +148,14 @@ describe('Cloud Hypervisor preflight (foundation only)', () => {
     expect(deps.assertHostCharacterDevice).toHaveBeenNthCalledWith(1, '/dev/kvm');
     expect(deps.assertHostCharacterDevice).toHaveBeenNthCalledWith(2, '/dev/net/tun');
     expect(deps.assertDockerInfrastructure).toHaveBeenCalledWith('/usr/bin/docker', expect.anything(), true);
+    expect(deps.assertSelfHostedOperatorIdentity).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects an unsupported operator identity before accessing artifacts', async () => {
+    const deps = selfHostedDependencies();
+    jest.mocked(deps.assertSelfHostedOperatorIdentity!).mockImplementation(() => { throw new Error('remapped identity'); });
+    await expect(runCloudHypervisorPreflight(config({ selfHosted: true }), deps)).rejects.toThrow('remapped identity');
+    expect(deps.createArtifactSnapshot).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -550,14 +559,35 @@ describe('Cloud Hypervisor preflight (foundation only)', () => {
     expect(JSON.stringify(record)).not.toContain('SECRET');
   });
 
-  it('rejects rootless Docker rather than proceeding to Compose on a self-hosted VM', async () => {
+  it.each(['rootless', 'userns', 'userns,other=enabled'])('rejects Docker security option %s on a self-hosted VM', async (option) => {
     mockedExeca.mockResolvedValueOnce({
-      exitCode: 0, stdout: '["name=seccomp,profile=builtin","name=rootless"]', stderr: '',
+      exitCode: 0, stdout: JSON.stringify(['name=seccomp,profile=builtin', `name=${option}`]), stderr: '',
     } as never);
     await expect(cloudHypervisorPreflightTestHelpers.defaultDependencies.assertDockerInfrastructure(
       '/trusted/docker', new HostPreflightReporter('bounded-runtime'), true,
     )).rejects.toThrow(/requires a rootful Docker Engine/);
     expect(mockedExeca).not.toHaveBeenCalledWith('/trusted/docker', ['compose', 'version'], expect.anything());
+  });
+
+  it.each([
+    ['1000', '1000', true],
+    ['999', '1000', false],
+    ['1000', '999', false],
+    ['1000', '0', false],
+    [undefined, undefined, false],
+  ])('checks the actual sudo identity before self-hosted preflight: %s:%s', (uid, gid, allowed) => {
+    jest.spyOn(process, 'getuid').mockReturnValue(0);
+    jest.spyOn(process, 'getgid').mockReturnValue(0);
+    const environment = jest.replaceProperty(process, 'env', { ...process.env });
+    if (uid === undefined) delete process.env.SUDO_UID; else process.env.SUDO_UID = uid;
+    if (gid === undefined) delete process.env.SUDO_GID; else process.env.SUDO_GID = gid;
+    try {
+      const check = cloudHypervisorPreflightTestHelpers.defaultDependencies.assertSelfHostedOperatorIdentity;
+      if (allowed) expect(check).not.toThrow();
+      else expect(check).toThrow(/operator UID and GID/);
+    } finally {
+      environment.restore();
+    }
   });
 
   it('runs default version, tool, and digest host probes', async () => {

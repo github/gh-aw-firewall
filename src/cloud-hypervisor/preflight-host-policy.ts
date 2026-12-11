@@ -86,9 +86,9 @@ export const defaultHostPolicyDependencies: Pick<CloudHypervisorPreflightDepende
         if (selfHosted && args[0] === 'info') {
           const securityOptions: unknown = JSON.parse(result.stdout);
           if (!Array.isArray(securityOptions) || securityOptions.some((value: unknown) =>
-            typeof value !== 'string' || /^name=rootless(?:,|$)/.test(value))) {
+            typeof value !== 'string' || /^name=(?:rootless|userns)(?:,|$)/.test(value))) {
             throw markHostPreflightError(
-              new Error('Self-hosted Cloud Hypervisor requires a rootful Docker Engine with valid security options'),
+              new Error('Self-hosted Cloud Hypervisor requires a rootful Docker Engine without userns-remap and with valid security options'),
               'requirement-not-met',
             );
           }
