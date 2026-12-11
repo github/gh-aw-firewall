@@ -90,6 +90,7 @@ function harness(overrides: Partial<NvxRuntimeBackendDependencies> = {}) {
       cleanup: jest.fn().mockResolvedValue(undefined),
     }) as unknown as NvxRuntimeBackendDependencies['createGuestConfigLayer'],
     isSelfHostedRunner: jest.fn().mockReturnValue(false),
+    assertSelfHostedOperatorIdentity: jest.fn(),
     checkSelfHostedHost: jest.fn().mockResolvedValue(undefined),
     randomRunId: jest.fn().mockReturnValue('a'.repeat(32)),
     logger: {
@@ -173,6 +174,17 @@ describe('NvxRuntimeBackend', () => {
     const selfHosted = harness({
       isSelfHostedRunner: jest.fn().mockReturnValue(true),
       checkSelfHostedHost: jest.fn().mockRejectedValue(failure),
+    });
+
+    it('rejects a remapped self-hosted operator before starting infrastructure', async () => {
+      const selfHosted = harness({
+        isSelfHostedRunner: jest.fn().mockReturnValue(true),
+        assertSelfHostedOperatorIdentity: jest.fn(() => { throw new Error('remapped identity'); }),
+      });
+      const backend = nvxRuntimeTestHelpers.createBackendWithDependencies(nvxConfig(), selfHosted.dependencies);
+      await expect(backend.start('/tmp/awf-work', ['example.com'])).rejects.toThrow('remapped identity');
+      expect(selfHosted.dependencies.startInfrastructure).not.toHaveBeenCalled();
+      expect(selfHosted.dependencies.checkSelfHostedHost).not.toHaveBeenCalled();
     });
     const backend = nvxRuntimeTestHelpers.createBackendWithDependencies(nvxConfig(), selfHosted.dependencies);
     await expect(backend.start('/tmp/awf-work', ['example.com'])).rejects.toBe(failure);

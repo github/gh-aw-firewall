@@ -40,9 +40,9 @@ marked with a runtime apply only to that runtime.
 | Runner | A GitHub Actions job with `RUNNER_ENVIRONMENT=self-hosted` on Ubuntu 24.04 Linux x86_64 (including the AWF process). Use a dedicated machine or VM, not ARC/DinD or a containerized runner. AWF checks `/etc/os-release`; `ImageOS` is not required. |
 | Virtualization | Working KVM; `/dev/kvm` and `/dev/net/tun` must be character devices that the privileged AWF process can open read/write. A virtual host must expose usable nested virtualization. |
 | Kernel isolation | Network namespaces, TAP/TUN, nftables, seccomp, and a writable cgroup v2 hierarchy with CPU, memory, and PID controllers. **Cloud Hypervisor:** enabled Landlock. **NVX:** seccomp `kill_process`. A kernel version number alone is insufficient. |
-| Privileges | A non-root workflow operator with passwordless `sudo`; AWF needs root for host setup, mounts, account/device-ACL management, and cgroups. The VMM then runs under a dedicated unprivileged per-run identity. **Cloud Hypervisor:** the operator UID and GID must be at least 1000 and not remapped. |
+| Privileges | A non-root workflow operator with passwordless `sudo`; AWF needs root for host setup, mounts, account/device-ACL management, and cgroups. The VMM then runs under a dedicated unprivileged per-run identity. The operator UID and GID must not be remapped. |
 | Infrastructure | Rootful, local Docker Engine without `userns-remap`, and Compose v2 for Squid and the API proxy; a host-visible Docker bridge and shared runner/daemon filesystem. AWF pins `unix:///var/run/docker.sock` by default, or accepts an explicit local Unix socket. `DOCKER_CONTEXT`, rootless Docker, and remote Docker are rejected. An inconclusive filesystem probe fails startup. |
-| Runtime artifacts | **Cloud Hypervisor:** release-compatible, attested kernel, rootfs, supervisor, Cloud Hypervisor v53.0, and sibling `virtiofsd` v1.13.3, plus the manifest and its attestation bundle. **NVX:** attested OpenVMM, kernel, and initramfs from the same AWF release as the CLI, the manifest and its attestation bundle, and an explicit EROFS guest distro layer. |
+| Runtime artifacts | **Cloud Hypervisor:** release-compatible, attested kernel, rootfs, supervisor, Cloud Hypervisor v53.0, and sibling `virtiofsd` v1.13.3, plus the manifest and its attestation bundle. **NVX:** attested OpenVMM, kernel, and initramfs from the same AWF release as the CLI, the manifest and its attestation bundle, and a reviewed, unpacked guest root filesystem directory. |
 | Artifact storage | Trusted, root-owned files and ancestor directories; non-mutable verified inputs. Verified snapshots live under `/var/lib/awf-cloud-hypervisor/trusted-artifacts/` or `/var/lib/awf-nvx/trusted-artifacts/` and must be on an executable filesystem. |
 | Network and secrets | Strict network isolation, explicit egress allowlist, and mandatory API proxy credential isolation for the primary agent. |
 | Capacity | No validated minimum total host CPU, RAM, or disk. For one light job, start with 4 host vCPUs and 8 GiB RAM as a planning estimate, not a requirement; measure on the actual workload. Size disk for images, artifact copies, workspace, and logs. |
@@ -160,8 +160,8 @@ bundle in a trusted, non-workspace directory, such as a root-owned
 `nvx-test-x86_64.manifest.json`, and
 `nvx-test-x86_64.manifest.sigstore.jsonl`, and stage `openvmm`, `vmlinux`, and
 `initramfs.cpio.gz` in a trusted directory such as `/opt/awf-nvx/<awf-tag>`.
-Build or obtain a reviewed EROFS guest distro layer for `--nvx-layer` from a
-digest-pinned root filesystem.
+Prepare a reviewed, unpacked guest root filesystem directory for `--nvx-layer`
+from a digest-pinned source. AWF builds the EROFS layer from this directory.
 
 AWF does not download artifacts for either runtime.
 

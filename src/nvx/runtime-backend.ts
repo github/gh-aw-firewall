@@ -4,6 +4,7 @@ import type { WorkflowDependencies } from '../cli-workflow';
 import type { AgentRuntimeOutcome } from '../agent-runtime-start';
 import type { ExternalAgentRuntimeBackend } from '../external-runtime-backend';
 import { getSafeHostGid, getSafeHostUid } from '../host-identity';
+import { resolveOperatorIdentity } from '../sudo-identity';
 import { logger } from '../logger';
 import { withInputPreflight } from '../input-preflight';
 import {
@@ -64,6 +65,7 @@ export interface NvxRuntimeBackendDependencies {
   ): NvxGuestConfigLayer;
   identity(): { uid: number; gid: number };
   isSelfHostedRunner(): boolean;
+  assertSelfHostedOperatorIdentity(): void;
   checkSelfHostedHost(): Promise<void>;
   randomRunId(): string;
   logger: {
@@ -90,6 +92,12 @@ function defaultDependencies(
       gid: Number(getSafeHostGid()),
     }),
     isSelfHostedRunner: () => isSelfHostedActionsRunner(),
+    assertSelfHostedOperatorIdentity: () => {
+      const identity = resolveOperatorIdentity();
+      if (!identity || identity.uid !== Number(getSafeHostUid()) || identity.gid !== Number(getSafeHostGid())) {
+        throw new Error('Self-hosted NVX requires an operator UID and GID that are not remapped');
+      }
+    },
     checkSelfHostedHost: () => checkNvxSelfHostedHost(),
     randomRunId: () => randomBytes(16).toString('hex'),
     logger,
@@ -167,6 +175,7 @@ export class NvxRuntimeBackend implements ExternalAgentRuntimeBackend {
     assertNvxRuntimeCompatibility(this.config, nvx);
     if (this.dependencies.isSelfHostedRunner()) {
       this.dependencies.logger.info('Self-hosted GitHub Actions runner detected; running self-hosted NVX host checks');
+      this.dependencies.assertSelfHostedOperatorIdentity();
       await this.dependencies.checkSelfHostedHost();
     }
   }
