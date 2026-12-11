@@ -129,6 +129,8 @@ Reuse these instead of duplicating their commands:
 | ./gradlew --version fails before downloading the Gradle distribution | RT-009 | runtime | fixed |
 | pnpm: command not found inside the agent after pnpm/action-setup ran in pre-agent steps | RT-010 | runtime | workaround |
 | corepack pnpm fails to download pnpm through the sandbox proxy | RT-010 | runtime | workaround |
+| Playwright or Chromium exits during startup before a page loads, with a Crashpad or database initialization error | RT-011 | runtime | fixed |
+| Chromium cannot create its default config database even though a temporary --user-data-dir was supplied | RT-011 | runtime | fixed |
 | TCP_DENIED | NET-001 | network | workaround |
 | 403 Forbidden returned by the proxy for an outbound request | NET-001 | network | workaround |
 | curl: (56) Received HTTP code 403 from proxy after CONNECT | NET-001 | network | workaround |
@@ -477,6 +479,20 @@ Reuse these instead of duplicating their commands:
 - **Related:** RT-007
 - **Provenance:** pull-request: Document pnpm tool-cache setup and cover sandbox visibility (https://github.com/github/gh-aw-firewall/pull/12463) · issue: [awf] agent sandbox: pnpm from pnpm/action-setup not visible to agent (https://github.com/github/gh-aw-firewall/issues/12441) · doc: pnpm / Corepack issues: pnpm/action-setup tool-cache workaround (docs/troubleshooting.md) · test: pnpm in the tool cache is exposed without exposing ~/setup-pnpm (src/services/agent-volumes-toolchain.test.ts)
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+
+### RT-011 — Chromium Crashpad fails when the agent config home is read-only
+
+- **Boundary:** runtime · **Status:** fixed
+- **Affects:** runner=github-hosted, runtime=chroot|docker|gvisor, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** Playwright or Chromium exits during startup before a page loads, with a Crashpad or database initialization error · Chromium cannot create its default config database even though a temporary --user-data-dir was supplied
+- **Discriminating conditions:** The agent runs a Chromium-based browser (for example Playwright) inside the Compose Docker, chroot or gVisor runtime · Host-executable protection makes the covering home .config bind read-only, so the default Chromium config root under it is not writable · Chromium's Crashpad uses the default config root even when a temporary user-data-dir is passed, so the per-run profile does not avoid the failure
+- **Root cause:** Chromium resolves its config root from the home-relative default, which sits under a home .config bind that executable protection can make read-only. The fix initializes CHROME_CONFIG_HOME after privilege drop in the command's filesystem view: it uses a unique mode-0700 directory under sandbox-private /tmp unless an explicit absolute override is supplied, and rejects an unusable override with an actionable diagnostic. XDG_CONFIG_HOME and executable protection are left unchanged. The fix is on the default branch via #12717; release scope and hosted browser acceptance are not verified here.
+- **Safe probe:** `sh -c 'case "${CHROME_CONFIG_HOME:-}" in "") echo chrome-config-home-missing; exit 1 ;; /*) ;; *) echo chrome-config-home-not-absolute; exit 1 ;; esac; if [ ! -d "$CHROME_CONFIG_HOME" ] || [ ! -w "$CHROME_CONFIG_HOME" ] || [ ! -x "$CHROME_CONFIG_HOME" ]; then echo chrome-config-home-not-writable-directory; exit 1; fi; echo chrome-config-home-ready'` → Run this as the agent command or within its shell, after entrypoint initialization and privilege drop; a fresh docker exec does not inherit the command's initialized environment or necessarily its filesystem and identity. On fixed source the entrypoint supplies an absolute, writable directory when unset. Missing, relative, non-directory or inaccessible paths return nonzero. If startup fails before the probe runs, inspect the entrypoint diagnostic. This read-only permissions check cannot guarantee a write will succeed (for example, on a full filesystem) or prove Crashpad succeeds; confirm browser startup separately. It does not print credentials or inspect host Chrome state.
+- **Action:** Use source containing configure_chromium_config() in containers/agent/lib/agent-config.sh, invoked after privilege drop in chroot-env.sh and execution.sh. Set CHROME_CONFIG_HOME to an absolute, sandbox-writable directory (for example --env CHROME_CONFIG_HOME=/tmp/browser-config) when browser state must persist for a run, or leave it unset to use the private default. Do not chmod or chown the host .config tree, do not widen executable protection to make .config writable, and do not map the host /tmp into the sandbox. If the failure persists on fixed source, collect the Chromium startup error and the CHROME_CONFIG_HOME value before asserting a cause.
+- **Related:** RT-007, RT-009
+- **Provenance:** pull-request: Give Chromium private writable config without weakening executable protection (https://github.com/github/gh-aw-firewall/pull/12717) · code: configure_chromium_config() post-privilege-drop initialization (containers/agent/lib/agent-config.sh) · code: Emits configure_chromium_config after chroot identity overrides (containers/agent/lib/chroot-env.sh) · code: Runs configure_chromium_config before the non-chroot user command (containers/agent/lib/execution.sh) · test: Private default, override preservation, relative and file rejection, write check and ordering (src/agent-chromium-config.test.ts) · test: Chromium against a read-only narrowed .config bind (integration; needs Docker) (tests/integration/chroot-browser.test.ts) · doc: CHROME_CONFIG_HOME precedence, storage lifetime and override failures (docs/environment.md)
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-11
 
 ## Boundary: network
 
