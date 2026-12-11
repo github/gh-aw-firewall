@@ -11,6 +11,10 @@ import {
   setupConfigAssemblyTestSuite,
   validateRateLimitFlags,
 } from './config-assembly.test-utils';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import * as githubEnv from '../../github-env';
 import { normalizeEnclavesConfig } from '../../parsers/enclave-parser';
 import { validateApiProxyConfig } from '../../api-proxy-config';
 import { validateApiProxyConfig as validateCredentials } from '../../api-proxy-config-validation';
@@ -196,6 +200,57 @@ describe('config-assembly', () => {
       callAssembleWith();
       expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('Anthropic=true (azure-oidc)'));
       expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('no API keys found'));
+    });
+
+    it('skips an unreadable env file during Azure OIDC pre-flight detection', () => {
+      jest.mocked(validateApiProxyConfig).mockImplementationOnce(validateCredentials);
+      mockBuildConfigOnce({
+        enableApiProxy: true,
+        envFile: '/nonexistent/awf-preflight.env',
+        authType: 'github-oidc',
+        authAzureTenantId: 'tenant',
+        authAzureClientId: 'client',
+        anthropicApiTarget: 'gateway.example.com',
+      });
+      callAssembleWith();
+      expect(logger.debug).toHaveBeenCalledWith(
+        expect.stringContaining('Skipping unreadable env file during API proxy pre-flight: /nonexistent/awf-preflight.env (ENOENT)'),
+      );
+      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('Anthropic=true (azure-oidc)'));
+    });
+
+    it('reads Azure OIDC settings from readable entries of an env-file array', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-preflight-'));
+      try {
+        const envFilePath = path.join(dir, 'azure.env');
+        fs.writeFileSync(envFilePath, [
+          'AWF_AUTH_TYPE=github-oidc',
+          'AWF_AUTH_AZURE_TENANT_ID=tenant',
+          'AWF_AUTH_AZURE_CLIENT_ID=client',
+          'ANTHROPIC_API_TARGET=gateway.example.com',
+        ].join('\n'));
+        jest.mocked(validateApiProxyConfig).mockImplementationOnce(validateCredentials);
+        mockBuildConfigOnce({
+          enableApiProxy: true,
+          envFile: [path.join(dir, 'missing.env'), envFilePath] as unknown as string,
+        });
+        callAssembleWith();
+        expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('Anthropic=true (azure-oidc)'));
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('propagates unexpected env-file read errors during Azure OIDC pre-flight detection', () => {
+      const readSpy = jest.spyOn(githubEnv, 'readEnvFile').mockImplementation(() => {
+        throw new Error('unexpected parser failure');
+      });
+      try {
+        mockBuildConfigOnce({ enableApiProxy: true, envFile: '/tmp/awf-preflight.env' });
+        expect(() => callAssembleWith()).toThrow('unexpected parser failure');
+      } finally {
+        readSpy.mockRestore();
+      }
     });
 
     it('does not report Azure OIDC for an Anthropic target refused by the sidecar', () => {
