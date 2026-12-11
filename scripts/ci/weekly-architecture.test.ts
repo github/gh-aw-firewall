@@ -1,0 +1,113 @@
+import { collectCandidates, isProductionSource } from './weekly-architecture';
+
+describe('weekly architecture candidate collector', () => {
+  it('finds short named functions with parameter-order drift, including arrows', () => {
+    const report = collectCandidates([
+      { path: 'src/one.ts', text: 'export function isWithin(root, candidate) { return candidate.startsWith(root); }' },
+      { path: 'src/two.ts', text: 'const isWithin = (candidate, root) => candidate.startsWith(root + "/");' },
+      { path: 'src/three.ts', text: 'function is_within(root, candidate) { return root === candidate; }' },
+      { path: 'src/ignored.test.ts', text: 'function isWithin(a, b) { return true; }' },
+      { path: 'src/generated.ts', text: '// DO NOT EDIT\nfunction isWithin(a, b) { return true; }' },
+      { path: 'src/nested.ts', text: 'function run() { const isWithin = () => true; }' },
+      ...['a', 'b', 'c'].map(name => ({ path: `src/${name}.ts`, text: 'function main() {}' })),
+    ]);
+    expect(report.utilities).toHaveLength(1);
+    expect(report.utilities[0]).toMatchObject({
+      key: 'utility:iswithin',
+      files: ['src/one.ts', 'src/three.ts', 'src/two.ts'],
+      evidence: { definitions: expect.arrayContaining([{ file: 'src/two.ts', name: 'isWithin', line: 1, lines: 1, parameters: ['candidate', 'root'] }]) },
+    });
+  });
+
+  it('finds coupled micro-files and prefix clusters using ESM and CommonJS edges', () => {
+    const report = collectCandidates([
+      { path: 'containers/api-proxy/routing-a.js', text: "const b = require('./routing-b');" },
+      { path: 'containers/api-proxy/routing-b.js', text: "export { c } from './routing-c.js';" },
+      { path: 'containers/api-proxy/routing-c.js', text: "import './routing-d.js';" },
+      { path: 'containers/api-proxy/routing-d.js', text: 'export const d = 1;' },
+      { path: 'containers/api-proxy/routing-unrelated.js', text: 'export const x = 1;' },
+      { path: 'src/caller.ts', text: "import '../containers/api-proxy/routing-a.js';" },
+    ]);
+    expect(report.boundaries).toEqual([
+      expect.objectContaining({
+        key: 'coalesce:containers/api-proxy/routing-a.js',
+        files: expect.arrayContaining(['containers/api-proxy/routing-d.js']),
+        evidence: { internalEdges: 3, externalEdges: 1 },
+      }),
+    ]);
+    const withoutUnrelated = collectCandidates([
+      { path: 'src/group-a.ts', text: "import './group-b.js';" },
+      { path: 'src/group-b.ts', text: "import './group-c';" },
+      { path: 'src/group-c.ts', text: "import './group-d';" },
+      { path: 'src/group-d.ts', text: 'export const d = 1;' },
+    ]);
+    expect(withoutUnrelated.boundaries.map(candidate => candidate.key)).toContain('extract:src/group');
+  });
+
+  it('ranks repeated fan-out without counting branches in nested callbacks', () => {
+    const report = collectCandidates([{ path: 'containers/api-proxy/server.js', text: `
+function wire() {
+  getTokenReflectState(); getModelReflectState(); getRoutingReflectState();
+  const callback = () => { if (x) {} if (y) {} };
+}` }]);
+    expect(report.registries).toEqual([expect.objectContaining({
+      key: 'registry:containers/api-proxy/server.js:wire:2',
+      evidence: { name: 'wire', line: 2, lines: 4, branches: 0, repeatedCalls: ['get*ReflectState'] },
+    })]);
+  });
+
+  it('offers bounded subclusters instead of oversized filename families', () => {
+    const files = Array.from({ length: 10 }, (_, index) => ({
+      path: `src/routing-${index < 4 ? 'selection' : 'other'}-${index}.ts`,
+      text: index < 3 ? `import './routing-selection-${index + 1}';` : 'export const value = 1;',
+    }));
+    const report = collectCandidates(files);
+    expect(report.boundaries.map(candidate => candidate.key)).toContain('extract:src/routing-selection');
+    expect(report.boundaries.every(candidate => candidate.files.length <= 8)).toBe(true);
+    expect(report.boundaries.map(candidate => candidate.key)).not.toContain('extract:src/routing');
+  });
+
+  it('detects top-level reflect-hook wiring hidden in separate arrow callbacks', () => {
+    const report = collectCandidates([{ path: 'containers/api-proxy/server.js', text: `
+createManagementHandlers({
+  tokens: () => getTokenReflectState(),
+  models: () => getModelReflectState(),
+  routing: () => getRoutingReflectState(),
+});` }, { path: 'src/branches.ts', text: `function check() { ${'if (x) {}\n'.repeat(40)} }` }]);
+    expect(report.registries[0]).toEqual(expect.objectContaining({
+      key: 'registry:containers/api-proxy/server.js:object-wiring:2',
+      evidence: expect.objectContaining({ repeatedCalls: ['get*ReflectState'] }),
+    }));
+  });
+
+  it('ranks unchecked routing/upstream modules and ignores non-directive strings', () => {
+    const report = collectCandidates([
+      { path: 'containers/api-proxy/checked.js', text: '// @ts-check\nmodule.exports = {};' },
+      { path: 'containers/api-proxy/other.js', text: 'module.exports = {};' },
+      { path: 'containers/api-proxy/routing-new.js', text: 'const text = "// @ts-check";' },
+      { path: 'containers/api-proxy/upstream-old.js', text: '// @ts-nocheck\nmodule.exports = {};' },
+    ]);
+    expect(report.metrics.uncheckedProxyFiles).toBe(3);
+    expect(report.types.map(candidate => candidate.key)).toEqual([
+      'types:containers/api-proxy/routing-new.js',
+      'types:containers/api-proxy/upstream-old.js',
+      'types:containers/api-proxy/other.js',
+    ]);
+  });
+
+  it('is deterministic, caps each queue, and returns empty queues without inventing work', () => {
+    const files = Array.from({ length: 10 }, (_, index) => ({
+      path: `containers/api-proxy/file-${index}.js`, text: 'module.exports = {};',
+    }));
+    expect(collectCandidates(files)).toEqual(collectCandidates([...files].reverse()));
+    expect(collectCandidates(files).types).toHaveLength(5);
+    expect(collectCandidates([])).toMatchObject({ utilities: [], boundaries: [], registries: [], types: [] });
+  });
+
+  it('excludes test support and fails explicitly on invalid production syntax', () => {
+    for (const file of ['src/a.test-utils.ts', 'src/a.d.ts', 'src/fixtures/a.ts', 'containers/api-proxy/a.test.js']) {
+      expect(isProductionSource(file)).toBe(false);
+    }
+    expect(() => collectCandidates([{ path: 'src/broken.ts', text: 'function {' }])).toThrow('Cannot parse src/broken.ts');
+  });
+});
