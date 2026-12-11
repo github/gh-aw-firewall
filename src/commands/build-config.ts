@@ -340,6 +340,7 @@ function buildCloudHypervisorConfig(
 ): WrapperConfig['cloudHypervisor'] {
   const selected = options.containerRuntime === 'cloud-hypervisor';
   const configured = options.cloudHypervisorPreview === true
+    || options.cloudHypervisorSelfHosted === true
     || options.cloudHypervisorDevelopmentAllowUnattestedArtifacts === true
     || options.cloudHypervisorEnclaveDebugPublic === true
     || ([
@@ -373,6 +374,7 @@ function buildCloudHypervisorConfig(
 
   return {
     previewEnabled: options.cloudHypervisorPreview === true,
+    ...(options.cloudHypervisorSelfHosted === true ? { selfHosted: true } : {}),
     mountPolicy: parseCloudHypervisorMountPolicy(options.cloudHypervisorMountPolicy),
     cloudHypervisorBinary:
       options.cloudHypervisorBinary ?? CLOUD_HYPERVISOR_DEFAULT_BINARY,

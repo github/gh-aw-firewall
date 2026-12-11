@@ -1,14 +1,9 @@
 /**
- * GitHub-hosted Ubuntu x86_64 KVM runner eligibility.
+ * Cloud Hypervisor Actions runner eligibility.
  *
- * Cloud Hypervisor support targets only GitHub-hosted Ubuntu runners with
- * KVM; self-hosted and non-Ubuntu/non-x86_64 hosts are explicitly out of
- * scope. This is a separate, narrowly-scoped helper from
- * `runCloudHypervisorPreflight` so eligibility (host identity) and
- * fail-closed artifact/host-policy validation (trust/digest checks) can be
- * tested and reasoned about independently. The full live check (actually
- * opening `/dev/kvm`, resolving cgroups, etc.) remains part of preflight;
- * this only decides "is this the kind of host we support at all".
+ * The default and enclave profiles use the GitHub-hosted gate. The opt-in
+ * primary profile uses the self-hosted gate. These checks do not replace
+ * privileged runtime preflight or artifact verification.
  */
 
 import { CloudHypervisorUnsupportedHostError } from './errors';
@@ -42,17 +37,7 @@ function currentEnv(): GithubHostedRunnerEnv {
   };
 }
 
-/**
- * Returns whether the current host is eligible to run Cloud Hypervisor:
- * a GitHub-hosted (not self-hosted) Ubuntu x86_64 Linux runner.
- *
- * This is a necessary-but-not-sufficient check — it does not verify KVM
- * device access, artifact trust, or pinned versions/digests. Those remain
- * `runCloudHypervisorPreflight`'s responsibility.
- */
-export function evaluateGithubHostedRunnerEligibility(
-  env: GithubHostedRunnerEnv = currentEnv(),
-): GithubHostedRunnerEligibility {
+function actionsPlatformRejection(env: GithubHostedRunnerEnv): GithubHostedRunnerEligibility | undefined {
   if (env.platform !== 'linux') {
     return { eligible: false, code: 'platform-unsupported', reason: `Cloud Hypervisor requires Linux; found ${env.platform}` };
   }
@@ -60,7 +45,7 @@ export function evaluateGithubHostedRunnerEligibility(
     return {
       eligible: false,
       code: 'architecture-unsupported',
-      reason: `Cloud Hypervisor supports only GitHub-hosted x86_64 runners; found Node architecture ${env.arch}`,
+      reason: `Cloud Hypervisor requires x86_64 runners; found Node architecture ${env.arch}`,
     };
   }
   if (env.githubActions !== 'true') {
@@ -70,6 +55,14 @@ export function evaluateGithubHostedRunnerEligibility(
       reason: 'Cloud Hypervisor is supported only inside GitHub Actions runs (GITHUB_ACTIONS != "true")',
     };
   }
+}
+
+/** Check the default runner profile; privileged checks run separately. */
+export function evaluateGithubHostedRunnerEligibility(
+  env: GithubHostedRunnerEnv = currentEnv(),
+): GithubHostedRunnerEligibility {
+  const rejection = actionsPlatformRejection(env);
+  if (rejection) return rejection;
   if (env.runnerEnvironment !== 'github-hosted') {
     return {
       eligible: false,
@@ -99,6 +92,18 @@ export function assertGithubHostedRunnerEligibility(
   if (!result.eligible) {
     throw new CloudHypervisorUnsupportedHostError(
       result.reason ?? 'Cloud Hypervisor is unsupported on this runner',
+    );
+  }
+}
+
+export function assertSelfHostedRunnerEligibility(env: GithubHostedRunnerEnv = currentEnv()): void {
+  const rejection = actionsPlatformRejection(env);
+  if (rejection) {
+    throw new CloudHypervisorUnsupportedHostError(rejection.reason ?? 'Cloud Hypervisor is unsupported on this runner');
+  }
+  if (env.runnerEnvironment !== 'self-hosted') {
+    throw new CloudHypervisorUnsupportedHostError(
+      '--cloud-hypervisor-self-hosted requires a self-hosted GitHub Actions runner',
     );
   }
 }

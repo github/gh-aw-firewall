@@ -12,7 +12,7 @@ import type { LogLevel } from './log-level';
 // entry (both gated behind explicit `--cloud-hypervisor-preview` opt-in): see
 // `src/cloud-hypervisor/preflight.ts` for artifact/host validation and
 // `guest/cloud-hypervisor/` for the guest artifact pipeline. GitHub-hosted
-// Ubuntu x86_64 KVM runners are the only supported host target.
+// Ubuntu x86_64 KVM runners are the default host target.
 
 export const CLOUD_HYPERVISOR_RELEASE_VERSION = '53.0';
 export const CLOUD_HYPERVISOR_DEFAULT_BINARY = '/usr/local/bin/cloud-hypervisor';
@@ -39,11 +39,12 @@ export interface CloudHypervisorArtifactDigests {
  * Cloud Hypervisor v53.0 preview microVM runtime settings.
  *
  * Required when the primary agent or an enclave selects Cloud Hypervisor,
- * gated behind explicit `--cloud-hypervisor-preview` opt-in. Supported only on
- * GitHub-hosted Ubuntu x86_64 KVM runners.
+ * gated behind explicit `--cloud-hypervisor-preview` opt-in.
  */
 export interface CloudHypervisorOptions {
   previewEnabled: boolean;
+  /** Require the self-hosted primary-agent profile, with no Docker fallback. */
+  selfHosted?: boolean;
   /** Host exposure policy; runner tool-cache access always requires explicit opt-in. */
   mountPolicy: CloudHypervisorMountPolicy;
   cloudHypervisorBinary: string;
@@ -227,8 +228,7 @@ export interface RuntimeOptions {
    * Cloud Hypervisor v53.0 preview microVM runtime settings.
    *
    * Selectable via `--container-runtime cloud-hypervisor`, gated behind
-   * explicit `--cloud-hypervisor-preview` opt-in. Supported only on
-   * GitHub-hosted Ubuntu x86_64 KVM runners.
+   * explicit `--cloud-hypervisor-preview` opt-in.
    */
   cloudHypervisor?: CloudHypervisorOptions;
   /** Host-only diagnostics for verified static public enclaves; false disables automatic capture. */

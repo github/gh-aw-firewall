@@ -11,7 +11,8 @@ export function publishMicrovmApiProxyPorts(
   config: WrapperConfig,
   services: DockerComposeConfig['services'],
 ): void {
-  if (runtimeUsesComposeAgent(config.containerRuntime) || !services['api-proxy']) return;
+  if (runtimeUsesComposeAgent(config.containerRuntime) ||
+      config.containerRuntime === 'cloud-hypervisor' || !services['api-proxy']) return;
 
   const proxyService = services['api-proxy'];
   if (!proxyService.ports) {

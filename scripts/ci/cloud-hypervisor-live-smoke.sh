@@ -797,7 +797,7 @@ if [ -z "$api_socket" ]; then
 fi
 run_directory=$(dirname "$api_socket")
 run_id=$(basename "$run_directory")
-# GitHub-hosted Ubuntu runners (this backend's only supported host) run
+# The GitHub-hosted Ubuntu runners used by this CI harness run
 # cgroup v2 exclusively; runCloudHypervisorPreflight rejects v1-only hosts
 # outright (see src/cloud-hypervisor/preflight.ts), so the cgroup path is
 # always under the v2 unified hierarchy.

@@ -192,6 +192,13 @@ export const schema = {
       "docker-info": null,
       "docker-compose": null
     },
+    "self-hosted-host": {
+      "ubuntu-distribution": null,
+      "landlock": null,
+      "cgroup-controllers": null,
+      "kvm-open": null,
+      "tun-open": null
+    },
     "storage-verification": {
       "journal-identity": null,
       "mountinfo-read": null,

@@ -124,7 +124,65 @@ function dependencies(
   };
 }
 
+function selfHostedDependencies(files: Record<string, string> = {}) {
+  const hostFiles: Record<string, string> = {
+    '/etc/os-release': 'ID=ubuntu\nVERSION_ID="24.04"\n',
+    '/sys/kernel/security/lsm': 'lockdown,capability,landlock,apparmor\n',
+    '/sys/fs/cgroup/cgroup.controllers': 'cpuset cpu io memory pids\n',
+    ...files,
+  };
+  return dependencies({
+    readFile: jest.fn(async (file: string) => hostFiles[file] ?? manifest()),
+    assertHostCharacterDevice: jest.fn().mockResolvedValue(undefined),
+    assertSelfHostedOperatorIdentity: jest.fn(),
+  });
+}
+
 describe('Cloud Hypervisor preflight (foundation only)', () => {
+  it('requires release attestation and host device opens on the self-hosted profile', async () => {
+    const deps = selfHostedDependencies();
+    await expect(runCloudHypervisorPreflight(config({ selfHosted: true }), deps)).resolves.toMatchObject({
+      cgroupVersion: 2,
+    });
+    expect(deps.verifyManifestAttestation).toHaveBeenCalledTimes(1);
+    expect(deps.assertHostCharacterDevice).toHaveBeenNthCalledWith(1, '/dev/kvm');
+    expect(deps.assertHostCharacterDevice).toHaveBeenNthCalledWith(2, '/dev/net/tun');
+    expect(deps.assertDockerInfrastructure).toHaveBeenCalledWith('/usr/bin/docker', expect.anything(), true);
+    expect(deps.assertSelfHostedOperatorIdentity).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects an unsupported operator identity before accessing artifacts', async () => {
+    const deps = selfHostedDependencies();
+    jest.mocked(deps.assertSelfHostedOperatorIdentity!).mockImplementation(() => { throw new Error('remapped identity'); });
+    await expect(runCloudHypervisorPreflight(config({ selfHosted: true }), deps)).rejects.toThrow('remapped identity');
+    expect(deps.createArtifactSnapshot).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['/etc/os-release', 'ID=debian\nVERSION_ID="24.04"\n', /requires Ubuntu 24\.04/],
+    ['/etc/os-release', 'ID=ubuntu\nVERSION_ID="26.04"\n', /requires Ubuntu 24\.04/],
+    ['/sys/kernel/security/lsm', 'lockdown,capability,apparmor\n', /requires enabled Landlock/],
+    ['/sys/fs/cgroup/cgroup.controllers', 'cpu memory\n', /requires cgroup v2 CPU, memory, and PID/],
+  ] as const)('rejects invalid self-hosted capability %s (%#)', async (file, content, reason) => {
+    const deps = selfHostedDependencies({ [file]: content });
+    await expect(runCloudHypervisorPreflight(config({ selfHosted: true }), deps)).rejects.toThrow(reason);
+    expect(deps.assertDockerInfrastructure).not.toHaveBeenCalled();
+    expect(deps.removeArtifactSnapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports an unusable self-hosted device before Docker and removes the snapshot', async () => {
+    const failure = Object.assign(new Error('Cannot open TUN'), { code: 'EPERM' });
+    const deps = {
+      ...selfHostedDependencies(),
+      assertHostCharacterDevice: jest.fn(async (device: string) => {
+        if (device === '/dev/net/tun') throw failure;
+      }),
+    };
+    await expect(runCloudHypervisorPreflight(config({ selfHosted: true }), deps)).rejects.toBe(failure);
+    expect(deps.assertDockerInfrastructure).not.toHaveBeenCalled();
+    expect(deps.removeArtifactSnapshot).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['common', 'primary', 'development'] as const)(
     'preserves the complete %s preflight check sequence',
     async (profile) => {
@@ -501,6 +559,37 @@ describe('Cloud Hypervisor preflight (foundation only)', () => {
     expect(JSON.stringify(record)).not.toContain('SECRET');
   });
 
+  it.each(['rootless', 'userns', 'userns,other=enabled'])('rejects Docker security option %s on a self-hosted VM', async (option) => {
+    mockedExeca.mockResolvedValueOnce({
+      exitCode: 0, stdout: JSON.stringify(['name=seccomp,profile=builtin', `name=${option}`]), stderr: '',
+    } as never);
+    await expect(cloudHypervisorPreflightTestHelpers.defaultDependencies.assertDockerInfrastructure(
+      '/trusted/docker', new HostPreflightReporter('bounded-runtime'), true,
+    )).rejects.toThrow(/requires a rootful Docker Engine/);
+    expect(mockedExeca).not.toHaveBeenCalledWith('/trusted/docker', ['compose', 'version'], expect.anything());
+  });
+
+  it.each([
+    ['1000', '1000', true],
+    ['999', '1000', false],
+    ['1000', '999', false],
+    ['1000', '0', false],
+    [undefined, undefined, false],
+  ])('checks the actual sudo identity before self-hosted preflight: %s:%s', (uid, gid, allowed) => {
+    jest.spyOn(process, 'getuid').mockReturnValue(0);
+    jest.spyOn(process, 'getgid').mockReturnValue(0);
+    const environment = jest.replaceProperty(process, 'env', { ...process.env });
+    if (uid === undefined) delete process.env.SUDO_UID; else process.env.SUDO_UID = uid;
+    if (gid === undefined) delete process.env.SUDO_GID; else process.env.SUDO_GID = gid;
+    try {
+      const check = cloudHypervisorPreflightTestHelpers.defaultDependencies.assertSelfHostedOperatorIdentity;
+      if (allowed) expect(check).not.toThrow();
+      else expect(check).toThrow(/operator UID and GID/);
+    } finally {
+      environment.restore();
+    }
+  });
+
   it('runs default version, tool, and digest host probes', async () => {
     const defaults = cloudHypervisorPreflightTestHelpers.defaultDependencies;
     mockedExeca
@@ -778,7 +867,7 @@ describe('Cloud Hypervisor preflight (foundation only)', () => {
     );
     expect(deps.sha256).toHaveBeenCalledTimes(5);
     expect(deps.assertToolAvailable).toHaveBeenCalledTimes(20);
-    expect(deps.assertDockerInfrastructure).toHaveBeenCalledWith('/usr/bin/docker', expect.anything());
+    expect(deps.assertDockerInfrastructure).toHaveBeenCalledWith('/usr/bin/docker', expect.anything(), false);
     expect(deps.verifyManifestAttestation).toHaveBeenCalledWith(
       '/usr/bin/gh',
       '/snapshot/manifest.json',
@@ -1107,7 +1196,7 @@ describe('Cloud Hypervisor preflight (foundation only)', () => {
     await expect(runCloudHypervisorPreflight(
       config(),
       dependencies({ arch: 'arm64' }),
-    )).rejects.toThrow(/supported only on x86_64 GitHub-hosted runners/);
+    )).rejects.toThrow(/requires x86_64 runners/);
     await expect(runCloudHypervisorPreflight(
       config(),
       dependencies({

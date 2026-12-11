@@ -653,8 +653,9 @@ workflows remain available for focused PR/label-triggered checks.
 
 The Cloud Hypervisor backend has its own separate CI workflow
 (`test-cloud-hypervisor.yml`), scoped to Cloud Hypervisor paths and
-**GitHub-hosted Ubuntu x86_64 runners only**. Self-hosted runners are explicitly
-rejected.
+**GitHub-hosted Ubuntu x86_64 runners only**. This CI gate is separate from the
+[direct AWF self-hosted preview](cloud-hypervisor-runner-guide.md) and does not
+provide self-hosted live validation.
 
 **Trigger:** `workflow_dispatch`, or pull request open/synchronize/reopen/label
 scoped to `guest/cloud-hypervisor/**`, `src/cloud-hypervisor/**`,

@@ -196,12 +196,12 @@ export interface AwfFileConfig {
   /**
    * Cloud Hypervisor v53.0 preview microVM runtime.
    * Selectable via `container.containerRuntime: "cloud-hypervisor"`, gated
-   * behind `previewEnabled`/`--cloud-hypervisor-preview`. Supported only on
-   * GitHub-hosted Ubuntu x86_64 KVM runners.
+   * behind `previewEnabled`/`--cloud-hypervisor-preview`.
    */
   enclaveDebugPublic?: boolean;
   cloudHypervisor?: {
     previewEnabled?: boolean;
+    selfHosted?: boolean;
     mountPolicy?: CloudHypervisorMountPolicy;
     cloudHypervisorBinary?: string;
     kernelPath?: string;

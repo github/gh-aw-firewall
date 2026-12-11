@@ -58,6 +58,7 @@ export interface ParsedCliOptions extends Record<string, unknown>, Omit<Partial<
   dindStageEngineBinaryPath?: string;
   dindStageEngineBinaryTargetPath?: string;
   cloudHypervisorPreview?: boolean;
+  cloudHypervisorSelfHosted?: boolean;
   cloudHypervisorDevelopmentAllowUnattestedArtifacts?: boolean;
   cloudHypervisorEnclaveDebugPublic?: boolean;
   cloudHypervisorMountPolicy?: string;

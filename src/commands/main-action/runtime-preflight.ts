@@ -45,6 +45,7 @@ export async function runRuntimePreflight(config: WrapperConfig, state: MainActi
       if (
         state.externalRuntimeBackend.runtime === 'cloud-hypervisor' &&
         !config.enclaves?.enabled &&
+        !config.cloudHypervisor?.selfHosted &&
         isCloudHypervisorUnsupportedHostError(error)
       ) {
         logger.warn(formatCloudHypervisorDockerFallbackWarning(error));

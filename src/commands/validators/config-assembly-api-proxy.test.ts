@@ -16,7 +16,7 @@ import { normalizeEnclavesConfig } from '../../parsers/enclave-parser';
 describe('config-assembly', () => {
   setupConfigAssemblyTestSuite();
 
-  it('falls back to the Docker backend when Cloud Hypervisor runner eligibility fails', () => {
+  it.each([false, true])('handles ineligible Cloud Hypervisor hosts with selfHosted=%s', (selfHosted) => {
     const previousGithubActions = process.env.GITHUB_ACTIONS;
     delete process.env.GITHUB_ACTIONS;
     try {
@@ -27,6 +27,7 @@ describe('config-assembly', () => {
         enableApiProxy: true,
         cloudHypervisor: {
           previewEnabled: true,
+          selfHosted,
           mountPolicy: 'workspace-only',
           cloudHypervisorBinary: '/opt/cloud-hypervisor',
           kernelPath: '/opt/kernel',
@@ -41,8 +42,15 @@ describe('config-assembly', () => {
         },
       });
 
-      const result = callAssembleWith();
+      if (selfHosted) {
+        expect(() => callAssembleWith()).toThrow('process.exit(1)');
+        expect(logger.warn).not.toHaveBeenCalledWith(
+          expect.stringContaining('falling back to the standard Docker backend'),
+        );
+        return;
+      }
 
+      const result = callAssembleWith();
       expect(result.containerRuntime).toBeUndefined();
       expect(result.cloudHypervisor).toBeUndefined();
       expect(logger.warn).toHaveBeenCalledWith(

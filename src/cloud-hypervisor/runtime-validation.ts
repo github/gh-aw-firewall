@@ -1,7 +1,7 @@
 import { getLocalDockerEnv } from '../docker-host';
 import type { CloudHypervisorOptions, WrapperConfig } from '../types';
 import { CLOUD_HYPERVISOR_MOUNT_POLICIES } from '../types/runtime-options';
-import { assertGithubHostedRunnerEligibility } from './host-eligibility';
+import { assertGithubHostedRunnerEligibility, assertSelfHostedRunnerEligibility } from './host-eligibility';
 import { assertDevelopmentArtifactBypassAllowed } from './artifact-trust';
 import {
   isCloudHypervisorAgentAcceptanceWorkflow,
@@ -18,18 +18,23 @@ import { validateRunSandboxBackend } from '../enclave/run-backend';
 /**
  * Explicit, fail-closed compatibility guards for the Cloud Hypervisor
  * v53.0 microVM runtime. This module enforces security-mode
- * and Docker-host requirements, with two Cloud
- * Hypervisor-specific additions: no jailer digest is required (Cloud
- * Hypervisor has no jailer-equivalent process) and host eligibility is
- * additionally restricted to GitHub-hosted Ubuntu x86_64 KVM runners via
- * {@link assertGithubHostedRunnerEligibility}; self-hosted runners are not
- * supported.
+ * and Docker-host requirements. Enclaves keep their GitHub-hosted eligibility
+ * policy; the self-hosted profile is primary-agent-only.
  */
 
 export function isPrimaryCloudHypervisorRuntime(
   config: Pick<WrapperConfig, 'containerRuntime'>,
 ): boolean {
   return config.containerRuntime === 'cloud-hypervisor';
+}
+
+export function resolveSelfHostedCloudHypervisorDockerHost(config: WrapperConfig): string | undefined {
+  if (!config.cloudHypervisor?.selfHosted) return undefined;
+  const host = config.awfDockerHost ?? (process.env.DOCKER_HOST || 'unix:///var/run/docker.sock');
+  if (process.env.DOCKER_CONTEXT || !/^unix:\/\/\/[^/\s][^\s]*$/.test(host)) {
+    throw new Error('--cloud-hypervisor-self-hosted requires a local Docker Unix socket without DOCKER_CONTEXT');
+  }
+  return host;
 }
 
 export function usesCloudHypervisorEnclaveRuntime(
@@ -134,11 +139,25 @@ export function assertCloudHypervisorRuntimeCompatibility(
       'Caller-supplied Cloud Hypervisor SHA-256 values are accepted only by the explicit development artifact bypass',
     );
   }
-  assertGithubHostedRunnerEligibility();
+  if (cloudHypervisor.selfHosted) {
+    assertSelfHostedRunnerEligibility();
+  } else {
+    assertGithubHostedRunnerEligibility();
+  }
 }
 
 export function assertCloudHypervisorPreSecurityCompatibility(config: WrapperConfig): void {
   assertUnifiedWorkloadBackend(config);
+  const primaryCloudHypervisor = isPrimaryCloudHypervisorRuntime(config);
+  if (config.cloudHypervisor?.selfHosted) {
+    if (!primaryCloudHypervisor || config.enclaves?.enabled) {
+      throw new Error('--cloud-hypervisor-self-hosted requires a Cloud Hypervisor primary agent without enclaves');
+    }
+    if (config.cloudHypervisor.developmentAllowUnattestedArtifacts) {
+      throw new Error('--cloud-hypervisor-self-hosted requires attested release artifacts');
+    }
+    resolveSelfHostedCloudHypervisorDockerHost(config);
+  }
   if (config.networkIsolation === false) {
     throw new Error('Cloud Hypervisor preview cannot disable --network-isolation');
   }
@@ -152,7 +171,6 @@ export function assertCloudHypervisorPreSecurityCompatibility(config: WrapperCon
   if (config.enableHostAccess || config.allowHostPorts || config.allowHostServicePorts) {
     throw new Error('Cloud Hypervisor preview does not support host access');
   }
-  const primaryCloudHypervisor = isPrimaryCloudHypervisorRuntime(config);
   if (primaryCloudHypervisor && config.volumeMounts?.length) {
     throw new Error('Cloud Hypervisor preview does not support additional host volume mounts');
   }

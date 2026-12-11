@@ -1,5 +1,6 @@
 import {
   assertGithubHostedRunnerEligibility,
+  assertSelfHostedRunnerEligibility,
   evaluateGithubHostedRunnerEligibility,
   type GithubHostedRunnerEnv,
 } from './host-eligibility';
@@ -39,6 +40,24 @@ describe('GitHub-hosted Ubuntu KVM runner eligibility', () => {
   it('rejects self-hosted runners', () => {
     expect(evaluateGithubHostedRunnerEligibility(env({ runnerEnvironment: 'self-hosted' })))
       .toEqual({ eligible: false, code: 'runner-not-github-hosted', reason: expect.stringMatching(/not self-hosted/) });
+  });
+
+  it('admits a self-hosted Actions runner only through the separate profile, without ImageOS', () => {
+    const selfHosted = env({ runnerEnvironment: 'self-hosted', imageOs: undefined });
+    expect(() => assertSelfHostedRunnerEligibility(selfHosted)).not.toThrow();
+    expect(() => assertGithubHostedRunnerEligibility(selfHosted)).toThrow(/not self-hosted/);
+  });
+
+  it.each([
+    [{ runnerEnvironment: 'github-hosted' }, /requires a self-hosted GitHub Actions runner/],
+    [{ githubActions: undefined }, /GitHub Actions runs/],
+    [{ platform: 'darwin' }, /requires Linux/],
+    [{ arch: 'arm64' }, /requires x86_64/],
+  ] as const)('rejects ineligible self-hosted profiles %#', (overrides, reason) => {
+    expect(() => assertSelfHostedRunnerEligibility(env({
+      runnerEnvironment: 'self-hosted',
+      ...overrides,
+    }))).toThrow(reason);
   });
 
   it('rejects non-Ubuntu runner images', () => {

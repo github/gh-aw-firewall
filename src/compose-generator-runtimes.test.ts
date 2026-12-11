@@ -150,6 +150,16 @@ describe('publishMicrovmApiProxyPorts', () => {
     expect(services).toEqual(before);
   });
 
+  it.each([false, true])('keeps Cloud Hypervisor proxy on its private bridge (networkIsolation=%s)', (networkIsolation) => {
+    const config = fixture.withConfig({
+      containerRuntime: 'cloud-hypervisor', networkIsolation, enableApiProxy: true,
+    });
+    const result = generateDockerCompose(config, { ...mockNetworkConfig, proxyIp: '172.30.0.30' });
+    expect(result.services['api-proxy'].ports).toBeUndefined();
+    expect(result.services['api-proxy'].networks).toHaveProperty('awf-net');
+    expect(result.services['api-proxy'].networks).not.toHaveProperty('awf-ext');
+  });
+
   it('does not alter other services when the API proxy is absent', () => {
     const services = { 'squid-proxy': { ports: ['3128:3128'] } };
     const before = structuredClone(services);

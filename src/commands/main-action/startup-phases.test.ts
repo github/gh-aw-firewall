@@ -132,6 +132,58 @@ describe('main action startup phases', () => {
       expect(runDindBootstrap).toHaveBeenCalledWith(config);
     });
 
+    it('sets the validated self-hosted endpoint before probing and rejects a detected split topology', async () => {
+      config.cloudHypervisor = { selfHosted: true } as WrapperConfig['cloudHypervisor'];
+      config.awfDockerHost = 'unix:///run/docker.sock';
+      const environment = jest.replaceProperty(process, 'env', { ...process.env });
+      delete process.env.DOCKER_CONTEXT;
+      try {
+        jest.mocked(probeSplitFilesystem).mockImplementationOnce(async () => {
+          expect(setAwfDockerHost).toHaveBeenCalledWith(config.awfDockerHost);
+          return { prefix: '/host', splitDetected: true, inconclusive: false };
+        });
+        await expect(setupDockerHost(config)).rejects.toThrow(/split runner\/Docker filesystem/);
+        expect(runDindBootstrap).not.toHaveBeenCalled();
+      } finally {
+        environment.restore();
+      }
+    });
+
+    it.each([
+      [{ prefix: undefined, splitDetected: false, inconclusive: false }, undefined],
+      [{ prefix: undefined, splitDetected: true, inconclusive: false }, /split runner\/Docker filesystem/],
+      [{ prefix: '/host', splitDetected: false, inconclusive: false }, /split runner\/Docker filesystem/],
+      [{ prefix: undefined, splitDetected: false, inconclusive: true }, /could not verify the shared/],
+    ])('requires confirmed shared storage for self-hosted runners: %j', async (result, error) => {
+      config.cloudHypervisor = { selfHosted: true } as WrapperConfig['cloudHypervisor'];
+      const environment = jest.replaceProperty(process, 'env', { ...process.env });
+      delete process.env.DOCKER_CONTEXT;
+      delete process.env.DOCKER_HOST;
+      try {
+        jest.mocked(probeSplitFilesystem).mockResolvedValueOnce(result);
+        if (error) await expect(setupDockerHost(config)).rejects.toThrow(error);
+        else await expect(setupDockerHost(config)).resolves.toBeUndefined();
+        expect(runDindBootstrap).not.toHaveBeenCalled();
+      } finally {
+        environment.restore();
+      }
+    });
+
+    it('rejects an explicit filesystem prefix for self-hosted runners', async () => {
+      config.cloudHypervisor = { selfHosted: true } as WrapperConfig['cloudHypervisor'];
+      config.dockerHostPathPrefix = '/host';
+      const environment = jest.replaceProperty(process, 'env', { ...process.env });
+      delete process.env.DOCKER_CONTEXT;
+      delete process.env.DOCKER_HOST;
+      try {
+        await expect(setupDockerHost(config)).rejects.toThrow(/split runner\/Docker filesystem/);
+        expect(probeSplitFilesystem).not.toHaveBeenCalled();
+        expect(runDindBootstrap).not.toHaveBeenCalled();
+      } finally {
+        environment.restore();
+      }
+    });
+
     it('propagates probe failures without bootstrapping', async () => {
       const failure = new Error('probe failed');
       jest.mocked(probeSplitFilesystem).mockRejectedValueOnce(failure);
@@ -198,6 +250,19 @@ describe('main action startup phases', () => {
       expect(state.externalRuntimeBackend).toBeUndefined();
       expect(buildCleanupFn).toHaveBeenCalledWith(config, expect.any(Function), expect.any(Function));
       expect(state.performCleanup).toBe(jest.mocked(buildCleanupFn).mock.results[0].value);
+    });
+
+    it('fails without a Docker fallback when the opted-in self-hosted runtime fails preflight', async () => {
+      config.containerRuntime = 'cloud-hypervisor';
+      config.cloudHypervisor = { previewEnabled: true, selfHosted: true } as WrapperConfig['cloudHypervisor'];
+      const backend = makeBackend();
+      state.externalRuntimeBackend = backend;
+      const failure = new CloudHypervisorUnsupportedHostError('KVM unavailable');
+      backend.preflight.mockRejectedValueOnce(failure);
+      await expect(runRuntimePreflight(config, state)).rejects.toBe(failure);
+      expect(state.externalRuntimeBackend).toBe(backend);
+      expect(config.containerRuntime).toBe('cloud-hypervisor');
+      expect(buildCleanupFn).not.toHaveBeenCalled();
     });
 
     it.each([true, false])('propagates preflight failure with enclaves enabled: %s', async (enclavesEnabled) => {

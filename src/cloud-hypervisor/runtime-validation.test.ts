@@ -9,6 +9,7 @@ import {
   isPrimaryCloudHypervisorRuntime,
   requiresCloudHypervisorInfrastructure,
   requireCloudHypervisorConfig,
+  resolveSelfHostedCloudHypervisorDockerHost,
   usesCloudHypervisorEnclaveRuntime,
 } from './runtime-validation';
 
@@ -208,6 +209,53 @@ describe('Cloud Hypervisor runtime validation', () => {
     });
     expect(() => assertCloudHypervisorRuntimeCompatibility(config()))
       .toThrow(/supported only inside GitHub Actions runs/);
+  });
+
+  it('uses the self-hosted gate for the explicit primary profile', () => {
+    const selfHostedEligibility = jest.spyOn(hostEligibility, 'assertSelfHostedRunnerEligibility')
+      .mockImplementation(() => undefined);
+    const environment = jest.replaceProperty(process, 'env', { ...process.env });
+    try {
+      delete process.env.DOCKER_CONTEXT;
+      expect(() => assertCloudHypervisorRuntimeCompatibility(config({
+        awfDockerHost: 'unix:///run/docker.sock',
+        cloudHypervisor: { ...config().cloudHypervisor!, selfHosted: true },
+      }))).not.toThrow();
+      expect(selfHostedEligibility).toHaveBeenCalledTimes(1);
+      expect(eligibilitySpy).not.toHaveBeenCalled();
+    } finally {
+      environment.restore();
+      selfHostedEligibility.mockRestore();
+    }
+  });
+
+  it('does not open the self-hosted profile to enclaves or unattested artifacts', () => {
+    const enclave = acceptanceConfig('v0.23.1');
+    expect(() => assertCloudHypervisorRuntimeCompatibility({
+      ...enclave,
+      cloudHypervisor: { ...enclave.cloudHypervisor!, selfHosted: true },
+    })).toThrow(/without enclaves/);
+    expect(() => assertCloudHypervisorRuntimeCompatibility(config({
+      cloudHypervisor: { ...config().cloudHypervisor!, selfHosted: true, developmentAllowUnattestedArtifacts: true },
+    }))).toThrow(/requires attested release artifacts/);
+  });
+
+  it('pins the self-hosted Docker socket rather than inheriting a remote context', () => {
+    const flags = config({ cloudHypervisor: { ...config().cloudHypervisor!, selfHosted: true } });
+    const environment = jest.replaceProperty(process, 'env', { ...process.env });
+    try {
+      delete process.env.DOCKER_CONTEXT;
+      delete process.env.DOCKER_HOST;
+      expect(resolveSelfHostedCloudHypervisorDockerHost(flags)).toBe('unix:///var/run/docker.sock');
+      process.env.DOCKER_HOST = 'tcp://remote.example:2375';
+      expect(() => resolveSelfHostedCloudHypervisorDockerHost(flags)).toThrow(/requires a local Docker Unix socket/);
+      flags.awfDockerHost = 'unix:///run/docker.sock';
+      expect(resolveSelfHostedCloudHypervisorDockerHost(flags)).toBe(flags.awfDockerHost);
+      process.env.DOCKER_CONTEXT = 'remote';
+      expect(() => resolveSelfHostedCloudHypervisorDockerHost(flags)).toThrow(/without DOCKER_CONTEXT/);
+    } finally {
+      environment.restore();
+    }
   });
 
   it('validates artifact configuration before runner eligibility', () => {
