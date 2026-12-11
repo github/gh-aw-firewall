@@ -1,5 +1,7 @@
 import { promises as fs } from 'fs';
 import * as path from 'path';
+import { deepestWritableExport, normalizeAllowedPaths } from './filesystem-write-paths';
+import { assertNoSymlinkComponents } from './filesystem-write-symlink-guard';
 import type { NvxDirectoryExport } from './workspace-export';
 
 /**
@@ -115,55 +117,14 @@ export async function planNvxFilesystemWrites(
       overlaysByTag.set(owner.tag, []);
       continue;
     }
-    const hostCandidate = path.join(owner.source, relativePath);
+    const hostPath = path.join(owner.source, relativePath);
     const stat = await assertNoSymlinkComponents(
       owner.source,
-      hostCandidate,
+      hostPath,
       allowed,
       realpath,
       lstat,
     );
-    const hostPath = hostCandidate;
-
-    async function assertNoSymlinkComponents(
-      root: string,
-      candidate: string,
-      guestPath: string,
-      realpath: (target: string) => Promise<string>,
-      lstat: NonNullable<NvxFilesystemWritePolicyOptions['lstat']>,
-    ): Promise<Awaited<ReturnType<typeof lstat>>> {
-      const relative = path.relative(root, candidate);
-      let current = root;
-      let finalStat: Awaited<ReturnType<typeof lstat>> | undefined;
-      for (const segment of relative.split(path.sep).filter(Boolean)) {
-        current = path.join(current, segment);
-        let stat: Awaited<ReturnType<typeof lstat>>;
-        try {
-          stat = await lstat(current);
-        } catch {
-          throw new Error(
-            `filesystem.allowWrite path does not exist on the host: ${guestPath}`,
-          );
-        }
-        if (stat.isSymbolicLink()) {
-          throw new Error(`filesystem.allowWrite path must not contain symlinks: ${guestPath}`);
-        }
-        let canonical: string;
-        try {
-          canonical = await realpath(current);
-        } catch {
-          throw new Error(
-            `filesystem.allowWrite path does not exist on the host: ${guestPath}`,
-          );
-        }
-        if (canonical !== current) {
-          throw new Error(`filesystem.allowWrite path must be canonical: ${guestPath}`);
-        }
-        finalStat = stat;
-      }
-      if (!finalStat) throw new Error(`filesystem.allowWrite path is invalid: ${guestPath}`);
-      return finalStat;
-    }
     if (!stat.isDirectory() && !stat.isFile()) {
       throw new Error(
         `filesystem.allowWrite path must be a regular file or directory: ${allowed}`,
@@ -187,42 +148,9 @@ export async function planNvxFilesystemWrites(
     );
   }
 
-  const exportPlans = entries.map((entry): NvxExportWritePlan => {
-    if (entry.mode === 'ro') {
-      return {
-        export: entry,
-        disposition: 'read-only',
-        overlays: [],
-      };
-    }
-    if (internalTags.has(entry.tag)) {
-      return {
-        export: entry,
-        disposition: 'writable',
-        overlays: [],
-      };
-    }
-    const overlays = overlaysByTag.get(entry.tag);
-    if (overlays === undefined) {
-      return {
-        export: entry,
-        disposition: 'read-only',
-        overlays: [],
-      };
-    }
-    if (overlays.length === 0) {
-      return {
-        export: entry,
-        disposition: 'writable',
-        overlays: [],
-      };
-    }
-    return {
-      export: entry,
-      disposition: 'selective',
-      overlays,
-    };
-  });
+  const exportPlans = entries.map((entry) =>
+    planExport(entry, internalTags.has(entry.tag), overlaysByTag.get(entry.tag)),
+  );
 
   return {
     restricted: true,
@@ -232,40 +160,14 @@ export async function planNvxFilesystemWrites(
   };
 }
 
-function deepestWritableExport(
-  entries: readonly NvxDirectoryExport[],
-  guestPath: string,
-): NvxDirectoryExport | undefined {
-  let match: NvxDirectoryExport | undefined;
-  for (const entry of entries) {
-    if (entry.mode !== 'rw') continue;
-    if (!isWithin(guestPath, entry.target)) continue;
-    if (!match || entry.target.length > match.target.length) match = entry;
-  }
-  return match;
-}
-
-function normalizeAllowedPaths(allowWrite: readonly string[]): string[] {
-  const normalized: string[] = [];
-  for (const entry of allowWrite) {
-    const trimmed = entry.trim();
-    if (!trimmed) continue;
-    if (!path.posix.isAbsolute(trimmed)) {
-      throw new Error(`filesystem.allowWrite entries must be absolute: ${entry}`);
-    }
-    if (trimmed.split('/').includes('..')) {
-      throw new Error(`filesystem.allowWrite entries must not traverse upwards: ${entry}`);
-    }
-    const candidate = path.posix.normalize(trimmed).replace(/\/+$/, '') || '/';
-    if (!normalized.includes(candidate)) normalized.push(candidate);
-  }
-  return normalized
-    .filter((candidate, _index, all) => !all.some(
-      (other) => other !== candidate && isWithin(candidate, other),
-    ))
-    .sort();
-}
-
-function isWithin(candidate: string, root: string): boolean {
-  return candidate === root || candidate.startsWith(`${root}/`);
+function planExport(
+  entry: NvxDirectoryExport,
+  internal: boolean,
+  overlays: readonly NvxWritableOverlay[] | undefined,
+): NvxExportWritePlan {
+  if (entry.mode === 'ro') return { export: entry, disposition: 'read-only', overlays: [] };
+  if (internal) return { export: entry, disposition: 'writable', overlays: [] };
+  if (!overlays) return { export: entry, disposition: 'read-only', overlays: [] };
+  if (overlays.length === 0) return { export: entry, disposition: 'writable', overlays: [] };
+  return { export: entry, disposition: 'selective', overlays };
 }
