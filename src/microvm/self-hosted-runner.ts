@@ -84,7 +84,7 @@ export async function assertHostCharacterDevice(device: string): Promise<void> {
 
 export const defaultSelfHostedHostDependencies: SelfHostedHostDependencies = {
   readFile: (filePath) => fs.readFile(filePath, 'utf8'),
-  access: fs.access,
+  access: (filePath, mode) => fs.access(filePath, mode),
   assertHostCharacterDevice,
 };
 
