@@ -8,13 +8,13 @@
     "Chromium cannot create its default config database even though a temporary --user-data-dir was supplied"
   ],
   "conditions": [
-    "The agent runs a Chromium-based browser (for example Playwright) inside the Compose Docker or chroot runtime",
+    "The agent runs a Chromium-based browser (for example Playwright) inside the Compose Docker, chroot or gVisor runtime",
     "Host-executable protection makes the covering home .config bind read-only, so the default Chromium config root under it is not writable",
     "Chromium's Crashpad uses the default config root even when a temporary user-data-dir is passed, so the per-run profile does not avoid the failure"
   ],
   "affects": {
     "runner": "github-hosted",
-    "runtime": "chroot|docker",
+    "runtime": "chroot|docker|gvisor",
     "provider": "any",
     "authMode": "any"
   },
@@ -25,8 +25,8 @@
   "status": "fixed",
   "rootCause": "Chromium resolves its config root from the home-relative default, which sits under a home .config bind that executable protection can make read-only. The fix initializes CHROME_CONFIG_HOME after privilege drop in the command's filesystem view: it uses a unique mode-0700 directory under sandbox-private /tmp unless an explicit absolute override is supplied, and rejects an unusable override with an actionable diagnostic. XDG_CONFIG_HOME and executable protection are left unchanged. The fix is on the default branch via #12717; release scope and hosted browser acceptance are not verified here.",
   "probe": {
-    "command": "docker exec awf-agent sh -c 'test -n \"${CHROME_CONFIG_HOME:-}\" && case \"$CHROME_CONFIG_HOME\" in /*) ls -ld -- \"$CHROME_CONFIG_HOME\" ;; *) echo chrome-config-home-not-absolute ;; esac; echo ready'",
-    "expect": "On fixed source the agent starts with CHROME_CONFIG_HOME set to an absolute, writable directory (the entrypoint creates it when unset). A missing, relative or unwritable path points to an unusable override that fails startup with the actionable diagnostic. The probe does not print credentials, does not inspect host Chrome state, and does not prove Crashpad succeeds; confirm that with the browser's own startup log.",
+    "command": "sh -c 'case \"${CHROME_CONFIG_HOME:-}\" in \"\") echo chrome-config-home-missing; exit 1 ;; /*) ;; *) echo chrome-config-home-not-absolute; exit 1 ;; esac; if [ ! -d \"$CHROME_CONFIG_HOME\" ] || [ ! -w \"$CHROME_CONFIG_HOME\" ] || [ ! -x \"$CHROME_CONFIG_HOME\" ]; then echo chrome-config-home-not-writable-directory; exit 1; fi; echo chrome-config-home-ready'",
+    "expect": "Run this as the agent command or within its shell, after entrypoint initialization and privilege drop; a fresh docker exec does not inherit the command's initialized environment or necessarily its filesystem and identity. On fixed source the entrypoint supplies an absolute, writable directory when unset. Missing, relative, non-directory or inaccessible paths return nonzero. If startup fails before the probe runs, inspect the entrypoint diagnostic. This read-only permissions check cannot guarantee a write will succeed (for example, on a full filesystem) or prove Crashpad succeeds; confirm browser startup separately. It does not print credentials or inspect host Chrome state.",
     "readOnly": true,
     "secretSafe": true
   },
