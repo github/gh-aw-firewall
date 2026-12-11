@@ -1009,6 +1009,19 @@ sudo awf --enable-dind --allow-domains registry-1.docker.io -- docker run hello-
 > [docs/arc-dind.md](arc-dind.md) for the correct configuration using
 > `--docker-host-path-prefix`, `runner.topology: arc-dind`, and sysroot staging.
 
+### Can I run Testcontainers inside the agent loop?
+
+No AWF runtime currently provides an isolated, per-run Docker daemon for
+Testcontainers on GitHub-hosted Ubuntu. In the default sandbox, a “Cannot
+connect to the Docker daemon” error is expected. `--enable-dind` exposes the
+runner's daemon instead of starting a private one; `network.allowed` does not
+govern the containers that daemon starts. If your workflow requires that
+boundary, keep builds and unit tests in AWF and run Docker-dependent integration
+tests in a separate CI job.
+
+The [Cloud Hypervisor guest-daemon proposal](cloud-hypervisor-foundation.md#proposed-testcontainers-support)
+describes what would be needed to run those tests inside AWF.
+
 ## IP-Based Access
 
 Direct IP access (without domain names) is blocked:
