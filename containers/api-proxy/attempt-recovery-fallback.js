@@ -3,7 +3,9 @@
 const { selectFallbackCandidate, buildFallbackCandidates } = require('./fallback-candidate-selection');
 const { attemptKey } = require('./model-fallback-chain');
 const { sanitizeForLog } = require('./logging');
-const { createProtocolTranslation, assessCrossProviderFailure } = require('./upstream-protocol-translation');
+const { createProtocolTranslation } = require('./upstream-protocol-translation');
+const { createFallbackDispatch } = require('./fallback-dispatch');
+const { giveUp } = require('./fallback-exhaustion');
 
 function createFallbackDecisionTracking({ origin, requestId, exclude }, {
   assessCandidate, observeDecision, logRequest,
@@ -82,15 +84,10 @@ function recordFallback(candidate, {
 
 function createModelFallback(context, dependencies, state) {
   const {
-    targetHost, upstreamPath, req, res, provider, requestId, startTime, span, requestSigner,
-    hasRetried, modelNotSupportedRetryCount, targetScheme, codexCompatibility,
-    wireApiCompatibility, wireApiSourceBody, wireApiEndpointRetryAttempted,
-    protocolTranslation, cancellation, origin, isPermitted, fallbackSource, chain, current, attempted,
+    req, res, provider, requestId, cancellation, origin, isPermitted, fallbackSource, chain, current, attempted,
   } = context;
-  const isAutomaticSource = fallbackSource === 'automatic';
   const {
-    getBody, getRequestHeaders, getProviderAdapter, sendUpstreamRequest, failBrokerAuth,
-    metrics, otel, logRequest, assessCandidate, observeDecision,
+    getBody, getRequestHeaders, getProviderAdapter, observeDecision,
   } = dependencies;
 
   return ({ statusCode = null, reason = 'upstream_error', abandon = null } = {}) => {
@@ -108,138 +105,42 @@ function createModelFallback(context, dependencies, state) {
     });
     const exclude = new Set();
     const { recordExhaustion, logSkip } = createFallbackDecisionTracking(
-      { origin, requestId, exclude }, { assessCandidate, observeDecision, logRequest }, state,
+      { origin, requestId, exclude }, dependencies, state,
     );
     const nextAttempts = (candidate) => [...attempted, { provider: candidate.provider, model: candidate.model }];
     const nextOrigin = { ...origin, failures };
-    let cancellationFinalized = false;
-    const finalizeCancellation = () => {
-      if (cancellationFinalized || cancellation.finalized) return;
-      cancellationFinalized = true;
-      cancellation.cancel();
-      if (cancellation.responseStarted) otel.endSpan(span, 0);
-    };
     // Same-provider retries must read the live, budget-rewritten body and
     // headers, while origin retains the pre-budget request above.
-    const {
-      buildSameProviderAttempt, buildOriginAttempt, buildCrossProviderAttempt, dispatchCrossProviderAttempt,
-    } = createProtocolTranslation({
-      body: getBody(), requestHeaders: getRequestHeaders(),
-      targetHost, upstreamPath, req, res, provider, requestId, startTime, span, requestSigner,
-      hasRetried, modelNotSupportedRetryCount, targetScheme, codexCompatibility,
-      wireApiCompatibility, wireApiSourceBody, wireApiEndpointRetryAttempted,
-      protocolTranslation, current, origin, chain, nextAttempts, nextOrigin,
-    }, { assessCandidate, sendUpstreamRequest, getProviderAdapter });
+    const translation = createProtocolTranslation({
+      ...context, body: getBody(), requestHeaders: getRequestHeaders(), nextAttempts, nextOrigin,
+    }, dependencies);
+    const handleUnsupportedModel = fallbackSource === 'automatic' && reason === 'model_not_supported';
+    const finishExhaustion = () => giveUp(context, dependencies, { recordExhaustion, abandon, handleUnsupportedModel });
+    const dispatch = createFallbackDispatch(context, dependencies, translation, {
+      accept(candidate, assessment) {
+        observeDecision(candidate, 'accepted', assessment);
+        recordFallback(candidate, { ...context, reason, statusCode, failures }, dependencies);
+      },
+      logSkip,
+      continueAfterFailure() {
+        if (!tryCandidates()) finishExhaustion();
+      },
+    });
 
-    const giveUp = () => {
-      recordExhaustion();
-      if (!(isAutomaticSource && reason === 'model_not_supported') && typeof abandon === 'function') {
-        abandon();
-        return;
-      }
-      if (res.headersSent) return;
-      const duration = Date.now() - startTime;
-      metrics.gaugeDec('active_requests', { provider });
-      metrics.increment('requests_total', { provider, method: req.method, status_class: '5xx' });
-      logRequest?.('error', 'model_fallback_exhausted', {
-        request_id: requestId, provider, status: 502, duration_ms: duration,
-      });
-      otel.endSpan(span, 502);
-      if (req.awfRouting) {
-        req.awfRouting.localError = { code: 'model_fallback_exhausted', type: 'model_fallback_exhausted' };
-      }
-      res.writeHead(502, { 'Content-Type': 'application/json', 'X-Request-ID': requestId });
-      res.end(JSON.stringify({
-        error: {
-          message: 'Upstream request failed and no fallback model could be dispatched',
-          type: 'model_fallback_exhausted',
-          code: 'model_fallback_exhausted',
-        },
-      }));
-    };
-
-    const tryCandidates = () => {
+    function tryCandidates() {
       for (;;) {
         if (cancellation.cancelled) return false;
         const candidate = selectFallbackCandidate(candidates, {
           origin, provider, attempted, isPermitted, getProviderAdapter, exclude, onSkip: logSkip,
         });
         if (!candidate) return false;
-        const key = attemptKey(candidate.provider, candidate.model);
-        if (candidate.provider === provider || candidate.provider === origin.provider) {
-          let built = null;
-          try {
-            built = candidate.provider === provider
-              ? buildSameProviderAttempt(candidate)
-              : buildOriginAttempt(candidate);
-          } catch {
-            built = null;
-          }
-          if (!built) {
-            exclude.add(key);
-            logSkip(candidate, 'request_rewrite_failed');
-            continue;
-          }
-          if (built.assessment.compatibility.status !== 'compatible') {
-            logSkip(candidate, `fallback_${built.assessment.compatibility.status}`, built.assessment);
-            continue;
-          }
-          observeDecision(candidate, 'accepted', built.assessment);
-          recordFallback(candidate, { ...context, reason, statusCode, failures }, dependencies);
-          built.dispatch();
-          return true;
-        }
-
-        // Asynchronous target transforms finish before accepting a
-        // cross-provider candidate; failed builds continue in chain order.
-        let crossAssessment = null;
-        buildCrossProviderAttempt(candidate, ({ upstreamPath: path, targetHost: host, targetScheme: scheme }) => {
-          crossAssessment = assessCandidate(candidate, path, host, scheme);
-          return crossAssessment.compatibility;
-        }).then((built) => {
-          if (cancellation.cancelled || res.headersSent || res.destroyed || res.writableEnded) {
-            finalizeCancellation();
-            return;
-          }
-          if (built.substitutedModel) {
-            logRequest?.('warn', 'model_fallback_substitution_blocked', {
-              request_id: requestId,
-              provider: candidate.provider,
-              model: candidate.model,
-              substituted_model: built.substitutedModel,
-              message: `Provider body transform tried to substitute "${built.substitutedModel}"; kept configured fallback "${candidate.model}"`,
-            });
-          }
-          observeDecision(candidate, 'accepted', crossAssessment);
-          recordFallback(candidate, { ...context, reason, statusCode, failures }, dependencies);
-          dispatchCrossProviderAttempt(built, candidate);
-        }, (err) => {
-          if (cancellation.cancelled) {
-            finalizeCancellation();
-            return;
-          }
-          if (err?.code === 'token_broker_unavailable') {
-            failBrokerAuth({ res, req, provider, span });
-            return;
-          }
-          crossAssessment = assessCrossProviderFailure(candidate, err, crossAssessment, {
-            origin, req, getProviderAdapter, assessCandidate,
-          });
-          logSkip(candidate, crossAssessment.compatibility.status !== 'compatible'
-            ? `fallback_${crossAssessment.compatibility.status}` : 'request_build_failed', crossAssessment);
-          if (res.headersSent || res.destroyed || res.writableEnded) {
-            finalizeCancellation();
-            return;
-          }
-          if (!tryCandidates()) giveUp();
-        });
-        return true;
+        if (dispatch(candidate)) return true;
       }
-    };
+    }
 
     if (tryCandidates()) return true;
-    if (isAutomaticSource && reason === 'model_not_supported') {
-      giveUp();
+    if (handleUnsupportedModel) {
+      finishExhaustion();
       return true;
     }
     recordExhaustion();
