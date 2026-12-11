@@ -12,6 +12,8 @@ import {
   validateRateLimitFlags,
 } from './config-assembly.test-utils';
 import { normalizeEnclavesConfig } from '../../parsers/enclave-parser';
+import { validateApiProxyConfig } from '../../api-proxy-config';
+import { validateApiProxyConfig as validateCredentials } from '../../api-proxy-config-validation';
 
 describe('config-assembly', () => {
   setupConfigAssemblyTestSuite();
@@ -165,6 +167,21 @@ describe('config-assembly', () => {
   });
 
   describe('API proxy configuration', () => {
+    it('recognizes Azure OIDC for an explicit Anthropic gateway without a static key', () => {
+      jest.mocked(validateApiProxyConfig).mockImplementationOnce(validateCredentials);
+      mockBuildConfigOnce({
+        enableApiProxy: true,
+        authType: 'github-oidc',
+        authProvider: 'azure',
+        authAzureTenantId: 'tenant',
+        authAzureClientId: 'client',
+        anthropicApiTarget: 'gateway.example.com',
+      });
+      callAssembleWith();
+      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('Anthropic=true (azure-oidc)'));
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('no API keys found'));
+    });
+
     it('should log API proxy status when enabled', () => {
       mockBuildConfigOnce({
         enableApiProxy: true,

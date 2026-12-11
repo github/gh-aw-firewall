@@ -66,6 +66,7 @@ export interface ApiProxyValidationResult {
  * @param hasAnthropicWif - Whether Anthropic WIF (GitHub OIDC) auth is configured
  * @param hasGoogleApiKey - Whether a Google API key for Vertex AI is present
  * @param hasDatabricksOidc - Whether Databricks OIDC auth is configured without requiring a static key
+ * @param hasAnthropicAzureOidc - Whether Azure OIDC is configured for an explicit Anthropic target
  * @returns ApiProxyValidationResult with warnings and debug messages
  */
 export function validateApiProxyConfig(
@@ -77,6 +78,7 @@ export function validateApiProxyConfig(
   hasAnthropicWif?: boolean,
   hasGoogleApiKey?: boolean,
   hasDatabricksOidc?: boolean,
+  hasAnthropicAzureOidc?: boolean,
 ): ApiProxyValidationResult {
   if (!enableApiProxy) {
     return { enabled: false, warnings: [], debugMessages: [] };
@@ -85,7 +87,7 @@ export function validateApiProxyConfig(
   const warnings: string[] = [];
   const debugMessages: string[] = [];
 
-  if (!hasOpenaiKey && !hasAnthropicKey && !hasCopilotKey && !hasGeminiKey && !hasAnthropicWif && !hasGoogleApiKey && !hasDatabricksOidc) {
+  if (!hasOpenaiKey && !hasAnthropicKey && !hasCopilotKey && !hasGeminiKey && !hasAnthropicWif && !hasGoogleApiKey && !hasDatabricksOidc && !hasAnthropicAzureOidc) {
     warnings.push('⚠️  API proxy enabled but no API keys found in environment');
     warnings.push('   Set OPENAI_API_KEY, ANTHROPIC_API_KEY, COPILOT_GITHUB_TOKEN, COPILOT_PROVIDER_API_KEY, GEMINI_API_KEY, or GOOGLE_API_KEY to use the proxy');
   }

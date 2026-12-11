@@ -62,6 +62,40 @@ describe('buildAnthropicCredentialEnv', () => {
     expect(result).toEqual({});
   });
 
+  describe('Azure GitHub OIDC', () => {
+    beforeEach(() => {
+      jest.replaceProperty(process, 'env', {});
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    const config = {
+      ...baseConfig,
+      authType: 'github-oidc',
+      authProvider: 'azure',
+      authAzureTenantId: 'tenant',
+      authAzureClientId: 'client',
+      anthropicApiTarget: 'gateway.example.com',
+    };
+
+    it('sets only the sidecar URL, placeholder and key helper for Claude', () => {
+      expect(buildAnthropicCredentialEnv({ config, proxyIp })).toEqual({
+        ANTHROPIC_BASE_URL: `http://${proxyIp}:10001`,
+        ANTHROPIC_AUTH_TOKEN: 'sk-ant-placeholder-key-for-credential-isolation',
+        CLAUDE_CODE_API_KEY_HELPER: '/usr/local/bin/get-claude-key.sh',
+      });
+    });
+
+    it.each([
+      { authType: 'static' },
+      { authProvider: 'aws' },
+      { authAzureTenantId: undefined },
+      { authAzureClientId: undefined },
+      { anthropicApiTarget: undefined },
+    ])('does not route Claude with override %o', override => {
+      expect(buildAnthropicCredentialEnv({ config: { ...config, ...override }, proxyIp })).toEqual({});
+    });
+  });
+
   it('ANTHROPIC_AUTH_TOKEN placeholder has sk-ant- prefix for Claude Code key-format validation', () => {
     const config = { ...baseConfig, anthropicApiKey: 'sk-ant-test' } as WrapperConfig;
     const result = buildAnthropicCredentialEnv({ config, proxyIp });

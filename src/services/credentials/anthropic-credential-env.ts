@@ -7,11 +7,20 @@ interface AnthropicCredentialEnvParams {
   proxyIp: string;
 }
 
+export function isAnthropicAzureOidcConfigured(config: WrapperConfig): boolean {
+  // The sidecar only binds cloud OIDC credentials to an explicit Anthropic target.
+  return !!config.anthropicApiTarget?.trim()
+    && (config.authType || process.env.AWF_AUTH_TYPE)?.trim().toLowerCase() === 'github-oidc'
+    && (config.authProvider || process.env.AWF_AUTH_PROVIDER)?.trim().toLowerCase() === 'azure'
+    && !!(config.authAzureTenantId || process.env.AWF_AUTH_AZURE_TENANT_ID)?.trim()
+    && !!(config.authAzureClientId || process.env.AWF_AUTH_AZURE_CLIENT_ID)?.trim();
+}
+
 function shouldProxyAnthropic(config: WrapperConfig): boolean {
   const normalizedAuthType = getLowerCaseProcessEnvValue('AWF_AUTH_TYPE') || '';
   const normalizedAuthProvider = getLowerCaseProcessEnvValue('AWF_AUTH_PROVIDER') || '';
   return Boolean(config.anthropicApiKey || (normalizedAuthType === 'github-oidc' && normalizedAuthProvider === 'anthropic') ||
-    isDatabricksAdapterConfigured(config, 'anthropic'));
+    isAnthropicAzureOidcConfigured(config) || isDatabricksAdapterConfigured(config, 'anthropic'));
 }
 
 export function buildAnthropicCredentialEnv(params: AnthropicCredentialEnvParams): Record<string, string> {
