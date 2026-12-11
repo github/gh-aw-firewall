@@ -18,6 +18,16 @@ import { supportsDockerHarnessObservation } from '../../docker-harness-observati
 import { resolveDatabricksOidcHost } from '../../api-proxy-config-validation';
 import { isAnthropicAzureOidcConfigured } from '../../services/credentials/anthropic-credential-env';
 
+// Pre-flight warnings must not fail on env files that agent-option validation
+// reports separately (missing, unreadable, or not yet normalized).
+function isAnthropicAzureOidcConfiguredForPreflight(config: WrapperConfig): boolean {
+  try {
+    return isAnthropicAzureOidcConfigured(config);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Validates and logs the API proxy configuration.  Emits warnings for missing
  * keys and target-domain mismatches. This guard is not expected to call
@@ -40,7 +50,7 @@ export function validateApiProxyOptions(
     getLowerCaseProcessEnvValue('AWF_AUTH_TYPE') === 'github-oidc' &&
     getLowerCaseProcessEnvValue('AWF_AUTH_PROVIDER') === 'anthropic';
   const hasDatabricksOidc = !!resolveDatabricksOidcHost(config);
-  const hasAnthropicAzureOidc = isAnthropicAzureOidcConfigured(config);
+  const hasAnthropicAzureOidc = !!config.enableApiProxy && isAnthropicAzureOidcConfiguredForPreflight(config);
   const apiProxyValidation = validateApiProxyConfig(
     config.enableApiProxy || false,
     !!config.openaiApiKey,
