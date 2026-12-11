@@ -91,6 +91,8 @@ describe('agent entrypoint host runtime IPC check', () => {
         // instead of executed, and stub chroot/mount preparation so the real
         // launcher runs up to its IPC gate.
         'run_agent_with_token_protection() { echo "LAUNCHED:$*"; }',
+        // Keep the real IPC check, but limit filesystem scans to the test root.
+        'find() { [ "$2" = "$TMPDIR" ] || return 0; command find "$@"; }',
         // Never create the real /host tree when the test runs as root.
         'mkdir() { case "$*" in *" /host"*) return 0 ;; esac; command mkdir "$@"; }',
         ...[
