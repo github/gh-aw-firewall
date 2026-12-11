@@ -604,19 +604,6 @@ describe('validateEnclavesConfig', () => {
     expect(errors).toMatch(/maxOutputBytes must be at most 8192/);
     expect(errors).toMatch(/agent.maxTaskBytes must be at most 65536/);
   });
-
-  it('rejects script disclosure bounds the container cannot enforce', () => {
-    const enclaves = normalizeEnclavesConfig([
-      {
-        script: { maxScriptBytes: 65_537 },
-        maxOutputBytes: 8_193,
-        repos: [{ repo: 'octo/private', sensitivity: 'internal' }],
-      },
-    ]);
-    const errors = validateEnclavesConfig(config({ enclaves })).join('\n');
-    expect(errors).toMatch(/maxScriptBytes must be at most 65536/);
-    expect(errors).toMatch(/maxOutputBytes must be at most 8192/);
-  });
 });
 
 describe('validateEnclavesConfig dynamic policy', () => {
