@@ -37,6 +37,20 @@ function normalizeStagedRoles(raw) {
   }));
 }
 
+function recordDegradedRoles(observer, staged, degradedReason, clock, startedAt) {
+  for (const item of staged) {
+    recordSubagentClassification(observer, {
+      ...item,
+      classification: null,
+      successfulClassifier: null,
+      degradedReason,
+      actualAttempts: 0,
+      clock,
+      startedAt,
+    });
+  }
+}
+
 function createSubagentClassifier(dependencies) {
   const {
     subagentsFile,
@@ -169,19 +183,7 @@ function createSubagentClassifier(dependencies) {
     const deadline = Math.min(startedAt + startupTimeoutMs, jobDeadline);
     if (signal?.aborted || startedAt >= deadline) {
       const reason = signal?.aborted ? 'routing_cancelled' : 'routing_timeout';
-      for (const item of staged) {
-        recordSubagentClassification(observer, {
-          role: item.role,
-          provider: item.provider,
-          classification: null,
-          successfulClassifier: null,
-          conversation: item.conversation,
-          degradedReason: reason,
-          actualAttempts: 0,
-          clock,
-          startedAt,
-        });
-      }
+      recordDegradedRoles(observer, staged, reason, clock, startedAt);
       return Object.freeze({ status: 'degraded' });
     }
 
@@ -190,19 +192,7 @@ function createSubagentClassifier(dependencies) {
       await stages.getCapabilities(planner, { objective: SUBAGENT_CAPABILITIES_OBJECTIVE }, routerIdentity);
     } catch (error) {
       const reason = classifyErrorReason(error, 'router_unavailable');
-      for (const item of staged) {
-        recordSubagentClassification(observer, {
-          role: item.role,
-          provider: item.provider,
-          classification: null,
-          successfulClassifier: null,
-          conversation: item.conversation,
-          degradedReason: reason,
-          actualAttempts: 0,
-          clock,
-          startedAt,
-        });
-      }
+      recordDegradedRoles(observer, staged, reason, clock, startedAt);
       return Object.freeze({ status: 'degraded' });
     }
 

@@ -297,6 +297,20 @@ describe('createSubagentClassifier', () => {
     expect(classifier.get('failure-classifier').classification).toBeNull();
   });
 
+  test('records each staged role without a classifier attempt when cancelled before preflight', async () => {
+    const { classifier, planner, records } = makeHarness();
+
+    await expect(classifier.run({ signal: AbortSignal.abort() })).resolves.toEqual({ status: 'degraded' });
+    expect(planner.health).not.toHaveBeenCalled();
+    expect(records).toEqual(['failure-classifier', 'code-reviewer'].map(role => expect.objectContaining({
+      stage: 'subagent_classification',
+      role,
+      provider: classifier.get(role).provider,
+      degraded_reason: 'routing_cancelled',
+      classifier_attempts: 0,
+    })));
+  });
+
   test('degrades cleanly when the staged subagents file cannot be loaded', async () => {
     const { classifier } = makeHarness({
       loadSubagents: jest.fn(async () => { throw new Error('missing'); }),
