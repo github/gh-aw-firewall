@@ -132,6 +132,60 @@ const FIXED_TMP_STAGED_COPIES = [
   '/tmp/awf-docker-host-stage/identity/group',
 ];
 
+function makeNestedMountFixture({ root, binaryName, dockerHostPathPrefix, fixedTmp }: {
+  root: string;
+  binaryName: string;
+  dockerHostPathPrefix: string;
+  fixedTmp: ReturnType<typeof makeFixedTmpArtifactTracker>;
+}) {
+  const home = path.join(root, 'home', 'runner');
+  const workspaceDir = path.join(home, 'work', 'repo', 'repo');
+  const workDir = path.join(root, 'awf-run');
+  const emptyHome = `${workDir}-chroot-home`;
+  const agentLogsPath = path.join(workDir, 'agent-logs');
+  const sessionStatePath = path.join(workDir, 'agent-session-state');
+  const initSignalDir = path.join(workDir, 'init-signal');
+  const binDir = path.join(root, 'runner-bin');
+
+  [workspaceDir, workDir, emptyHome, agentLogsPath, sessionStatePath, initSignalDir, binDir]
+    .forEach((dir) => fs.mkdirSync(dir, { recursive: true }));
+  for (const toolPath of HOME_TOOL_PATHS) {
+    fs.mkdirSync(path.join(home, toolPath), { recursive: true });
+    fs.mkdirSync(path.join(emptyHome, toolPath), { recursive: true });
+  }
+  fs.mkdirSync(path.join(emptyHome, 'work', 'repo', 'repo'), { recursive: true });
+
+  const binarySourcePath = path.join(binDir, binaryName);
+  fs.writeFileSync(binarySourcePath, '#!/bin/sh\n', { mode: 0o755 });
+  fixedTmp.noteBeforeBuild();
+
+  return {
+    binaryName,
+    workspaceDir,
+    initSignalDir,
+    build: (filesystemAllowWrite?: string[]) => {
+      const volumes = buildAgentVolumes({
+        config: {
+          agentCommand: binarySourcePath,
+          allowedDomains: [],
+          workDir,
+          volumeMounts: [],
+          dockerHostPathPrefix,
+          filesystemAllowWrite,
+        } as unknown as WrapperConfig,
+        projectRoot: process.cwd(),
+        effectiveHome: home,
+        workspaceDir,
+        agentLogsPath,
+        sessionStatePath,
+        initSignalDir,
+      });
+      fixedTmp.trackGenerated(volumes, binaryName);
+      return volumes;
+    },
+  };
+}
+
 describe('nested mountpoint preparation', () => {
   let tmpRoot: string;
 
@@ -647,53 +701,7 @@ describe('nested mountpoint preparation', () => {
       prefixRoots.push(dockerHostPathPrefix);
       runnerBinPaths.push(path.join('/tmp/awf-runner-bin', binaryName));
 
-      const home = path.join(tmpRoot, 'home', 'runner');
-      const workspaceDir = path.join(home, 'work', 'repo', 'repo');
-      const workDir = path.join(tmpRoot, 'awf-run');
-      const emptyHome = `${workDir}-chroot-home`;
-      const agentLogsPath = path.join(workDir, 'agent-logs');
-      const sessionStatePath = path.join(workDir, 'agent-session-state');
-      const initSignalDir = path.join(workDir, 'init-signal');
-      const binDir = path.join(tmpRoot, 'runner-bin');
-
-      [workspaceDir, workDir, emptyHome, agentLogsPath, sessionStatePath, initSignalDir, binDir]
-        .forEach((dir) => fs.mkdirSync(dir, { recursive: true }));
-      for (const toolPath of HOME_TOOL_PATHS) {
-        fs.mkdirSync(path.join(home, toolPath), { recursive: true });
-        fs.mkdirSync(path.join(emptyHome, toolPath), { recursive: true });
-      }
-      fs.mkdirSync(path.join(emptyHome, 'work', 'repo', 'repo'), { recursive: true });
-
-      const binarySourcePath = path.join(binDir, binaryName);
-      fs.writeFileSync(binarySourcePath, '#!/bin/sh\n', { mode: 0o755 });
-
-      fixedTmp.noteBeforeBuild();
-
-      const config = {
-        agentCommand: binarySourcePath,
-        allowedDomains: [],
-        workDir,
-        volumeMounts: [],
-        dockerHostPathPrefix,
-      } as unknown as WrapperConfig;
-
-      return {
-        binaryName,
-        workspaceDir,
-        build: (filesystemAllowWrite?: string[]) => {
-          const volumes = buildAgentVolumes({
-            config: { ...config, filesystemAllowWrite } as WrapperConfig,
-            projectRoot: process.cwd(),
-            effectiveHome: home,
-            workspaceDir,
-            agentLogsPath,
-            sessionStatePath,
-            initSignalDir,
-          });
-          fixedTmp.trackGenerated(volumes, binaryName);
-          return volumes;
-        },
-      };
+      return makeNestedMountFixture({ root: tmpRoot, binaryName, dockerHostPathPrefix, fixedTmp });
     }
 
     it('publishes the staged binary without a read-only host cover', () => {
@@ -750,58 +758,16 @@ describe('nested mountpoint preparation', () => {
       sharedRoots.push(sharedRoot);
       const unique = path.basename(sharedRoot).replace(/[^a-zA-Z0-9]/g, '');
 
-      const home = path.join(sharedRoot, 'home', 'runner');
-      const workspaceDir = path.join(home, 'work', 'repo', 'repo');
-      const workDir = path.join(sharedRoot, 'awf-run');
-      const emptyHome = `${workDir}-chroot-home`;
-      const agentLogsPath = path.join(workDir, 'agent-logs');
-      const sessionStatePath = path.join(workDir, 'agent-session-state');
-      const initSignalDir = path.join(workDir, 'init-signal');
-      const binDir = path.join(sharedRoot, 'runner-bin');
-
-      [workspaceDir, workDir, emptyHome, agentLogsPath, sessionStatePath, initSignalDir, binDir]
-        .forEach((dir) => fs.mkdirSync(dir, { recursive: true }));
-      for (const toolPath of HOME_TOOL_PATHS) {
-        fs.mkdirSync(path.join(home, toolPath), { recursive: true });
-        fs.mkdirSync(path.join(emptyHome, toolPath), { recursive: true });
-      }
-      fs.mkdirSync(path.join(emptyHome, 'work', 'repo', 'repo'), { recursive: true });
-
       // A /tmp-rooted prefix also turns on ARC/DinD binary staging, which
       // publishes to fixed paths named after the command. A unique name keeps
       // this run's artefacts distinguishable from a concurrent suite's, and
       // means they can never be mistaken for pre-existing ones.
-      const binaryName = `awfshared${unique}`;
-      const binarySourcePath = path.join(binDir, binaryName);
-      fs.writeFileSync(binarySourcePath, '#!/bin/sh\n', { mode: 0o755 });
-
-      fixedTmp.noteBeforeBuild();
-
-      const config = {
-        agentCommand: binarySourcePath,
-        allowedDomains: [],
-        workDir,
-        volumeMounts: [],
+      return makeNestedMountFixture({
+        root: sharedRoot,
+        binaryName: `awfshared${unique}`,
         dockerHostPathPrefix: '/tmp',
-      } as unknown as WrapperConfig;
-
-      return {
-        workspaceDir,
-        initSignalDir,
-        build: (filesystemAllowWrite?: string[]) => {
-          const volumes = buildAgentVolumes({
-            config: { ...config, filesystemAllowWrite } as WrapperConfig,
-            projectRoot: process.cwd(),
-            effectiveHome: home,
-            workspaceDir,
-            agentLogsPath,
-            sessionStatePath,
-            initSignalDir,
-          });
-          fixedTmp.trackGenerated(volumes, binaryName);
-          return volumes;
-        },
-      };
+        fixedTmp,
+      });
     }
 
     function stageWritable(layout: ReturnType<typeof stageSharedTmpLayout>): string {

@@ -32,6 +32,26 @@ describe('DurableNvxCleanupRegistry', () => {
   let capturedFiles: Map<string, { device: number; inode: number }>;
   let rm: jest.Mock;
 
+  function stubValidatedAccountWithStaleOwner(name: string): void {
+    ownerAlive = false;
+    run.mockImplementation(async (_command: string, args: readonly string[]) => {
+      if (args[0] === 'passwd') {
+        return {
+          exitCode: 0,
+          stdout: `${name}:x:23001:23002:AWF NVX ${RUN_ID}:/nonexistent:/usr/sbin/nologin\n`,
+          stderr: '',
+        };
+      }
+      if (args[0] === 'group') {
+        return { exitCode: 0, stdout: `${name}:x:23002:\n`, stderr: '' };
+      }
+      if (args[0] === '-G') {
+        return { exitCode: 0, stdout: '23002\n', stderr: '' };
+      }
+      return { exitCode: 0, stdout: '', stderr: '' };
+    });
+  }
+
   beforeEach(async () => {
     root = path.join(process.cwd(), `.nvx-cleanup-test-${process.pid}-${Date.now()}`);
     ownerAlive = true;
@@ -179,23 +199,7 @@ describe('DurableNvxCleanupRegistry', () => {
     const name = `awfnvx-${'d'.repeat(20)}`;
     const handle = await registry.createPending(RUN_ID);
     await handle.prepareAccount(name);
-    ownerAlive = false;
-    run.mockImplementation(async (_command: string, args: readonly string[]) => {
-      if (args[0] === 'passwd') {
-        return {
-          exitCode: 0,
-          stdout: `${name}:x:23001:23002:AWF NVX ${RUN_ID}:/nonexistent:/usr/sbin/nologin\n`,
-          stderr: '',
-        };
-      }
-      if (args[0] === 'group') {
-        return { exitCode: 0, stdout: `${name}:x:23002:\n`, stderr: '' };
-      }
-      if (args[0] === '-G') {
-        return { exitCode: 0, stdout: '23002\n', stderr: '' };
-      }
-      return { exitCode: 0, stdout: '', stderr: '' };
-    });
+    stubValidatedAccountWithStaleOwner(name);
 
     await expect(registry.reapPending(tools)).resolves.toBeUndefined();
     expect(run).toHaveBeenCalledWith(tools.userdel, [name]);
@@ -215,23 +219,7 @@ describe('DurableNvxCleanupRegistry', () => {
       permissions: 'rw-',
       uid: 23001,
     });
-    ownerAlive = false;
-    run.mockImplementation(async (_command: string, args: readonly string[]) => {
-      if (args[0] === 'passwd') {
-        return {
-          exitCode: 0,
-          stdout: `${name}:x:23001:23002:AWF NVX ${RUN_ID}:/nonexistent:/usr/sbin/nologin\n`,
-          stderr: '',
-        };
-      }
-      if (args[0] === 'group') {
-        return { exitCode: 0, stdout: `${name}:x:23002:\n`, stderr: '' };
-      }
-      if (args[0] === '-G') {
-        return { exitCode: 0, stdout: '23002\n', stderr: '' };
-      }
-      return { exitCode: 0, stdout: '', stderr: '' };
-    });
+    stubValidatedAccountWithStaleOwner(name);
 
     await registry.reapPending(tools);
 

@@ -1,4 +1,6 @@
 import { runMainWorkflow } from './cli-workflow';
+import type { WorkflowDependencies, WorkflowOptions } from './workflow-stages/context';
+import { createLogger, createWorkflowDependencies, createWorkflowOptions } from './workflow.test-utils';
 import { beginSessionArtifact } from './session-artifact';
 jest.mock('./session-artifact', () => ({
   ...jest.requireActual('./session-artifact'),
@@ -51,39 +53,6 @@ const enclaveConfig: WrapperConfig = {
   ]),
 };
 
-const createLogger = () => ({
-  info: jest.fn(),
-  success: jest.fn(),
-  warn: jest.fn(),
-});
-
-type WorkflowDependencies = Parameters<typeof runMainWorkflow>[1];
-type WorkflowOptions = Parameters<typeof runMainWorkflow>[2];
-
-const createWorkflowDependencies = (
-  overrides: Partial<WorkflowDependencies> = {}
-): WorkflowDependencies => ({
-  ensureFirewallNetwork: jest.fn().mockResolvedValue({
-    squidIp: '172.30.0.10',
-    agentIp: '172.30.0.20',
-    proxyIp: '172.30.0.30',
-    subnet: '172.30.0.0/24',
-  }),
-  setupHostIptables: jest.fn().mockResolvedValue(undefined),
-  writeConfigs: jest.fn().mockResolvedValue(undefined),
-  startContainers: jest.fn().mockResolvedValue(undefined),
-  runAgentCommand: jest.fn().mockResolvedValue({ exitCode: 0 }),
-  ...overrides,
-});
-
-const createWorkflowOptions = (
-  overrides: Partial<WorkflowOptions> = {}
-): WorkflowOptions => ({
-  logger: createLogger(),
-  performCleanup: jest.fn().mockResolvedValue(undefined),
-  ...overrides,
-});
-
 const createOrderedWorkflowDependencies = (
   callOrder: string[],
   runAgentExitCode = 0,
@@ -117,8 +86,7 @@ const createOrderedWorkflowDependencies = (
 const createOrderedWorkflowOptions = (
   callOrder: string[],
   overrides: Partial<WorkflowOptions> = {}
-): WorkflowOptions => ({
-  logger: createLogger(),
+): WorkflowOptions => createWorkflowOptions({
   performCleanup: jest.fn().mockImplementation(async () => {
     callOrder.push('performCleanup');
   }),
@@ -636,9 +604,7 @@ describe('runMainWorkflow', () => {
     const runAgentCommand = jest.fn();
     const config = { ...enclaveConfig };
     await expect(runMainWorkflow(config, createWorkflowDependencies({
-      prepareEnclaves: jest.fn().mockResolvedValue(undefined),
-      connectEnclaveGateway: jest.fn().mockResolvedValue(undefined),
-      assertEnclaveGatewayReady: jest.fn().mockResolvedValue(undefined),
+      startContainers: jest.fn().mockResolvedValue(undefined),
       runAgentCommand,
     }), createWorkflowOptions())).rejects.toThrow(/incomplete required checks/);
     expect(runAgentCommand).not.toHaveBeenCalled();
@@ -666,8 +632,6 @@ describe('runMainWorkflow', () => {
       },
     );
     await expect(runMainWorkflow(enclaveConfig, createWorkflowDependencies({
-      prepareEnclaves: jest.fn(),
-      connectEnclaveGateway: jest.fn(),
       assertEnclaveGatewayReady: jest.fn().mockRejectedValue(new Error('tool mismatch')),
       startContainers,
       runAgentCommand,
@@ -753,14 +717,8 @@ describe('runMainWorkflow', () => {
       }]),
     };
     const dependencies = createWorkflowDependencies({
-      prepareEnclaves: jest.fn(),
-      startContainers: jest.fn(async (
-        _workDir, _domains, _logs, _skipPull, _onNetworkReady, onInfrastructureReady,
-      ) => onInfrastructureReady?.()),
-      connectEnclaveGateway: jest.fn(),
       connectEnclaveGithubGateway: jest.fn(),
       assertEnclaveGithubGatewayReady: jest.fn(),
-      assertEnclaveGatewayReady: jest.fn(),
       startEnclaveDynamicDelegation: jest.fn(),
       collectDiagnosticLogs: jest.fn(async () => { order.push('diagnostics'); }),
       [dependency]: jest.fn().mockRejectedValueOnce(failure),
