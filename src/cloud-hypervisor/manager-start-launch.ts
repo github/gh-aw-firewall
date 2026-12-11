@@ -20,7 +20,7 @@ export async function launchCloudHypervisorStart(
   cgroup: CloudHypervisorCgroup,
   check: CloudHypervisorStartCheck,
 ): Promise<CloudHypervisorApiClient> {
-  const { config, dependencies, paths, workloadProfile } = context;
+  const { config, dependencies, paths, workloadProfile, state } = context;
   const { artifacts, cleanupRecord, identity, guestIdentity, vmmIdentityManager } = resources;
   const { networkPlan, networkNamespace } = network;
   const guestConfig = workloadProfile.guest;
@@ -46,7 +46,7 @@ export async function launchCloudHypervisorStart(
     });
     const registerLaunchedProcess = (): { child: ExecaChildProcess<string>; pid: number } => {
       const launched = launch();
-      context.setProcess(launched);
+      state.process = launched;
       if (launched.pid === undefined) {
         throw new Error('Cloud Hypervisor process did not expose a PID');
       }
@@ -56,21 +56,21 @@ export async function launchCloudHypervisorStart(
       ? context.launchReport.checkSync('vmm-launch', registerLaunchedProcess)
       : registerLaunchedProcess();
     const { child, pid: processId } = launchedProcess;
-    child.stdout?.on('data', (chunk: Buffer | string) => context.stdoutCapture.append(chunk));
-    child.stderr?.on('data', (chunk: Buffer | string) => context.stderrCapture.append(chunk));
+    child.stdout?.on('data', (chunk: Buffer | string) => state.stdoutCapture.append(chunk));
+    child.stderr?.on('data', (chunk: Buffer | string) => state.stderrCapture.append(chunk));
     await cgroup.assign(processId);
     await cleanupRecord.captureProcess('vmm', processId);
 
     await check('api-socket', () => waitForApiSocket(dependencies, paths, config.apiTimeoutMs, child));
     await vmmIdentityManager.validateOwnedPaths([paths.apiSocketPath]);
     const client = dependencies.createClient(paths.apiSocketPath, config.apiTimeoutMs);
-    context.setClient(client);
+    state.client = client;
     await check('api-ping', () => client.ping());
     if (child.pid === undefined) {
       throw new Error('Cloud Hypervisor launcher did not report a PID for confinement verification');
     }
     const pid = child.pid;
-    context.setConfinementEvidence(await check('confinement', () => dependencies.verifyConfinement({
+    state.confinementEvidence = await check('confinement', () => dependencies.verifyConfinement({
       pid,
       expectedExecutable: config.cloudHypervisorBinary,
       identity,
@@ -78,7 +78,7 @@ export async function launchCloudHypervisorStart(
       networkNamespace,
       cgroupPath: paths.cgroupPath,
       cgroupLimits: cgroup.expectedLimits(),
-    })));
+    }));
     if (guestConfig) {
       const virtiofsd = dependencies.createVirtiofsdManager(
         artifacts.virtiofsdBinary, paths.runDirectory, paths.virtiofsdShareDirectory,
@@ -86,22 +86,20 @@ export async function launchCloudHypervisorStart(
         { mount: artifacts.tools.mount, umount: artifacts.tools.umount },
         cleanupRecord,
       );
-      context.setVirtiofsd(virtiofsd);
+      state.virtiofsd = virtiofsd;
       try {
-        context.setFsDevices(
-          await check('virtiofsd', () => virtiofsd.start(
-            guestConfig.exports,
-            guestConfig.mountEnforcement,
-            guestConfig.enclaveResources?.writableStorageBytes,
-          )),
-        );
+        state.fsDevices = await check('virtiofsd', () => virtiofsd.start(
+          guestConfig.exports,
+          guestConfig.mountEnforcement,
+          guestConfig.enclaveResources?.writableStorageBytes,
+        ));
         await cleanupRecord.captureVirtiofsdResources();
       } catch (error) {
-        context.setFsDevices(virtiofsd.getDiagnosticDevices());
+        state.fsDevices = virtiofsd.getDiagnosticDevices();
         throw error;
       }
       await vmmIdentityManager.validateOwnedPaths(
-        context.getFsDevices().map((device) => device.socketPath),
+        state.fsDevices.map((device) => device.socketPath),
       );
     }
     await check('vm-create', () => client.vmCreate(buildCloudHypervisorVmConfig({
@@ -112,7 +110,7 @@ export async function launchCloudHypervisorStart(
       ...(guestConfig?.enclaveResources
         ? { enclaveResources: guestConfig.enclaveResources }
         : {}),
-      fsDevices: context.getFsDevices(),
+      fsDevices: state.fsDevices,
     })));
     return client;
   }, networkPlan !== undefined);

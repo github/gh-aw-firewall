@@ -1,5 +1,5 @@
 import { promises as fs } from 'fs';
-import execa, { type ExecaChildProcess } from 'execa';
+import execa from 'execa';
 import type { CloudHypervisorOptions } from '../types/runtime-options';
 import { getSafeHostGid, getSafeHostUid } from '../host-identity';
 import { resolveOperatorIdentity } from '../sudo-identity';
@@ -7,8 +7,6 @@ import {
   LinuxNetworkCommands,
   MicrovmNetworkManager,
   reserveMicrovmNetworkPlan,
-  type MicrovmNetworkLifecycle,
-  type MicrovmNetworkPlan,
 } from '../microvm/network';
 import {
   MicrovmVsockClient,
@@ -18,26 +16,20 @@ import {
 import {
   MicrovmRootfsPreparer,
 } from '../microvm/rootfs';
+import { CloudHypervisorApiClient } from './api-client';
+import { readBoundedTail } from './diagnostics';
+import { CloudHypervisorGuestChannel } from './guest-execution';
+import { CloudHypervisorRuntimeState } from './manager-state';
 import {
-  CloudHypervisorApiClient,
-  type CloudHypervisorVmCounters,
-  type CloudHypervisorVmInfo,
-} from './api-client';
-import {
-  BoundedOutputCapture,
-  collectCloudHypervisorDiagnostics,
-  readBoundedTail,
-  writeGuestOutputAudit,
-} from './diagnostics';
-import {
-  CloudHypervisorGuestChannel,
-  type GuestConnectionDiagnostics,
-} from './guest-execution';
+  collectManagerDiagnostics,
+  collectManagerGuestOutputAudit,
+  createEnclaveDebugCollector,
+  publicDiagnosticEvidence,
+} from './manager-diagnostics';
 import {
   CloudHypervisorCgroup,
 } from './launcher';
 import {
-  CLOUD_HYPERVISOR_CAPTURE_LIMIT_BYTES,
   CLOUD_HYPERVISOR_GUEST_VSOCK_PORT,
   createCloudHypervisorRunPaths,
   type CloudHypervisorIdentity,
@@ -52,23 +44,14 @@ import type {
   CloudHypervisorPreflightResult,
 } from './preflight';
 import { copySparseFileWithRsync } from './preflight';
-import {
-  verifyCloudHypervisorConfinement,
-  type CloudHypervisorConfinementEvidence,
-} from './confinement-verifier';
+import { verifyCloudHypervisorConfinement } from './confinement-verifier';
 import { startCloudHypervisor } from './manager-start';
 import { stopCloudHypervisor } from './manager-stop';
 import { HostPreflightCleanupError, type HostPreflightReporter } from './host-preflight-progress';
-import { VirtiofsdManager, type VirtiofsdDevice } from './virtiofsd';
-import {
-  DurableCloudHypervisorCleanupRegistry,
-  type CloudHypervisorCleanupHandle,
-} from './cleanup-registry';
+import { VirtiofsdManager } from './virtiofsd';
+import { DurableCloudHypervisorCleanupRegistry } from './cleanup-registry';
 import { CloudHypervisorVmmIdentityManager } from './vmm-identity';
-import {
-  CloudHypervisorEmptyNetworkNamespace,
-  type CloudHypervisorNetworkLifecycle,
-} from './network-namespace';
+import { CloudHypervisorEmptyNetworkNamespace } from './network-namespace';
 import {
   sealCloudHypervisorWorkloadProfile,
   snapshotCloudHypervisorWorkloadProfile,
@@ -201,54 +184,27 @@ function resolveCloudHypervisorIdentity(): CloudHypervisorIdentity {
  */
 export class CloudHypervisorManager {
   paths: CloudHypervisorRunPaths;
-  private process: ExecaChildProcess<string> | undefined;
-  private client: CloudHypervisorApiClient | undefined;
-  private network: MicrovmNetworkLifecycle | CloudHypervisorNetworkLifecycle | undefined;
-  private rootfsPreparer: MicrovmRootfsPreparer | undefined;
-  private virtiofsd: VirtiofsdManager | undefined;
-  private fsDevices: VirtiofsdDevice[] = [];
-  private guest: CloudHypervisorGuestChannel | undefined;
-  private guestConnection: GuestConnectionDiagnostics | undefined;
-  private cgroup: CloudHypervisorCgroup | undefined;
-  private cleanupRecord: CloudHypervisorCleanupHandle | undefined;
-  private cleanupRecordReady = false;
-  private vmmIdentity: CloudHypervisorVmmIdentityManager | undefined;
-  private networkPlan: MicrovmNetworkPlan | undefined;
-  private confinementEvidence: CloudHypervisorConfinementEvidence | undefined;
-  private instanceStarted = false;
-  // Snapshotted in stop(), before any shutdown attempt, since the API
-  // socket becomes unresponsive once the process is asked to exit --
-  // see the comment at the top of stop() for why this ordering matters.
-  private lastVmInfo: CloudHypervisorVmInfo | undefined;
-  private lastVmCounters: CloudHypervisorVmCounters | undefined;
-  private readonly stdoutCapture = new BoundedOutputCapture(CLOUD_HYPERVISOR_CAPTURE_LIMIT_BYTES);
-  private readonly stderrCapture = new BoundedOutputCapture(CLOUD_HYPERVISOR_CAPTURE_LIMIT_BYTES);
-  private readonly guestStdoutCapture = new BoundedOutputCapture(CLOUD_HYPERVISOR_CAPTURE_LIMIT_BYTES);
-  private readonly guestStderrCapture = new BoundedOutputCapture(CLOUD_HYPERVISOR_CAPTURE_LIMIT_BYTES);
-  private readonly guestStdoutAudit = this.guestStdoutCapture.writable();
-  private readonly guestStderrAudit = this.guestStderrCapture.writable();
+  private readonly state = new CloudHypervisorRuntimeState();
   private readonly workloadProfile: CloudHypervisorWorkloadProfile;
-  private enclaveDebugDiagnosticsCollected = false;
-  private enclaveDebugDiagnosticsPromise: Promise<void> | undefined;
 
   get guestIp(): string | undefined {
-    return this.networkPlan?.guestIp;
+    return this.state.networkPlan?.guestIp;
   }
 
   get guestGatewayIp(): string | undefined {
-    return this.networkPlan?.guestGatewayIp;
+    return this.state.networkPlan?.guestGatewayIp;
   }
 
   get guestPrefixLength(): number | undefined {
-    return this.networkPlan?.guestPrefixLength;
+    return this.state.networkPlan?.guestPrefixLength;
   }
 
   get guestInterfaceName(): string | undefined {
-    return this.networkPlan?.networkInterface.iface_id;
+    return this.state.networkPlan?.networkInterface.iface_id;
   }
 
   get networkNamespace(): string | undefined {
-    return this.networkPlan?.namespaceName;
+    return this.state.networkPlan?.namespaceName;
   }
 
   constructor(
@@ -308,33 +264,20 @@ export class CloudHypervisorManager {
       verifiedArtifacts: this.verifiedArtifacts,
       launchReport: this.launchReport,
       managerStartReport: this.managerStartReport,
-      stdoutCapture: this.stdoutCapture,
-      stderrCapture: this.stderrCapture,
-      setNetworkPlan: (value) => { this.networkPlan = value; },
-      setNetwork: (value) => { this.network = value; },
-      setRootfsPreparer: (value) => { this.rootfsPreparer = value; },
-      setCgroup: (value) => { this.cgroup = value; },
-      setVmmIdentity: (value) => { this.vmmIdentity = value; },
-      setProcess: (value) => { this.process = value; },
-      setClient: (value) => { this.client = value; },
-      setConfinementEvidence: (value) => { this.confinementEvidence = value; },
-      setVirtiofsd: (value) => { this.virtiofsd = value; },
-      setFsDevices: (value) => { this.fsDevices = value; },
-      setCleanupRecord: (value) => { this.cleanupRecord = value; },
-      getFsDevices: () => this.fsDevices,
+      state: this.state,
       stop: () => this.stop(),
     });
   }
 
   async startInstance(): Promise<void> {
-    const client = this.client;
+    const client = this.state.client;
     if (!client) throw new Error('Cloud Hypervisor API is not configured');
     if (this.launchReport) await this.launchReport.check('vm-boot', () => client.vmBoot());
     else await client.vmBoot();
-    this.instanceStarted = true;
+    this.state.instanceStarted = true;
     const guestConfig = this.workloadProfile.guest;
     if (guestConfig) {
-      const identity = this.vmmIdentity;
+      const identity = this.state.vmmIdentity;
       if (!identity) {
         throw new Error('Cloud Hypervisor VMM identity is not configured');
       }
@@ -345,10 +288,10 @@ export class CloudHypervisorManager {
           this.paths.vsockSocketPath,
           guestConfig.vsockPort ?? CLOUD_HYPERVISOR_GUEST_VSOCK_PORT,
           this.config.apiTimeoutMs,
-          (progress) => { this.guestConnection = progress; },
+          (progress) => { this.state.guestConnection = progress; },
         );
       };
-      this.guest = this.launchReport
+      this.state.guest = this.launchReport
         ? await this.launchReport.check('guest-connect', connect) : await connect();
     }
   }
@@ -356,116 +299,75 @@ export class CloudHypervisorManager {
   async execute(
     request: GuestExecutionRequest,
   ): Promise<GuestExecutionResult> {
-    if (!this.guest) {
+    if (!this.state.guest) {
       throw new Error('Cloud Hypervisor guest supervisor is not ready');
     }
     const forwardedRequest = { ...request };
     delete forwardedRequest.rawStdout;
     delete forwardedRequest.rawStderr;
     delete forwardedRequest.auditOutput;
-    return this.guest.execute({
+    return this.state.guest.execute({
       ...forwardedRequest,
       ...(this.workloadProfile.rawOutput === 'capture' && request.auditOutput !== false
         ? {
-            rawStdout: this.guestStdoutAudit,
-            rawStderr: this.guestStderrAudit,
+            rawStdout: this.state.guestStdoutAudit,
+            rawStderr: this.state.guestStderrAudit,
           }
         : {}),
     });
   }
 
   cancel(reason = 'host cancellation', requestId?: string): Promise<void> {
-    if (!this.guest) {
+    if (!this.state.guest) {
       return Promise.reject(new Error('Cloud Hypervisor guest supervisor is not ready'));
     }
-    return this.guest.cancel(reason, requestId);
+    return this.state.guest.cancel(reason, requestId);
   }
 
   writeStdin(data: Buffer, requestId?: string): Promise<void> {
-    if (!this.guest) {
+    if (!this.state.guest) {
       return Promise.reject(new Error('Cloud Hypervisor guest supervisor is not ready'));
     }
-    return this.guest.writeStdin(data, requestId);
+    return this.state.guest.writeStdin(data, requestId);
   }
 
   endStdin(requestId?: string): Promise<void> {
-    if (!this.guest) {
+    if (!this.state.guest) {
       return Promise.reject(new Error('Cloud Hypervisor guest supervisor is not ready'));
     }
-    return this.guest.endStdin(requestId);
+    return this.state.guest.endStdin(requestId);
   }
 
   resize(columns: number, rows: number, requestId?: string): Promise<void> {
-    if (!this.guest) {
+    if (!this.state.guest) {
       return Promise.reject(new Error('Cloud Hypervisor guest supervisor is not ready'));
     }
-    return this.guest.resize(columns, rows, requestId);
+    return this.state.guest.resize(columns, rows, requestId);
   }
 
   async stop(options: { preserve?: boolean; beforeCleanup?: () => Promise<void> } = {}): Promise<void> {
-    const debugDirectory = this.workloadProfile.kind !== 'primary-agent'
-      && this.workloadProfile.rawOutput === 'capture'
-      ? this.dependencies.enclaveDebugArtifactDirectory
-      : undefined;
-    const collectDebug = async (): Promise<void> => {
-      if (!debugDirectory || this.enclaveDebugDiagnosticsCollected) return;
-      this.enclaveDebugDiagnosticsPromise ??= this.collectDiagnostics(debugDirectory)
-        .then(() => { this.enclaveDebugDiagnosticsCollected = true; })
-        .catch((error: unknown) => {
-          this.enclaveDebugDiagnosticsPromise = undefined;
-          throw error;
-        });
-      await this.enclaveDebugDiagnosticsPromise;
-    };
+    const collectDebug = createEnclaveDebugCollector(
+      this.state, this.dependencies, this.workloadProfile, (directory) => this.collectDiagnostics(directory),
+    );
     try {
       await stopCloudHypervisor({
-        config: this.config,
         dependencies: this.dependencies,
         paths: this.paths,
-        process: this.process,
-        client: this.client,
-        network: this.network,
-        networkPlan: this.networkPlan,
-        rootfsPreparer: this.rootfsPreparer,
-        virtiofsd: this.virtiofsd,
-        fsDevices: this.fsDevices,
-        guest: this.guest,
-        cgroup: this.cgroup,
-        cleanupRecord: this.cleanupRecord,
+        state: this.state,
         deferCleanupRecordCompletion: Boolean(
           this.verifiedArtifacts?.artifactSnapshotDirectory,
         ),
-        vmmIdentity: this.vmmIdentity,
-        instanceStarted: this.instanceStarted,
-        lastVmInfo: this.lastVmInfo,
-        lastVmCounters: this.lastVmCounters,
-        ...options,
-        ...(debugDirectory ? {
-          preserveSourcesOnBeforeCleanupFailure: true,
-          beforeCleanup: async () => {
-            await collectDebug();
-            await options.beforeCleanup?.();
-          },
-        } : {}),
-        setProcess: (value) => { this.process = value; },
-        setClient: (value) => { this.client = value; },
-        setNetwork: (value) => { this.network = value; },
-        setNetworkPlan: (value) => { this.networkPlan = value; },
-        setRootfsPreparer: (value) => { this.rootfsPreparer = value; },
-        setVirtiofsd: (value) => { this.virtiofsd = value; },
-        setFsDevices: (value) => { this.fsDevices = value; },
-        setGuest: (value) => { this.guest = value; },
-        setCgroup: (value) => { this.cgroup = value; },
-        setVmmIdentity: (value) => { this.vmmIdentity = value; },
-        setCleanupRecordReady: (value) => { this.cleanupRecordReady = value; },
-        setInstanceStarted: (value) => { this.instanceStarted = value; },
-        setLastVmInfo: (value) => { this.lastVmInfo = value; },
-        setLastVmCounters: (value) => { this.lastVmCounters = value; },
+        preserve: options.preserve,
+        preserveSourcesOnBeforeCleanupFailure: Boolean(collectDebug),
+        beforeCleanup: collectDebug ? async () => {
+          await collectDebug();
+          await options.beforeCleanup?.();
+        } : options.beforeCleanup,
       });
     } catch (error) {
       // A failed termination can stop cleanup before its evidence hook.
       try {
-        await collectDebug();
+        await collectDebug?.();
       } catch (evidenceError) {
         throw new HostPreflightCleanupError(error, evidenceError);
       }
@@ -474,60 +376,24 @@ export class CloudHypervisorManager {
   }
 
   async completeCleanupRecord(): Promise<void> {
-    if (!this.cleanupRecordReady) return;
-    await this.cleanupRecord?.complete();
-    this.cleanupRecord = undefined;
-    this.cleanupRecordReady = false;
+    if (!this.state.cleanupRecordReady) return;
+    await this.state.cleanupRecord?.complete();
+    this.state.cleanupRecord = undefined;
+    this.state.cleanupRecordReady = false;
   }
 
   async collectDiagnostics(directory: string): Promise<void> {
-    await collectCloudHypervisorDiagnostics(directory, {
-      dependencies: this.dependencies,
-      paths: this.paths,
-      config: this.config,
-      stdoutCapture: this.stdoutCapture,
-      stderrCapture: this.stderrCapture,
-      guestStdoutCapture: this.guestStdoutCapture,
-      guestStderrCapture: this.guestStderrCapture,
-      captureGuestRawOutput: this.workloadProfile.rawOutput === 'capture',
-      debugSecrets: this.dependencies.enclaveDebugSecrets,
-      ...(this.dependencies.enclaveDebugArtifactProtectedRoot
-        ? { debugArtifactProtectedRoot: this.dependencies.enclaveDebugArtifactProtectedRoot }
-        : {}),
-      network: this.network,
-      networkPlan: this.networkPlan,
-      client: this.client,
-      instanceStarted: this.instanceStarted,
-      guestConnection: this.guestConnection,
-      lastVmInfo: this.lastVmInfo,
-      lastVmCounters: this.lastVmCounters,
-      fsDevices: this.fsDevices,
-      confinementEvidence: this.confinementEvidence,
-    });
+    await collectManagerDiagnostics(
+      directory, this.state, this.config, this.dependencies, this.paths, this.workloadProfile,
+    );
   }
 
   publicDiagnosticEvidence(): { vmCountersAvailable: boolean } {
-    return { vmCountersAvailable: this.lastVmCounters !== undefined };
+    return publicDiagnosticEvidence(this.state);
   }
 
   async collectGuestOutputAudit(directory: string): Promise<void> {
-    if (this.workloadProfile.rawOutput !== 'capture') {
-      throw new Error(
-        `Raw guest output is unavailable for Cloud Hypervisor ${this.workloadProfile.kind}`,
-      );
-    }
-    if (this.dependencies.enclaveDebugArtifactProtectedRoot
-      && directory !== this.dependencies.enclaveDebugArtifactDirectory) {
-      throw new Error('Public enclave guest output requires its protected host artifact destination');
-    }
-    await writeGuestOutputAudit(
-      directory,
-      this.dependencies,
-      this.guestStdoutCapture,
-      this.guestStderrCapture,
-      this.dependencies.enclaveDebugSecrets,
-      this.dependencies.enclaveDebugArtifactProtectedRoot,
-    );
+    await collectManagerGuestOutputAudit(directory, this.state, this.dependencies, this.workloadProfile);
   }
 }
 

@@ -207,7 +207,10 @@ import {
     await manager.start();
     await manager.startInstance();
 
+    const namespace = manager.networkNamespace;
+    expect(namespace).toBeDefined();
     await manager.stop({ preserve: true });
+    expect(manager.networkNamespace).toBe(namespace);
 
     const lifecycle = (deps.createNetwork as jest.Mock).mock.results[0]
       .value as MicrovmNetworkLifecycle;
@@ -222,6 +225,10 @@ import {
       expect.anything(),
     );
     const cgroup = (deps.createCgroup as jest.Mock).mock.results[0].value as CloudHypervisorCgroup;
+    expect(cgroup.cleanup).toHaveBeenCalledTimes(1);
+    await manager.stop();
+    expect(lifecycle.cleanup).toHaveBeenCalledTimes(1);
+    expect(manager.networkNamespace).toBeUndefined();
     expect(cgroup.cleanup).toHaveBeenCalledTimes(1);
   });
 
