@@ -124,7 +124,56 @@ function dependencies(
   };
 }
 
+function selfHostedDependencies(files: Record<string, string> = {}) {
+  const hostFiles: Record<string, string> = {
+    '/etc/os-release': 'ID=ubuntu\nVERSION_ID="24.04"\n',
+    '/sys/kernel/security/lsm': 'lockdown,capability,landlock,apparmor\n',
+    '/sys/fs/cgroup/cgroup.controllers': 'cpuset cpu io memory pids\n',
+    ...files,
+  };
+  return dependencies({
+    readFile: jest.fn(async (file: string) => hostFiles[file] ?? manifest()),
+    assertHostCharacterDevice: jest.fn().mockResolvedValue(undefined),
+  });
+}
+
 describe('Cloud Hypervisor preflight (foundation only)', () => {
+  it('requires release attestation and host device opens on the self-hosted profile', async () => {
+    const deps = selfHostedDependencies();
+    await expect(runCloudHypervisorPreflight(config({ selfHosted: true }), deps)).resolves.toMatchObject({
+      cgroupVersion: 2,
+    });
+    expect(deps.verifyManifestAttestation).toHaveBeenCalledTimes(1);
+    expect(deps.assertHostCharacterDevice).toHaveBeenNthCalledWith(1, '/dev/kvm');
+    expect(deps.assertHostCharacterDevice).toHaveBeenNthCalledWith(2, '/dev/net/tun');
+    expect(deps.assertDockerInfrastructure).toHaveBeenCalledWith('/usr/bin/docker', expect.anything(), true);
+  });
+
+  it.each([
+    ['/etc/os-release', 'ID=debian\nVERSION_ID="24.04"\n', /requires Ubuntu 24\.04/],
+    ['/etc/os-release', 'ID=ubuntu\nVERSION_ID="26.04"\n', /requires Ubuntu 24\.04/],
+    ['/sys/kernel/security/lsm', 'lockdown,capability,apparmor\n', /requires enabled Landlock/],
+    ['/sys/fs/cgroup/cgroup.controllers', 'cpu memory\n', /requires cgroup v2 CPU, memory, and PID/],
+  ] as const)('rejects invalid self-hosted capability %s (%#)', async (file, content, reason) => {
+    const deps = selfHostedDependencies({ [file]: content });
+    await expect(runCloudHypervisorPreflight(config({ selfHosted: true }), deps)).rejects.toThrow(reason);
+    expect(deps.assertDockerInfrastructure).not.toHaveBeenCalled();
+    expect(deps.removeArtifactSnapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports an unusable self-hosted device before Docker and removes the snapshot', async () => {
+    const failure = Object.assign(new Error('Cannot open TUN'), { code: 'EPERM' });
+    const deps = {
+      ...selfHostedDependencies(),
+      assertHostCharacterDevice: jest.fn(async (device: string) => {
+        if (device === '/dev/net/tun') throw failure;
+      }),
+    };
+    await expect(runCloudHypervisorPreflight(config({ selfHosted: true }), deps)).rejects.toBe(failure);
+    expect(deps.assertDockerInfrastructure).not.toHaveBeenCalled();
+    expect(deps.removeArtifactSnapshot).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['common', 'primary', 'development'] as const)(
     'preserves the complete %s preflight check sequence',
     async (profile) => {
@@ -501,6 +550,16 @@ describe('Cloud Hypervisor preflight (foundation only)', () => {
     expect(JSON.stringify(record)).not.toContain('SECRET');
   });
 
+  it('rejects rootless Docker rather than proceeding to Compose on a self-hosted VM', async () => {
+    mockedExeca.mockResolvedValueOnce({
+      exitCode: 0, stdout: '["name=seccomp,profile=builtin","name=rootless"]', stderr: '',
+    } as never);
+    await expect(cloudHypervisorPreflightTestHelpers.defaultDependencies.assertDockerInfrastructure(
+      '/trusted/docker', new HostPreflightReporter('bounded-runtime'), true,
+    )).rejects.toThrow(/requires a rootful Docker Engine/);
+    expect(mockedExeca).not.toHaveBeenCalledWith('/trusted/docker', ['compose', 'version'], expect.anything());
+  });
+
   it('runs default version, tool, and digest host probes', async () => {
     const defaults = cloudHypervisorPreflightTestHelpers.defaultDependencies;
     mockedExeca
@@ -778,7 +837,7 @@ describe('Cloud Hypervisor preflight (foundation only)', () => {
     );
     expect(deps.sha256).toHaveBeenCalledTimes(5);
     expect(deps.assertToolAvailable).toHaveBeenCalledTimes(20);
-    expect(deps.assertDockerInfrastructure).toHaveBeenCalledWith('/usr/bin/docker', expect.anything());
+    expect(deps.assertDockerInfrastructure).toHaveBeenCalledWith('/usr/bin/docker', expect.anything(), false);
     expect(deps.verifyManifestAttestation).toHaveBeenCalledWith(
       '/usr/bin/gh',
       '/snapshot/manifest.json',
@@ -1107,7 +1166,7 @@ describe('Cloud Hypervisor preflight (foundation only)', () => {
     await expect(runCloudHypervisorPreflight(
       config(),
       dependencies({ arch: 'arm64' }),
-    )).rejects.toThrow(/supported only on x86_64 GitHub-hosted runners/);
+    )).rejects.toThrow(/requires x86_64 runners/);
     await expect(runCloudHypervisorPreflight(
       config(),
       dependencies({

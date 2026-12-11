@@ -4,16 +4,24 @@ import { setAwfDockerHost } from '../../docker-manager';
 import { privateSocketDockerHost } from '../../private-host-sockets';
 import { probeSplitFilesystem } from '../../dind-probe';
 import { runDindBootstrap } from '../../dind-bootstrap';
+import { resolveSelfHostedCloudHypervisorDockerHost } from '../../cloud-hypervisor/runtime-validation';
 
 export async function setupDockerHost(config: WrapperConfig): Promise<void> {
   // Apply --docker-host override for AWF's own container operations.
   // This must be called before startContainers/stopContainers/runAgentCommand.
-  setAwfDockerHost(privateSocketDockerHost(config) ?? config.awfDockerHost);
+  const selfHostedDockerHost = resolveSelfHostedCloudHypervisorDockerHost(config);
+  setAwfDockerHost(privateSocketDockerHost(config) ?? selfHostedDockerHost ?? config.awfDockerHost);
 
   // Auto-detect split filesystem in DinD environments when no explicit prefix is set.
   // This probe runs a lightweight container to check if the daemon can see runner paths.
   if (!config.dockerHostPathPrefix) {
     const probeResult = await probeSplitFilesystem(config.workDir);
+    if (selfHostedDockerHost) {
+      if (probeResult.splitDetected || probeResult.prefix) {
+        throw new Error('--cloud-hypervisor-self-hosted does not support a split runner/Docker filesystem');
+      }
+      return;
+    }
     if (probeResult.prefix) {
       config.dockerHostPathPrefix = probeResult.prefix;
       logger.info(`Auto-applied --docker-host-path-prefix ${probeResult.prefix} (DinD split filesystem detected)`);

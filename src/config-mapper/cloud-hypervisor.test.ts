@@ -4,6 +4,7 @@ describe('mapCloudHypervisorConfig', () => {
   it('maps runtime paths, numeric controls, flags, and artifact digests', () => {
     expect(mapCloudHypervisorConfig({
       previewEnabled: false,
+      selfHosted: false,
       enclaveDebugPublic: false,
       mountPolicy: 'workspace-only',
       cloudHypervisorBinary: '/bin/cloud-hypervisor',
@@ -27,6 +28,7 @@ describe('mapCloudHypervisorConfig', () => {
       },
     })).toStrictEqual({
       cloudHypervisorPreview: false,
+      cloudHypervisorSelfHosted: false,
       cloudHypervisorEnclaveDebugPublic: false,
       cloudHypervisorMountPolicy: 'workspace-only',
       cloudHypervisorBinary: '/bin/cloud-hypervisor',

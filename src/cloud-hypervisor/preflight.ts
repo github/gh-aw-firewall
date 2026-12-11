@@ -88,7 +88,8 @@ export interface CloudHypervisorPreflightDependencies extends CloudHypervisorArt
   ): Promise<void>;
   assertToolAvailable(tool: string): Promise<string>;
   assertHostPolicy(report?: HostPreflightReporter): Promise<2>;
-  assertDockerInfrastructure(dockerBinaryPath: string, report?: HostPreflightReporter): Promise<void>;
+  assertHostCharacterDevice(device: string): Promise<void>;
+  assertDockerInfrastructure(dockerBinaryPath: string, report?: HostPreflightReporter, selfHosted?: boolean): Promise<void>;
   /** Resolves the group ID that owns `/dev/kvm`, so the launcher can retain
    * exactly that supplementary group instead of the full operator group set. */
   resolveKvmGid(): Promise<number>;
@@ -267,6 +268,9 @@ async function runPreflight(
   overrides: Partial<CloudHypervisorPreflightDependencies>,
   commonOnly: boolean,
 ): Promise<CloudHypervisorCommonPreflightResult | CloudHypervisorPreflightResult> {
+  if (config.selfHosted && (commonOnly || config.developmentAllowUnattestedArtifacts)) {
+    throw new Error('Self-hosted Cloud Hypervisor preflight requires primary-agent release artifacts with attestations');
+  }
   const report = overrides.hostPreflightReporter ?? new HostPreflightReporter(
     'bounded-runtime', overrides.onHostPreflight, undefined,
     { phase: 'preflight', profile: commonOnly ? 'common' : 'primary' },
@@ -292,7 +296,7 @@ async function runPreflight(
     // Artifact trust must be established before any host-capability error can
     // trigger the supported fallback to Docker.
     const { dockerBinaryPath, kvmGid, cgroupVersion } =
-      await checkPreflightHostPolicy(report, dependencies);
+      await checkPreflightHostPolicy(report, dependencies, config.selfHosted);
     const tools: CloudHypervisorHostToolPaths = { ...hostTools, docker: dockerBinaryPath };
 
     const commonResult: CloudHypervisorCommonPreflightResult = {

@@ -3,6 +3,7 @@ import type { AwfFileConfig } from '../config-file';
 export function mapCloudHypervisorConfig(config: AwfFileConfig['cloudHypervisor']): Record<string, unknown> {
   return {
     cloudHypervisorPreview: config?.previewEnabled,
+    cloudHypervisorSelfHosted: config?.selfHosted,
     cloudHypervisorEnclaveDebugPublic: config?.enclaveDebugPublic,
     cloudHypervisorMountPolicy: config?.mountPolicy,
     cloudHypervisorBinary: config?.cloudHypervisorBinary,

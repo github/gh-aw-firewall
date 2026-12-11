@@ -5,11 +5,8 @@ set -euo pipefail
 #
 # Checks Linux/x86_64, /dev/kvm, kernel controls, cgroup hierarchy, required
 # host tools, Docker, and artifact digests. Two backend-specific requirements:
-#   1. GitHub-hosted-only host eligibility is enforced here too (this
-#      backend rejects self-hosted runners; see
-#      src/cloud-hypervisor/host-eligibility.ts), so a misconfigured
-#      self-hosted runner fails fast in CI instead of failing later inside
-#      the CLI.
+#   1. This release/CI harness requires GitHub-hosted runners. The direct AWF
+#      self-hosted preview does not extend the CI acceptance runner scope.
 #   2. `setpriv` is required (the launcher's jailer replacement — see
 #      src/cloud-hypervisor/launcher.ts) and there is no jailer binary to
 #      version-check.

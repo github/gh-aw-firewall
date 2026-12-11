@@ -11,7 +11,7 @@ const optionGroupHeaders: Record<string, string> = {
   'config': 'Configuration:',
   'allow-domains': 'Domain Filtering:',
   'build-local': 'Image Management:',
-  'cloud-hypervisor-preview': 'Cloud Hypervisor Preview (GitHub-hosted Ubuntu x86_64 KVM only):',
+  'cloud-hypervisor-preview': 'Cloud Hypervisor Preview (Ubuntu x86_64 KVM):',
   'nvx-preview': 'NVX Preview (Linux x86_64 KVM only):',
   'env': 'Container Configuration:',
   'dns-servers': 'Network & Security:',
@@ -177,8 +177,7 @@ program
    'Container runtime for the agent container.\n' +
    '                                       "gvisor" — OCI runtime via Docker Compose (translates to runsc).\n' +
    '                                       "sbx" — Docker sbx microVM with hypervisor isolation.\n' +
-   '                                       "cloud-hypervisor" — explicit GitHub-hosted Ubuntu x86_64 KVM\n' +
-   '                                       Cloud Hypervisor v53.0 preview.\n' +
+   '                                       "cloud-hypervisor" — explicit Cloud Hypervisor v53.0 microVM preview.\n' +
    '                                       "nvx" — explicit Linux x86_64 KVM NVX one-shot microVM preview.\n' +
    '                                       Unknown values are passed through as raw Docker runtime names.'
   )
@@ -186,9 +185,15 @@ program
   .option(
    '--cloud-hypervisor-preview',
    `Enable the Cloud Hypervisor v${CLOUD_HYPERVISOR_RELEASE_VERSION} workload-execution preview.\n` +
-   '                                       GitHub-hosted Ubuntu x86_64 KVM runners only. Requires local Docker\n' +
-   '                                       and pinned guest artifacts.',
+   '                                       Requires Ubuntu x86_64 KVM, local Docker and pinned guest artifacts.\n' +
+   '                                       GitHub-hosted by default; see --cloud-hypervisor-self-hosted.',
    false
+  )
+  .option(
+    '--cloud-hypervisor-self-hosted',
+    'Require a self-hosted Ubuntu 24.04 x86_64 Actions runner for the primary microVM.\n' +
+    '                                       Requires attested artifacts, no enclaves, and never falls back to Docker.',
+    false,
   )
   .option(
     '--cloud-hypervisor-mount-policy <policy>',

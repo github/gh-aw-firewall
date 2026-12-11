@@ -145,6 +145,16 @@ describe('Cloud Hypervisor configuration (foundation only)', () => {
     })).toBeUndefined();
   });
 
+  it('validates and carries the explicit self-hosted runner profile through config-file mapping', () => {
+    const file: AwfFileConfig = {
+      container: { containerRuntime: 'cloud-hypervisor' },
+      cloudHypervisor: { previewEnabled: true, selfHosted: true },
+    };
+    expect(validateAwfFileConfig(file)).toEqual([]);
+    expect(buildCloudHypervisorConfig(mapAwfFileConfigToCliOptions(file))?.selfHosted).toBe(true);
+    expect(validateAwfFileConfig({ cloudHypervisor: { selfHosted: 'true' } })).not.toEqual([]);
+  });
+
   it('accepts an explicit scratch bound without introducing a default', () => {
     expect(buildCloudHypervisorConfig({ cloudHypervisorScratchMib: '96' })?.scratchMib).toBe(96);
     expect(buildCloudHypervisorConfig({ cloudHypervisorPreview: true }))
