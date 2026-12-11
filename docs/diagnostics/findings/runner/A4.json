@@ -31,9 +31,10 @@
   "references": [
     { "kind": "doc", "ref": "docs/arc-dind.md", "title": "DinD image requirements" },
     { "kind": "doc", "ref": ".github/workflows/shared/self-hosted-failure-modes.md", "title": "Runner failure-mode catalog (A4)" },
-    { "kind": "code", "ref": "containers/agent/entrypoint.sh", "title": "chroot setup" }
+    { "kind": "code", "ref": "containers/agent/lib/execution.sh", "title": "run_chroot_command capsh chain (reviewed at b95840e)" },
+    { "kind": "test", "ref": "tests/integration/chroot-capsh-chain.test.ts" }
   ],
   "related": ["A1"],
   "owner": "@github/gh-aw-firewall-maintainers",
-  "reviewBy": "2026-12-09"
+  "reviewBy": "2027-03-31"
 }
