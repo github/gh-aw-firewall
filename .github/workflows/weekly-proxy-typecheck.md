@@ -5,7 +5,7 @@ intent: Reduce unchecked API-proxy runtime code without weakening static or beha
 on:
   schedule: weekly on thursday
   workflow_dispatch:
-  skip-if-match: 'is:pr is:open in:title "[weekly-architecture]"'
+  skip-if-match: 'is:pr is:open author:app/copilot-swe-agent in:title "[weekly-architecture]"'
 permissions:
   contents: read
   issues: read

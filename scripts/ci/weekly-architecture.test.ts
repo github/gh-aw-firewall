@@ -105,7 +105,15 @@ createManagementHandlers({
   });
 
   it('excludes test support and fails explicitly on invalid production syntax', () => {
-    for (const file of ['src/a.test-utils.ts', 'src/a.d.ts', 'src/fixtures/a.ts', 'containers/api-proxy/a.test.js']) {
+    for (const file of [
+      'src/a.test-utils.ts',
+      'src/a.test-helpers.ts',
+      'src/a.d.ts',
+      'src/fixtures/a.ts',
+      'src/test-helpers/a.ts',
+      'containers/api-proxy/a.test.js',
+      'containers/api-proxy/test-helpers/a.js',
+    ]) {
       expect(isProductionSource(file)).toBe(false);
     }
     expect(() => collectCandidates([{ path: 'src/broken.ts', text: 'function {' }])).toThrow('Cannot parse src/broken.ts');

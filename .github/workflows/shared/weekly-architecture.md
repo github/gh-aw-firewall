@@ -39,9 +39,10 @@ reduces measured coupling, drift, repetitive wiring, or unchecked runtime code.
 Do not split files merely to meet a size threshold.
 
 Before editing, use read-only GitHub queries in this repository to inspect open
-PRs and issues for the candidate's symbol/path and any open PR whose title
-starts with `[weekly-architecture]`. Use paginated queries bounded to 100 items;
-if a result is truncated and overlap cannot be ruled out, report incomplete.
+PRs and issues for the candidate's symbol/path and any open PR authored by the
+trusted publisher (`author:app/copilot-swe-agent`) whose title starts with
+`[weekly-architecture]`. Use paginated queries bounded to 100 items; if a result
+is truncated and overlap cannot be ruled out, report incomplete.
 Inspect the latest 20 closed PRs with that prefix for rejection/reversal feedback.
 Do not repeat a rejected proposal without new evidence that resolves the
 objection. Existing GitHub outputs are the durable history; no cache or separate

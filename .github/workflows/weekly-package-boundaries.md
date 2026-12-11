@@ -5,7 +5,7 @@ intent: Reduce flat-directory sprawl while preserving clear, cohesive module bou
 on:
   schedule: weekly on tuesday
   workflow_dispatch:
-  skip-if-match: 'is:pr is:open in:title "[weekly-architecture]"'
+  skip-if-match: 'is:pr is:open author:app/copilot-swe-agent in:title "[weekly-architecture]"'
 permissions:
   contents: read
   issues: read
