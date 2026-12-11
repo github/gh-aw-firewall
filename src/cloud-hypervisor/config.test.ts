@@ -4,6 +4,7 @@ import { validateAwfFileConfig } from '../config-file';
 import { buildMinimalBuildConfigInput } from '../test-helpers/build-config.test-utils';
 import { validatePublicEnclaveDebug, resolvePublicEnclaveDebugConfig } from '../enclave/public-debug';
 import type { AwfFileConfig } from '../config-file';
+import { createCloudHypervisorOptions } from './test-fixtures.test-utils';
 import {
   CLOUD_HYPERVISOR_DEFAULT_API_TIMEOUT_MS,
   CLOUD_HYPERVISOR_DEFAULT_BINARY,
@@ -81,13 +82,8 @@ describe('Cloud Hypervisor configuration (foundation only)', () => {
   it('maps the cohesive config-file surface to CLI option semantics', () => {
     const digest = 'a'.repeat(64);
     const mapped = mapAwfFileConfigToCliOptions({
-      cloudHypervisor: {
-        previewEnabled: true,
+      cloudHypervisor: createCloudHypervisorOptions({
         mountPolicy: 'workspace-and-tool-cache',
-        cloudHypervisorBinary: '/opt/cloud-hypervisor',
-        kernelPath: '/opt/vmlinux',
-        rootfsPath: '/opt/rootfs.ext4',
-        supervisorPath: '/opt/awf-supervisor',
         artifactManifestPath: '/opt/manifest.json',
         artifactManifestBundlePath: '/opt/manifest.sigstore.jsonl',
         artifactReleaseTag: 'v0.23.1',
@@ -96,7 +92,7 @@ describe('Cloud Hypervisor configuration (foundation only)', () => {
         scratchMib: 96,
         apiTimeoutMs: 8000,
         sha256: { virtiofsd: digest, kernel: digest, supervisor: digest },
-      },
+      }),
     });
 
     expect(mapped).toEqual(expect.objectContaining({
