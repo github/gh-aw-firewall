@@ -51,6 +51,16 @@ function setup({ chain = ['anthropic/second', 'next'], fallbackSource = 'explici
 
 beforeEach(() => jest.clearAllMocks());
 
+test('a failed same-provider rewrite advances synchronously to the next candidate', () => {
+  const { dependencies, translation, onModelFallback, dispatch } = setup({ chain: ['second', 'next'] });
+  translation.buildSameProviderAttempt.mockImplementationOnce(() => { throw new Error('rewrite failed'); });
+  expect(onModelFallback()).toBe(true);
+  expect(dispatch).toHaveBeenCalledTimes(1);
+  expect(dependencies.observeDecision.mock.calls.map(([candidate, outcome]) => [candidate.model, outcome]))
+    .toEqual([['second', 'skipped'], ['next', 'accepted']]);
+  expect(onModelFallback()).toBe(false);
+});
+
 test('async build failures skip the candidate and continue once in chain order', async () => {
   const { context, dependencies, translation, state, onModelFallback, dispatch } = setup();
   translation.buildCrossProviderAttempt.mockRejectedValue(new Error('build failed'));
@@ -149,9 +159,17 @@ test('automatic model-not-supported exhaustion handles the response instead of a
     chain: [], fallbackSource: 'automatic',
   });
   const abandon = jest.fn();
+  context.req.awfRouting = {};
   expect(onModelFallback({ reason: 'model_not_supported', abandon })).toBe(true);
   expect(abandon).not.toHaveBeenCalled();
   expect(context.res.writeHead).toHaveBeenCalledWith(502, expect.any(Object));
   expect(JSON.parse(context.res.end.mock.calls[0][0]).error.code).toBe('model_fallback_exhausted');
   expect(dependencies.otel.endSpan).toHaveBeenCalledWith(context.span, 502);
+  expect(dependencies.metrics.gaugeDec).toHaveBeenCalledWith('active_requests', { provider: 'openai' });
+  expect(dependencies.metrics.increment).toHaveBeenCalledWith('requests_total', {
+    provider: 'openai', method: 'POST', status_class: '5xx',
+  });
+  expect(context.req.awfRouting.localError).toEqual({
+    type: 'model_fallback_exhausted', code: 'model_fallback_exhausted',
+  });
 });
