@@ -74,6 +74,7 @@ COPY server.js logging.js metrics.js rate-limiter.js rate-limiter-window.js \
      proxy-request.js proxy-request-context.js proxy-request-telemetry.js proxy-request-transform-error.js proxy-request-dispatch.js \
      request-headers.js trusted-service.js upstream-http.js upstream-dispatch.js upstream-dispatch-guards.js upstream-dispatch-transport.js upstream-attempt-recovery.js upstream-protocol-translation.js upstream-auth.js upstream-fallback.js upstream-request-utils.js proxy-guards.js proxy-error-handler.js http-client.js body-handler.js reasoning-effort-validation.js model-discovery.js management.js model-decision-diagnostics.js model-decision-diagnostics.schema.json model-decision-observation.js oidc-token-provider.js \
      upstream-dispatch-response.js upstream-dispatch-retry.js upstream-fallback-wire-api.js upstream-fallback-selection.js upstream-fallback-body.js fallback-origin.js fallback-candidate-selection.js attempt-recovery-eligibility.js attempt-recovery-fallback.js \
+     fallback-dispatch.js fallback-exhaustion.js \
      body-collection.js request-body-pipeline.js steering-injection.js \
      oidc-token-provider-base.js \
      github-oidc.js aws-oidc-token-provider.js aws-sigv4.js gcp-oidc-token-provider.js openai-oidc-token-provider.js \
