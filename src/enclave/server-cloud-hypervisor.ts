@@ -32,7 +32,7 @@ export async function startServerVm(
     // agent's rootfs preparation step. Verify its embedded init before boot.
     const { stdout } = await execa(artifacts.tools.debugfs, [
       '-R', 'cat /usr/sbin/awf-supervisor', artifacts.rootfsPath,
-    ], { encoding: 'buffer', timeout: 10_000, maxBuffer: 32 * 1024 * 1024 });
+    ], { encoding: 'buffer', stripFinalNewline: false, timeout: 10_000, maxBuffer: 32 * 1024 * 1024 });
     if (createHash('sha256').update(stdout).digest('hex') !== artifacts.artifactDigests.supervisor
       || !stdout.includes('awf.server=1')) {
       throw new Error('Cloud Hypervisor rootfs requires the pinned server-capable awf-supervisor');

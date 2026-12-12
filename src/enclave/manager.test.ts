@@ -21,6 +21,8 @@ import * as runtimePreflight from './runtime-preflight';
 import { ENCLAVE_DEBUG_ARTIFACT_ROOT } from './public-debug';
 import { assertEnclaveStartupChecklistComplete } from './startup-progress';
 import { releaseTag } from '../cloud-hypervisor/artifact-compatibility.json';
+import * as vmPreflight from '../cloud-hypervisor/preflight';
+import { makeCloudHypervisorPreviewConfig } from '../cloud-hypervisor/test-fixtures.test-utils';
 
 const gitRunner: GitRunner = async (args) => {
   if (args.includes('clone')) {
@@ -197,35 +199,30 @@ async function prepareToleratingPrivateRootIo(
 describe('prepareEnclaves fail-closed preflight', () => {
   let workDir: string;
 
-  it('removes a failed server VM without staging seeds or retrying with a shared kernel', async () => {
+  it('fails server VM preflight without staging seeds or retrying with a shared kernel', async () => {
     const image = `ghcr.io/example/service@sha256:${'b'.repeat(64)}`;
     const wrapper = config(workDir, [{ server: { image, port: 3000, healthcheck: '/health' } }]);
-    const id = 'c'.repeat(64);
+    wrapper.cloudHypervisor = makeCloudHypervisorPreviewConfig();
+    const preflight = jest.spyOn(vmPreflight, 'runCloudHypervisorPreflight')
+      .mockRejectedValueOnce(new Error('/dev/kvm unavailable'));
     const previousDockerHost = process.env.DOCKER_HOST;
     const previousDockerContext = process.env.DOCKER_CONTEXT;
     process.env.DOCKER_HOST = 'unix:///var/run/docker.sock';
     delete process.env.DOCKER_CONTEXT;
-    mockExeca.mockResolvedValueOnce({ exitCode: 0, stdout: '' })
-      .mockResolvedValueOnce({ exitCode: 0, stdout: '0' })
-      .mockResolvedValueOnce({ exitCode: 0, stdout: id })
-      .mockRejectedValueOnce(new Error('Kata shim unavailable'));
     const clone = jest.fn();
     try {
       await expect(prepareEnclaves(wrapper, {
         env: enclaveEnv({ GH_TOKEN: undefined }),
         assertPrimaryAvailable: async () => undefined,
         gitRunner: clone,
-      })).rejects.toThrow('Kata shim unavailable');
+      })).rejects.toThrow('/dev/kvm unavailable');
+      expect(preflight).toHaveBeenCalledWith(wrapper.cloudHypervisor);
       expect(clone).not.toHaveBeenCalled();
-      expect(mockExeca.mock.calls.map(([, args]) => args)).toEqual([
-        expect.arrayContaining(['ps', '-aq', '--no-trunc', '--filter', 'label=awf.enclave.server=true']),
-        expect.arrayContaining(['image', 'inspect', image]),
-        expect.arrayContaining(['create', 'io.containerd.kata-clh.v2', '--network', 'none', '--read-only', image]),
-        expect.arrayContaining(['start', id]),
-        expect.arrayContaining(['rm', '-fv', id]),
-      ]);
+      expect(mockExeca).not.toHaveBeenCalled();
+      expect(dockerLifecycle.startDockerEnclaveLifecycle).not.toHaveBeenCalled();
       expect(fs.existsSync(resolveEnclavePaths(workDir).seedMapPath)).toBe(false);
     } finally {
+      preflight.mockRestore();
       if (previousDockerHost === undefined) delete process.env.DOCKER_HOST;
       else process.env.DOCKER_HOST = previousDockerHost;
       if (previousDockerContext === undefined) delete process.env.DOCKER_CONTEXT;

@@ -177,7 +177,7 @@ const runId = process.argv[5];
 const expiresAt = process.argv[6];
 const owner = Number(process.argv[7]);
 const tools = process.argv[8] && JSON.parse(process.argv[8]);
-const registry = tools && new (require(process.argv[9]).DurableCloudHypervisorCleanupRegistry)();
+let registry = tools && new (require(process.argv[9]).DurableCloudHypervisorCleanupRegistry)();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 (async () => {
   process.stdout.write('READY');
@@ -187,7 +187,10 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   let empty = 0;
   while (true) {
     if (registry && process.ppid !== owner) {
-      try { await registry.reapPending(tools.ip, tools.umount, tools); } catch {}
+      try {
+        await registry.reapPending(tools.ip, tools.umount, tools);
+        registry = undefined;
+      } catch {}
     }
     let found = 0;
     try {
@@ -478,6 +481,8 @@ export async function startServerEnclave(config: WrapperConfig, paths: EnclavePa
       }
     });
     checkActive();
+  };
+  const prepare = async () => {
     await sweepExpiredServerContainers(target!, expiresAt);
     checkActive();
     await prepareImage(server, target!, expiresAt);
@@ -489,20 +494,25 @@ export async function startServerEnclave(config: WrapperConfig, paths: EnclavePa
     if (server.runtime === 'cloud-hypervisor') {
       vm = await startServerVm(config, runId, arm, async destination => {
         checkActive();
-        createAttempted = true;
+        await prepare();
         await stageServerImage(server, destination, async args => {
+          if (args[0] === 'create') {
+            checkActive();
+            createAttempted = true;
+          }
           const { stdout } = await execa(getAwfDockerBinary(), dockerArgs(target!, args, dockerConfig), {
             env: dockerEnv(target!), timeout: args[0] === 'rm' ? 5_000 : remainingTimeout(expiresAt, 120_000),
           });
+          if (args[0] === 'rm') createAttempted = false;
           return stdout;
         }, expiresAt, ['--label', `awf.enclave.run=${runId}`, '--label', `${serverLabel}=true`,
           '--label', `${expiryLabel}=${expiresAt}`]);
-        createAttempted = false;
         checkActive();
       }, checkActive);
       return undefined;
     }
     await arm();
+    await prepare();
     createAttempted = true;
     const id = await createContainer(server, runId, expiresAt, dockerConfig, target, expiresAt);
     metadata.containerId = id;
