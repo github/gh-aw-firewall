@@ -9,7 +9,7 @@ const BUILD_JOB_NAME = 'Build AWF and images once from main';
 const FAILURE_CONCLUSIONS = new Set(['failure', 'timed_out', 'startup_failure', 'action_required']);
 const MAX_REPORTS = 20;
 const MAX_ARTIFACT_BYTES = 5 * 1024 * 1024;
-const DIAGNOSTIC_NAME = /^agent-(?:runtime|enclave)-(?:copilot|codex|claude)-(?:docker|cloud-hypervisor|nvx)$/;
+const DIAGNOSTIC_NAME = /^agent-(?:runtime-(?:copilot|codex|claude)|enclave-(?:copilot|codex|claude|server))-(?:docker|cloud-hypervisor|nvx)$/;
 
 function positiveSafeInteger(value) {
   return /^[1-9][0-9]*$/.test(String(value ?? '')) && Number.isSafeInteger(Number(value));

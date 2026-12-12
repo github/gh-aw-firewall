@@ -290,6 +290,7 @@ describe('regression triage metadata collection', () => {
 
   it.each([
     ['agent-enclave-codex-docker', 5 * 1024 * 1024, false, null],
+    ['agent-enclave-server-docker', 5 * 1024 * 1024, false, null],
     ['agent-enclave-claude-cloud-hypervisor', 5 * 1024 * 1024 + 1, false, 'oversized'],
     ['agent-runtime-copilot-nvx', 100, true, 'expired'],
     ['agent-runtime-awf-build', 1, false, 'not-diagnostic'],

@@ -562,7 +562,7 @@ function projectAuditEvidence(value) {
 function projectStartup(value, backend) {
   check(object(value) && value.backend === backend
     && ['docker', 'cloud-hypervisor'].includes(backend)
-    && ['copilot', 'claude', 'codex'].includes(value.agent)
+    && ['copilot', 'claude', 'codex', 'server'].includes(value.agent)
     && ['configuration', 'gateway', 'launch', 'broker', 'gateway-readiness',
       'primary-readiness', 'invocation', 'result'].includes(value.failureStage)
     && object(value.diagnostic) && object(value.evidence)
@@ -660,7 +660,7 @@ const PRIMARY_STAGES = ['configuration', 'gateway', 'launch', 'broker', 'gateway
 function projectFinalization(value, backend) {
   check(object(value) && value.schemaVersion === 1 && value.backend === backend
     && ['docker', 'cloud-hypervisor'].includes(backend)
-    && ['copilot', 'codex', 'claude'].includes(value.agent)
+    && ['copilot', 'codex', 'claude', 'server'].includes(value.agent)
     && boolean(value.resultValidated) && object(value.checks), 'finalization-schema');
   const checks = {};
   for (const [gate, reasons] of Object.entries(FINALIZATION_REASONS)) {
