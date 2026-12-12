@@ -8,6 +8,7 @@ import {
   NVX_MIN_SCRATCH_BYTES,
   type NvxFilesystemBuilderDependencies,
 } from './filesystem-builder';
+import { stageWorkloadAccount } from './workload-account';
 
 const linuxIt = process.platform === 'linux' ? it : it.skip;
 
@@ -200,6 +201,92 @@ describe('NVX deterministic filesystem builder', () => {
       await expect(builder.prepare()).rejects.toThrow(/passwd must be a regular file/);
       expect(dependencies.runTool).not.toHaveBeenCalled();
     } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  linuxIt('rejects a database replaced by a symlink before opening it', async () => {
+    const root = await fs.mkdtemp(path.join(process.cwd(), 'awf-nvx-images-'));
+    const distro = path.join(root, 'distro');
+    const passwd = path.join(distro, 'etc/passwd');
+    const outside = path.join(root, 'outside');
+    await fs.mkdir(path.dirname(passwd), { recursive: true });
+    await fs.writeFile(passwd, 'original:x:1:1::/:/bin/sh\n');
+    await fs.writeFile(outside, 'outside:x:65534:65534::/:/bin/sh\n');
+    const open = fs.open.bind(fs);
+    jest.spyOn(fs, 'open').mockImplementation(async (...args) => {
+      if (String(args[0]).startsWith('/proc/self/fd/') && String(args[0]).endsWith('/passwd')) {
+        await fs.unlink(passwd);
+        await fs.symlink(outside, passwd);
+      }
+      return open(...args);
+    });
+    try {
+      await expect(stageWorkloadAccount(distro, path.join(root, 'account'), 65534, 65534))
+        .rejects.toThrow(/passwd must be a regular file/);
+      expect(await fs.readFile(outside, 'utf8')).toBe('outside:x:65534:65534::/:/bin/sh\n');
+    } finally {
+      jest.mocked(fs.open).mockRestore();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  linuxIt('retains the opened database contents and mode if its path is replaced', async () => {
+    const root = await fs.mkdtemp(path.join(process.cwd(), 'awf-nvx-images-'));
+    const distro = path.join(root, 'distro');
+    const passwd = path.join(distro, 'etc/passwd');
+    const outside = path.join(root, 'outside');
+    await fs.mkdir(path.dirname(passwd), { recursive: true });
+    await fs.writeFile(passwd, 'original:x:1:1::/:/bin/sh\n');
+    await fs.chmod(passwd, 0o640);
+    await fs.writeFile(outside, 'outside:x:65534:65534::/:/bin/sh\n');
+    const open = fs.open.bind(fs);
+    jest.spyOn(fs, 'open').mockImplementation(async (...args) => {
+      const handle = await open(...args);
+      if (String(args[0]).startsWith('/proc/self/fd/') && String(args[0]).endsWith('/passwd')) {
+        await fs.unlink(passwd);
+        await fs.symlink(outside, passwd);
+      }
+      return handle;
+    });
+    try {
+      const overlay = path.join(root, 'account');
+      await stageWorkloadAccount(distro, overlay, 65534, 65534);
+      const output = path.join(overlay, 'etc/passwd');
+      expect(await fs.readFile(output, 'utf8')).toContain('original:x:1:1::/:/bin/sh\n');
+      expect((await fs.stat(output)).mode & 0o777).toBe(0o640);
+    } finally {
+      jest.mocked(fs.open).mockRestore();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  linuxIt('reads account databases from the opened directory after its path is replaced', async () => {
+    const root = await fs.mkdtemp(path.join(process.cwd(), 'awf-nvx-images-'));
+    const distro = path.join(root, 'distro');
+    const etc = path.join(distro, 'etc');
+    const outside = path.join(root, 'outside');
+    await fs.mkdir(etc, { recursive: true });
+    await fs.mkdir(outside);
+    await fs.writeFile(path.join(etc, 'passwd'), 'original:x:1:1::/:/bin/sh\n');
+    await fs.writeFile(path.join(outside, 'passwd'), 'outside:x:1:1::/:/bin/sh\n');
+    const open = fs.open.bind(fs);
+    jest.spyOn(fs, 'open').mockImplementation(async (...args) => {
+      if (String(args[0]).startsWith('/proc/self/fd/') && String(args[0]).endsWith('/passwd')) {
+        await fs.rename(etc, `${etc}-original`);
+        await fs.symlink(outside, etc);
+      }
+      return open(...args);
+    });
+    try {
+      const overlay = path.join(root, 'account');
+      await stageWorkloadAccount(distro, overlay, 65534, 65534);
+      expect(await fs.readFile(path.join(overlay, 'etc/passwd'), 'utf8'))
+        .toContain('original:x:1:1::/:/bin/sh\n');
+      expect(await fs.readFile(path.join(overlay, 'etc/passwd'), 'utf8'))
+        .not.toContain('outside:');
+    } finally {
+      jest.mocked(fs.open).mockRestore();
       await fs.rm(root, { recursive: true, force: true });
     }
   });

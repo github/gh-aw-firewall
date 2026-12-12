@@ -1,5 +1,7 @@
-import { promises as fs } from 'fs';
+import { constants, promises as fs, type Stats } from 'fs';
+import type { FileHandle } from 'fs/promises';
 import * as path from 'path';
+import { assertSourceUnchanged, descriptorPath, noFollowFlag, openDirectoryNoFollow } from './fs-no-follow';
 import { NVX_GUEST_HOME_SEED } from './workspace-export';
 
 /**
@@ -14,11 +16,25 @@ export async function stageWorkloadAccount(
   gid: number,
 ): Promise<void> {
   const etc = path.join(distro, 'etc');
-  const stat = await fs.lstat(etc).catch(missing);
-  if (stat && !stat.isDirectory()) throw new Error('NVX /etc must be a real directory');
-
-  const passwd = await readDatabase(etc, 'passwd');
-  const group = await readDatabase(etc, 'group');
+  const directory = await openDirectoryNoFollow(etc).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return undefined;
+    if (error.code === 'ENOTDIR' || error.code === 'ELOOP') {
+      throw new Error('NVX /etc must be a real directory');
+    }
+    throw error;
+  });
+  let stat: Stats | undefined;
+  let passwdDatabase: Database;
+  let groupDatabase: Database;
+  try {
+    stat = await directory?.stat();
+    passwdDatabase = await readDatabase(directory, 'passwd');
+    groupDatabase = await readDatabase(directory, 'group');
+  } finally {
+    await directory?.close();
+  }
+  const passwd = passwdDatabase.rows;
+  const group = groupDatabase.rows;
   const user = findEntry(passwd, uid, 'passwd');
   const primary = findEntry(group, gid, 'group');
   if (user) {
@@ -40,26 +56,39 @@ export async function stageWorkloadAccount(
   await fs.mkdir(target);
   if (stat) await fs.chown(target, stat.uid, stat.gid);
   await fs.chmod(target, stat ? stat.mode & 0o777 : 0o755);
-  for (const [file, rows] of Object.entries({ passwd, group })) {
+  for (const [file, database] of Object.entries({ passwd: passwdDatabase, group: groupDatabase })) {
     const output = path.join(target, file);
-    const sourceStat = await fs.lstat(path.join(etc, file)).catch(missing);
-    await fs.writeFile(output, rows.map(row => row.join(':') + '\n').join(''), { flag: 'wx' });
+    const sourceStat = database.stat;
+    await fs.writeFile(output, database.rows.map(row => row.join(':') + '\n').join(''), { flag: 'wx' });
     await fs.chown(output, sourceStat?.uid ?? 0, sourceStat?.gid ?? 0);
     await fs.chmod(output, sourceStat ? sourceStat.mode & 0o777 : 0o644);
   }
 }
 
-function missing(error: NodeJS.ErrnoException): undefined {
-  if (error.code !== 'ENOENT') throw error;
-  return undefined;
+interface Database {
+  rows: string[][];
+  stat?: Stats;
 }
 
-async function readDatabase(etc: string, file: string): Promise<string[][]> {
-  const source = path.join(etc, file);
-  const stat = await fs.lstat(source).catch(missing);
-  if (!stat) return [];
-  if (!stat.isFile()) throw new Error(`NVX /etc/${file} must be a regular file`);
-  return (await fs.readFile(source, 'utf8')).split(/\r?\n/).filter(Boolean).map(row => row.split(':'));
+async function readDatabase(directory: FileHandle | undefined, file: string): Promise<Database> {
+  if (!directory) return { rows: [] };
+  const source = path.join(descriptorPath(directory), file);
+  const handle = await fs.open(source, constants.O_RDONLY | constants.O_NONBLOCK | noFollowFlag())
+    .catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return undefined;
+      if (error.code === 'ELOOP') throw new Error(`NVX /etc/${file} must be a regular file`);
+      throw error;
+    });
+  if (!handle) return { rows: [] };
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) throw new Error(`NVX /etc/${file} must be a regular file`);
+    const content = await handle.readFile('utf8');
+    assertSourceUnchanged(stat, await handle.stat(), `etc/${file}`);
+    return { rows: content.split(/\r?\n/).filter(Boolean).map(row => row.split(':')), stat };
+  } finally {
+    await handle.close();
+  }
 }
 
 function findEntry(rows: string[][], id: number, file: 'passwd' | 'group'): string[] | undefined {
