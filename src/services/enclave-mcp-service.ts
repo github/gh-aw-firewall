@@ -269,6 +269,11 @@ export function buildEnclaveMcpService(params: EnclaveMcpServiceParams): Enclave
     `${paths.controlDir}:${ENCLAVE_SERVER_CONTROL_DIR}:rw`,
     `${paths.auditDir}:${ENCLAVE_SERVER_AUDIT_DIR}:rw`,
   ];
+  if (enabledEnclaves.server?.enabled) {
+    environment.AWF_ENCLAVE_SERVER_SOCKET = '/run/awf-server/http.sock';
+    environment.AWF_ENCLAVE_SERVER_RUNTIME = enabledEnclaves.server.runtime;
+    serverVolumes.push(`${paths.hostExecutorDir}:/run/awf-server:ro`);
+  }
   if (hostExecutor) {
     serverVolumes.push(
       `${paths.hostExecutorDir}:${ENCLAVE_SERVER_HOST_EXECUTOR_DIR}:ro`,

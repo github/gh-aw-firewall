@@ -244,6 +244,31 @@ describe('enclave MCP startup', () => {
   });
 
 
+  it('starts a server enclave without a catalog or repository executors', async () => {
+    process.env.AWF_ENCLAVE_SCRIPT_ENABLED = 'false';
+    process.env.AWF_ENCLAVE_AGENT_ENABLED = 'false';
+    process.env.AWF_ENCLAVE_SERVER_SOCKET = '/run/awf-server/http.sock';
+    process.env.AWF_ENCLAVE_SERVER_RUNTIME = 'cloud-hypervisor';
+    process.env.AWF_ENCLAVE_RUN_ID = runId;
+    const actual = jest.requireActual('../../containers/enclave/mcp-server/config');
+    const loaded = actual.loadServerConfig({ readFileSync: () => serverConfig.capability });
+    config.loadServerConfig.mockReturnValue({
+      ...serverConfig, serverSocket: loaded.serverSocket, serverRuntime: loaded.serverRuntime,
+      seedMapEnabled: loaded.seedMapEnabled,
+    });
+    await main();
+    expect(config.loadSeedMap).not.toHaveBeenCalled();
+    expect(createExecutorHandler).not.toHaveBeenCalled();
+    expect(audit.lifecycle).toHaveBeenCalledWith('listening', { executors: ['server'] });
+    expect(telemetry.emit).toHaveBeenCalledWith(expect.objectContaining({
+      category: 'ready', primaryBackend: 'docker', executorBackend: 'cloud-hypervisor',
+    }));
+    expect(records[0]).toMatchObject({ executorKind: 'server', executorBackend: 'cloud-hypervisor' });
+
+    process.env.AWF_ENCLAVE_AGENT_ENABLED = 'true';
+    expect(() => actual.loadServerConfig()).toThrow('Invalid server-only enclave configuration');
+  });
+
   it('does not load or register the agent executor in script-only runs', async () => {
     process.env.AWF_ENCLAVE_AGENT_ENABLED = 'false';
     await main();

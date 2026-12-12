@@ -10,6 +10,7 @@ import {
   dynamicEnclavePolicyFixture,
 } from './dynamic-policy.test-utils';
 import { resolveEnclaveDynamicDelegationHandoff } from './dynamic-delegation-handoff';
+import { preflightEnclaveConfig } from './preflight-config';
 
 function config(overrides: Partial<WrapperConfig> = {}): WrapperConfig {
   return {
@@ -22,6 +23,40 @@ function config(overrides: Partial<WrapperConfig> = {}): WrapperConfig {
 }
 
 describe('validateEnclavesConfig', () => {
+  const server = {
+    image: `ghcr.io/example/content-api@sha256:${'a'.repeat(64)}`,
+    port: 3000, healthcheck: '/healthz', runtime: 'docker' as const,
+  };
+
+  it('requires the trusted gateway but no repository credential for a standalone server', () => {
+    const wrapper = config({
+      enclaves: normalizeEnclavesConfig([{ server }]),
+      containerRuntime: 'gvisor',
+      topologyAttach: ['awmg-mcpg'],
+      networkIsolation: true,
+    });
+    expect(() => preflightEnclaveConfig(wrapper, { env: {} })).toThrow(/AWF_ENCLAVE_MCP/);
+    const result = preflightEnclaveConfig(wrapper, { env: {
+      AWF_ENCLAVE_MCP_CAPABILITY: 'a'.repeat(64),
+      AWF_ENCLAVE_MCP_GATEWAY_IDENTITY: 'test-run-identity',
+      AWF_ENCLAVE_MCP_GATEWAY_CONTAINER: 'awmg-mcpg',
+      AWF_ENCLAVE_MCP_GATEWAY_ENDPOINT: 'http://127.0.0.1:8080/mcp/awf-enclave',
+      MCP_GATEWAY_API_KEY: 'g'.repeat(48),
+    } });
+    expect(result.seedStagingRequired).toBe(false);
+  });
+
+  it('rechecks normalized server constraints and prevents repository mixing', () => {
+    const enclaves = normalizeEnclavesConfig([{ server }])!;
+    enclaves.server!.maxResponseBytes = 262145;
+    enclaves.server!.healthcheck = 'http://other.test/';
+    enclaves.executors.script.enabled = true;
+    const errors = validateEnclavesStructure(config({ enclaves })).join('\n');
+    expect(errors).toMatch(/mutually exclusive/);
+    expect(errors).toMatch(/healthcheck/);
+    expect(errors).toMatch(/maxResponseBytes/);
+  });
+
   it('accepts a minimal normalized foundation configuration', () => {
     expect(validateEnclavesConfig(config())).toEqual([]);
   });

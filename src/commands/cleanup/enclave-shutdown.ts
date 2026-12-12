@@ -1,5 +1,6 @@
 import { logger } from '../../logger';
 import { stopDockerEnclaveLifecycle } from '../../enclave/docker-lifecycle';
+import { stopServerEnclave } from '../../enclave/server-lifecycle';
 import { stopEnclaveDynamicDelegation } from '../../enclave/dynamic-delegation';
 import { shutdownEnclaveGateway } from '../../enclave/gateway';
 import { captureEnclaveStartupDiagnostics } from '../../enclave/startup-diagnostics';
@@ -18,6 +19,7 @@ export async function shutdownEnclaves(
   let dockerEnclaveShutdownFailed = false;
   let dockerEnclaveShutdownError: unknown;
   try {
+    await stopServerEnclave(config);
     await stopDockerEnclaveLifecycle(config);
   } catch (error) {
     dockerEnclaveShutdownFailed = true;

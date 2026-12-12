@@ -6,6 +6,7 @@ const {
   strictParseJson,
 } = require('../../bounded-execution/finite-disclosure');
 const { TOOL_CALL_CAP_MESSAGE } = require('./tool-call-budget');
+const { serverTool } = require('./server-http');
 
 const MCP_PROTOCOL_VERSION = '2025-11-25';
 
@@ -132,6 +133,7 @@ const AGENT_TOOL = Object.freeze({
 const TOOLS_BY_NAME = Object.freeze({
   [TOOL_NAME]: TOOL,
   [AGENT_TOOL_NAME]: AGENT_TOOL,
+  [serverTool.name]: serverTool,
 });
 
 /** Byte bound applied to a tool's single free-form payload argument. */
@@ -144,6 +146,7 @@ const TOOL_PAYLOAD_KEYS = Object.freeze({
 const TOOL_EXECUTOR_KINDS = Object.freeze({
   [TOOL_NAME]: 'script',
   [AGENT_TOOL_NAME]: 'agent',
+  [serverTool.name]: 'server',
 });
 
 const TOOLS_LIST_RESULT = Object.freeze({ tools: Object.freeze([TOOL]) });
@@ -260,7 +263,7 @@ async function dispatchJsonRpc(message, deps) {
     }
     const name = message.params.name;
     const args = message.params.arguments;
-    if (!Object.prototype.hasOwnProperty.call(TOOL_PAYLOAD_KEYS, name)) {
+    if (!Object.prototype.hasOwnProperty.call(TOOLS_BY_NAME, name)) {
       return rpcError(message.id, -32602, 'Invalid params');
     }
     // Every attempted enclave tool call counts against the optional run-wide
@@ -278,7 +281,7 @@ async function dispatchJsonRpc(message, deps) {
     // An oversized payload is dropped before the handler buffers it; the
     // caller still observes only its canonical error.
     const tooLarge = (
-      args
+      payloadKey && args
       && typeof args[payloadKey] === 'string'
       && typeof limit === 'number'
       && Buffer.byteLength(args[payloadKey], 'utf8') > limit
@@ -298,6 +301,9 @@ async function dispatchJsonRpc(message, deps) {
       deps.diagnosticAudit?.lifecycle('tool-admission', {
         status: 'admitted', executorKind: TOOL_EXECUTOR_KINDS[name], oversized: tooLarge === true,
       });
+      if (name === serverTool.name) {
+        return rpcResult(message.id, await handlers[name].handle(request, deps.signal));
+      }
       return rpcResult(message.id, await handlerCall(handlers[name], request, deps.signal));
     } finally {
       if (release) release();

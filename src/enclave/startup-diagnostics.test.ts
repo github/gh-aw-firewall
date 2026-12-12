@@ -256,6 +256,19 @@ describe('bounded enclave startup evidence', () => {
     })).frames).toHaveLength(8);
   });
 
+  it('retains server runtime and private socket probe metadata without exposing the path', () => {
+    const diagnostic = classifyLogs(JSON.stringify({
+      component: 'enclave-mcp-server', kind: 'startup-error', executorKind: 'server',
+      primaryBackend: 'docker', executorBackend: 'cloud-hypervisor',
+      probes: [{ id: 'server-socket', expectedType: 'socket', path: sensitive }],
+    }));
+    expect(diagnostic).toMatchObject({
+      executorKind: 'server', executorBackend: 'cloud-hypervisor',
+      probes: [{ id: 'server-socket', expectedType: 'socket' }],
+    });
+    expect(JSON.stringify(diagnostic)).not.toContain('SECRET');
+  });
+
   it('retains only allowlisted structured progress and keeps image identity unavailable or matched explicitly', () => {
     const progress = classifyLogs(JSON.stringify({
       schemaVersion: 1, component: 'enclave-mcp-server', kind: 'startup-progress',

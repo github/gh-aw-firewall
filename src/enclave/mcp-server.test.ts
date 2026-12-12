@@ -3,6 +3,7 @@ import * as path from 'path';
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 const root = path.join(__dirname, '..', '..', 'containers');
+const { createServerHandler } = require(path.join(root, 'enclave', 'mcp-server', 'server-http.js'));
 const {
   dispatchJsonRpc,
   parseJsonRpcBody,
@@ -273,6 +274,63 @@ describe('AWF enclave MCP protocol', () => {
     expect(safeCapabilityEquals(`Bearer ${capability}`, capability)).toBe(true);
     expect(safeCapabilityEquals(`Bearer ${capability.slice(1)}`, capability)).toBe(false);
     expect(safeCapabilityEquals(capability, capability)).toBe(false);
+  });
+});
+
+describe('server enclave MCP tool', () => {
+  const name = 'enclave_http_request';
+  const socketPath = `.awf-mcp-${process.pid}.sock`;
+  const broker = http.createServer();
+  const handler = createServerHandler(socketPath);
+  const deps = { handlers: { [name]: handler } };
+  const call = (args: unknown) => dispatchJsonRpc(rpc('tools/call', { name, arguments: args }), deps);
+
+  beforeAll(async () => {
+    await new Promise<void>(resolve => broker.listen(socketPath, resolve));
+  });
+  afterAll(async () => {
+    handler.close();
+    await new Promise<void>(resolve => broker.close(() => resolve()));
+  });
+
+  it('lists only the HTTP tool and forwards arguments as JSON to the private broker', async () => {
+    const list = await dispatchJsonRpc(rpc('tools/list'), deps);
+    expect(list.result.tools).toEqual([expect.objectContaining({ name })]);
+    expect(await dispatchJsonRpc(rpc('tools/call', { name: TOOL_NAME, arguments: {} }), deps))
+      .toMatchObject({ error: { code: -32602 } });
+    const args = { method: 'PUT', path: '/item', headers: { 'x-id': '42' }, body: 'data' };
+    const result = { status: 201, headers: {}, body: 'created' };
+    const received = jest.fn();
+    broker.once('request', async (req, res) => {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      received(req.method, req.url, req.headers['x-id'], JSON.parse(body));
+      res.end(JSON.stringify(result));
+    });
+    expect((await call(args)).result).toEqual({
+      content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result,
+    });
+    expect(received).toHaveBeenCalledWith('POST', '/request', undefined, args);
+  });
+
+  it('bounds the complete UTF-8 request and response and hides malformed replies', async () => {
+    const error = { result: { isError: true, structuredContent: { status: 'error' } } };
+    const received = jest.fn((_req: http.IncomingMessage, res: http.ServerResponse) => res.end('invalid'));
+    broker.once('request', received);
+    expect(await call({ path: '/', body: 'é'.repeat(128 * 1024) })).toMatchObject(error);
+    expect(received).not.toHaveBeenCalled();
+    expect(await call({ path: '/' })).toMatchObject(error);
+    broker.once('request', (_req, res) => res.end(JSON.stringify({ body: 'a'.repeat(2 * 1024 * 1024) })));
+    expect(await call({ path: '/' })).toMatchObject(error);
+  });
+
+  it('cancels an in-flight broker request on shutdown', async () => {
+    const closing = createServerHandler(socketPath);
+    broker.once('request', () => closing.close());
+    const response = await dispatchJsonRpc(rpc('tools/call', { name, arguments: { path: '/' } }), {
+      handlers: { [name]: closing },
+    });
+    expect(response.result).toMatchObject({ isError: true, structuredContent: { status: 'error' } });
   });
 });
 
