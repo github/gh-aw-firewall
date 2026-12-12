@@ -272,17 +272,25 @@ describe('config-assembly', () => {
       expect(result.additionalEnv?.COPILOT_MODEL).toBeUndefined();
     });
 
-    it('should allow COPILOT_MODEL alias regardless of case (Small -> matches alias key small)', () => {
+    it.each<[string, Record<string, string[]>, string]>([
+      ['should allow COPILOT_MODEL alias regardless of case (Small -> matches alias key small)', { small: ['gpt-4o-mini'] }, 'Small'],
+      ['should allow alias with only wildcard patterns (cannot validate at preflight)', { sonnet: ['copilot/*sonnet*'] }, 'sonnet'],
+      [
+        'should resolve a recursive alias chain (smart -> fast -> gpt-4.1) and validate the concrete model',
+        { fast: ['gpt-4.1'], smart: ['fast'] },
+        'smart',
+      ],
+    ])('%s', (_description, modelAliases, copilotModel) => {
       mockBuildConfigOnce({
         copilotGithubToken: 'github_pat_testtoken',
-        modelAliases: { small: ['gpt-4o-mini'] },
+        modelAliases,
       });
 
       const logAndLimits = createMinimalLogAndLimits();
-      logAndLimits.modelAliases = { small: ['gpt-4o-mini'] };
+      logAndLimits.modelAliases = modelAliases;
 
       const agentOptions = createMinimalAgentOptions();
-      agentOptions.additionalEnv = { COPILOT_MODEL: 'Small' };
+      agentOptions.additionalEnv = { COPILOT_MODEL: copilotModel };
 
       expect(() => {
         assembleAndValidateConfig(
@@ -351,31 +359,6 @@ describe('config-assembly', () => {
       );
     });
 
-    it('should allow alias with only wildcard patterns (cannot validate at preflight)', () => {
-      mockBuildConfigOnce({
-        copilotGithubToken: 'github_pat_testtoken',
-        modelAliases: { sonnet: ['copilot/*sonnet*'] },
-      });
-
-      const logAndLimits = createMinimalLogAndLimits();
-      logAndLimits.modelAliases = { sonnet: ['copilot/*sonnet*'] };
-
-      const agentOptions = createMinimalAgentOptions();
-      agentOptions.additionalEnv = { COPILOT_MODEL: 'sonnet' };
-
-      expect(() => {
-        assembleAndValidateConfig(
-          {},
-          'echo test',
-          logAndLimits,
-          createMinimalNetworkOptions(),
-          agentOptions,
-        );
-      }).not.toThrow();
-
-      expect(logger.error).not.toHaveBeenCalled();
-    });
-
     it('should defer unknown COPILOT_MODEL values to runtime provider discovery', () => {
       mockBuildConfigOnce({
         copilotGithubToken: 'github_pat_testtoken',
@@ -401,32 +384,6 @@ describe('config-assembly', () => {
       expect(logger.info).toHaveBeenCalledWith(
         expect.stringContaining("deferring validation to runtime provider discovery"),
       );
-    });
-
-    it('should resolve a recursive alias chain (smart -> fast -> gpt-4.1) and validate the concrete model', () => {
-      const aliases = { fast: ['gpt-4.1'], smart: ['fast'] };
-      mockBuildConfigOnce({
-        copilotGithubToken: 'github_pat_testtoken',
-        modelAliases: aliases,
-      });
-
-      const logAndLimits = createMinimalLogAndLimits();
-      logAndLimits.modelAliases = aliases;
-
-      const agentOptions = createMinimalAgentOptions();
-      agentOptions.additionalEnv = { COPILOT_MODEL: 'smart' };
-
-      expect(() => {
-        assembleAndValidateConfig(
-          {},
-          'echo test',
-          logAndLimits,
-          createMinimalNetworkOptions(),
-          agentOptions,
-        );
-      }).not.toThrow();
-
-      expect(logger.error).not.toHaveBeenCalled();
     });
 
     it('should defer a recursive alias chain with an unknown target to runtime discovery', () => {

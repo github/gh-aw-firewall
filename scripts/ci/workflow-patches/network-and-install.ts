@@ -26,7 +26,11 @@ const publishedAwfWorkflowLockFiles = new Set([
   'self-hosted-runner-doctor-updater.lock.yml',
   'test-quality-improver.lock.yml',
   'update-release-notes.lock.yml',
+  // These workflows rebuild the edited checkout; it must not be the running firewall.
   'weekly-package-boundaries.lock.yml',
+  'weekly-proxy-typecheck.lock.yml',
+  'weekly-registry-refactorer.lock.yml',
+  'weekly-utility-consolidator.lock.yml',
 ]);
 
 const cloudHypervisorBundleRetryWorkflowLockFiles = new Set([
