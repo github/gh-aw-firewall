@@ -1184,7 +1184,19 @@ Automatic runtime recovery is enabled by default when no explicit
    through unchanged.
 2. **Explicit aliases** in `apiProxy.models` (including explicit `gpt-5` and
    `apiProxy.models[""]` for model-less custom gateway requests) expand their
-   configured patterns and pick the highest-version eligible match.
+   configured patterns and pick the highest-version eligible match. On GitHub
+   Copilot `/responses` and `/chat/completions` requests, request-time alias
+   expansion (direct alias names, provider-qualified or spaced selector aliases,
+   and custom `apiProxy.models.auto` overrides) also filters candidates by
+   request endpoint and wire-API compatibility against the normalized request
+   body (such as after Codex `apply_patch` custom-tool normalization), retaining
+   candidates that advertise the requested endpoint, candidates without
+   advertised endpoint metadata, and opposite-endpoint candidates whose request
+   can be translated without dropping features. When compatibility filtering
+   excludes every live eligible candidate in a recognized alias, resolution
+   fails terminally instead of falling through to automatic model recovery
+   (keeping HTTP 503 for custom Copilot Responses `auto` overrides). Explicit
+   model IDs and display-name matches are never silently rewritten.
 3. **Unavailable concrete models** (including unavailable `gpt-5.<minor>` IDs)
    are not rewritten in `model-resolver.js`. Instead, if `apiProxy.fallbackModels`
    is configured that chain owns recovery; otherwise, when

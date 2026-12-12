@@ -2,6 +2,7 @@
 
 const { stripRedundantProviderPrefix } = require('./model-utils');
 const { resolveModel } = require('./model-resolver');
+const { createCopilotRequestCompatibilityContext } = require('./model-candidate-selection');
 const { findAvailableModel, resolveModelIdentity } = require('./model-identity');
 const { getModelEligibilityScope, evaluateModelEligibility } = require('./model-eligibility');
 
@@ -34,19 +35,45 @@ function modelSelection(id, suffix, provider, requestedModel, eligibilityRequest
   };
 }
 
-function resolveAliasSelection(selector, aliasKey, provider, ids, aliases, suffix, modelPolicy, qualified, base, eligibilityRequest) {
+function resolveAliasSelection(
+  selector, aliasKey, provider, ids, aliases, suffix, modelPolicy, qualified, base,
+  eligibilityRequest, requestCompatibility,
+) {
   if (!aliasKey || (!qualified && !/\s/.test(base))) return null;
-  const resolveAlias = policy => resolveModel(
+  const resolveAlias = (policy, state) => resolveModel(
     aliasKey, aliases, { [provider]: ids }, provider, [], { enabled: false }, policy,
-    true, { blocked: false }, eligibilityRequest,
+    true, state, eligibilityRequest,
   );
-  const resolution = resolveAlias(modelPolicy) || (modelPolicy && resolveAlias(null));
+  const policyState = {
+    blocked: false,
+    ...(requestCompatibility ? { requestCompatibility } : {}),
+  };
+  let resolution = resolveAlias(modelPolicy, policyState);
+  let fallbackState = null;
+  if (!resolution && modelPolicy && !policyState.endpointCompatibilityRejection) {
+    fallbackState = {
+      blocked: false,
+      ...(requestCompatibility ? { requestCompatibility } : {}),
+    };
+    resolution = resolveAlias(null, fallbackState);
+  }
   if (resolution && ids.includes(resolution.resolvedModel)) {
     return {
       ...resolution,
       resolvedModel: resolution.resolvedModel + suffix,
       candidates: (resolution.candidates || [resolution.resolvedModel]).map(id => id + suffix),
     };
+  }
+  const rejection = fallbackState?.endpointCompatibilityRejection || policyState.endpointCompatibilityRejection;
+  if (rejection) {
+    const featureDetail = rejection.feature
+      ? ` (wire-API translation cannot preserve '${rejection.feature}')`
+      : '';
+    throw selectorError(
+      selector,
+      provider,
+      `no catalog model in the configured alias is compatible with ${rejection.requestedEndpoint}${featureDetail}`,
+    );
   }
   throw selectorError(selector, provider, 'the configured alias has no available catalog model');
 }
@@ -56,7 +83,9 @@ function resolveAliasSelection(selector, aliasKey, provider, ids, aliases, suffi
  * Unknown API/deployment IDs remain provider-local; UI selectors are never
  * synthesized.
  */
-function resolveModelSelector(selector, provider, modelIds, records, aliases = {}, modelPolicy = null, eligibilityRequest) {
+function resolveModelSelector(
+  selector, provider, modelIds, records, aliases = {}, modelPolicy = null, eligibilityRequest, options = {},
+) {
   if (Array.isArray(selector)) {
     throw selectorError(selector, provider, 'prioritized lists belong to the consuming surface');
   }
@@ -71,9 +100,20 @@ function resolveModelSelector(selector, provider, modelIds, records, aliases = {
   // Check IDs before interpreting punctuation: deployment names are arbitrary.
   if (direct) return modelSelection(direct, suffix, provider, selector, eligibilityRequest);
 
+  const requestCompatibility = options?.requestCompatibility ?? (provider === 'copilot' && options?.requestBody
+    ? createCopilotRequestCompatibilityContext({
+      body: options.requestBody,
+      url: eligibilityRequest?.url,
+      method: eligibilityRequest?.method,
+      eligibilityRequest,
+      runtimeModels: records,
+    })
+    : null);
+
   const exactAliasKey = Object.keys(aliases).find(key => key.toLowerCase() === base.toLowerCase());
   const exactAlias = resolveAliasSelection(
-    selector, exactAliasKey, provider, ids, aliases, suffix, modelPolicy, false, base, eligibilityRequest,
+    selector, exactAliasKey, provider, ids, aliases, suffix, modelPolicy, false, base,
+    eligibilityRequest, requestCompatibility,
   );
   if (exactAlias) return exactAlias;
 
@@ -100,7 +140,8 @@ function resolveModelSelector(selector, provider, modelIds, records, aliases = {
   const aliasKey =
     (qualified && Object.keys(aliases).find(key => key.toLowerCase() === name.toLowerCase()));
   const aliasSelection = resolveAliasSelection(
-    selector, aliasKey, provider, ids, aliases, suffix, modelPolicy, Boolean(qualified), base, eligibilityRequest,
+    selector, aliasKey, provider, ids, aliases, suffix, modelPolicy, Boolean(qualified), base,
+    eligibilityRequest, requestCompatibility,
   );
   if (aliasSelection) return aliasSelection;
 

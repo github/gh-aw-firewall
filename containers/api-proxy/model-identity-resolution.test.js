@@ -211,7 +211,7 @@ it('loads actual Docker-staged resolution assets without repository-relative sou
     const copy = dockerfile.match(/^COPY server\.js[\s\S]*? \.\/$/m)[0];
     const files = copy.replace(/^COPY /, '').replace(/\\\n/g, ' ').trim().split(/\s+/).slice(0, -1);
     for (const file of files) fs.copyFileSync(path.join(__dirname, file), path.join(stage, file));
-    for (const directory of ['guards', 'providers', 'transforms', 'catalogue-contract']) {
+    for (const directory of ['guards', 'providers', 'transforms', 'catalogue-contract', 'wire-api']) {
       fs.cpSync(path.join(__dirname, directory), path.join(stage, directory), { recursive: true });
     }
     fs.symlinkSync(path.join(__dirname, 'node_modules'), path.join(stage, 'node_modules'), 'dir');
