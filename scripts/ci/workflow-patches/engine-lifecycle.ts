@@ -122,23 +122,23 @@ export function gateEngineLifecycle(content: string): TransformResult {
 
 export function configureCopilotToolsAndModel(content: string, { workflowPath }: PatchContext): TransformResult {
   const messages: string[] = [];
-  if (/(?:^|[/\\])auth-doctor-updater\.lock\.yml$/.test(workflowPath) && content.includes('"GITHUB_TOOLSETS":')) {
+  if (/(?:^|[/\\])(?:auth-doctor-updater|weekly-package-boundaries)\.lock\.yml$/.test(workflowPath) && content.includes('"GITHUB_TOOLSETS":')) {
     const manifestLine = content.split('\n').find(line => line.startsWith('# gh-aw-manifest: '));
     const manifest = manifestLine && JSON.parse(manifestLine.slice('# gh-aw-manifest: '.length));
     const tools: string[] | undefined = manifest?.mcp_servers?.find(
       (server: { name: string }) => server.name === 'github',
     )?.tools;
     if (!tools?.length || tools.some(tool => !/^[a-z_]+$/.test(tool))) {
-      throw new Error('Missing explicit GitHub tool allowlist for auth updater');
+      throw new Error('Missing explicit GitHub tool allowlist for restricted workflow');
     }
     const updated = content.replace(
       /^([ \t]+)"GITHUB_TOOLSETS": "[^"]*"(?:,\n\1"GITHUB_TOOLS": "[^"]*")?/gm,
       `$1"GITHUB_TOOLSETS": "",\n$1"GITHUB_TOOLS": "${tools.join(',')}"`,
     );
     if (updated === content && !content.includes(`"GITHUB_TOOLS": "${tools.join(',')}"`)) {
-      throw new Error('Could not filter auth updater GitHub runtime tools');
+      throw new Error('Could not filter restricted workflow GitHub runtime tools');
     }
-    if (updated !== content) messages.push('  Restricted auth updater GitHub runtime catalog to allowed tools');
+    if (updated !== content) messages.push('  Restricted workflow GitHub runtime catalog to allowed tools');
     content = updated;
   }
   const isCopilotSmoke = workflowPath.includes('smoke-copilot.lock.yml');
