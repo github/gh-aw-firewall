@@ -2,15 +2,15 @@
   "schemaVersion": 1,
   "provenance": {
     "authority": "maintained",
-    "source": "https://github.com/github/gh-aw-firewall/issues/12422",
-    "revision": "reviewed-native-gemini-thinking-2026-11-30",
-    "at": "2026-11-30T21:00:00Z",
+    "source": "https://developers.openai.com/api/docs/models",
+    "revision": "694490ba61dffd681dd860ed6c9ace2314e7f49d4301ed344009c3964904c60a",
+    "at": "2026-12-12T00:52:13.650Z",
     "confidence": "estimated"
   },
   "mapping": {
     "title": "Model-to-API Endpoint Mapping",
     "description": "Maps AI model families to supported API endpoints and includes maintained task-routing effort/context metadata for selected model IDs.",
-    "lastUpdated": "2026-11-30T21:00:00Z",
+    "lastUpdated": "2026-12-12T00:52:13.650Z",
     "sources": {
       "openai": "https://developers.openai.com/api/docs/models",
       "openai_routing": "https://developers.openai.com/api/docs/models/gpt-5.4",
@@ -848,6 +848,44 @@
               "responses"
             ],
             "notes": "Legacy. In ModelIdsShared per OpenAI spec v2.3.0; supports both endpoints. Deprecated."
+          },
+          {
+            "family": "gpt-6.3-astra",
+            "patterns": [
+              "gpt-6.3-astra"
+            ],
+            "routingPatterns": [
+              "gpt-6.3-astra"
+            ],
+            "endpoints": [
+              "responses"
+            ],
+            "routing": {
+              "reasoningEfforts": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "contextWindowTokens": 1050000
+            },
+            "routingEvidence": {
+              "at": "2026-12-12T00:52:13.650Z",
+              "scope": {
+                "provider": "openai",
+                "channel": "native-api"
+              },
+              "sources": [
+                "https://developers.openai.com/api/docs/models",
+                "https://developers.openai.com/api/docs/guides/reasoning"
+              ],
+              "modelIds": [
+                "gpt-6.3-astra"
+              ],
+              "conditions": "The native OpenAI model catalogue documents low, medium, high, xhigh and max reasoning efforts and a 1.05M-token context window for this exact ID. Default effort and reasoning mode remain unknown. Responses is evidenced by the catalogue and exact-model reasoning examples; Chat Completions, Copilot support and sibling variants are not inferred."
+            },
+            "notes": "Exact native GPT-6.3 Astra routing facts from captured OpenAI documentation; no inferred release date, Copilot eligibility or harness requirements."
           }
         ]
       },

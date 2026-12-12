@@ -2264,6 +2264,53 @@
           }
         }
       ]
+    },
+    {
+      "schemaVersion": 1,
+      "identity": {
+        "key": "openai/gpt-6.3-astra",
+        "provider": "openai",
+        "rawId": "gpt-6.3-astra",
+        "lookupId": "gpt-6-3-astra"
+      },
+      "lifecycle": {
+        "status": "active"
+      },
+      "modelType": "completion",
+      "provenance": {
+        "authority": "maintained",
+        "source": "https://developers.openai.com/api/docs/models",
+        "revision": "694490ba61dffd681dd860ed6c9ace2314e7f49d4301ed344009c3964904c60a",
+        "at": "2026-12-12T00:52:13.650Z",
+        "confidence": "verified"
+      },
+      "protocols": [
+        {
+          "protocol": "responses",
+          "support": {
+            "state": "supported",
+            "provenance": {
+              "authority": "maintained",
+              "source": "https://developers.openai.com/api/docs/models",
+              "revision": "694490ba61dffd681dd860ed6c9ace2314e7f49d4301ed344009c3964904c60a",
+              "at": "2026-12-12T00:52:13.650Z",
+              "confidence": "verified"
+            }
+          },
+          "features": {
+            "tool_calls": {
+              "state": "supported",
+              "provenance": {
+                "authority": "maintained",
+                "source": "https://developers.openai.com/api/docs/guides/reasoning",
+                "revision": "92756ba60cb0306c06ee7c2368fb3d39f889d5bbabedc2e280e57cac322271c4",
+                "at": "2026-12-12T00:52:14.177Z",
+                "confidence": "verified"
+              }
+            }
+          }
+        }
+      ]
     }
   ]
 }
