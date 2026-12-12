@@ -12,6 +12,7 @@ import {
   VIRTIOFSD_ENVIRONMENT,
   captureVirtiofsdProcessIdentity,
   findForbiddenVirtiofsdOption,
+  verifyVirtiofsdSandbox,
 } from './virtiofsd-sandbox';
 import { waitForWorker } from './virtiofsd-sandbox-worker';
 import { buildVirtiofsdArgs as buildLaunchArgs, launchVirtiofsd } from './virtiofsd-launch';
@@ -1432,6 +1433,38 @@ describe('virtiofsd mount staging', () => {
     expect(deps.rmdir).toHaveBeenCalledWith(rootPath);
     expect(orphanedMountTrees).toEqual([]);
     expect(deps.launch).not.toHaveBeenCalled();
+  });
+});
+
+describe('verifyVirtiofsdSandbox', () => {
+  it.each([false, true])('reports parent verification failure (write fails: %s)', async writeFails => {
+    const deps = dependencies();
+    jest.mocked(deps.readFile).mockRejectedValueOnce(new Error('parent gone'));
+    if (writeFails) jest.mocked(deps.writeFile).mockRejectedValueOnce('disk full');
+    const assignToCgroup = jest.fn();
+    const evidencePath = '/run/awf/run/confinement.json';
+
+    await expect(verifyVirtiofsdSandbox({
+      exportTag: workspace.tag,
+      parentIdentity: { pid: 100, startTime: '1000', executable: '/opt/virtiofsd', commandLine: [] },
+      expectedExecutable: '/opt/virtiofsd',
+      socketPath: '/run/awf/run/virtiofs.sock',
+      sharedDirectory: workspace.source,
+      requiredArguments: [],
+      cgroupPath: '/sys/fs/cgroup/awf-cloud-hypervisor/test',
+      evidencePath,
+      assignToCgroup,
+    }, deps)).rejects.toThrow(new Error(
+      'virtiofsd sandbox verification failed: parent gone' +
+      (writeFails ? '; writing confinement evidence failed: disk full' : ''),
+    ));
+
+    expect(assignToCgroup).not.toHaveBeenCalled();
+    expect(deps.writeFile).toHaveBeenCalledTimes(1);
+    expect(deps.writeFile).toHaveBeenCalledWith(evidencePath, expect.any(String), { mode: 0o600 });
+    expect(JSON.parse(jest.mocked(deps.writeFile).mock.calls[0][1].toString())).toMatchObject({
+      verified: false, phase: 'parent-identity', error: 'parent gone', workerIdentity: null,
+    });
   });
 });
 
