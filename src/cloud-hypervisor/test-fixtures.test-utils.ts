@@ -45,25 +45,26 @@ function createCloudHypervisorOptions(
   };
 }
 
+function makeCloudHypervisorPreviewConfig(
+  overrides: Partial<CloudHypervisorOptions> = {},
+): CloudHypervisorOptions {
+  return createCloudHypervisorOptions({
+    kernelPath: '/opt/kernel',
+    rootfsPath: '/opt/rootfs',
+    supervisorPath: '/opt/supervisor',
+    artifactManifestPath: '/opt/manifest.json',
+    artifactManifestBundlePath: '/opt/manifest.sigstore.jsonl',
+    artifactReleaseTag: CLOUD_HYPERVISOR_ARTIFACT_RELEASE_TAG,
+    ...overrides,
+  });
+}
+
 function createCloudHypervisorTestConfig(
   overrides: Partial<WrapperConfig> = {},
 ): WrapperConfig {
   return {
     containerRuntime: 'cloud-hypervisor',
-    cloudHypervisor: {
-      previewEnabled: true,
-      mountPolicy: 'workspace-only',
-      cloudHypervisorBinary: '/opt/cloud-hypervisor',
-      kernelPath: '/opt/kernel',
-      rootfsPath: '/opt/rootfs',
-      supervisorPath: '/opt/supervisor',
-      artifactManifestPath: '/opt/manifest.json',
-      artifactManifestBundlePath: '/opt/manifest.sigstore.jsonl',
-      artifactReleaseTag: CLOUD_HYPERVISOR_ARTIFACT_RELEASE_TAG,
-      vcpuCount: 2,
-      memoryMib: 512,
-      apiTimeoutMs: 5000,
-    },
+    cloudHypervisor: makeCloudHypervisorPreviewConfig(),
     agentCommand: 'printf hello',
     allowedDomains: ['github.com'],
     workDir: '/tmp/awf',
@@ -102,6 +103,7 @@ function createCloudHypervisorInfrastructureSnapshot(): MicrovmInfrastructureSna
 export {
   cloudHypervisorHostTools,
   createCloudHypervisorOptions,
+  makeCloudHypervisorPreviewConfig,
   createCloudHypervisorTestConfig,
   createCloudHypervisorInfrastructureSnapshot,
 };

@@ -15,6 +15,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as githubEnv from '../../github-env';
+import { makeCloudHypervisorPreviewConfig } from '../../cloud-hypervisor/test-fixtures.test-utils';
 import { normalizeEnclavesConfig } from '../../parsers/enclave-parser';
 import { validateApiProxyConfig } from '../../api-proxy-config';
 import { validateApiProxyConfig as validateCredentials } from '../../api-proxy-config-validation';
@@ -31,21 +32,7 @@ describe('config-assembly', () => {
         networkIsolation: true,
         legacySecurity: false,
         enableApiProxy: true,
-        cloudHypervisor: {
-          previewEnabled: true,
-          selfHosted,
-          mountPolicy: 'workspace-only',
-          cloudHypervisorBinary: '/opt/cloud-hypervisor',
-          kernelPath: '/opt/kernel',
-          rootfsPath: '/opt/rootfs',
-          supervisorPath: '/opt/supervisor',
-          artifactManifestPath: '/opt/manifest.json',
-          artifactManifestBundlePath: '/opt/manifest.sigstore.jsonl',
-          artifactReleaseTag: 'v0.23.1',
-          vcpuCount: 2,
-          memoryMib: 512,
-          apiTimeoutMs: 5000,
-        },
+        cloudHypervisor: makeCloudHypervisorPreviewConfig({ artifactReleaseTag: 'v0.23.1', selfHosted }),
       });
 
       if (selfHosted) {
@@ -82,20 +69,7 @@ describe('config-assembly', () => {
           runtime: 'cloud-hypervisor',
           repos: [{ repo: 'octo/private', sensitivity: 'internal' }],
         }]),
-        cloudHypervisor: {
-          previewEnabled: true,
-          mountPolicy: 'workspace-only',
-          cloudHypervisorBinary: '/opt/cloud-hypervisor',
-          kernelPath: '/opt/kernel',
-          rootfsPath: '/opt/rootfs',
-          supervisorPath: '/opt/supervisor',
-          artifactManifestPath: '/opt/manifest.json',
-          artifactManifestBundlePath: '/opt/manifest.sigstore.jsonl',
-          artifactReleaseTag: 'v0.23.1',
-          vcpuCount: 2,
-          memoryMib: 512,
-          apiTimeoutMs: 5000,
-        },
+        cloudHypervisor: makeCloudHypervisorPreviewConfig({ artifactReleaseTag: 'v0.23.1' }),
       });
 
       expect(() => callAssembleWith()).toThrow('process.exit(1)');

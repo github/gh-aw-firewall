@@ -243,15 +243,16 @@ function dependencies(
     vmShutdown: jest.fn().mockResolvedValue(undefined),
     vmmShutdown: jest.fn().mockResolvedValue(undefined),
   } as unknown as CloudHypervisorApiClient;
+  const { cloudHypervisorBinary, kernelPath, rootfsPath, supervisorPath } = config();
   const testDependencies: CloudHypervisorManagerDependencies = {
     preflight: jest.fn().mockResolvedValue({
       version: '53.0',
-      cloudHypervisorBinary: '/opt/cloud-hypervisor',
+      cloudHypervisorBinary,
       virtiofsdBinary: '/opt/virtiofsd',
-      kernelPath: '/opt/vmlinux',
-      rootfsPath: '/opt/rootfs.ext4',
+      kernelPath,
+      rootfsPath,
       tools: hostTools,
-      supervisorPath: '/opt/awf-supervisor',
+      supervisorPath,
       cgroupVersion: 2,
       kvmGid: 978,
     }),

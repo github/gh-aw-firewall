@@ -2,6 +2,7 @@ import type { WrapperConfig } from '../types';
 import { normalizeEnclavesConfig } from '../parsers/enclave-parser';
 import { validateEnclavesConfig } from '../enclave/preflight';
 import * as hostEligibility from './host-eligibility';
+import { makeCloudHypervisorPreviewConfig } from './test-fixtures.test-utils';
 import {
   applyDetectedSelfHostedCloudHypervisorProfile,
   assertCloudHypervisorPreSecurityCompatibility,
@@ -25,30 +26,14 @@ function config(overrides: Partial<WrapperConfig> = {}): WrapperConfig {
     enableDind: false,
     enableHostAccess: false,
     tty: false,
-    cloudHypervisor: {
-      previewEnabled: true,
-      mountPolicy: 'workspace-only',
-      cloudHypervisorBinary: '/opt/cloud-hypervisor',
-      kernelPath: '/opt/kernel',
-      rootfsPath: '/opt/rootfs',
-      supervisorPath: '/opt/supervisor',
-      artifactManifestPath: '/opt/manifest.json',
-      artifactManifestBundlePath: '/opt/manifest.sigstore.jsonl',
-      artifactReleaseTag: 'v0.23.1',
-      vcpuCount: 2,
-      memoryMib: 512,
-      apiTimeoutMs: 5000,
-    },
+    cloudHypervisor: makeCloudHypervisorPreviewConfig({ artifactReleaseTag: 'v0.23.1' }),
     ...overrides,
   } as WrapperConfig;
 }
 
 function acceptanceConfig(artifactReleaseTag: string): WrapperConfig {
   return config({
-    cloudHypervisor: {
-      ...config().cloudHypervisor!,
-      artifactReleaseTag,
-    },
+    cloudHypervisor: makeCloudHypervisorPreviewConfig({ artifactReleaseTag }),
     enclaves: normalizeEnclavesConfig([{
       script: {},
       runtime: 'cloud-hypervisor',
