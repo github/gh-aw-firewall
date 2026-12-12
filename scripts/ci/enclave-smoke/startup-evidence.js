@@ -544,8 +544,8 @@ function startupEvidence(child, reason, stage, stderrFile, startupErrorFile) {
 }
 
 function startupSnapshot(child, reason, stage, profile, stderrFile, startupErrorFile) {
-  if (!['initial', 'recovery', 'script-only', 'agent-only'].includes(stage)
-      || !['combined', 'script-only', 'agent-only'].includes(profile)) {
+  if (!['initial', 'recovery', 'script-only', 'agent-only', 'server-only'].includes(stage)
+      || !['combined', 'script-only', 'agent-only', 'server-only'].includes(profile)) {
     throw new Error('Invalid public enclave startup snapshot identity');
   }
   return {

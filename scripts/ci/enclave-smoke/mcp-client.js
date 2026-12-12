@@ -215,13 +215,15 @@ function assertProfileInitialize(response, requestId) {
 function assertProfileTools(response, profile, requestId) {
   const expected = profile === 'script-only' ? ['enclave_run_script']
     : profile === 'agent-only' ? ['enclave_run_agent']
-      : ['enclave_run_agent', 'enclave_run_script'];
+      : profile === 'server-only' ? ['enclave_http_request']
+        : ['enclave_run_agent', 'enclave_run_script'];
   const tools = response?.result?.tools;
   const names = Array.isArray(tools) ? tools.map(tool => tool?.name).sort() : undefined;
   const checks = {
     toolsArray: Array.isArray(tools),
     scriptPresent: names?.includes('enclave_run_script') || false,
     agentPresent: names?.includes('enclave_run_agent') || false,
+    ...(profile === 'server-only' ? { serverPresent: names?.includes('enclave_http_request') || false } : {}),
     toolsMatch: isDeepStrictEqual(names, expected),
   };
   if (!checks.toolsMatch) {

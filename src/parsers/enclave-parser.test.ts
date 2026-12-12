@@ -17,6 +17,70 @@ const dynamicPolicy = typedDynamicEnclavePolicyFixture;
 const repository = { repo: 'octo-org/private-service', sensitivity: 'confidential' as const };
 
 describe('normalizeEnclavesConfig', () => {
+  const server = {
+    image: `ghcr.io/example/content-api@sha256:${'a'.repeat(64)}`,
+    port: 3000,
+    healthcheck: '/healthz',
+  };
+
+  it('normalizes server controls without inheriting the primary runtime or staging repos', () => {
+    const config = normalizeEnclavesConfig([{
+      server: {
+        ...server,
+        readiness_timeout: 90,
+        writable_paths: ['/app/data', '/var/cache/app'],
+        receipts: true,
+        limits: {
+          memory_limit: '1g', cpu_limit: '0.5', pids_limit: 64, tmpfs_limit: '256m', max_requests: 42,
+          max_request_bytes: 1024, max_response_bytes: 8192, requests_per_second: 5,
+          request_timeout_ms: 3000,
+        },
+      },
+      timeout: 200,
+    }], { primaryRuntime: 'docker' });
+    expect(config).toMatchObject({
+      enabled: true,
+      privateRepos: [],
+      executors: { script: { enabled: false }, agent: { enabled: false } },
+      server: {
+        ...server, enabled: true, runtime: 'cloud-hypervisor', timeout: 200, receipts: true,
+        readinessTimeout: 90, writablePaths: ['/app/data', '/var/cache/app'],
+        memoryLimit: '1g', cpuLimit: '0.5', pidsLimit: 64, tmpfsLimit: '256m', maxRequests: 42,
+        maxRequestBytes: 1024, maxResponseBytes: 8192, requestsPerSecond: 5, requestTimeoutMs: 3000,
+      },
+    });
+  });
+
+  it.each([
+    [{ server }, { script: {}, repos: [repository] }],
+    [{ server }, { server }],
+    [{ server, repos: [repository] }],
+    [{ server, script: {} }],
+    [{ server, runtime: 'docker' }],
+    [{ server: { ...server, image: 'ghcr.io/example/content-api:latest' } }],
+    [{ server: { ...server, runtime: 'gvisor' } }],
+    [{ server: { ...server, port: 65536 } }],
+    [{ server: { ...server, healthcheck: '//other.test/healthz' } }],
+    [{ server: { ...server, healthcheck: '/test\r\n' } }],
+    [{ server: { ...server, readiness_timeout: 0 } }],
+    [{ server: { ...server, readiness_timeout: 301 } }],
+    [{ server: { ...server, writable_paths: ['/etc/passwd'] } }],
+    [{ server: { ...server, writable_paths: ['/tmp'] } }],
+    [{ server: { ...server, writable_paths: ['/busybox'] } }],
+    [{ server: { ...server, writable_paths: ['/app/../data'] } }],
+    [{ server: { ...server, writable_paths: ['/app/data:rw'] } }],
+    [{ server: { ...server, writable_paths: ['/app/data', '/app/data'] } }],
+    [{ server: { ...server, limits: { tmpfs_limit: 'not-a-size' } } }],
+    [{ server: { ...server, limits: { max_request_bytes: 131073 } } }],
+    [{ server: { ...server, limits: { max_response_bytes: 262145 } } }],
+    [{ server: { ...server, limits: { request_timeout_ms: 60001 } } }],
+    [{ server: { ...server, limits: { max_requests: 0 } } }],
+    [{ server: { ...server, limits: { unknown_limit: 3 } } }],
+  ].map(enclaves => ({ enclaves })))('rejects invalid server configuration %#', ({ enclaves }) => {
+    expect(validateAwfFileConfig({ enclaves }).length).toBeGreaterThan(0);
+    expect(() => normalizeEnclavesConfig(enclaves as never)).toThrow(/enclaves/);
+  });
+
   it.each(['gvisor', 'sbx', 'cloud-hypervisor'] as const)(
     'inherits the selected %s backend for both executor kinds', primaryRuntime => {
       const config = normalizeEnclavesConfig([

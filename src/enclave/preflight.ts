@@ -17,6 +17,7 @@ import {
 } from './cloud-hypervisor-conformance-acceptance';
 import { validateRunSandboxBackend } from './run-backend';
 import { validateEnclaveExecutors, type ValidateEnclavesOptions } from './preflight-executors';
+import { validateEnclaveServer } from './preflight-server';
 
 export {
   DYNAMIC_ENCLAVE_EXECUTION_UNSUPPORTED_REASON,
@@ -93,7 +94,15 @@ export function validateEnclavesStructure(
     );
   }
 
-  validateRepositoryList(enclaves, errors);
-  validateEnclaveExecutors(config, enclaves, options, errors);
+  if (enclaves.server !== undefined) {
+    const { script, agent } = enclaves.executors;
+    if (script.enabled || agent.enabled || enclaves.privateRepos.length || agent.repos.length || agent.dynamic) {
+      errors.push('enclaves[].server is mutually exclusive with repository enclaves');
+    }
+    validateEnclaveServer(enclaves.server, errors);
+  } else {
+    validateRepositoryList(enclaves, errors);
+    validateEnclaveExecutors(config, enclaves, options, errors);
+  }
   return errors;
 }

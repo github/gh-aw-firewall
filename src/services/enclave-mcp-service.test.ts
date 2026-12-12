@@ -10,6 +10,7 @@ import {
 } from './enclave-mcp-service';
 import { generateDockerCompose } from '../compose-generator';
 import { resolveEnclavePaths } from '../enclave/paths';
+import { buildEnclaveMcpgUpstreamContract } from '../enclave/gateway-contract';
 import type { EnclaveRepository, RawEnclaveEntry } from '../types/enclave-options';
 
 const workDir = fs.mkdtempSync(path.join(__dirname, 'awf-enclave-mcp-service-test-'));
@@ -37,6 +38,28 @@ const ghcr = {
 
 describe('buildEnclaveMcpService', () => {
   afterAll(() => fs.rmSync(workDir, { recursive: true, force: true }));
+
+  it('routes only the HTTP tool and mounts the private channel only in the broker', () => {
+    const image = `ghcr.io/example/service@sha256:${'a'.repeat(64)}`;
+    const wrapper = config({
+      enclaves: normalizeEnclavesConfig([{ server: { image, port: 3000, healthcheck: '/' } }]),
+    });
+    expect(buildEnclaveMcpgUpstreamContract(wrapper).server.tools).toEqual(['enclave_http_request']);
+    const { services } = generateDockerCompose(wrapper, {
+      subnet: '172.30.0.0/24', squidIp: '172.30.0.10', agentIp: '172.30.0.20',
+    });
+    const broker = services['enclave-mcp-server'];
+    expect(broker.environment).toMatchObject({
+      AWF_ENCLAVE_SERVER_SOCKET: '/run/awf-server/http.sock',
+      AWF_ENCLAVE_SERVER_RUNTIME: 'cloud-hypervisor',
+      AWF_ENCLAVE_SEED_MAP_ENABLED: 'false',
+    });
+    const { hostExecutorDir } = resolveEnclavePaths(workDir);
+    expect(broker.volumes).toContain(`${hostExecutorDir}:/run/awf-server:ro`);
+    expect(JSON.stringify(broker)).not.toContain('docker.sock');
+    expect(JSON.stringify(services.agent)).not.toContain(hostExecutorDir);
+    expect(JSON.stringify(services)).not.toContain(image);
+  });
 
   it('preserves image and path helpers through the original module export', () => {
     expect(enclaveMcpServiceTestHelpers).toEqual({

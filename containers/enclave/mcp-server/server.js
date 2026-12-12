@@ -17,10 +17,11 @@ const { createStartupReporter, runStartupStage, startupDiagnostic } = require('.
 const { probeStartupEnvironment } = require('./environment-probes');
 const { createStartupPlan, getExecutorBackend } = require('./startup-plan');
 const { configureExecutor } = require('./startup-executors');
+const { createServerHandler, serverTool, MAX_REQUEST_BYTES } = require('./server-http');
 
 let startupReporter;
 
-const MAX_HTTP_BODY_BYTES = 420 * 1024;
+const MAX_HTTP_BODY_BYTES = MAX_REQUEST_BYTES;
 const RESPONSE_HEADERS = {
   'content-type': 'application/json',
   'cache-control': 'no-store',
@@ -235,7 +236,9 @@ async function main() {
 
   const { scriptEnabled, agentEnabled } = await runStartupStage(
     startupReporter, 'executors', 'executor-selection-invalid', () => {
-      if (!scriptConfigured && !agentConfigured) throw new Error('No enclave executor is enabled');
+      if (!scriptConfigured && !agentConfigured && !serverConfig.serverSocket) {
+        throw new Error('No enclave executor is enabled');
+      }
       return { scriptEnabled: scriptConfigured, agentEnabled: agentConfigured };
     },
   );
@@ -272,13 +275,19 @@ async function main() {
     maxPromptBytes = config.maxPromptBytes;
   }
 
-  const startupExecutorBackend = getExecutorBackend(runners);
+  if (serverConfig.serverSocket) {
+    handlers[serverTool.name] = createServerHandler(serverConfig.serverSocket);
+    executors.push('server');
+  }
+
+  const startupExecutorBackend = serverConfig.serverRuntime ?? getExecutorBackend(runners);
   startupReporter.configure({
     primaryBackend: serverConfig.primaryBackend,
     executorBackend: startupExecutorBackend,
-    executorKind: scriptEnabled && agentEnabled ? 'both' : scriptEnabled ? 'script' : 'agent',
+    executorKind: context.executorKind,
   });
   await runStartupStage(startupReporter, 'backend-consistency', 'backend-consistency-failed', () => {
+    if (serverConfig.serverSocket) return;
     if (!runners.length) throw new Error('No selected executor backend');
     if (runners.some(({ config }) => config.primaryBackend !== serverConfig.primaryBackend)) {
       throw new Error('Executor primary backend differs from server configuration');

@@ -8,6 +8,7 @@ function createStartupPlan() {
   const configuredBackends = new Set([
     scriptEnabled ? process.env.AWF_ENCLAVE_BACKEND : undefined,
     agentEnabled ? process.env.AWF_ENCLAVE_AGENT_BACKEND : undefined,
+    process.env.AWF_ENCLAVE_SERVER_SOCKET ? process.env.AWF_ENCLAVE_SERVER_RUNTIME : undefined,
   ].filter(Boolean));
   return {
     scriptEnabled,
@@ -16,7 +17,8 @@ function createStartupPlan() {
       primaryBackend: process.env.AWF_ENCLAVE_PRIMARY_BACKEND,
       executorBackend: configuredBackends.size > 1 ? 'mixed' : [...configuredBackends][0],
       executorKind: scriptEnabled && agentEnabled ? 'both'
-        : scriptEnabled ? 'script' : agentEnabled ? 'agent' : 'none',
+        : scriptEnabled ? 'script' : agentEnabled ? 'agent'
+          : process.env.AWF_ENCLAVE_SERVER_SOCKET ? 'server' : 'none',
     },
     stages: [
       'server-config', 'audit', 'seed-map', 'executors', 'executor-state',

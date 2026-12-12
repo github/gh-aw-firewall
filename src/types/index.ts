@@ -68,6 +68,7 @@ export {
   type EnclaveAgentProfile,
   type EnclaveScriptExecutorConfig,
   type EnclaveAgentExecutorConfig,
+  type EnclaveServerExecutorConfig,
   type EnclavesConfig,
   type EnclaveOptions,
   ENCLAVE_SENSITIVITIES,

@@ -42,7 +42,7 @@ function safeBackend(value) {
 }
 
 function safeExecutorKind(value) {
-  return ['script', 'agent', 'both', 'none'].includes(value) ? value : 'unknown';
+  return ['script', 'agent', 'both', 'server', 'none'].includes(value) ? value : 'unknown';
 }
 
 function startupDiagnostic(error, stage, context = {}) {
