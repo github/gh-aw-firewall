@@ -1,4 +1,7 @@
 import * as http from 'http';
+import { mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import schema from '../../../src/awf-config-schema.json';
 
 const {
@@ -8,7 +11,8 @@ const { createMcpServer } = require('./server.js');
 const limits = schema.properties.enclaves.items.properties.server.properties.limits.properties;
 
 describe('server HTTP tool envelopes', () => {
-  const socket = `.awf-http-${process.pid}.sock`;
+  const dir = mkdtempSync(join(tmpdir(), 'awf-http-'));
+  const socket = join(dir, 'broker.sock');
   const broker = http.createServer();
   const handler = createServerHandler(socket);
 
@@ -16,8 +20,12 @@ describe('server HTTP tool envelopes', () => {
     await new Promise<void>(resolve => broker.listen(socket, resolve));
   });
   afterAll(async () => {
-    handler.close();
-    await new Promise<void>(resolve => broker.close(() => resolve()));
+    try {
+      handler.close();
+      await new Promise<void>(resolve => broker.close(() => resolve()));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('advertises optional encoding and raw path fields', () => {
