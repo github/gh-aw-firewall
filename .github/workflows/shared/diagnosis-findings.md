@@ -32,6 +32,10 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 | sudo -n fails removing root-owned /tmp/gh-aw during setup or cleanup | B37 | runner | unresolved |
 | Copilot or threat-detect installer calls sudo because the compiled command lacks --rootless | B37 | runner | unresolved |
 | MCP gateway or safeoutputs container cannot read runner-owned mode 0600 config | B37 | runner | unresolved |
+| apiKeyHelper failed: exited 127: /bin/sh: line 1: /usr/local/bin/get-claude-key.sh: No such file or directory | B38 | runner | fixed |
+| apiKeyHelper failed: exited 127 | B38 | runner | fixed |
+| Claude config files retain the host-only apiKeyHelper path even though the helper was copied to /run/awf-lib | B38 | runner | fixed |
+| Claude authentication fails in chroot on a self-hosted runner whose UID is already used by a container user | B38 | runner | fixed |
 | 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
 | Release provenance lookup failed | C11 | runner | fixed |
 | OCI runtime create failed | RT-001 | runtime | needs-evidence |
@@ -62,6 +66,8 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 | corepack pnpm fails to download pnpm through the sandbox proxy | RT-010 | runtime | workaround |
 | Playwright or Chromium exits during startup before a page loads, with a Crashpad or database initialization error | RT-011 | runtime | fixed |
 | Chromium cannot create its default config database even though a temporary --user-data-dir was supplied | RT-011 | runtime | fixed |
+| Claude Code fails with 'apiKeyHelper failed: exited 127' and '/bin/sh: ... get-claude-key.sh: No such file or directory' inside chroot mode | RT-012 | runtime | needs-evidence |
+| The entrypoint reports the helper copied to /run/awf-lib, yet Claude's config still references /usr/local/bin/get-claude-key.sh | RT-012 | runtime | needs-evidence |
 | TCP_DENIED | NET-001 | network | workaround |
 | 403 Forbidden returned by the proxy for an outbound request | NET-001 | network | workaround |
 | curl: (56) Received HTTP code 403 from proxy after CONNECT | NET-001 | network | workaround |
@@ -257,6 +263,20 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 - **Provenance:** issue: Self-hosted VM without sudo still needs four post-compile workarounds (https://github.com/github/gh-aw-firewall/issues/11130) · issue: MCP container identity and owner-only config access (https://github.com/github/gh-aw/issues/75439) · issue: Rootless threat-detect installation on native self-hosted runners (https://github.com/github/gh-aw/issues/75440) · issue: Private runtime root and run-scoped cleanup without sudo (https://github.com/github/gh-aw/issues/75441) · issue: No-sudo Copilot installation in agent and detection jobs (https://github.com/github/gh-aw/issues/75442) · pull-request: Use effective runner identity for safeoutputs child containers (https://github.com/github/gh-aw/pull/75443) · pull-request: Improve unprivileged cleanup; full runtime isolation remains incomplete (https://github.com/github/gh-aw/pull/75444) · pull-request: Add runner.installation rootless option (https://github.com/github/gh-aw/pull/75445) · pull-request: Automatically fall back to rootless installation without sudo (https://github.com/github/gh-aw/pull/75446) · doc: ARC/DinD topology differs from native self-hosted runners (docs/arc-dind.md)
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
 
+### B38 — Claude Code apiKeyHelper exits 127 in chroot because config references the host path
+
+- **Boundary:** runner · **Status:** fixed
+- **Affects:** runner=self-hosted, runtime=chroot, provider=anthropic, auth=api-key-helper
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** apiKeyHelper failed: exited 127: /bin/sh: line 1: /usr/local/bin/get-claude-key.sh: No such file or directory · apiKeyHelper failed: exited 127 · Claude config files retain the host-only apiKeyHelper path even though the helper was copied to /run/awf-lib · Claude authentication fails in chroot on a self-hosted runner whose UID is already used by a container user
+- **Discriminating conditions:** Claude Code runs in chroot mode with CLAUDE_CODE_API_KEY_HELPER set to a host path · On the affected self-hosted runner, the entrypoint skips UID/GID remapping because another container user owns the target UID · AWF builds predating github/gh-aw-firewall#12879 write Claude config before staging the helper
+- **Root cause:** The entrypoint wrote ~/.claude.json and ~/.claude/settings.json before copy_claude_key_helper() staged the helper. A later rewrite after privilege drop could fail silently because stderr was discarded. Claude then looked for /usr/local/bin/get-claude-key.sh under the host-mounted /usr instead of /run/awf-lib, and the shell exited 127.
+- **Safe probe:** `docker logs awf-agent 2>&1 | grep -oE 'apiKeyHelper failed: exited 127|Claude key helper copied to chroot at /run/awf-lib/|Could not copy Claude Code API key helper'` → Requires a retained awf-agent container (for example, --keep-containers). With the helper configured in chroot mode, expect the copy confirmation and no exit 127. A copy warning indicates staging failed. Exit 127 despite a copy confirmation can indicate a stale config path on an older build.
+- **Action:** Upgrade to AWF containing github/gh-aw-firewall#12879, which stages the helper in /run/awf-lib before configure_claude_api_key writes the config. Remove any host placeholder created solely as a workaround at /usr/local/bin/get-claude-key.sh. If staging warns, verify the helper exists and the entrypoint can read it. Do not widen mounts or add passwordless sudo.
+- **Related:** RT-005
+- **Provenance:** issue: apiKeyHelper path not rewritten when the host runner UID is 1000 (https://github.com/github/gh-aw-firewall/issues/12654) · pull-request: Fix Claude API key helper path in chroot (https://github.com/github/gh-aw-firewall/pull/12879) · code: Stage the helper before configuring Claude (containers/agent/entrypoint.sh) · code: copy_claude_key_helper() (containers/agent/lib/chroot-staging.sh) · code: configure_claude_api_key() (containers/agent/lib/agent-config.sh) · test: Claude helper staging with fresh and existing configs and on copy failure (tests/entrypoint-phase-functions.test.sh)
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-12
+
 ### C11 — GHE.com installs fail with 401 when public github.com release and attestation lookups carry an enterprise token
 
 - **Boundary:** runner · **Status:** fixed
@@ -424,6 +444,20 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 - **Related:** RT-007, RT-009
 - **Provenance:** pull-request: Give Chromium private writable config without weakening executable protection (https://github.com/github/gh-aw-firewall/pull/12717) · code: configure_chromium_config() post-privilege-drop initialization (containers/agent/lib/agent-config.sh) · code: Emits configure_chromium_config after chroot identity overrides (containers/agent/lib/chroot-env.sh) · code: Runs configure_chromium_config before the non-chroot user command (containers/agent/lib/execution.sh) · test: Private default, override preservation, relative and file rejection, write check and ordering (src/agent-chromium-config.test.ts) · test: Chromium against a read-only narrowed .config bind (integration; needs Docker) (tests/integration/chroot-browser.test.ts) · doc: CHROME_CONFIG_HOME precedence, storage lifetime and override failures (docs/environment.md)
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-11
+
+### RT-012 — Claude apiKeyHelper exits 127 in chroot when the config keeps a host-only helper path
+
+- **Boundary:** runtime · **Status:** needs-evidence
+- **Affects:** runner=self-hosted, runtime=chroot, provider=anthropic, auth=api-key-helper
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** Claude Code fails with 'apiKeyHelper failed: exited 127' and '/bin/sh: ... get-claude-key.sh: No such file or directory' inside chroot mode · The entrypoint reports the helper copied to /run/awf-lib, yet Claude's config still references /usr/local/bin/get-claude-key.sh
+- **Discriminating conditions:** The agent runs Claude Code (--engine claude or an equivalent Claude API key helper) with chroot mode enabled · CLAUDE_CODE_API_KEY_HELPER names a host-only path that is shadowed by the chroot's host /usr bind · The host runner UID differs from the container user, so the config is written before the privilege drop and the old post-copy rewrite could fail silently
+- **Root cause:** The helper was copied to /run/awf-lib and config files were written before the privilege drop, but the path rewrite that pointed Claude's config at the chroot-visible copy ran after the drop and discarded its errors, so the config kept the host-only path that the chroot cannot resolve. The fix on the default branch (#12879) stages the helper before configure_claude_api_key writes either config file and keeps the rewritten path, with a warning when staging fails. The source is verified in copy_claude_key_helper() in containers/agent/lib/chroot-staging.sh and in its regression cases in tests/entrypoint-phase-functions.test.sh. Hosted or self-hosted acceptance and release scope are not verified here, so the status stays needs-evidence until a run confirms the helper resolves inside the chroot.
+- **Safe probe:** `sh -c 'test -x /run/awf-lib/get-claude-key.sh && echo helper-staged-in-chroot || echo helper-not-staged'` → Run as the agent command after entrypoint initialization and privilege drop, inside the chroot. helper-staged-in-chroot means the staged helper is executable at its chroot-visible path. helper-not-staged means the entrypoint did not stage it, so check the entrypoint warning from copy_claude_key_helper(). The probe reads only file metadata: it never opens ~/.claude.json or any credential file, prints no helper output, and exchanges no token.
+- **Action:** Use AWF source that includes copy_claude_key_helper() in containers/agent/lib/chroot-staging.sh (#12879), invoked before configure_claude_api_key in containers/agent/entrypoint.sh. If the failure persists on fixed source, collect the entrypoint line that reports whether the helper was staged and the exit message, and confirm the helper path in the Claude config is the /run/awf-lib path. Do not widen mounts, expose the host /usr to the agent, or hard-code a credential into a config file to work around the path.
+- **Related:** RT-006
+- **Provenance:** pull-request: Fix Claude API key helper path in chroot (https://github.com/github/gh-aw-firewall/pull/12879) · issue: apiKeyHelper path not rewritten to /run/awf-lib/get-claude-key.sh on UID 1000 self-hosted runners (closed by #12879) (https://github.com/github/gh-aw-firewall/issues/12654) · code: copy_claude_key_helper() stages the helper before Claude config is written (containers/agent/lib/chroot-staging.sh) · code: Calls copy_claude_key_helper before configure_claude_api_key in chroot mode (containers/agent/entrypoint.sh) · code: configure_claude_api_key() writes apiKeyHelper into ~/.claude.json and settings.json (containers/agent/lib/agent-config.sh) · test: Fresh and existing config cases, staging failure warning, and call ordering for copy_claude_key_helper (tests/entrypoint-phase-functions.test.sh)
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-12
 
 ## Boundary: network
 

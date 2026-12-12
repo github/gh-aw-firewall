@@ -13,7 +13,7 @@ export { NvxCgroupManager } from './cgroup';
 export type { NvxCgroupDependencies } from './cgroup';
 export {
   bindNvxNetworkPlan,
-  buildDirectOpenvmmArguments,
+  buildSupervisedNvxArguments,
   buildNvxPhase3dLaunchPlan,
   createNvxNetworkPlan,
 } from './launch-plan';

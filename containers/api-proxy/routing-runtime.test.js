@@ -729,9 +729,15 @@ describe('createProductionRoutingSession', () => {
     expect(fatalExit).toHaveBeenCalledWith(78);
   });
 
-  test('refuses to plan when a stale result already exists', async () => {
+  test.each([
+    ['selection.json', false],
+    ['failure.json', false],
+    ['runtime-failure.json', true],
+    ['complete.json', true],
+  ])('refuses to plan with stale %s', async (name, publishesFailure) => {
     const outputDir = makeOutputDir();
-    fs.writeFileSync(path.join(outputDir, 'selection.json'), JSON.stringify(SELECTION));
+    const stale = name === 'selection.json' ? SELECTION : { stale: true };
+    fs.writeFileSync(path.join(outputDir, name), JSON.stringify(stale));
     const createController = jest.fn(controllerReturning({ ok: true, selection: SELECTION }));
     const session = createProductionRoutingSession({ rawConfig: '{}', outputDir, createController });
 
@@ -741,7 +747,12 @@ describe('createProductionRoutingSession', () => {
     expect(result.ok).toBe(false);
     expect(result.failure.code).toBe('routing_contract_error');
     // The stale file stays authoritative rather than being overwritten.
-    expect(readResult(outputDir, 'selection.json')).toEqual(SELECTION);
+    expect(readResult(outputDir, name)).toEqual(stale);
+    if (publishesFailure) {
+      expect(readResult(outputDir, 'failure.json')).toEqual(result.failure);
+    } else if (name === 'selection.json') {
+      expect(fs.existsSync(path.join(outputDir, 'failure.json'))).toBe(false);
+    }
   });
 
   test('publishes a runtime failure raised after the selection', async () => {

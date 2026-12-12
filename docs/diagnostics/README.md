@@ -268,6 +268,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | A4 | runner | capsh, /bin/bash, or node missing inside the DinD chroot | workaround | [`findings/runner/A4.json`](./findings/runner/A4.json) |
 | B36 | runner | setup-uv paths under RUNNER_TEMP are unwritable with --env-all | fixed | [`findings/runner/B36.json`](./findings/runner/B36.json) |
 | B37 | runner | No-sudo self-hosted VM blocked by gh-aw compiler and setup commands | unresolved | [`findings/runner/B37.json`](./findings/runner/B37.json) |
+| B38 | runner | Claude Code apiKeyHelper exits 127 in chroot because config references the host path | fixed | [`findings/runner/B38.json`](./findings/runner/B38.json) |
 | C11 | runner | GHE.com installs fail with 401 when public github.com release and attestation lookups carry an enterprise token | fixed | [`findings/runner/C11.json`](./findings/runner/C11.json) |
 | RT-001 | runtime | Alternative container runtime rejects the AWF agent container configuration | needs-evidence | [`findings/runtime/RT-001.json`](./findings/runtime/RT-001.json) |
 | RT-002 | runtime | Cloud Hypervisor enclave storage inherits shared mount propagation | fixed | [`findings/runtime/RT-002.json`](./findings/runtime/RT-002.json) |
@@ -280,6 +281,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | RT-009 | runtime | Root-owned ~/.gradle blocks the Gradle wrapper lock on fresh agent homes | fixed | [`findings/runtime/RT-009.json`](./findings/runtime/RT-009.json) |
 | RT-010 | runtime | pnpm from pnpm/action-setup is not visible inside the Compose agent sandbox | workaround | [`findings/runtime/RT-010.json`](./findings/runtime/RT-010.json) |
 | RT-011 | runtime | Chromium Crashpad fails when the agent config home is read-only | fixed | [`findings/runtime/RT-011.json`](./findings/runtime/RT-011.json) |
+| RT-012 | runtime | Claude apiKeyHelper exits 127 in chroot when the config keeps a host-only helper path | needs-evidence | [`findings/runtime/RT-012.json`](./findings/runtime/RT-012.json) |
 | NET-001 | network | Squid denies a request because the domain is not in the allowlist | workaround | [`findings/network/NET-001.json`](./findings/network/NET-001.json) |
 | NET-002 | network | DNS resolution fails because the resolver is not in the trusted DNS server list | workaround | [`findings/network/NET-002.json`](./findings/network/NET-002.json) |
 | NET-003 | network | Custom provider upstream port is lost or rejected by Squid | fixed | [`findings/network/NET-003.json`](./findings/network/NET-003.json) |
@@ -340,6 +342,10 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | sudo -n fails removing root-owned /tmp/gh-aw during setup or cleanup | B37 | runner | unresolved |
 | Copilot or threat-detect installer calls sudo because the compiled command lacks --rootless | B37 | runner | unresolved |
 | MCP gateway or safeoutputs container cannot read runner-owned mode 0600 config | B37 | runner | unresolved |
+| apiKeyHelper failed: exited 127: /bin/sh: line 1: /usr/local/bin/get-claude-key.sh: No such file or directory | B38 | runner | fixed |
+| apiKeyHelper failed: exited 127 | B38 | runner | fixed |
+| Claude config files retain the host-only apiKeyHelper path even though the helper was copied to /run/awf-lib | B38 | runner | fixed |
+| Claude authentication fails in chroot on a self-hosted runner whose UID is already used by a container user | B38 | runner | fixed |
 | 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
 | Release provenance lookup failed | C11 | runner | fixed |
 | OCI runtime create failed | RT-001 | runtime | needs-evidence |
@@ -370,6 +376,8 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | corepack pnpm fails to download pnpm through the sandbox proxy | RT-010 | runtime | workaround |
 | Playwright or Chromium exits during startup before a page loads, with a Crashpad or database initialization error | RT-011 | runtime | fixed |
 | Chromium cannot create its default config database even though a temporary --user-data-dir was supplied | RT-011 | runtime | fixed |
+| Claude Code fails with 'apiKeyHelper failed: exited 127' and '/bin/sh: ... get-claude-key.sh: No such file or directory' inside chroot mode | RT-012 | runtime | needs-evidence |
+| The entrypoint reports the helper copied to /run/awf-lib, yet Claude's config still references /usr/local/bin/get-claude-key.sh | RT-012 | runtime | needs-evidence |
 | TCP_DENIED | NET-001 | network | workaround |
 | 403 Forbidden returned by the proxy for an outbound request | NET-001 | network | workaround |
 | curl: (56) Received HTTP code 403 from proxy after CONNECT | NET-001 | network | workaround |

@@ -59,7 +59,7 @@
 name: "Weekly Registry Refactorer"
 on:
   schedule:
-    - cron: "53 20 * * 3"  # Friendly format: weekly on wednesday (scattered)
+    - cron: "50 18 * * 3"  # Friendly format: weekly on wednesday (scattered)
   # skip-if-match: is:pr is:open author:app/copilot-swe-agent in:title "[weekly-architecture]" # Skip-if-match processed as search check in pre-activation job
   workflow_dispatch:
     inputs:

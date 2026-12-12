@@ -4,6 +4,7 @@ import {
   verifyNvxConfinement,
   type NvxConfinementVerifierDependencies,
 } from './confinement';
+import { resolveNvxHostPids } from './confinement-host-pids';
 import { verifyNvxCgroup } from './confinement-verify-cgroup';
 import {
   verifyNvxNamespaces,
@@ -137,7 +138,7 @@ function verificationOptions() {
       jailPath: '/mnt/awf-nvx-shares/workspace',
       mode: 'rw',
     }],
-    openvmmArguments: ['--paused', '--machine', 'microvm'],
+    nvxArguments: ['sandbox', 'run'],
   });
   return {
     openvmmPid: PID,
@@ -157,6 +158,51 @@ function verificationOptions() {
 }
 
 describe('NVX host confinement', () => {
+  describe('supervised readiness', () => {
+    const options = {
+      cgroupPath: CGROUP, launcherPid: LAUNCHER_PID, sandboxPid: 4210,
+      reportedPid: 2, startTimeTicks: 11111, nvxRoot: '/trusted',
+    };
+    const cgroupPids = `${PID}\n4210\n${LAUNCHER_PID}\n`;
+    const childStatus = `PPid:\t4210\nNSpid:\t${PID}\t2\n`;
+
+    it('translates the reported PID using only the run cgroup and verified executables', async () => {
+      const deps = dependencies({ cgroupPids, extraFiles: { [`/proc/${PID}/status`]: childStatus } });
+      await expect(resolveNvxHostPids(options, deps)).resolves.toEqual({
+        supervisorPid: 4210, openvmmPid: PID,
+      });
+
+      expect(deps.readFile).not.toHaveBeenCalledWith('/proc/2/status', 'utf8');
+    });
+
+    it('rejects a supervisor that does not match the trusted NVX executable', async () => {
+      const deps = dependencies({ cgroupPids, extraFiles: { [`/proc/${PID}/status`]: childStatus } });
+      const stat = deps.stat;
+      deps.stat = async (filePath) => filePath === '/proc/4210/exe'
+        ? { dev: 0n, ino: 9n }
+        : stat(filePath);
+      await expect(resolveNvxHostPids(options, deps)).rejects.toThrow(/trusted nvx executable/);
+    });
+
+    it.each([
+      { members: `${cgroupPids}9999\n` },
+      { status: `PPid:\t4200\nNSpid:\t${PID}\t2` },
+      { status: `PPid:\t4210\nNSpid:\t${PID}\t3` },
+      { status: `PPid:\t4210\nNSpid:\t${PID}` },
+      { ticks: 11112 },
+      { mismatch: true },
+    ])('rejects a mismatched ready identity %j', (change) => {
+      const deps = dependencies({
+        cgroupPids: change.members ?? cgroupPids,
+        executableIdentityMismatch: change.mismatch,
+        extraFiles: { [`/proc/${PID}/status`]: change.status ?? childStatus },
+      });
+      return expect(resolveNvxHostPids({
+        ...options, startTimeTicks: change.ticks ?? options.startTimeTicks,
+      }, deps)).rejects.toThrow(/NVX/);
+    });
+  });
+
   it('builds a shell-free namespace, filesystem-jail, and privilege-drop chain', () => {
     const result = buildNvxConstrainedLaunchCommand({
       tools: {
@@ -175,19 +221,20 @@ describe('NVX host confinement', () => {
         '/lib64',
         '/etc/ssl',
       ],
-      openvmmArguments: ['--paused', '--machine', 'microvm'],
+      nvxArguments: ['sandbox', 'run'],
     });
 
     expect(result.command).toBe('/usr/sbin/ip');
     expect(result.args).not.toContain('--preserve-fds');
     expect(result.args.find((argument) => argument.includes('import ctypes'))).toContain(
-      '[(os.fstat(fd), os.set_inheritable(fd, True)) for fd in (6, 7)]',
+      '[(os.fstat(fd), os.set_inheritable(fd, True)) for fd in (8, 9)]',
     );
     expect(result.args.slice(0, 4)).toEqual([
       'netns', 'exec', 'awfnvx-abc123', '/usr/bin/bwrap',
     ]);
     expect(result.args).toEqual(expect.arrayContaining([
       '--unshare-pid',
+      '--as-pid-1',
       '--unshare-ipc',
       '--block-fd', '3',
       '--json-status-fd', '4',
@@ -196,13 +243,14 @@ describe('NVX host confinement', () => {
       '--clearenv',
       '--setenv', 'TERM', 'dumb',
       '--setenv', 'HOME', '/nonexistent',
+      '--setenv', 'TMPDIR', '/run/awf-nvx',
       '--setenv', 'XDG_STATE_HOME', '/run/awf-nvx/state',
       '--dir', '/etc',
       '--dir', '/opt',
       '--dir', '/run',
       '--dev-bind', '/dev/kvm',
       '--ro-bind', `/var/lib/awf-nvx/runs/${RUN_ID}/resolv.conf`, '/etc/resolv.conf',
-      '--ro-bind', `/var/lib/awf-nvx/trusted-artifacts/run-${RUN_ID}`,
+      '--ro-bind', `/var/lib/awf-nvx/trusted-artifacts/run-${RUN_ID}/nvx`, '/opt/awf-nvx/bin/nvx',
       '--bind', `/var/lib/awf-nvx/runs/${RUN_ID}`,
       '--clear-groups',
       '--no-new-privs',
@@ -211,10 +259,8 @@ describe('NVX host confinement', () => {
       '--ambient-caps=-all',
       '/usr/bin/python3',
       '/run/openvmm-seccomp.bpf',
-      '/opt/awf-nvx/openvmm',
-      '--paused',
-      '--machine',
-      'microvm',
+      '/opt/awf-nvx/bin/nvx',
+      'sandbox', 'run',
     ]));
     expect(result.args).not.toContain('/dev/net/tun');
     expect(result.args).not.toContain('/bin/sh');
@@ -241,7 +287,7 @@ describe('NVX host confinement', () => {
       nvxRoot: `/var/lib/awf-nvx/trusted-artifacts/run-${RUN_ID}`,
       runDirectory: `/var/lib/awf-nvx/runs/${RUN_ID}`,
       systemReadOnlyPaths: ['/usr', '/home/runner'],
-      openvmmArguments: [],
+      nvxArguments: [],
     })).toThrow(/rejects system root/);
   });
 
@@ -255,7 +301,7 @@ describe('NVX host confinement', () => {
       namespaceName: 'awfnvx-test',
       identity: { uid: 1000, gid: 1001 },
       systemReadOnlyPaths: ['/usr', '/bin', '/lib', '/lib64', '/etc/ssl'],
-      openvmmArguments: [],
+      nvxArguments: [],
     };
     expect(() => buildNvxConstrainedLaunchCommand({
       ...baseOptions,
@@ -291,7 +337,7 @@ describe('NVX host confinement', () => {
         jailPath: '/mnt/awf-nvx-shares/workspace',
         mode: 'rw',
       }],
-      openvmmArguments: [],
+      nvxArguments: [],
     });
     expect(result.allowCallerMount).toBe(true);
     expect(result.args).toEqual(expect.arrayContaining([

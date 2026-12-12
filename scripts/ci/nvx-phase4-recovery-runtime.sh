@@ -117,7 +117,7 @@ jq -n '{
 runtime_args=()
 cleanup_root=
 if [ "$runtime" = nvx ]; then
-  : "${NVX_OPENVMM:?}" "${NVX_KERNEL:?}" "${NVX_INITRAMFS:?}" "${NVX_LAYER:?}"
+  : "${NVX_LAUNCHER:?}" "${NVX_OPENVMM:?}" "${NVX_KERNEL:?}" "${NVX_INITRAMFS:?}" "${NVX_LAYER:?}"
   : "${NVX_MANIFEST:?}" "${NVX_MANIFEST_BUNDLE:?}"
   cleanup_root=/var/lib/awf-nvx/cleanup
   runtime_args=(
@@ -296,7 +296,7 @@ if { [ "$runtime" = nvx ] && [ "$readiness" = true ] &&
 fi
 immutable_artifacts=true
 if [ "$runtime" = nvx ]; then
-  artifacts=("$NVX_OPENVMM" "$NVX_KERNEL" "$NVX_INITRAMFS" "$NVX_MANIFEST" "$NVX_MANIFEST_BUNDLE")
+  artifacts=("$NVX_LAUNCHER" "$NVX_OPENVMM" "$NVX_KERNEL" "$NVX_INITRAMFS" "$NVX_MANIFEST" "$NVX_MANIFEST_BUNDLE")
 else
   artifacts=(
     "$GH_AW_CLOUD_HYPERVISOR_BINARY" "$GH_AW_CLOUD_HYPERVISOR_KERNEL"

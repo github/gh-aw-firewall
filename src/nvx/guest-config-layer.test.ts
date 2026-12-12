@@ -37,24 +37,22 @@ describe('NvxGuestConfigLayer', () => {
       const source = await layer.stage();
       expect(chown).toHaveBeenCalledWith(path.join(source, 'etc/awf/nvx-run.sh'), 0, 0);
       expect(chown).toHaveBeenCalledWith(path.join(source, 'etc/hosts'), 0, 0);
-      expect(chown).toHaveBeenCalledWith(path.join(source, 'home'), 0, 0);
-      expect((await fs.stat(path.join(source, 'home'))).mode & 0o777).toBe(0o755);
       expect(chown).toHaveBeenCalledWith(
-        path.join(source, 'home/awf'),
+        path.join(source, '.awf-home'),
         process.getuid?.() ?? 1000,
         process.getgid?.() ?? 1000,
       );
-      expect((await fs.stat(path.join(source, 'home/awf'))).mode & 0o777).toBe(0o700);
+      expect((await fs.stat(path.join(source, '.awf-home'))).mode & 0o777).toBe(0o700);
       await expect(fs.readFile(path.join(source, 'etc/awf/nvx-run.sh'), 'utf8'))
         .resolves.toContain('exec true');
-      await expect(fs.readFile(path.join(source, 'home/awf/.npm/cache'), 'utf8'))
+      await expect(fs.readFile(path.join(source, '.awf-home/.npm/cache'), 'utf8'))
         .resolves.toBe('allowed');
       const copiedCacheDirectory = await fs.stat(
-        path.join(source, 'home/awf/.cache/copilot'),
+        path.join(source, '.awf-home/.cache/copilot'),
       );
       expect(copiedCacheDirectory.mode & 0o700).toBe(0o700);
       const copiedCacheFile = await fs.stat(
-        path.join(source, 'home/awf/.cache/copilot/state'),
+        path.join(source, '.awf-home/.cache/copilot/state'),
       );
       expect(copiedCacheFile.mode & 0o600).toBe(0o600);
       await expect(fs.readFile(path.join(source, 'etc/hosts'), 'utf8'))
@@ -62,16 +60,16 @@ describe('NvxGuestConfigLayer', () => {
           '127.0.0.1 localhost\n::1 localhost\n' +
             '172.30.0.30 api-proxy\n172.30.0.30 api.githubcopilot.com\n',
         );
-      await expect(fs.lstat(path.join(source, 'home/awf/.config/gh')))
+      await expect(fs.lstat(path.join(source, '.awf-home/.config/gh')))
         .rejects.toMatchObject({ code: 'ENOENT' });
-      await expect(fs.lstat(path.join(source, 'home/awf/.azure/credentials')))
+      await expect(fs.lstat(path.join(source, '.awf-home/.azure/credentials')))
         .rejects.toMatchObject({ code: 'ENOENT' });
       const stagingRoot = await fs.stat(path.dirname(source));
       expect(stagingRoot.mode & 0o777).toBe(0o700);
       await expect(fs.lstat(path.join(source, 'workspace'))).rejects.toMatchObject({
         code: 'ENOENT',
       });
-      await expect(fs.lstat(path.join(source, 'home/awf/.ssh'))).rejects.toMatchObject({
+      await expect(fs.lstat(path.join(source, '.awf-home/.ssh'))).rejects.toMatchObject({
         code: 'ENOENT',
       });
     } finally {

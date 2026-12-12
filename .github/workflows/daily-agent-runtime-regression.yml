@@ -253,6 +253,8 @@ jobs:
               "@github/copilot@$1" "@openai/codex@$2" "@anthropic-ai/claude-code@$3"
             printf "runner:x:%s:%s:runner:/home/awf:/bin/bash\n" "$4" "$5" >> /etc/passwd
             printf "runner:x:%s:\n" "$5" >> /etc/group
+            mkdir -p /home/awf
+            chown "$4:$5" /home/awf
           ' -- "$COPILOT_VERSION" "$CODEX_VERSION" "$CLAUDE_VERSION" "$(id -u)" "$(id -g)")
           trap 'docker rm -f "$container"' EXIT
           docker start --attach "$container"

@@ -48,6 +48,7 @@ test('contracts and declarations load with translators from the actual Docker CO
       'fallback-origin', 'fallback-candidate-selection',
       'upstream-response-buffering', 'upstream-response-transforms',
       'tier-model-selector', 'tier-selector-validation',
+      'tier-selector-discovery', 'tier-selector-router',
       'tier-selector-ranking', 'tier-selector-proxy-auto',
     ]) {
       expect(fs.existsSync(path.join(root, `${name}.js`))).toBe(true);

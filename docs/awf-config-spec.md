@@ -336,7 +336,7 @@ for shell and GitHub Actions examples.
 - `security.difcProxy.caCert` → `--difc-proxy-ca-cert`
 - `container.memoryLimit` → `--memory-limit`
 - `container.pidsLimit` → `--pids-limit`
-- `container.agentTimeout` → `--agent-timeout`
+- `container.agentTimeout` → `--agent-timeout` *(no limit by default except NVX preview, whose current launcher imposes a 24-hour limit when omitted)*
 - `container.enableDind` → `--enable-dind`
 - `container.workDir` → `--work-dir`
 - `container.containerWorkDir` → `--container-workdir`
@@ -381,7 +381,7 @@ for shell and GitHub Actions examples.
 - `nvx.artifactManifestPath` → `--nvx-artifact-manifest` *(required)*
 - `nvx.artifactManifestBundlePath` → `--nvx-artifact-manifest-bundle` *(required)*
 - `nvx.signerWorkflow` → `--nvx-signer-workflow`
-- `nvx.openvmmPath` → `--nvx-openvmm` *(required)*
+- `nvx.openvmmPath` → `--nvx-openvmm` *(required; the trusted, attested `nvx` executable must be in the same directory as `openvmm`)*
 - `nvx.kernelPath` → `--nvx-kernel` *(required)*
 - `nvx.initramfsPath` → `--nvx-initramfs` *(required)*
 - `nvx.memoryMib` → `--nvx-memory-mib` *(default 512)*

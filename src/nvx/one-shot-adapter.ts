@@ -5,9 +5,9 @@ import { writeWithBackpressure } from '../stream-utils';
 import type { NvxFilesystemBundle } from './filesystem-builder';
 import type { NvxOneShotOutcome } from './outcome';
 import type { NvxLiveMount } from './live-mount-policy';
+import type { NvxTerminalStatus } from './supervised-status';
 import {
   buildNvxHostEnvironment,
-  buildNvxKernelCommandLine,
   buildNvxOneShotArguments,
 } from './one-shot-arguments';
 import {
@@ -31,10 +31,7 @@ import {
 
 export {
   appendMountArguments,
-  buildNvxKernelCommandLine,
   buildNvxOneShotArguments,
-  nvxShareName,
-  usesNvxAggregateMount,
 } from './one-shot-arguments';
 export {
   NVX_ONE_SHOT_CPU_PROFILE,
@@ -127,7 +124,6 @@ export class NvxPreparedExecution {
       outcomePath = path.join(request.filesystem.runDirectory, 'outcome.json'),
     ): Promise<NvxPreparedExecution> {
       validateNvxExecutionRequest(request);
-      buildNvxKernelCommandLine(request);
       await verifyFilesystemBundle(request.filesystem);
       await assertNewOutcomePath(outcomePath, request.filesystem.runDirectory);
       const rawTailBytes = request.rawTailBytes ?? NVX_DEFAULT_RAW_TAIL_BYTES;
@@ -151,7 +147,10 @@ export class NvxPreparedExecution {
       }
     }
 
-    async finish(processResult: NvxProcessResult): Promise<NvxOneShotExecutionResult> {
+    async finish(
+      processResult: NvxProcessResult,
+      terminal?: NvxTerminalStatus,
+    ): Promise<NvxOneShotExecutionResult> {
       if (this.request.stdout) {
         await writeWithBackpressure(this.request.stdout, this.stdoutFilter.finish());
       }
@@ -175,6 +174,23 @@ export class NvxPreparedExecution {
           category: 'cancelled',
           signal: processResult.signal,
           timedOut: false,
+          rawStdoutTail: this.stdoutTail.value(),
+          rawStderrTail: this.stderrTail.value(),
+        };
+      }
+      if (terminal) {
+        if (processResult.signal !== null || processResult.exitCode !== terminal.exitCode) {
+          throw new NvxOneShotExecutionError(
+            `NVX terminal status ${terminal.exitCode} disagrees with launcher exit ${processResult.exitCode}`,
+            'outcome-mismatch',
+            this.stdoutTail.value(),
+            this.stderrTail.value(),
+          );
+        }
+        return {
+          ...terminal,
+          signal: null,
+          timedOut: terminal.category === 'timeout',
           rawStdoutTail: this.stdoutTail.value(),
           rawStderrTail: this.stderrTail.value(),
         };
@@ -237,11 +253,7 @@ const defaultDependencies: NvxOneShotAdapterDependencies = {
 };
 
 /**
- * Packaged `nvx-rs sandbox run` transport retained for contract tests.
- *
- * Direct OpenVMM launches reuse NvxPreparedExecution so validation, filtered
- * output, timeout/cancellation results, and structured outcome checks stay
- * identical while applying their own host confinement.
+ * Unsupervised report-based transport retained for contract tests.
  */
 export class NvxOneShotAdapter {
   constructor(
@@ -249,7 +261,7 @@ export class NvxOneShotAdapter {
   ) {}
 
   async execute(request: NvxOneShotExecutionRequest): Promise<NvxOneShotExecutionResult> {
-    const nvxBinary = path.join(request.nvxRoot, 'bin', 'nvx-rs');
+    const nvxBinary = path.join(request.nvxRoot, 'bin', 'nvx');
     await assertRegularFile(nvxBinary, 'NVX launcher');
     const outcomePath = path.join(request.filesystem.runDirectory, 'outcome.json');
     const execution = await NvxPreparedExecution.create(request, outcomePath);

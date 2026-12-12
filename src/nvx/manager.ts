@@ -39,7 +39,7 @@ import {
   type NvxRuntimeToolPaths,
   type NvxVmmIdentity,
 } from './runtime-lifecycle';
-import { DirectOpenvmmLaunchExecutor } from './launch-executor';
+import { SupervisedNvxLaunchExecutor } from './launch-executor';
 import { prepareNvxRun } from './manager-setup';
 import { launchNvxRun } from './manager-launch';
 
@@ -140,7 +140,7 @@ export function createDefaultNvxManagerDependencies(): NvxManagerDependencies {
       observer,
     ),
     createCgroup: (cgroupPath, limits) => new NvxCgroupManager(cgroupPath, limits),
-    launchExecutor: new DirectOpenvmmLaunchExecutor(),
+    launchExecutor: new SupervisedNvxLaunchExecutor(),
     verifyConfinement: verifyNvxConfinement,
     copyFile: fs.copyFile,
     chmod: fs.chmod,
