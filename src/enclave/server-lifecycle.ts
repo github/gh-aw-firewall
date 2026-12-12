@@ -162,13 +162,13 @@ async function startExpiryWatchdog(
 ): Promise<ChildProcess> {
   const seconds = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
   const watchdogScript = `
-const { execaSync } = require('execa');
-const grace = Number(process.argv[2]);
-const seconds = Number(process.argv[3]);
-const docker = process.argv[4];
-const endpoint = process.argv[5];
-const runId = process.argv[6];
-const expiresAt = process.argv[7];
+const { spawnSync } = require('child_process');
+const grace = Number(process.argv[1]);
+const seconds = Number(process.argv[2]);
+const docker = process.argv[3];
+const endpoint = process.argv[4];
+const runId = process.argv[5];
+const expiresAt = process.argv[6];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 (async () => {
   process.stdout.write('READY');
@@ -177,19 +177,19 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   while (true) {
     let found = 0;
     try {
-      const listed = execaSync(docker, [
+      const listed = spawnSync(docker, [
         '--host', endpoint,
         'ps', '-aq', '--no-trunc',
         '--filter', 'label=awf.enclave.server=true',
         '--filter', \`label=awf.enclave.run=\${runId}\`,
         '--filter', \`label=awf.enclave.expires-at=\${expiresAt}\`,
-      ], { reject: false });
-      if (listed.exitCode === 0) {
-        const ids = listed.stdout.split(/\\s+/).filter(Boolean);
+      ], { encoding: 'utf8' });
+      if (listed.status === 0) {
+        const ids = (listed.stdout || '').split(/\\s+/).filter(Boolean);
         for (const id of ids) {
           if (!/^[0-9a-f]+$/.test(id)) continue;
           found = 1;
-          execaSync(docker, ['--host', endpoint, 'rm', '-f', id], { reject: false });
+          spawnSync(docker, ['--host', endpoint, 'rm', '-f', id]);
         }
       }
     } catch {}

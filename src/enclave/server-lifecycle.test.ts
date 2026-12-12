@@ -189,11 +189,12 @@ describe('server enclave lifecycle', () => {
       .toEqual({});
 
     const watchdogCall = spawn.mock.calls[0];
-    expect(watchdogCall[0]).toBe('sh');
+    expect(watchdogCall[0]).toBe(process.execPath);
+    expect(watchdogCall[1][0]).toBe('-e');
     expect(watchdogCall[1][1]).toContain('--no-trunc');
     expect(watchdogCall[1]).toEqual(expect.arrayContaining([
-      expect.stringContaining('while :; do'),
-      'awf-server-expiry',
+      expect.stringContaining('while (true)'),
+      '300',
       expect.any(String),
       'docker',
       'unix:///var/run/docker.sock',
