@@ -53,6 +53,28 @@ Cloud Hypervisor exposes its lifecycle API over a Unix domain socket. AWF uses
 the `/api/v1` endpoints needed to create, boot, inspect, shut down, and delete a
 VM. Every API request has a bounded timeout and response-size limit.
 
+### Proposed Testcontainers support
+
+Cloud Hypervisor is a candidate for this feature because it already gives each
+run a guest kernel and keeps Squid on the host. The preview does **not** provision
+a guest Docker daemon. The [QEMU/KVM experiment in issue #13092](https://github.com/github/gh-aw-firewall/issues/13092#issuecomment-7630115045)
+demonstrated Testcontainers with a separately managed guest and explicit host
+port forwarding; it did not test the AWF Cloud Hypervisor backend.
+
+Before calling this supported, a GitHub-hosted Ubuntu x86_64 KVM test should
+demonstrate all of the following in the same AWF run:
+
+- The agent uses a fresh guest-local Docker daemon. Neither the daemon nor a
+  privileged child can access the runner's socket, disks or credentials.
+- Testcontainers starts a service and the agent gets a response on its
+  dynamically assigned port without opening ports on the runner.
+- Ryuk removes abandoned test resources, and AWF discards the daemon and its
+  writable state on teardown, including after a cancelled run.
+- Host-side enforcement applies the workflow's `network.allowed` policy to
+  both registry pulls by the daemon and requests from child containers. Test
+  an allowed and an unlisted destination for each; direct connections must
+  remain blocked even if the guest ignores its proxy settings.
+
 ## Host components
 
 Host tools must be root-owned, non-writable regular executables with trusted,
