@@ -133,10 +133,10 @@ export async function stageEnclavePrivateState(
       logger.info(`Enclaves: staged ${staging.seeds.length} immutable seed(s); staging credential discarded.`);
     });
   } else {
-    // Dynamic-only: no clone, no seed catalog, not even an empty one. The
+    // Dynamic-only and server runs have no seed catalog, not even an empty one. The
     // broker mounts neither /awf/seed nor a seed map, and never sees a job
     // token.
-    logger.info('Enclaves: dynamic-only entry; no repository seed is cloned, staged, or mounted.');
+    logger.info('Enclaves: no repository seed is cloned, staged, or mounted.');
   }
   await storageChecks.check('capability-staging', () =>
     writeExclusive(paths.capabilityPath, `${env[ENCLAVE_MCP_CAPABILITY_ENV]}\n`, 0o600));

@@ -197,6 +197,29 @@ async function prepareToleratingPrivateRootIo(
 describe('prepareEnclaves fail-closed preflight', () => {
   let workDir: string;
 
+  it('removes a failed server VM without staging seeds or retrying with a shared kernel', async () => {
+    const image = `ghcr.io/example/service@sha256:${'b'.repeat(64)}`;
+    const wrapper = config(workDir, [{ server: { image, port: 3000, healthcheck: '/health' } }]);
+    const id = 'c'.repeat(64);
+    mockExeca.mockResolvedValueOnce({ exitCode: 0, stdout: '0' })
+      .mockResolvedValueOnce({ exitCode: 0, stdout: id })
+      .mockRejectedValueOnce(new Error('Kata shim unavailable'));
+    const clone = jest.fn();
+    await expect(prepareEnclaves(wrapper, {
+      env: enclaveEnv({ GH_TOKEN: undefined }),
+      assertPrimaryAvailable: async () => undefined,
+      gitRunner: clone,
+    })).rejects.toThrow('Kata shim unavailable');
+    expect(clone).not.toHaveBeenCalled();
+    expect(mockExeca.mock.calls.map(([, args]) => args)).toEqual([
+      expect.arrayContaining(['image', 'inspect', image]),
+      expect.arrayContaining(['create', 'io.containerd.kata-clh.v2', '--network', 'none', '--read-only', image]),
+      ['start', id],
+      ['rm', '-fv', id],
+    ]);
+    expect(fs.existsSync(resolveEnclavePaths(workDir).seedMapPath)).toBe(false);
+  });
+
   beforeEach(() => {
     mockExeca.mockReset();
     mockExeca.mockResolvedValue({ exitCode: 0, stdout: '' });

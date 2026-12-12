@@ -1,3 +1,4 @@
+import { isUtf8 } from 'buffer';
 import { createHash } from 'crypto';
 import * as http from 'http';
 import type { Duplex } from 'stream';
@@ -25,6 +26,7 @@ interface Response {
   status: number;
   headers: http.IncomingHttpHeaders;
   body: string;
+  bodyEncoding?: 'base64';
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -138,7 +140,13 @@ export class ServerHttpBroker {
         if (!this.config.receipts) return response;
         return {
           ...response,
-          receipt: { image: this.config.image, requestSha256: digest(initial), responseSha256: digest(response) },
+          receipt: {
+            image: this.config.image,
+            method: initial.method,
+            status: response.status,
+            requestSha256: digest(initial),
+            responseSha256: digest(response),
+          },
         };
       }
       if (redirect === 'error' || redirects >= maxRedirects) throw new Error('Server redirect denied');
@@ -181,7 +189,12 @@ export class ServerHttpBroker {
         });
         res.on('end', () => {
           clearTimeout(timer);
-          resolve({ status: res.statusCode!, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') });
+          const body = Buffer.concat(chunks);
+          resolve({
+            status: res.statusCode!,
+            headers: res.headers,
+            ...(isUtf8(body) ? { body: body.toString('utf8') } : { body: body.toString('base64'), bodyEncoding: 'base64' }),
+          });
           req.destroy();
         });
       });

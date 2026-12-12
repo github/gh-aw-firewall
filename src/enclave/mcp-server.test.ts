@@ -313,6 +313,23 @@ describe('server enclave MCP tool', () => {
     expect(received).toHaveBeenCalledWith('POST', '/request', undefined, args);
   });
 
+  it.each([true, false])('audits only the optional HTTP receipt (enabled=%s)', async enabled => {
+    const lifecycle = jest.fn();
+    const receipt = { image: 'service', requestSha256: 'a'.repeat(64), responseSha256: 'b'.repeat(64) };
+    const args = { path: '/private', headers: { 'x-id': 'private-id' }, body: 'request data' };
+    broker.once('request', (_req, res) => res.end(JSON.stringify({
+      status: 200, headers: { 'x-result': 'private-value' }, body: 'response data',
+      ...(enabled && { receipt }),
+    })));
+    await dispatchJsonRpc(rpc('tools/call', { name, arguments: args }), {
+      ...deps, diagnosticAudit: { lifecycle },
+    });
+    expect(lifecycle.mock.calls).toEqual([
+      ['tool-admission', { status: 'admitted', executorKind: 'server', oversized: false }],
+      ...(enabled ? [['server-http-receipt', receipt]] : []),
+    ]);
+  });
+
   it('bounds the complete UTF-8 request and response and hides malformed replies', async () => {
     const error = { result: { isError: true, structuredContent: { status: 'error' } } };
     const received = jest.fn((_req: http.IncomingMessage, res: http.ServerResponse) => res.end('invalid'));

@@ -14,7 +14,7 @@ const redirect = (location: string): string =>
   `HTTP/1.1 303 See Other\r\nLocation: ${location}\r\nContent-Length: 0\r\n\r\n`;
 
 // Match the broker's child-process transport, not a net.Socket.
-function fixture(replies: string[], options: Partial<EnclaveServerExecutorConfig> = {}) {
+function fixture(replies: (string | Buffer)[], options: Partial<EnclaveServerExecutorConfig> = {}) {
   const requests: string[][] = [];
   const connect = jest.fn((_timeoutMs: number) => {
     const readable = new PassThrough();
@@ -42,13 +42,26 @@ describe('ServerHttpBroker', () => {
     expect(raw).toContain('x-name: value\r\n');
     expect(raw).toContain('content-length: 2\r\n');
     expect(raw).toMatch(/\r\n\r\né$/);
+    expect(result).not.toHaveProperty('bodyEncoding');
     expect(result).toMatchObject({
       status: 200, headers: { 'content-length': '2' }, body: 'ok',
       receipt: {
         image: config.image,
+        method: 'POST',
+        status: 200,
         requestSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
         responseSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
       },
+    });
+  });
+
+  it('preserves non-UTF8 response bytes and records the final status after redirects', async () => {
+    const bytes = Buffer.from([0xff, 0x00, 0x80]);
+    const reply = Buffer.concat([Buffer.from('HTTP/1.1 201 Created\r\nContent-Length: 3\r\n\r\n'), bytes]);
+    const { broker } = fixture([redirect('/result'), reply], { receipts: true });
+    await expect(broker.request({ path: '/', method: 'POST', redirect: 'follow' })).resolves.toMatchObject({
+      body: bytes.toString('base64'), bodyEncoding: 'base64',
+      receipt: { method: 'POST', status: 201 },
     });
   });
 

@@ -302,7 +302,12 @@ async function dispatchJsonRpc(message, deps) {
         status: 'admitted', executorKind: TOOL_EXECUTOR_KINDS[name], oversized: tooLarge === true,
       });
       if (name === serverTool.name) {
-        return rpcResult(message.id, await handlers[name].handle(request, deps.signal));
+        const result = await handlers[name].handle(request, deps.signal);
+        const receipt = result.structuredContent?.receipt;
+        if (!result.isError && receipt) {
+          deps.diagnosticAudit?.lifecycle('server-http-receipt', receipt);
+        }
+        return rpcResult(message.id, result);
       }
       return rpcResult(message.id, await handlerCall(handlers[name], request, deps.signal));
     } finally {
