@@ -275,6 +275,11 @@ export class CloudHypervisorManager {
     if (this.launchReport) await this.launchReport.check('vm-boot', () => client.vmBoot());
     else await client.vmBoot();
     this.state.instanceStarted = true;
+    if (this.workloadProfile.kind === 'server-enclave') {
+      if (!this.state.vmmIdentity) throw new Error('Cloud Hypervisor server identity is missing');
+      await this.state.vmmIdentity.validateOwnedPaths([this.paths.vsockSocketPath]);
+      return;
+    }
     const guestConfig = this.workloadProfile.guest;
     if (guestConfig) {
       const identity = this.state.vmmIdentity;

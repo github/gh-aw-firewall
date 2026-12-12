@@ -3901,31 +3901,52 @@ enclaves:
     timeout: 600
 ```
 
-The example shows the default limits and lifetime in seconds. The default
-`cloud-hypervisor` runtime requires a local Linux Docker daemon, KVM and the
-Kata Cloud Hypervisor shim (`io.containerd.kata-clh.v2`). This is independent of
-AWF's primary VM runtime. A missing shim fails startup. For a shared-kernel
-test, explicitly select `docker` (runc); AWF never downgrades automatically.
-Both modes require static BusyBox at `/usr/bin/busybox` on the daemon host.
+The example shows the default limits and lifetime in seconds. For the default
+`cloud-hypervisor` runtime, configure the top-level `cloudHypervisor` preview
+with the attested primary kernel, rootfs, server-capable `awf-supervisor`, VMM
+and manifest from the same release. This applies even with a Docker primary.
+Use an eligible Linux x86-64 KVM runner with a local Docker daemon. AWF verifies
+the boot artifacts and fails closed; it never switches to Docker execution.
+
+Docker pulls and exports the pinned Linux/amd64 image **without starting it**.
+AWF attaches the export and execution metadata as a second read-only disk.
+Guest init unpacks the filesystem in guest RAM, remounts it read-only, brings
+up only loopback, and runs `Entrypoint` followed by `Cmd` with the image's
+`Env`, `WorkingDir` and `User`. Omitted or root identities use 65534; use an
+explicit nonzero `UID:GID` to control both. The workload runs without Linux
+capabilities, with no new privileges and an `RLIMIT_NPROC` process limit.
+The VM has no NIC or host filesystem shares. The broker connects over vsock
+to a guest relay fixed to `127.0.0.1:<port>`.
+
+Set `memory_limit` to 256–8192 whole MiB including the guest OS and image.
+The image size, exported tar and each `tmpfs_limit` must individually fit
+within half that budget. Allow extra room for filesystem metadata and the
+running service. `cpu_limit` accepts 0.01–8 CPUs; AWF rounds up to whole
+vCPUs and enforces the fractional quota on the VMM cgroup.
+
+For shared-kernel execution, explicitly select `docker` (runc). Only this
+backend requires static BusyBox at `/usr/bin/busybox` on the daemon host.
 Docker contexts must select a Unix socket. A direct `DOCKER_HOST` may instead
-select a loopback TCP endpoint without TLS; TLS-dependent TCP endpoints are
+select a loopback TCP endpoint without TLS for Docker execution; TLS-dependent TCP endpoints are
 not supported.
 
-AWF starts a read-only container with no external network, published port,
+Both backends provide a read-only root with no external network, published port,
 workspace, repository, Docker socket or runner credentials. Images declaring
 `VOLUME` are rejected; use memory, the private `/tmp` tmpfs, or optional
 `writable_paths` (up to 8 absolute non-system paths mounted as private,
-ephemeral, `noexec` tmpfs volumes, each sized by `limits.tmpfs_limit`, default
-`64m`) for state. The only host file mounted is the read-only BusyBox relay.
-The broker uses a private Unix socket to ask AWF to carry HTTP over
-`docker exec` standard I/O to the configured guest loopback port. The service
+ephemeral, `noexec,nosuid,nodev` tmpfs volumes, each sized by `limits.tmpfs_limit`, default
+`64m`) for state. Only Docker execution mounts the read-only BusyBox relay
+and uses `docker exec` standard I/O instead of vsock. Both transports use
+the same private broker socket, request limits and receipts. The service
 must answer a GET to `healthcheck` with 2xx within `readiness_timeout` seconds
 (default 30, maximum 300, capped by `timeout`). Readiness probes do not count
 against the request quota. The lifetime includes startup. AWF removes the
 instance at expiry or job cleanup; start a new run for clean state. A separate
 watchdog retries expiry cleanup if AWF exits unexpectedly. If the watchdog is
 itself terminated (for example by a host reboot), a later server-enclave startup
-reconciles expired instances using Docker labels.
+reconciles expired containers using Docker labels. Cloud Hypervisor also
+records the VMM identity, disks and sockets in its durable cleanup registry
+for recovery by the watchdog or the next VM startup.
 
 Configure the trusted gateway (§14.3) to expose only `enclave_http_request`.
 For example, call it with:

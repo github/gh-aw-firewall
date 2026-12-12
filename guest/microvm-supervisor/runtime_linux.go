@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -116,13 +117,19 @@ func runSupervisor() error {
 		if err := mountProc(); err != nil {
 			return err
 		}
-		if err := mountDevpts(); err != nil {
-			return err
-		}
 	}
 	cmdline, err := os.ReadFile("/proc/cmdline")
 	if err != nil {
 		return fmt.Errorf("read kernel command line: %w", err)
+	}
+	if os.Getpid() == 1 {
+		if slices.Contains(strings.Fields(string(cmdline)), "awf.server=1") {
+			defer syscall.Reboot(syscall.LINUX_REBOOT_CMD_POWER_OFF)
+			return runServer()
+		}
+		if err := mountDevpts(); err != nil {
+			return err
+		}
 	}
 	return runSupervisorWithCmdline(string(cmdline), listenVsock)
 }

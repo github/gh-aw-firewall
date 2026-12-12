@@ -12,6 +12,11 @@ import { isLoopbackTcpDockerHostUri } from '../option-parsers';
 import type { WrapperConfig } from '../types';
 import type { EnclaveServerExecutorConfig } from '../types/enclave-options';
 import { readEnclaveRunId, type EnclavePaths } from './paths';
+import type { CloudHypervisorHostToolPaths } from '../cloud-hypervisor/preflight';
+import { startServerVm } from './server-cloud-hypervisor';
+import { stageServerImage } from './server-oci';
+import { validateEnclaveServer } from './preflight-server';
+export { DurableCloudHypervisorCleanupRegistry } from '../cloud-hypervisor/cleanup-registry';
 import {
   ServerHttpBroker, ServerHttpBrokerError, type ServerHttpBrokerErrorReason, type ServerHttpConnectResult,
 } from './server-http';
@@ -159,6 +164,7 @@ async function startExpiryWatchdog(
   runId: string,
   expiresAt: number,
   target: DockerTarget,
+  tools?: CloudHypervisorHostToolPaths,
 ): Promise<ChildProcess> {
   const seconds = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
   const watchdogScript = `
@@ -169,12 +175,20 @@ const docker = process.argv[3];
 const endpoint = process.argv[4];
 const runId = process.argv[5];
 const expiresAt = process.argv[6];
+const owner = Number(process.argv[7]);
+const tools = process.argv[8] && JSON.parse(process.argv[8]);
+const registry = tools && new (require(process.argv[9]).DurableCloudHypervisorCleanupRegistry)();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 (async () => {
   process.stdout.write('READY');
-  if (seconds > 0) await sleep(seconds * 1000);
+  if (registry) {
+    while (process.ppid === owner && Date.now() < Number(expiresAt)) await sleep(1000);
+  } else if (seconds > 0) await sleep(seconds * 1000);
   let empty = 0;
   while (true) {
+    if (registry && process.ppid !== owner) {
+      try { await registry.reapPending(tools.ip, tools.umount, tools); } catch {}
+    }
     let found = 0;
     try {
       const listed = spawnSync(docker, [
@@ -212,6 +226,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     target.endpoint,
     runId,
     String(expiresAt),
+    ...(tools ? [String(process.pid), JSON.stringify(tools), __filename] : []),
   ], {
     detached: true,
     env: watchdogEnv(target),
@@ -388,7 +403,7 @@ async function createContainer(
   const { stdout: id } = await execa(getAwfDockerBinary(), dockerArgs(target, [
     'create', '--pull=never', '--label', `awf.enclave.run=${runId}`, '--label', `${serverLabel}=true`,
     '--label', `${expiryLabel}=${expiresAt}`,
-    '--runtime', config.runtime === 'docker' ? 'runc' : 'io.containerd.kata-clh.v2',
+    '--runtime', 'runc',
     '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
     '--no-healthcheck', '--log-driver', 'none', ...tmpfsArgs,
     '--memory', config.memoryLimit, '--memory-swap', config.memoryLimit,
@@ -403,6 +418,11 @@ export async function startServerEnclave(config: WrapperConfig, paths: EnclavePa
   const server = config.enclaves?.server;
   const runId = readEnclaveRunId(paths);
   if (!server?.enabled || !runId || active.has(config.workDir)) throw new Error('Invalid server enclave run');
+  if (server.runtime !== 'docker') {
+    const errors: string[] = [];
+    validateEnclaveServer(server, errors);
+    if (errors.length) throw new Error(errors.join('; '));
+  }
   if (config.dockerHostPathPrefix && config.dockerHostPathPrefix !== '/') {
     throw new Error('Server enclaves require a local Docker daemon');
   }
@@ -417,6 +437,7 @@ export async function startServerEnclave(config: WrapperConfig, paths: EnclavePa
   writeMetadata(paths, metadata);
   let target: DockerTarget | undefined;
   let watchdog: ChildProcess | undefined;
+  let vm: Awaited<ReturnType<typeof startServerVm>> | undefined;
   let createAttempted = false;
   const stop = () => {
     stopping ??= (async () => {
@@ -427,6 +448,7 @@ export async function startServerEnclave(config: WrapperConfig, paths: EnclavePa
       if (socket?.listening) socket.close();
       socket?.closeAllConnections();
       const id = await creating.catch(() => undefined);
+      await vm?.stop();
       if (id && target) {
         const removed = await execa(getAwfDockerBinary(), dockerArgs(target, ['rm', '-fv', id], dockerConfig), {
           env: dockerEnv(target), reject: false, timeout: 30_000,
@@ -444,25 +466,43 @@ export async function startServerEnclave(config: WrapperConfig, paths: EnclavePa
     void stopping.finally(() => active.delete(config.workDir)).catch(() => undefined);
     return stopping;
   };
-  const creating: Promise<string> = (async () => {
-    target = await resolveDockerTarget(expiresAt);
+  const checkActive = () => {
     if (stopping || Date.now() >= expiresAt) throw new Error('Server enclave TTL expired during startup');
-    // Arm before create: if AWF dies after Docker allocates the container,
-    // the independent process discovers it by its run/expiry labels.
-    watchdog = await startExpiryWatchdog(runId, expiresAt, target);
+    if (watchdog) assertExpiryWatchdogRunning(watchdog);
+  };
+  const arm = async (tools?: CloudHypervisorHostToolPaths) => {
+    watchdog = await startExpiryWatchdog(runId, expiresAt, target!, tools);
     watchdog.once('exit', () => {
       if (Date.now() < expiresAt && !stopping) {
         void stop().catch(() => logger.error('Server enclave watchdog failure cleanup failed'));
       }
     });
-    assertExpiryWatchdogRunning(watchdog);
-    if (stopping || Date.now() >= expiresAt) throw new Error('Server enclave TTL expired during startup');
-    await sweepExpiredServerContainers(target, expiresAt);
-    if (stopping || Date.now() >= expiresAt) throw new Error('Server enclave TTL expired during startup');
-    await prepareImage(server, target, expiresAt);
-    if (stopping || Date.now() >= expiresAt) throw new Error('Server enclave TTL expired during startup');
-    remainingTimeout(expiresAt, 30_000);
-    assertExpiryWatchdogRunning(watchdog);
+    checkActive();
+    await sweepExpiredServerContainers(target!, expiresAt);
+    checkActive();
+    await prepareImage(server, target!, expiresAt);
+    checkActive();
+  };
+  const creating = (async () => {
+    target = await resolveDockerTarget(expiresAt);
+    checkActive();
+    if (server.runtime === 'cloud-hypervisor') {
+      vm = await startServerVm(config, runId, arm, async destination => {
+        checkActive();
+        createAttempted = true;
+        await stageServerImage(server, destination, async args => {
+          const { stdout } = await execa(getAwfDockerBinary(), dockerArgs(target!, args, dockerConfig), {
+            env: dockerEnv(target!), timeout: args[0] === 'rm' ? 5_000 : remainingTimeout(expiresAt, 120_000),
+          });
+          return stdout;
+        }, expiresAt, ['--label', `awf.enclave.run=${runId}`, '--label', `${serverLabel}=true`,
+          '--label', `${expiryLabel}=${expiresAt}`]);
+        createAttempted = false;
+        checkActive();
+      }, checkActive);
+      return undefined;
+    }
+    await arm();
     createAttempted = true;
     const id = await createContainer(server, runId, expiresAt, dockerConfig, target, expiresAt);
     metadata.containerId = id;
@@ -479,11 +519,19 @@ export async function startServerEnclave(config: WrapperConfig, paths: EnclavePa
       await stop();
       throw new Error('Server enclave TTL expired during startup');
     }
-    await execa(getAwfDockerBinary(), dockerArgs(target!, ['start', id], dockerConfig), {
-      env: dockerEnv(target!), timeout: remainingTimeout(expiresAt, 30_000),
-    });
-    if (stopping || Date.now() >= expiresAt) throw new Error('Server enclave TTL expired during startup');
-    const broker = new ServerHttpBroker(server, (ms) => connect(id, server.port, ms, target!));
+    let transport: (ms: number) => ServerHttpConnectResult;
+    if (id) {
+      await execa(getAwfDockerBinary(), dockerArgs(target!, ['start', id], dockerConfig), {
+        env: dockerEnv(target!), timeout: remainingTimeout(expiresAt, 30_000),
+      });
+      transport = ms => connect(id, server.port, ms, target!);
+    } else if (vm) {
+      transport = vm.connect;
+    } else {
+      throw new Error('Server enclave transport is missing');
+    }
+    checkActive();
+    const broker = new ServerHttpBroker(server, transport);
     const deadline = Math.min(Date.now() + server.readinessTimeout * 1000, expiresAt);
     while (!stopping && !(await broker.healthy())) {
       if (Date.now() >= deadline) {

@@ -35,6 +35,9 @@ on:
       - 'containers/enclave/**'
       - 'guest/microvm-supervisor/**'
       - 'src/cloud-hypervisor/**'
+      - 'src/enclave/server-*.ts'
+      - 'tests/fixtures/enclave-server/**'
+      - 'tests/integration/enclave-server-kvm.*'
       - 'src/cloud-hypervisor-runtime-backend.ts'
       - 'src/cloud-hypervisor-runtime-backend.test.ts'
       - 'src/harness-observation*'
@@ -331,6 +334,10 @@ jobs:
           docker build -t ghcr.io/github/gh-aw-firewall/squid:latest containers/squid
           docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
             -t ghcr.io/github/gh-aw-firewall/api-proxy:latest containers/api-proxy
+
+      - name: Exercise OCI server enclave isolation, HTTP and expiry on KVM
+        timeout-minutes: 8
+        run: bash tests/integration/enclave-server-kvm.sh "$RUNNER_TEMP/cloud-hypervisor-test-x86_64"
 
       - name: Run live fail-closed smoke/security coverage
         run: |

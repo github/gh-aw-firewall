@@ -10,6 +10,12 @@ import (
 var version = "dev"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--awf-server-exec" {
+		if err := execServer(); err != nil {
+			os.Exit(126)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--awf-enclave-exec" {
 		if err := runEnclaveExec(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "microvm-supervisor:", err)

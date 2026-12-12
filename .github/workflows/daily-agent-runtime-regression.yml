@@ -695,6 +695,45 @@ jobs:
           if-no-files-found: warn
           retention-days: 1
 
+  enclave-server-kvm-regression:
+    name: server / enclave-cloud-hypervisor
+    needs: [build, build-cloud-hypervisor]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout pinned main source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.build.outputs.source_sha }}
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Download shared AWF build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-runtime-awf-build
+          path: ${{ runner.temp }}/awf-regression-build
+      - name: Download Cloud Hypervisor artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-runtime-cloud-hypervisor
+          path: ${{ runner.temp }}/agent-runtime-cloud-hypervisor
+      - name: Restore the same-commit CLI and host tools
+        run: |
+          output="$RUNNER_TEMP/awf-regression-build"
+          (cd "$output" && sha256sum --check SHA256SUMS)
+          test "$(cat "$output/source-sha.txt")" = "$(git rev-parse HEAD)"
+          tar -xzf "$output/awf.tar.gz"
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends acl e2fsprogs nftables rsync
+      - name: Exercise OCI server enclave isolation, HTTP and expiry on KVM
+        run: bash tests/integration/enclave-server-kvm.sh "$RUNNER_TEMP/agent-runtime-cloud-hypervisor"
+
   report-failures:
     name: Report regression failures
     needs:
@@ -706,6 +745,7 @@ jobs:
       - enclave-regression-copilot
       - enclave-regression-non-copilot
       - enclave-server-regression
+      - enclave-server-kvm-regression
     if: ${{ always() && contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
