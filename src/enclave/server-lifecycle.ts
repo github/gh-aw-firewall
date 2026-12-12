@@ -161,21 +161,52 @@ async function startExpiryWatchdog(
   target: DockerTarget,
 ): Promise<ChildProcess> {
   const seconds = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
-  const command = [
-    'command -v sleep >/dev/null 2>&1 || exit 127; printf READY; ',
-    'sleep "$1"; empty=0; while :; do ',
-    'ids=$("$2" --host "$3" ps -aq --no-trunc --filter "label=awf.enclave.server=true" ',
-    '--filter "label=awf.enclave.run=$4" --filter "label=awf.enclave.expires-at=$5"); result=$?; ',
-    'if [ "$result" -eq 0 ]; then found=0; for id in $ids; do ',
-    'case "$id" in *[!0-9a-f]*|\'\') continue;; esac; found=1; ',
-    '"$2" --host "$3" rm -f "$id" || true; done; ',
-    'if [ "$found" -eq 0 ]; then empty=$((empty+1)); ',
-    `[ "$empty" -ge ${watchdogCreateGraceSeconds} ] && exit 0; else empty=0; fi; else empty=0; fi; sleep 1; done`,
-  ].join('');
-  const child = spawn('sh', [
-    '-c',
-    command,
-    'awf-server-expiry',
+  const watchdogScript = `
+const { execaSync } = require('execa');
+const grace = Number(process.argv[2]);
+const seconds = Number(process.argv[3]);
+const docker = process.argv[4];
+const endpoint = process.argv[5];
+const runId = process.argv[6];
+const expiresAt = process.argv[7];
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+(async () => {
+  process.stdout.write('READY');
+  if (seconds > 0) await sleep(seconds * 1000);
+  let empty = 0;
+  while (true) {
+    let found = 0;
+    try {
+      const listed = execaSync(docker, [
+        '--host', endpoint,
+        'ps', '-aq', '--no-trunc',
+        '--filter', 'label=awf.enclave.server=true',
+        '--filter', \`label=awf.enclave.run=\${runId}\`,
+        '--filter', \`label=awf.enclave.expires-at=\${expiresAt}\`,
+      ], { reject: false });
+      if (listed.exitCode === 0) {
+        const ids = listed.stdout.split(/\\s+/).filter(Boolean);
+        for (const id of ids) {
+          if (!/^[0-9a-f]+$/.test(id)) continue;
+          found = 1;
+          execaSync(docker, ['--host', endpoint, 'rm', '-f', id], { reject: false });
+        }
+      }
+    } catch {}
+    if (found === 0) {
+      empty += 1;
+      if (empty >= grace) process.exit(0);
+    } else {
+      empty = 0;
+    }
+    await sleep(1000);
+  }
+})();
+`;
+  const child = spawn(process.execPath, [
+    '-e',
+    watchdogScript,
+    String(watchdogCreateGraceSeconds),
     String(seconds),
     getAwfDockerBinary(),
     target.endpoint,
