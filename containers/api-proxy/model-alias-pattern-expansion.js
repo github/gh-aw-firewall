@@ -5,7 +5,11 @@
 const { globMatch } = require('./model-utils');
 const { getRetiredModelBlockState } = require('./guards/retired-model-guard');
 const { isAutomaticModelCandidate } = require('./automatic-model-eligibility');
-const { filterAliasCandidates, selectAliasCandidate } = require('./model-candidate-selection');
+const {
+  filterAliasCandidates,
+  selectAliasCandidate,
+  mergeEndpointCompatibilityRejection,
+} = require('./model-candidate-selection');
 
 /**
  * Expand alias patterns for a resolved alias entry and pick the best candidate.
@@ -30,7 +34,13 @@ function _resolveAliasPatterns(context) {
 
     if (slashIdx === -1) {
       // Recursive alias reference (no provider prefix)
-      const subState = { blocked: false, eligibilityRequest: resolutionState.eligibilityRequest };
+      const subState = {
+        blocked: false,
+        eligibilityRequest: resolutionState.eligibilityRequest,
+        ...(resolutionState.requestCompatibility
+          ? { requestCompatibility: resolutionState.requestCompatibility }
+          : {}),
+      };
       const sub = resolveModel(
         pattern,
         aliases,
@@ -45,6 +55,9 @@ function _resolveAliasPatterns(context) {
       if (!sub && subState.blocked) {
         resolutionState.blocked = true;
         if (!resolutionState.harnessRejection) resolutionState.harnessRejection = subState.harnessRejection;
+        if (subState.endpointCompatibilityRejection) {
+          mergeEndpointCompatibilityRejection(resolutionState, subState.endpointCompatibilityRejection);
+        }
       }
       if (sub) {
         log.push(...sub.log);

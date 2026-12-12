@@ -2445,7 +2445,13 @@ catalog. Ambiguous or unknown display/qualified selectors fail with an actionabl
 `unsupported_model_selector` error, including when discovery is unavailable;
 they never trigger automatic fallback synthesis. Explicit `apiProxy.models`
 aliases take precedence over advertised display names, but canonical catalog IDs
-remain authoritative. No spaces-to-hyphens rewriting is performed, and catalog
+remain authoritative. On Copilot `/responses` and `/chat/completions` requests,
+request-time alias expansion (including qualified/spaced selector aliases and
+custom `apiProxy.models.auto` overrides) excludes candidates whose advertised
+endpoints neither match the requested endpoint nor allow compatible wire-API
+translation of the normalized request body, and fails terminally when
+compatibility filtering exhausts all candidates instead of falling through to
+automatic model recovery. No spaces-to-hyphens rewriting is performed, and catalog
 deployment IDs (including IDs with spaces or parentheses) take precedence over
 selector syntax. Unknown ordinary API IDs retain existing provider behavior.
 
