@@ -49,13 +49,19 @@ func main() {
 	})
 	http.HandleFunc("/state", func(w http.ResponseWriter, r *http.Request) {
 		const file = "/state/value"
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if r.Method == http.MethodPost {
+			if r.Host != "fixture.example" || r.Header.Get("X-Forwarded-For") != "192.0.2.1" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			body, err := io.ReadAll(io.LimitReader(r.Body, 1024))
 			if err != nil || os.WriteFile(file, body, 0600) != nil {
 				w.WriteHeader(http.StatusInternalServerError)
 				return
 			}
-			fmt.Fprintf(w, "%s %s", r.Host, r.Header.Get("X-Forwarded-For"))
+			fmt.Fprint(w, "headers verified")
 			return
 		}
 		http.ServeFile(w, r, file)

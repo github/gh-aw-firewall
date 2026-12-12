@@ -80,7 +80,7 @@ test('server enclave runs only in KVM and expires without another broker call', 
       path: '/state', method: 'POST', body: runId,
       headers: { Host: 'fixture.example', 'X-Forwarded-For': '192.0.2.1' },
     });
-    assert.equal(response.body, 'fixture.example 192.0.2.1');
+    assert.equal(response.body, 'headers verified');
     assert.equal(response.receipt.image, image);
     assert.equal(response.receipt.method, 'POST');
     assert.equal(response.receipt.status, 200);
