@@ -21,7 +21,7 @@ function build(shareRoots?: Parameters<typeof paths>[0]) {
     paths: paths(shareRoots),
     identity: { uid: 1000, gid: 1001 },
     setpriv: '/usr/bin/setpriv',
-    openvmmArguments: ['--paused'],
+    nvxArguments: ['sandbox', 'run', '--json-status-fd', '8', '--block-fd', '9'],
   });
 }
 
@@ -39,11 +39,34 @@ describe('NVX confinement jail arguments', () => {
       '--bounding-set=-all',
       '/usr/bin/python3',
       '/run/openvmm-seccomp.bpf',
-      '/opt/awf-nvx/openvmm',
-      '--paused',
+      '--clear-groups',
     ]));
+    expect(result.jailArguments.slice(-7)).toEqual([
+      '/opt/awf-nvx/bin/nvx', 'sandbox', 'run', '--json-status-fd', '8', '--block-fd', '9',
+    ]);
     expect(result.jailArguments.find((argument) => argument.includes('import ctypes')))
       .toContain('PR_SET_SECCOMP');
+  });
+
+  it('pins checked images to separate mounts and checks the mounted identities before exec', () => {
+    const args = build().jailArguments;
+    const index = args.indexOf('/proc/self/fd/6');
+    expect(args.slice(index - 1, index + 5)).toEqual([
+      '--ro-bind', '/proc/self/fd/6', '/run/awf-images/distro.erofs',
+      '--bind', '/proc/self/fd/7', '/run/awf-images/scratch.ext4',
+    ]);
+    const wrapper = args[args.indexOf('/usr/bin/python3') + 2];
+    expect(wrapper).toContain('os.path.samefile(6, "/run/awf-images/distro.erofs") or sys.exit');
+    expect(wrapper).toContain('os.path.samefile(7, "/run/awf-images/scratch.ext4") or sys.exit');
+  });
+
+  it('creates traversable artifact parents before binding files for the unprivileged supervisor', () => {
+    const args = build().jailArguments;
+    const start = args.indexOf('/opt/awf-nvx');
+    expect(args.slice(start - 1, start + 5)).toEqual([
+      '--dir', '/opt/awf-nvx', '--dir', '/opt/awf-nvx/bin', '--dir', '/opt/awf-nvx/guest',
+    ]);
+    expect(start).toBeLessThan(args.indexOf('/opt/awf-nvx/bin/nvx'));
   });
 
   it.each([

@@ -1,36 +1,38 @@
-import { createHash } from 'crypto';
+import * as path from 'path';
 import type { NvxLiveMount } from './live-mount-policy';
 import type { NvxOneShotExecutionRequest } from './one-shot-adapter';
 import {
   NVX_DEFAULT_WORKLOAD_ID,
-  orderedLayers,
+  NVX_ONE_SHOT_CPU_PROFILE,
+  assertSafeDiskPath,
   validateNvxExecutionRequest,
 } from './one-shot-validation';
 
 export function buildNvxOneShotArguments(
   request: NvxOneShotExecutionRequest,
-  outcomePath: string,
+  outcomePath?: string,
 ): readonly string[] {
   validateNvxExecutionRequest(request);
-  buildNvxKernelCommandLine(request);
+  const { layers, scratch } = request.filesystem;
+  if (layers.length !== 1 || layers[0].role !== 'distro') {
+    throw new Error('NVX launch requires exactly one distro layer');
+  }
+  for (const file of [request.nvxRoot, layers[0].path, scratch.path, outcomePath]) {
+    if (file === undefined) continue;
+    if (!path.isAbsolute(file)) throw new Error(`NVX launch path must be absolute: ${file}`);
+    assertSafeDiskPath(file);
+  }
   const uid = request.workloadUid ?? NVX_DEFAULT_WORKLOAD_ID;
   const gid = request.workloadGid ?? NVX_DEFAULT_WORKLOAD_ID;
   const args = [
+    '--root', request.nvxRoot,
     'sandbox',
     'run',
+    '--layer', `distro,${layers[0].path},${layers[0].uuid}`,
   ];
-  for (const layer of orderedLayers(request.filesystem.layers)) {
-    args.push('--layer', `${layer.role},${layer.path},${layer.uuid}`);
-  }
-  for (const mount of request.mounts ?? []) {
-    args.push('--mount', `${mount.guestTarget},${mount.hostPath},${mount.mode}`);
-    for (const denied of mount.deniedPaths) args.push('--mount-deny', denied);
-    for (const allowed of mount.allowedPaths) args.push('--mount-allow', allowed);
-    for (const writable of mount.writablePaths) args.push('--mount-write', writable);
-  }
-  if (request.mounts?.length) args.push('--mount-owner', 'caller');
+  appendMountArguments(args, request.mounts ?? []);
   args.push(
-    '--scratch', request.filesystem.scratch.path,
+    '--scratch', scratch.path,
     '--entrypoint', request.entrypoint,
   );
   for (const argument of request.args ?? []) args.push(`--arg=${argument}`);
@@ -45,6 +47,10 @@ export function buildNvxOneShotArguments(
   args.push(
     '--memory-mib', String(request.memoryMib ?? 512),
     '--hypervisor', 'kvm',
+    '--cpu-profile', request.cpuProfile ?? NVX_ONE_SHOT_CPU_PROFILE,
+    // NVX's default 60s control timeout also caps workload duration. Leave
+    // termination to the host watchdog, whose maximum interval is one day.
+    '--timeout', String(Math.ceil((request.timeoutMs ?? 86_400_000) / 1000)),
     '--net', request.network.guestAddress,
     '--network-profile', 'portable',
     '--network-egress', 'deny',
@@ -62,7 +68,7 @@ export function buildNvxOneShotArguments(
     args.push('--network-proxy', request.network.proxyAddress);
   }
   for (const forward of forwards) args.push('--host-loopback-forward', forward);
-  args.push('--outcome-report', outcomePath);
+  if (outcomePath !== undefined) args.push('--outcome-report', outcomePath);
   return args;
 }
 
@@ -70,66 +76,13 @@ export function appendMountArguments(
   args: string[],
   mounts: readonly NvxLiveMount[],
 ): void {
-  const aggregate = usesNvxAggregateMount(mounts);
-  if (aggregate) args.push('--mount-aggregate', '/run/nvx/shares');
-  for (const [index, mount] of mounts.entries()) {
-    args.push(
-      aggregate ? '--mount-child' : '--mount',
-      aggregate
-        ? `${nvxShareName(index, mount.guestTarget)},${mount.hostPath},${mount.mode}${mount.file ? ',file' : ''}`
-        : `${mount.guestTarget},${mount.hostPath},${mount.mode}`,
-    );
+  for (const mount of mounts) {
+    args.push('--mount', `${mount.guestTarget},${mount.hostPath},${mount.mode}`);
     for (const denied of mount.deniedPaths) args.push('--mount-deny', denied);
     for (const allowed of mount.allowedPaths) args.push('--mount-allow', allowed);
     for (const writable of mount.writablePaths) args.push('--mount-write', writable);
   }
   if (mounts.length > 0) args.push('--mount-owner', 'caller');
-}
-
-export function usesNvxAggregateMount(mounts: readonly NvxLiveMount[]): boolean {
-  return mounts.length > 1 || mounts.some((mount) => mount.file);
-}
-
-export function nvxShareName(index: number, target: string): string {
-  return `${index}-${createHash('sha256').update(target).digest('hex').slice(0, 32)}`;
-}
-
-export function buildNvxKernelCommandLine(request: NvxOneShotExecutionRequest): string {
-  const layers = request.filesystem.layers;
-  if (layers.length !== 1 || layers[0].role !== 'distro') {
-    throw new Error('NVX launch requires exactly one distro layer');
-  }
-  const tokens = [
-    'nvx_sandbox=1',
-    `nvx_layer=distro,0xd0003000,erofs:${layers[0].uuid}`,
-    'nvx_scratch=0xd0006000,ext4',
-    `nvx_entrypoint=${request.entrypoint}`,
-    `nvx_hostname=${request.hostname ?? 'awf-nvx'}`,
-  ];
-  for (const argument of request.args ?? []) tokens.push(`nvx_arg=${argument}`);
-  const mounts = request.mounts ?? [];
-  const aggregate = usesNvxAggregateMount(mounts);
-  if (aggregate) {
-    for (const [index, mount] of mounts.entries()) {
-      tokens.push(
-        `nvx_share=${nvxShareName(index, mount.guestTarget)},${mount.guestTarget},${mount.mode}${mount.file ? ',file' : ''}`,
-      );
-    }
-  }
-  if (request.memoryMaxBytes !== undefined) tokens.push(`nvx_memory_max=${request.memoryMaxBytes}`);
-  if (request.pidsMax !== undefined) tokens.push(`nvx_pids_max=${request.pidsMax + 1}`);
-  const commandLine = tokens.join(' ');
-  let fragment = '';
-  if (mounts.length) {
-    const target = aggregate ? '/run/nvx/shares' : mounts[0].guestTarget;
-    const mode = mounts.some((mount) => mount.mode === 'rw') ? 'rw' : 'ro';
-    fragment = ` virtfs_dir=${target} virtfs_tag=microvm virtfs_mode=${mode}` +
-      (aggregate ? ' virtfs_aggregate=1' : '');
-  }
-  if (Buffer.byteLength(commandLine + fragment) + 1 > 1024) {
-    throw new Error('NVX sandbox kernel command line exceeds its 1024-byte x86 budget');
-  }
-  return commandLine;
 }
 
 export function buildNvxHostEnvironment(runDirectory: string): NodeJS.ProcessEnv {
@@ -138,6 +91,7 @@ export function buildNvxHostEnvironment(runDirectory: string): NodeJS.ProcessEnv
     LANG: 'C.UTF-8',
     LC_ALL: 'C.UTF-8',
     TMPDIR: runDirectory,
+    NVX_AUTO_DOWNLOAD: '0',
   };
   return environment;
 }

@@ -3,7 +3,7 @@ import {
   NvxCgroupManager,
   NvxVmmIdentityManager,
   buildNvxPhase3dLaunchPlan,
-  buildDirectOpenvmmArguments,
+  buildSupervisedNvxArguments,
   createNvxAccountName,
   createNvxNetworkPlan,
   type NvxRuntimeLifecycleDependencies,
@@ -11,7 +11,6 @@ import {
 } from './runtime-lifecycle';
 import type { NvxFilesystemBundle } from './filesystem-builder';
 import { runtimeUsesComposeAgent } from '../container-runtime';
-import { nvxShareName } from './one-shot-adapter';
 import * as runtimeLifecycle from './runtime-lifecycle';
 import * as identity from './identity';
 import * as cgroup from './cgroup';
@@ -187,7 +186,7 @@ describe('NVX Phase 3d runtime lifecycle', () => {
     expect(typeExportsMatch).toEqual([true, true, true, true, true, true]);
   });
 
-  it('passes aggregate child mappings and the exact distro format token to direct OpenVMM', () => {
+  it('passes directory and file mappings to NVX without constructing a kernel command line', () => {
     const mounts = [
       {
         tag: 'workspace',
@@ -209,25 +208,20 @@ describe('NVX Phase 3d runtime lifecycle', () => {
         writablePaths: [],
       },
     ];
-    const args = buildDirectOpenvmmArguments({
+    const args = buildSupervisedNvxArguments({
       nvxRoot: '/opt/awf-nvx',
       filesystem: filesystemBundle(),
       entrypoint: '/bin/true',
       mounts,
       network: { guestAddress: '192.168.127.2/30' },
-    }, '/run/awf-nvx/outcome.json');
-    expect(args).not.toContain('--mount');
+    });
+    expect(args).not.toContain('--cmdline');
     expect(args).toEqual(expect.arrayContaining(['--cpu-profile', 'host']));
     expect(args).toEqual(expect.arrayContaining([
-      '--mount-aggregate', '/run/nvx/shares',
-      '--mount-child', `${nvxShareName(0, '/workspace')},/host/workspace,rw`,
-      '--mount-child', `${nvxShareName(1, '/configuration')},/host/configuration,ro,file`,
+      '--mount', '/workspace,/host/workspace,rw',
+      '--mount', '/configuration,/host/configuration,ro',
       '--mount-deny', '/host/workspace/private',
     ]));
-    const cmdline = args[args.indexOf('--cmdline') + 1];
-    expect(cmdline).toContain('nvx_layer=distro,0xd0003000,erofs:11111111-1111-4111-8111-111111111111');
-    expect(cmdline).toContain(`nvx_share=${nvxShareName(0, '/workspace')},/workspace,rw`);
-    expect(cmdline).toContain(`nvx_share=${nvxShareName(1, '/configuration')},/configuration,ro,file`);
   });
 
   it('creates a run-bound no-login account and grants only the KVM device ACL', async () => {
@@ -558,19 +552,7 @@ describe('NVX Phase 3d runtime lifecycle', () => {
       'dumb',
       '--clear-groups',
       '--no-new-privs',
-      '/opt/awf-nvx/openvmm',
-      '--machine',
-      'microvm',
-      '--paused',
-      '--microvm-lifecycle',
-      'one-shot',
-      '--single-process',
-      '--hypervisor',
-      'kvm',
-      '--cpu-profile',
-      'host',
-      '--network-egress',
-      'deny',
+      '/opt/awf-nvx/bin/nvx',
     ]));
     expect(plan.launchCommand.args).not.toContain('/dev/net/tun');
     expect(plan.launchCommand.args).not.toContain('nvx.py');
@@ -580,39 +562,23 @@ describe('NVX Phase 3d runtime lifecycle', () => {
       `/var/lib/awf-nvx/runs/${RUN_ID}/resolv.conf`,
       '/etc/resolv.conf',
     ]));
-    // Bubblewrap binds the run directory at /run/awf-nvx, so argv must carry
-    // in-jail paths while the host keeps the real outcome path.
-    const openvmmArguments = plan.launchCommand.args.slice(
-      plan.launchCommand.args.indexOf('/opt/awf-nvx/openvmm') + 1,
+    const nvxArguments = plan.launchCommand.args.slice(
+      plan.launchCommand.args.lastIndexOf('/opt/awf-nvx/bin/nvx') + 1,
     );
-    expect(openvmmArguments).toEqual([
-      '--machine',
-      'microvm',
-      '--paused',
-      '--microvm-sandbox-block',
-      'distro:file:/proc/self/fd/6,ro',
-      '--microvm-sandbox-block',
-      'scratch:file:/proc/self/fd/7',
-      '--microvm-workload-identity',
-      '65534:65534',
-      '--microvm-lifecycle',
-      'one-shot',
-      '--single-process',
-      '--hypervisor',
-      'kvm',
-      '--cpu-profile',
-      'host',
-      '--memory',
-      '512M',
-      '--kernel',
-      '/opt/awf-nvx/vmlinux',
-      '--initrd',
-      '/opt/awf-nvx/initramfs.cpio.gz',
-      '--cmdline',
-      'nvx_sandbox=1 ' +
-      'nvx_layer=distro,0xd0003000,erofs:11111111-1111-4111-8111-111111111111 ' +
-      'nvx_scratch=0xd0006000,ext4 nvx_entrypoint=/bin/true ' +
-      'nvx_hostname=awf-nvx nvx_arg=--version nvx_pids_max=257',
+    expect(nvxArguments).toEqual([
+      '--root', '/opt/awf-nvx',
+      'sandbox', 'run',
+      '--layer', 'distro,/run/awf-images/distro.erofs,11111111-1111-4111-8111-111111111111',
+      '--scratch', '/run/awf-images/scratch.ext4',
+      '--entrypoint', '/bin/true',
+      '--arg=--version',
+      '--hostname', 'awf-nvx',
+      '--workload-user', '65534:65534',
+      '--pids-max', '256',
+      '--memory-mib', '512',
+      '--hypervisor', 'kvm',
+      '--cpu-profile', 'host',
+      '--timeout', '86400',
       '--net',
       `${plan.networkPlan.guestIp}/${plan.networkPlan.guestPrefixLength}`,
       '--network-profile',
@@ -627,19 +593,19 @@ describe('NVX Phase 3d runtime lifecycle', () => {
       ]),
       '--host-loopback',
       'deny',
-      '--microvm-report',
-      '/run/awf-nvx/outcome.json',
+      '--json-status-fd', '8',
+      '--block-fd', '9',
     ]);
-    expect(openvmmArguments.join(' ')).not.toContain(`/var/lib/awf-nvx/runs/${RUN_ID}`);
+    expect(nvxArguments.join(' ')).not.toContain(`/var/lib/awf-nvx/runs/${RUN_ID}`);
     expect(plan.outcomePath).toBe(`/var/lib/awf-nvx/runs/${RUN_ID}/outcome.json`);
 
-    const pinnedProfile = buildDirectOpenvmmArguments({
+    const pinnedProfile = buildSupervisedNvxArguments({
       nvxRoot: '/opt/awf-nvx',
       filesystem: filesystemBundle(),
       entrypoint: '/bin/true',
       cpuProfile: 'intel.icelake-sp.v1',
       network: { guestAddress: '192.168.127.2/30' },
-    }, '/run/awf-nvx/outcome.json');
+    });
     expect(pinnedProfile).toEqual(expect.arrayContaining([
       '--cpu-profile', 'intel.icelake-sp.v1',
     ]));
@@ -685,11 +651,11 @@ describe('NVX Phase 3d runtime lifecycle', () => {
       '/home/runner/work/repo',
       '/mnt/awf-nvx-shares/workspace',
     ]));
-    const openvmm = plan.launchCommand.args.slice(
-      plan.launchCommand.args.indexOf('/opt/awf-nvx/openvmm') + 1,
+    const nvx = plan.launchCommand.args.slice(
+      plan.launchCommand.args.lastIndexOf('/opt/awf-nvx/bin/nvx') + 1,
     );
-    const mountIndex = openvmm.indexOf('--mount');
-    expect(openvmm.slice(mountIndex, mountIndex + 10)).toEqual([
+    const mountIndex = nvx.indexOf('--mount');
+    expect(nvx.slice(mountIndex, mountIndex + 10)).toEqual([
       '--mount', '/workspace,/mnt/awf-nvx-shares/workspace,rw',
       '--mount-deny', '/mnt/awf-nvx-shares/workspace/private',
       '--mount-allow', '/mnt/awf-nvx-shares/workspace/private/payloads',

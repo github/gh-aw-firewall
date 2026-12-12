@@ -143,7 +143,7 @@ describe('validateNvxExports', () => {
     ])).toThrow(/collides with an AWF-owned guest path/);
     expect(() => validateNvxExports([
       workspaceExport(),
-      workspaceExport({ tag: 'home-config', source: '/cache', target: '/home/awf/.config' }),
+      workspaceExport({ tag: 'home-config', source: '/cache', target: `${NVX_GUEST_HOME_SEED}/.config` }),
     ])).toThrow(/collides with an AWF-owned guest path/);
     expect(() => validateNvxExports([
       workspaceExport(),

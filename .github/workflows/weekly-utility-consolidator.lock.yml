@@ -59,7 +59,7 @@
 name: "Weekly Utility Consolidator"
 on:
   schedule:
-    - cron: "25 3 * * 1"  # Friendly format: weekly on monday (scattered)
+    - cron: "23 19 * * 1"  # Friendly format: weekly on monday (scattered)
   # skip-if-match: is:pr is:open author:app/copilot-swe-agent in:title "[weekly-architecture]" # Skip-if-match processed as search check in pre-activation job
   workflow_dispatch:
     inputs:

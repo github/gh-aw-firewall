@@ -8,6 +8,7 @@ export type {
   NvxLaunchConfinementPolicy,
 } from './confinement-launch-command';
 export { verifyNvxConfinement } from './confinement-verify';
+export { NVX_JAILED_DISTRO, NVX_JAILED_SCRATCH } from './confinement-jail-args';
 export type {
   NvxConfinementEvidence,
   NvxConfinementVerifierDependencies,
