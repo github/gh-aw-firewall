@@ -265,10 +265,10 @@ describe('standalone workflow patch domains', () => {
       .not.toContain('actions/cache/save@');
   });
 
-  it('filters auth runtime schemas from the manifest allowlist without changing other workflows', () => {
+  it.each(['auth-doctor-updater', 'weekly-package-boundaries'])('filters %s runtime schemas from the manifest allowlist', workflowName => {
     const input = '# gh-aw-manifest: {"mcp_servers":[{"name":"github","tools":["issue_read","get_commit"]}]}\n' +
       '                  "GITHUB_TOOLSETS": "repos,issues,pull_requests"\n';
-    const workflow = context('C:\\repo\\auth-doctor-updater.lock.yml');
+    const workflow = context(`C:\\repo\\${workflowName}.lock.yml`);
     const output = configureCopilotToolsAndModel(input, workflow).content;
     expect(output).toContain('"GITHUB_TOOLSETS": "",\n                  "GITHUB_TOOLS": "issue_read,get_commit"');
     expect(configureCopilotToolsAndModel(output, workflow).content).toBe(output);
