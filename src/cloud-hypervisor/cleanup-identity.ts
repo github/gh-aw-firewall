@@ -4,10 +4,11 @@ import {
   CLOUD_HYPERVISOR_ARTIFACT_SNAPSHOT_ROOT,
   type CloudHypervisorWorkloadIdentity,
 } from './manager-types';
-import {
-  parseDeviceAcl,
-  type CloudHypervisorDevicePath,
-} from './device-acl';
+import type { CloudHypervisorDevicePath } from './device-acl';
+import { validateMountRecords } from './cleanup-identity-mounts';
+import { validateVmmIdentityRecord } from './cleanup-identity-vmm';
+
+export { decodeMountInfoPath, parseMountInfoLine, sameMountIdentity } from './cleanup-identity-mounts';
 
 export const CLEANUP_RECORD_VERSION = 1;
 
@@ -207,124 +208,6 @@ function validateProcessRecords(record: CleanupRecord): void {
   }
 }
 
-function validateVmmIdentityRecord(record: CleanupRecord): void {
-  if (record.vmmIdentity) {
-    const identity = record.vmmIdentity;
-    if (
-      !/^awfvmm-[a-f0-9]{20}$/.test(identity.name) ||
-      (identity.state !== 'pending' && identity.state !== 'live') ||
-      !Array.isArray(identity.aclPaths) ||
-      identity.aclPaths.some((aclPath) => aclPath !== '/dev/kvm' && aclPath !== '/dev/net/tun') ||
-      new Set(identity.aclPaths).size !== identity.aclPaths.length ||
-      (identity.accessedAclPaths !== undefined && (
-        !Array.isArray(identity.accessedAclPaths) ||
-        identity.accessedAclPaths.some((aclPath) =>
-          aclPath !== '/dev/kvm' && aclPath !== '/dev/net/tun') ||
-        new Set(identity.accessedAclPaths).size !== identity.accessedAclPaths.length ||
-        identity.aclPaths.some((aclPath) => !identity.accessedAclPaths!.includes(
-          aclPath as CloudHypervisorDevicePath,
-        ))
-      )) ||
-      (identity.aclBaselines !== undefined && (
-        typeof identity.aclBaselines !== 'object' ||
-        identity.aclBaselines === null ||
-        Array.isArray(identity.aclBaselines) ||
-        Object.keys(identity.aclBaselines).some((aclPath) =>
-          aclPath !== '/dev/kvm' && aclPath !== '/dev/net/tun') ||
-        Object.entries(identity.aclBaselines).some(([aclPath, baseline]) => {
-          try {
-            return !identity.aclPaths.includes(aclPath as CloudHypervisorDevicePath) ||
-              !Array.isArray(baseline) ||
-              parseDeviceAcl(baseline.join('\n')).length !== baseline.length;
-          } catch {
-            return true;
-          }
-        })
-      )) ||
-      (identity.aclTemporaryUids !== undefined && (
-        typeof identity.aclTemporaryUids !== 'object' ||
-        identity.aclTemporaryUids === null ||
-        Array.isArray(identity.aclTemporaryUids) ||
-        Object.keys(identity.aclTemporaryUids).some((aclPath) =>
-          aclPath !== '/dev/kvm' && aclPath !== '/dev/net/tun') ||
-        Object.entries(identity.aclTemporaryUids).some(([aclPath, uids]) =>
-          !identity.aclPaths.includes(aclPath as CloudHypervisorDevicePath) ||
-          !Array.isArray(uids) ||
-          uids.some((uid) => !Number.isSafeInteger(uid) || uid <= 0) ||
-          new Set(uids).size !== uids.length ||
-          !uids.every((uid) =>
-            identity.aclBaselines?.[aclPath as CloudHypervisorDevicePath]
-              ?.includes(`user:${uid}:rw-`)))
-      )) ||
-      (identity.accessedAclBaselines !== undefined && (
-        typeof identity.accessedAclBaselines !== 'object' ||
-        identity.accessedAclBaselines === null ||
-        Array.isArray(identity.accessedAclBaselines) ||
-        Object.keys(identity.accessedAclBaselines).some((aclPath) =>
-          aclPath !== '/dev/kvm' && aclPath !== '/dev/net/tun') ||
-        Object.entries(identity.accessedAclBaselines).some(([aclPath, baseline]) => {
-          try {
-            return !identity.accessedAclPaths?.includes(
-              aclPath as CloudHypervisorDevicePath,
-            ) ||
-              !Array.isArray(baseline) ||
-              parseDeviceAcl(baseline.join('\n')).length !== baseline.length;
-          } catch {
-            return true;
-          }
-        })
-      )) ||
-      (identity.accessedAclTemporaryUids !== undefined && (
-        typeof identity.accessedAclTemporaryUids !== 'object' ||
-        identity.accessedAclTemporaryUids === null ||
-        Array.isArray(identity.accessedAclTemporaryUids) ||
-        Object.keys(identity.accessedAclTemporaryUids).some((aclPath) =>
-          (aclPath !== '/dev/kvm' && aclPath !== '/dev/net/tun') ||
-          identity.accessedAclBaselines?.[
-            aclPath as CloudHypervisorDevicePath
-          ] === undefined) ||
-        Object.entries(identity.accessedAclTemporaryUids).some(([aclPath, uids]) =>
-          !identity.accessedAclPaths?.includes(
-            aclPath as CloudHypervisorDevicePath,
-          ) ||
-          !Array.isArray(uids) ||
-          uids.some((uid) => !Number.isSafeInteger(uid) || uid <= 0) ||
-          new Set(uids).size !== uids.length ||
-          !uids.every((uid) =>
-            identity.accessedAclBaselines?.[aclPath as CloudHypervisorDevicePath]
-              ?.includes(`user:${uid}:rw-`)))
-      )) ||
-      (identity.state === 'live' && (() => {
-        const uid = identity.uid;
-        const gid = identity.gid;
-        return typeof uid !== 'number' ||
-          !Number.isSafeInteger(uid) ||
-          uid <= 0 ||
-          typeof gid !== 'number' ||
-          !Number.isSafeInteger(gid) ||
-          gid <= 0;
-      })())
-    ) throw new Error('cleanup VMM identity is malformed');
-  }
-}
-
-function validateMountRecords(record: CleanupRecord): void {
-  for (const mount of record.mounts) {
-    if (
-      !Number.isSafeInteger(mount.mountId) ||
-      mount.mountId <= 0 ||
-      !mount.device ||
-      !path.isAbsolute(mount.mountPoint) ||
-      (
-        mount.mountPoint !== record.paths.virtiofsdShareDirectory &&
-        !mount.mountPoint.startsWith(`${record.paths.virtiofsdShareDirectory}${path.sep}`)
-      ) ||
-      !mount.filesystemType ||
-      !mount.source
-    ) throw new Error('cleanup mount identity is malformed');
-  }
-}
-
 /**
  * Accepts the current exec-capable trusted snapshot root plus the former
  * `/run`-sibling root so pending cleanup records written by older AWF
@@ -435,41 +318,4 @@ export function validateProcessIdentity(identity: ProcessIdentity, label: string
 
 export function sameFileIdentity(left: FileIdentity, right: FileIdentity): boolean {
   return left.device === right.device && left.inode === right.inode;
-}
-
-export function sameMountIdentity(left: MountIdentity, right: MountIdentity): boolean {
-  return left.mountId === right.mountId &&
-    left.device === right.device &&
-    left.root === right.root &&
-    left.mountPoint === right.mountPoint &&
-    left.filesystemType === right.filesystemType &&
-    left.source === right.source;
-}
-
-export function parseMountInfoLine(line: string): MountIdentity {
-  const fields = line.split(' ');
-  const separator = fields.indexOf('-');
-  const mountId = Number(fields[0]);
-  if (
-    separator < 6 ||
-    !Number.isSafeInteger(mountId) ||
-    !fields[2] ||
-    !fields[3] ||
-    !fields[4] ||
-    !fields[separator + 1] ||
-    !fields[separator + 2]
-  ) throw new Error('Malformed /proc/self/mountinfo entry');
-  return {
-    mountId,
-    device: fields[2],
-    root: decodeMountInfoPath(fields[3]),
-    mountPoint: decodeMountInfoPath(fields[4]),
-    filesystemType: fields[separator + 1],
-    source: decodeMountInfoPath(fields[separator + 2]),
-  };
-}
-
-export function decodeMountInfoPath(value: string): string {
-  return value.replace(/\\([0-7]{3})/g, (_match, octal: string) =>
-    String.fromCharCode(Number.parseInt(octal, 8)));
 }
