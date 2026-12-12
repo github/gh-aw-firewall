@@ -4,7 +4,8 @@ import { ServerHttpBroker, ServerHttpBrokerError } from './server-http';
 
 const config: EnclaveServerExecutorConfig = {
   enabled: true, runtime: 'docker', image: `server@sha256:${'a'.repeat(64)}`,
-  port: 8080, healthcheck: '/ready', timeout: 60, memoryLimit: '256m', cpuLimit: '1', pidsLimit: 32,
+  port: 8080, healthcheck: '/ready', readinessTimeout: 30, writablePaths: [],
+  timeout: 60, memoryLimit: '256m', cpuLimit: '1', pidsLimit: 32, tmpfsLimit: '64m',
   maxRequests: 10, requestsPerSecond: 10, maxRequestBytes: 8, maxResponseBytes: 8,
   requestTimeoutMs: 2000, receipts: false,
 };
@@ -92,12 +93,34 @@ describe('ServerHttpBroker', () => {
     for (const input of [
       null, [], {}, { path: '/', port: 80 }, { path: 'http://localhost/' }, { path: '//example.org' },
       { path: '/\\example.org' }, { path: '/#frag' }, { path: '/', method: 'CONNECT' },
-      { path: '/', query: { bad: 1 } }, { path: '/', headers: { Host: 'example.org' } },
+      { path: '/', query: { bad: 1 } }, { path: '/', headers: { Host: '' } },
+      { path: '/', headers: { Host: 'bad host' } },
+      { path: '/', headers: { 'Proxy-Authorization': 'Basic x' } },
       { path: '/', headers: { 'Transfer-Encoding': 'chunked' } }, { path: '/', headers: { x: 'a\r\nb' } },
       { path: '/', headers: { x: 'a'.repeat(16384) } }, { path: '/', redirect: true },
       { path: '/', timeoutMs: 2001 }, { path: '/', method: 'POST', body: 'é'.repeat(5) },
     ]) await expect(broker.request(input)).rejects.toThrow();
     expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('forwards valid Host, Forwarded, and X-Forwarded-* headers over the guest transport', async () => {
+    const { broker, requests } = fixture([ok]);
+    await expect(broker.request({
+      path: '/vhost',
+      headers: {
+        Host: 'app.example.test:8443',
+        Forwarded: 'for=192.0.2.1;proto=https;host=app.example.test',
+        'X-Forwarded-For': '192.0.2.1',
+        'X-Forwarded-Proto': 'https',
+        'X-Forwarded-Host': 'app.example.test',
+      },
+    })).resolves.toMatchObject({ status: 200, body: 'ok' });
+    const raw = requests[0].join('');
+    expect(raw).toContain('host: app.example.test:8443\r\n');
+    expect(raw).toContain('forwarded: for=192.0.2.1;proto=https;host=app.example.test\r\n');
+    expect(raw).toContain('x-forwarded-for: 192.0.2.1\r\n');
+    expect(raw).toContain('x-forwarded-proto: https\r\n');
+    expect(raw).toContain('x-forwarded-host: app.example.test\r\n');
   });
 
   it('follows redirects without fragments and strips body headers when converting methods', async () => {

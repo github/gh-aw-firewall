@@ -381,13 +381,16 @@ async function createContainer(
   deadline: number,
 ) {
   const options = { env: dockerEnv(target), timeout: remainingTimeout(deadline, 30_000) };
+  const tmpfsArgs = ['/tmp', ...config.writablePaths].flatMap((mountPath) => [
+    '--tmpfs', `${mountPath}:rw,nosuid,nodev,noexec,size=${config.tmpfsLimit}`,
+  ]);
   // The explicit host pins the validated daemon; the empty config omits proxies.
   const { stdout: id } = await execa(getAwfDockerBinary(), dockerArgs(target, [
     'create', '--pull=never', '--label', `awf.enclave.run=${runId}`, '--label', `${serverLabel}=true`,
     '--label', `${expiryLabel}=${expiresAt}`,
     '--runtime', config.runtime === 'docker' ? 'runc' : 'io.containerd.kata-clh.v2',
     '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
-    '--no-healthcheck', '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=64m',
+    '--no-healthcheck', '--log-driver', 'none', ...tmpfsArgs,
     '--memory', config.memoryLimit, '--memory-swap', config.memoryLimit,
     '--cpus', config.cpuLimit, '--pids-limit', String(config.pidsLimit),
     '--mount', `type=bind,source=/usr/bin/busybox,target=${relay},readonly`, config.image,
@@ -481,7 +484,7 @@ export async function startServerEnclave(config: WrapperConfig, paths: EnclavePa
     });
     if (stopping || Date.now() >= expiresAt) throw new Error('Server enclave TTL expired during startup');
     const broker = new ServerHttpBroker(server, (ms) => connect(id, server.port, ms, target!));
-    const deadline = Math.min(Date.now() + 30_000, expiresAt);
+    const deadline = Math.min(Date.now() + server.readinessTimeout * 1000, expiresAt);
     while (!stopping && !(await broker.healthy())) {
       if (Date.now() >= deadline) {
         throw new Error(Date.now() >= expiresAt

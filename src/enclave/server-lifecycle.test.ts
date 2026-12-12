@@ -126,9 +126,12 @@ describe('server enclave lifecycle', () => {
           memoryLimit: '128m',
           cpuLimit: '1',
           pidsLimit: 32,
+          tmpfsLimit: '64m',
           port: 8080,
           requestTimeoutMs: 1000,
           healthcheck: '/',
+          readinessTimeout: 30,
+          writablePaths: [],
           maxRequestBytes: 1024,
           maxResponseBytes: 1024,
           maxRequests: 10,
@@ -514,5 +517,32 @@ describe('server enclave lifecycle', () => {
       }))
       .mockImplementationOnce(async () => ({ exitCode: 1, stderr: 'permission denied' }));
     await expect(startServerEnclave(config, paths)).rejects.toThrow(/Failed to remove expired/);
+  });
+
+  it('mounts configured writable_paths with tmpfs_limit and enforces readiness_timeout', async () => {
+    const serverCfg = config.enclaves!.server as {
+      tmpfsLimit: string;
+      writablePaths: string[];
+      readinessTimeout: number;
+    };
+    serverCfg.tmpfsLimit = '256m';
+    serverCfg.writablePaths = ['/app/data', '/var/cache/app'];
+    await startServerEnclave(config, paths);
+    const createCall = execa.mock.calls.find(([, args]) => (args as string[]).includes('create'));
+    const createArgs = createCall![1] as string[];
+    expect(createArgs).toEqual(expect.arrayContaining([
+      '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=256m',
+      '--tmpfs', '/app/data:rw,nosuid,nodev,noexec,size=256m',
+      '--tmpfs', '/var/cache/app:rw,nosuid,nodev,noexec,size=256m',
+    ]));
+    await stopServerEnclave(config);
+
+    serverCfg.readinessTimeout = 1;
+    const BrokerCtor = jest.requireMock('./server-http').ServerHttpBroker as jest.Mock;
+    BrokerCtor.mockImplementationOnce(() => ({
+      healthy: jest.fn(async () => false),
+      request: (...args: unknown[]) => requestBroker(...args),
+    }));
+    await expect(startServerEnclave(config, paths)).rejects.toThrow(/readiness timed out/);
   });
 });

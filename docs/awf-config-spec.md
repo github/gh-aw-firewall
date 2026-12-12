@@ -3878,6 +3878,8 @@ enclaves:
       image: ghcr.io/example/services/content-api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
       port: 3000
       healthcheck: /healthz
+      readiness_timeout: 30
+      writable_paths: []
       runtime: cloud-hypervisor
       receipts: true
       limits:
@@ -3889,6 +3891,7 @@ enclaves:
         memory_limit: 512m
         cpu_limit: "1"
         pids_limit: 128
+        tmpfs_limit: 64m
     timeout: 600
 ```
 
@@ -3904,11 +3907,14 @@ not supported.
 
 AWF starts a read-only container with no external network, published port,
 workspace, repository, Docker socket or runner credentials. Images declaring
-`VOLUME` are rejected; use memory or the private 64 MiB `/tmp` for state.
-The only host file mounted is the read-only BusyBox relay. The broker uses
-a private Unix socket to ask AWF to carry HTTP over `docker exec` standard
-I/O to the configured guest loopback port. The service must answer a GET
-to `healthcheck` with 2xx within 30 seconds. Readiness probes do not count
+`VOLUME` are rejected; use memory, the private `/tmp` tmpfs, or optional
+`writable_paths` (up to 8 absolute non-system paths mounted as private,
+ephemeral, `noexec` tmpfs volumes, each sized by `limits.tmpfs_limit`, default
+`64m`) for state. The only host file mounted is the read-only BusyBox relay.
+The broker uses a private Unix socket to ask AWF to carry HTTP over
+`docker exec` standard I/O to the configured guest loopback port. The service
+must answer a GET to `healthcheck` with 2xx within `readiness_timeout` seconds
+(default 30, maximum 300, capped by `timeout`). Readiness probes do not count
 against the request quota. The lifetime includes startup. AWF removes the
 instance at expiry or job cleanup; start a new run for clean state. A separate
 watchdog retries expiry cleanup if AWF exits unexpectedly. If the watchdog is
@@ -3925,7 +3931,10 @@ For example, call it with:
 Only `path` is required. Use an origin-relative path, string maps for query
 parameters and headers, and a UTF-8 body. Methods are GET (default), HEAD,
 POST, PUT, PATCH, DELETE and OPTIONS. GET and HEAD cannot carry a body.
-AWF controls the destination and framing headers. `redirect` accepts `manual`
+AWF controls the destination, framing, hop-by-hop, and `Proxy-*` headers;
+`Host` (non-empty, without whitespace), `Forwarded`, and `X-Forwarded-*`
+headers may be supplied for virtual-host and reverse-proxy header testing while
+the transport remains pinned to the guest loopback port. `redirect` accepts `manual`
 (default), `error`, or `follow` (up to five same-origin redirects). Each hop
 counts toward the request and rate limits and shares the call deadline.
 `timeoutMs` can shorten but not extend the configured timeout.

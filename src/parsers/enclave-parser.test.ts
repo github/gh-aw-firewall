@@ -27,9 +27,11 @@ describe('normalizeEnclavesConfig', () => {
     const config = normalizeEnclavesConfig([{
       server: {
         ...server,
+        readiness_timeout: 90,
+        writable_paths: ['/app/data', '/var/cache/app'],
         receipts: true,
         limits: {
-          memory_limit: '1g', cpu_limit: '0.5', pids_limit: 64, max_requests: 42,
+          memory_limit: '1g', cpu_limit: '0.5', pids_limit: 64, tmpfs_limit: '256m', max_requests: 42,
           max_request_bytes: 1024, max_response_bytes: 8192, requests_per_second: 5,
           request_timeout_ms: 3000,
         },
@@ -42,7 +44,8 @@ describe('normalizeEnclavesConfig', () => {
       executors: { script: { enabled: false }, agent: { enabled: false } },
       server: {
         ...server, enabled: true, runtime: 'cloud-hypervisor', timeout: 200, receipts: true,
-        memoryLimit: '1g', cpuLimit: '0.5', pidsLimit: 64, maxRequests: 42,
+        readinessTimeout: 90, writablePaths: ['/app/data', '/var/cache/app'],
+        memoryLimit: '1g', cpuLimit: '0.5', pidsLimit: 64, tmpfsLimit: '256m', maxRequests: 42,
         maxRequestBytes: 1024, maxResponseBytes: 8192, requestsPerSecond: 5, requestTimeoutMs: 3000,
       },
     });
@@ -59,6 +62,15 @@ describe('normalizeEnclavesConfig', () => {
     [{ server: { ...server, port: 65536 } }],
     [{ server: { ...server, healthcheck: '//other.test/healthz' } }],
     [{ server: { ...server, healthcheck: '/test\r\n' } }],
+    [{ server: { ...server, readiness_timeout: 0 } }],
+    [{ server: { ...server, readiness_timeout: 301 } }],
+    [{ server: { ...server, writable_paths: ['/etc/passwd'] } }],
+    [{ server: { ...server, writable_paths: ['/tmp'] } }],
+    [{ server: { ...server, writable_paths: ['/busybox'] } }],
+    [{ server: { ...server, writable_paths: ['/app/../data'] } }],
+    [{ server: { ...server, writable_paths: ['/app/data:rw'] } }],
+    [{ server: { ...server, writable_paths: ['/app/data', '/app/data'] } }],
+    [{ server: { ...server, limits: { tmpfs_limit: 'not-a-size' } } }],
     [{ server: { ...server, limits: { max_request_bytes: 131073 } } }],
     [{ server: { ...server, limits: { max_response_bytes: 262145 } } }],
     [{ server: { ...server, limits: { request_timeout_ms: 60001 } } }],

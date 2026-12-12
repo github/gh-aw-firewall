@@ -50,16 +50,22 @@ describe('validateEnclavesConfig', () => {
     const enclaves = normalizeEnclavesConfig([{ server }])!;
     enclaves.server!.image = 'unpinned:latest';
     enclaves.server!.memoryLimit = 'not-a-size';
+    enclaves.server!.tmpfsLimit = 'not-a-size';
     enclaves.server!.cpuLimit = '0';
     enclaves.server!.maxResponseBytes = 262145;
+    enclaves.server!.readinessTimeout = 301;
+    enclaves.server!.writablePaths = ['/etc/shadow'];
     enclaves.server!.healthcheck = 'http://other.test/';
     enclaves.executors.script.enabled = true;
     const errors = validateEnclavesStructure(config({ enclaves })).join('\n');
     expect(errors).toMatch(/mutually exclusive/);
     expect(errors).toMatch(/image/);
     expect(errors).toMatch(/memoryLimit/);
+    expect(errors).toMatch(/tmpfsLimit/);
     expect(errors).toMatch(/cpuLimit/);
     expect(errors).toMatch(/healthcheck/);
+    expect(errors).toMatch(/readinessTimeout/);
+    expect(errors).toMatch(/writablePaths/);
     expect(errors).toMatch(/maxResponseBytes/);
   });
 

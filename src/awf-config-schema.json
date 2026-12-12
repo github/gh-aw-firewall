@@ -1805,6 +1805,24 @@
                 "maxLength": 8192,
                 "pattern": "^/(?!/)(?!.*[#\\\\])[!-~]*$"
               },
+              "readiness_timeout": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 300,
+                "default": 30,
+                "description": "Maximum seconds to wait for the server healthcheck to return 2xx during startup (capped by enclave timeout)."
+              },
+              "writable_paths": {
+                "type": "array",
+                "maxItems": 8,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "^/(?!(?:proc|sys|dev|etc|usr|bin|sbin|lib|lib64|boot|root|tmp|busybox)(?:/|$))(?!(?:.*/)?\\.\\.?(?:/|$))(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+$"
+                },
+                "description": "Additional container paths mounted as private, ephemeral, noexec tmpfs volumes sized by limits.tmpfs_limit."
+              },
               "runtime": {
                 "enum": [
                   "cloud-hypervisor",
@@ -1835,6 +1853,11 @@
                     "minimum": 1,
                     "maximum": 4096,
                     "default": 128
+                  },
+                  "tmpfs_limit": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,8}[bkmgBKMG]$",
+                    "default": "64m"
                   },
                   "max_requests": {
                     "type": "integer",

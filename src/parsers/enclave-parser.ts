@@ -9,11 +9,16 @@ import {
   type RawEnclaveServerEntry,
   type RawEnclavesConfig,
 } from '../types/enclave-options';
+import { validateServerWritablePaths } from '../enclave/preflight-server';
 import { resolveRunSandboxBackend, validateRunSandboxBackend } from '../enclave/run-backend';
 import { validateWithSchema } from '../schema-validator';
 
 function normalizeServer({ server, timeout }: RawEnclaveServerEntry): EnclavesConfig {
   const limits = server.limits ?? {};
+  const writablePaths = [...(server.writable_paths ?? [])];
+  const pathErrors: string[] = [];
+  validateServerWritablePaths(writablePaths, pathErrors);
+  if (pathErrors.length) throw new Error(pathErrors.join('; '));
   return {
     enabled: true,
     privateRepos: [],
@@ -26,12 +31,15 @@ function normalizeServer({ server, timeout }: RawEnclaveServerEntry): EnclavesCo
       image: server.image,
       port: server.port,
       healthcheck: server.healthcheck,
+      readinessTimeout: server.readiness_timeout ?? 30,
+      writablePaths,
       runtime: server.runtime ?? 'cloud-hypervisor',
       timeout: timeout ?? 600,
       receipts: server.receipts ?? false,
       memoryLimit: limits.memory_limit ?? '512m',
       cpuLimit: limits.cpu_limit ?? '1',
       pidsLimit: limits.pids_limit ?? 128,
+      tmpfsLimit: limits.tmpfs_limit ?? '64m',
       maxRequests: limits.max_requests ?? 500,
       maxRequestBytes: limits.max_request_bytes ?? 65536,
       maxResponseBytes: limits.max_response_bytes ?? 65536,

@@ -7,8 +7,8 @@ import type { EnclaveServerExecutorConfig } from '../types/enclave-options';
 const fields = new Set(['method', 'path', 'query', 'headers', 'body', 'redirect', 'timeoutMs']);
 const methods = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 const reservedHeaders = new Set([
-  'host', 'content-length', 'transfer-encoding', 'connection', 'keep-alive',
-  'expect', 'te', 'trailer', 'upgrade', 'forwarded', 'http2-settings',
+  'content-length', 'transfer-encoding', 'connection', 'keep-alive',
+  'expect', 'te', 'trailer', 'upgrade', 'http2-settings',
 ]);
 const maxHeaders = 64;
 const maxHeaderBytes = 16 * 1024;
@@ -81,8 +81,11 @@ function requestHeaders(value: unknown): Record<string, string> {
     const key = name.toLowerCase();
     bytes += Buffer.byteLength(name) + Buffer.byteLength(entry) + 4;
     if (bytes > maxHeaderBytes || headers.size >= maxHeaders) throw new Error('Too many request headers');
-    if (reservedHeaders.has(key) || key.startsWith('proxy-') || key.startsWith('x-forwarded-') || headers.has(key)) {
+    if (reservedHeaders.has(key) || key.startsWith('proxy-') || headers.has(key)) {
       throw new Error('Reserved or duplicate request header');
+    }
+    if (key === 'host' && (entry.length === 0 || /\s/.test(entry))) {
+      throw new Error('Invalid Host header');
     }
     try {
       http.validateHeaderName(name);

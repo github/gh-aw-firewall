@@ -224,11 +224,16 @@ export interface EnclaveServerExecutorConfig {
   image: string;
   port: number;
   healthcheck: string;
+  /** Maximum seconds to wait for the healthcheck to succeed during startup. */
+  readinessTimeout: number;
+  /** Additional container paths mounted as private ephemeral noexec tmpfs volumes. */
+  writablePaths: string[];
   /** Job-scoped service lifetime in seconds. */
   timeout: number;
   memoryLimit: string;
   cpuLimit: string;
   pidsLimit: number;
+  tmpfsLimit: string;
   maxRequests: number;
   maxRequestBytes: number;
   maxResponseBytes: number;
@@ -299,12 +304,15 @@ export interface RawEnclaveAgentEntry extends RawEnclaveEntryBase {
 
 export interface RawEnclaveServerEntry {
   server: Pick<EnclaveServerExecutorConfig, 'image' | 'port' | 'healthcheck'> & {
+    readiness_timeout?: number;
+    writable_paths?: string[];
     runtime?: EnclaveServerExecutorConfig['runtime'];
     receipts?: boolean;
     limits?: {
       memory_limit?: string;
       cpu_limit?: string;
       pids_limit?: number;
+      tmpfs_limit?: string;
       max_requests?: number;
       max_request_bytes?: number;
       max_response_bytes?: number;
