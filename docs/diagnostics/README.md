@@ -199,6 +199,25 @@ manual invocation. Overdue records fail with a JSON artifact/step summary naming
 their owner; dates are never automatically extended. `reviewBy` is inclusive in
 UTC, and superseded records are excluded from deadline alerts.
 
+### Review snapshot: 2026-12-12 (ci)
+
+Reviewed against default-branch source revision `3cc5d21`. CI-002, CI-003,
+CI-004, CI-005 and CI-006 were overdue (`reviewBy` 2026-12-09); their cited
+code, tests and probe fields were re-confirmed (for example the
+`enclaveStartup` diagnostic, regional OIDC endpoint validation, the
+`AWF-REGRESSION-COMPLETE` marker, and `claudeStartupFailure` classification),
+so only `reviewBy` moved to 2027-06-12. Status, version scope (`unknown`) and
+probes are unchanged. Backing tests: `src/enclave/gateway.test.ts`,
+`src/enclave/github-gateway.test.ts`, `src/cloud-hypervisor/runtime-validation.test.ts`,
+`src/enclave/claude-unattended.test.ts`,
+`src/enclave/agent-entrypoint-diagnostics.test.ts`,
+`scripts/ci/enclave-agent-regression.test.ts`,
+`scripts/ci/collect-enclave-smoke-debug.test.ts`,
+`scripts/ci/collect-agent-regression-evidence.test.ts` and
+`scripts/ci/agent-runtime-regression.test.ts`. The CI intake batch of merged
+PRs was not reviewed in this run because PR-content reads were
+integrity-filtered; it remains pending in the `diagnosis-intake` artifact.
+
 ### Review snapshot: 2026-12-10 (network)
 
 Reviewed against default-branch source revision
