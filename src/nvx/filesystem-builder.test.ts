@@ -105,9 +105,9 @@ describe('NVX deterministic filesystem builder', () => {
       expect((await fs.stat(bundle.scratch.path)).mode & 0o777).toBe(0o600);
       const staged = path.join(builder.stagingDirectory, 'distro');
       expect(await fs.readFile(path.join(staged, 'etc/passwd'), 'utf8'))
-        .toBe('awf:x:65534:65534:AWF workload:/home/awf:/bin/sh\n');
+        .toBe('awf:x:65534:65534:AWF workload:/.awf-home:/bin/sh\n');
       expect(await fs.readFile(path.join(staged, 'etc/group'), 'utf8')).toBe('awf:x:65534:\n');
-      expect((await fs.stat(path.join(staged, 'home/awf'))).isDirectory()).toBe(true);
+      expect((await fs.stat(path.join(staged, '.awf-home'))).isDirectory()).toBe(true);
       expect(await fs.readFile(
         path.join(builder.stagingDirectory, 'distro', 'tool'),
         'utf8',
@@ -156,6 +156,10 @@ describe('NVX deterministic filesystem builder', () => {
     await fs.mkdir(path.join(distro, 'etc'), { recursive: true });
     await fs.writeFile(path.join(distro, 'etc/passwd'), passwd);
     await fs.writeFile(path.join(distro, 'etc/group'), group);
+    await fs.chmod(path.join(distro, 'etc'), 0o750);
+    await fs.chmod(path.join(distro, 'etc/passwd'), 0o640);
+    await fs.chmod(path.join(distro, 'etc/group'), 0o600);
+    await fs.mkdir(path.join(distro, 'home'), { mode: 0o700 });
     const builder = new NvxFilesystemBuilder({
       runId: 'account', workDir: root, layers: [{ role: 'distro', sourcePath: distro }],
       scratchUid: 1001, scratchGid: 2345,
@@ -164,11 +168,15 @@ describe('NVX deterministic filesystem builder', () => {
       await builder.prepare();
       const staged = path.join(builder.stagingDirectory, 'distro');
       expect(await fs.readFile(path.join(staged, 'etc/passwd'), 'utf8'))
-        .toBe('root:x:0:0:root:/root:/bin/sh\nrunner:x:1001:2345:Runner:/home/awf:/bin/sh\n');
+        .toBe('root:x:0:0:root:/root:/bin/sh\nrunner:x:1001:2345:Runner:/.awf-home:/bin/sh\n');
       expect(await fs.readFile(path.join(staged, 'etc/group'), 'utf8')).toBe(group);
+      expect((await fs.stat(path.join(staged, 'etc'))).mode & 0o777).toBe(0o750);
+      expect((await fs.stat(path.join(staged, 'etc/passwd'))).mode & 0o777).toBe(0o640);
+      expect((await fs.stat(path.join(staged, 'etc/group'))).mode & 0o777).toBe(0o600);
+      expect((await fs.stat(path.join(staged, 'home'))).mode & 0o777).toBe(0o700);
       expect(await fs.readFile(path.join(distro, 'etc/passwd'), 'utf8')).toBe(passwd);
       expect(fs.chown).toHaveBeenCalledWith(
-        path.join(builder.stagingDirectory, 'account/home/awf'), 1001, 2345,
+        path.join(builder.stagingDirectory, 'account/.awf-home'), 1001, 2345,
       );
     } finally {
       await fs.rm(root, { recursive: true, force: true });

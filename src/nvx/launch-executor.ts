@@ -23,6 +23,7 @@ import { resolveNvxHostPids } from './confinement-host-pids';
 import { parseProcessStartTime } from './confinement-verify-parsers';
 
 const TERMINATION_GRACE_MS = 11_000;
+const READINESS_TIMEOUT_MS = 120_000;
 
 type NvxLaunchChild = Omit<ChildProcess, 'stdio'> & {
   stdin: Writable | null;
@@ -235,12 +236,43 @@ export class SupervisedNvxLaunchExecutor implements NvxLaunchExecutor {
     sandboxPidReported: Promise<number>,
     ready: Promise<NvxReadyIdentity>,
   ): Promise<void> {
+    let active = true;
+    let timer: NodeJS.Timeout | undefined;
+    const assertActive = (): void => {
+      if (!active) throw new Error('NVX readiness admission is no longer active');
+    };
+    try {
+      await Promise.race([
+        this.admitLaunch(options, launch, sandboxPidReported, ready, assertActive),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            active = false;
+            reject(new Error('NVX readiness timed out before workload release'));
+          }, READINESS_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      active = false;
+      clearTimeout(timer);
+    }
+  }
+
+  private async admitLaunch(
+    options: NvxLaunchOptions,
+    launch: OpenvmmLaunch,
+    sandboxPidReported: Promise<number>,
+    ready: Promise<NvxReadyIdentity>,
+    assertActive: () => void,
+  ): Promise<void> {
     await options.hooks.launcherStarted(launch.pid);
+    assertActive();
     const sandboxPid = await Promise.race([
       sandboxPidReported,
       rejectOnExit(launch.exit, 'before Bubblewrap reported its sandbox PID'),
     ]);
+    assertActive();
     await options.hooks.sandboxStarted(sandboxPid);
+    assertActive();
     this.sandboxPid = sandboxPid;
     launch.sandboxGate.end();
 
@@ -248,6 +280,7 @@ export class SupervisedNvxLaunchExecutor implements NvxLaunchExecutor {
       ready,
       rejectOnExit(launch.exit, 'before NVX reported readiness'),
     ]);
+    assertActive();
     const { openvmmPid } = await resolveNvxHostPids({
       cgroupPath: options.plan.layout.cgroupPath,
       launcherPid: launch.pid,
@@ -256,10 +289,14 @@ export class SupervisedNvxLaunchExecutor implements NvxLaunchExecutor {
       startTimeTicks: identity.startTime,
       nvxRoot: options.request.nvxRoot,
     }, this.dependencies);
+    assertActive();
     const mountNamespace = await this.dependencies.readlink(`/proc/${openvmmPid}/ns/mnt`);
+    assertActive();
     const mountNamespaceInode = parseMountNamespaceInode(mountNamespace);
     await options.hooks.openvmmReady(openvmmPid, mountNamespaceInode);
+    assertActive();
     const stat = await this.dependencies.readFile(`/proc/${openvmmPid}/stat`, 'utf8');
+    assertActive();
     if (parseProcessStartTime(stat) !== String(identity.startTime)) {
       throw new Error('NVX OpenVMM start time changed during admission');
     }

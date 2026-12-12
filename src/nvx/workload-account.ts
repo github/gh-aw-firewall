@@ -34,17 +34,18 @@ export async function stageWorkloadAccount(
 
   const home = path.join(overlay, NVX_GUEST_HOME_SEED);
   await fs.mkdir(home, { recursive: true });
-  await fs.chmod(path.dirname(home), 0o755);
   await fs.chown(home, uid, gid);
   await fs.chmod(home, 0o700);
   const target = path.join(overlay, 'etc');
   await fs.mkdir(target);
-  await fs.chmod(target, 0o755);
+  if (stat) await fs.chown(target, stat.uid, stat.gid);
+  await fs.chmod(target, stat ? stat.mode & 0o777 : 0o755);
   for (const [file, rows] of Object.entries({ passwd, group })) {
     const output = path.join(target, file);
+    const sourceStat = await fs.lstat(path.join(etc, file)).catch(missing);
     await fs.writeFile(output, rows.map(row => row.join(':') + '\n').join(''), { flag: 'wx' });
-    await fs.chown(output, 0, 0);
-    await fs.chmod(output, 0o644);
+    await fs.chown(output, sourceStat?.uid ?? 0, sourceStat?.gid ?? 0);
+    await fs.chmod(output, sourceStat ? sourceStat.mode & 0o777 : 0o644);
   }
 }
 

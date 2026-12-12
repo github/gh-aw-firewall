@@ -243,7 +243,7 @@ program
   .option('--nvx-artifact-manifest <path>', 'Path to the release-pinned NVX artifact manifest.')
   .option('--nvx-artifact-manifest-bundle <path>', 'Path to the manifest GitHub artifact-attestation bundle for offline verification.')
   .option('--nvx-signer-workflow <workflow>', 'Expected GitHub Actions workflow identity that signed the artifact manifest.')
-  .option('--nvx-openvmm <path>', 'Path to the trusted, attested OpenVMM binary.')
+  .option('--nvx-openvmm <path>', 'Path to the trusted, attested OpenVMM binary; the attested nvx executable must be beside it.')
   .option('--nvx-kernel <path>', 'Path to the trusted, attested guest Linux kernel image.')
   .option('--nvx-initramfs <path>', 'Path to the trusted, attested guest initramfs image.')
   .option('--nvx-memory-mib <mib>', 'Guest memory in MiB (default: 512).')
@@ -607,7 +607,7 @@ program
   )
   .option(
     '--agent-timeout <minutes>',
-    'Maximum time in minutes for the agent command to run (default: no limit)',
+    'Maximum time in minutes for the agent command to run (default: no limit; NVX preview defaults to 24 hours)',
   )
   .option(
     '--work-dir <dir>',

@@ -377,7 +377,7 @@ does not weaken any Phase 3f invariant above.
 - **Workload account**: `nvx-init` requires `--workload-user UID:GID` to
   resolve inside the distro before the entrypoint runs. AWF prepares
   `/etc/passwd` and `/etc/group` in the merged image, preserving matching
-  account names and setting the primary GID and home directory (`/home/awf`).
+  account names and setting the primary GID and home directory (`/.awf-home`).
   The generated entrypoint creates a writable home at `/tmp/awf-home` from
   that seed. No host account lookup is needed to populate the guest files.
 - **Alias safety**: policy paths must be canonical and contain no symlink

@@ -646,6 +646,34 @@ describe('supervised NVX launch executor', () => {
     expect(value.order).not.toContain('release:01');
   });
 
+  it('withholds the workload and tears down a stalled admission without an agent timeout', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    try {
+      const value = harness({ status: '{"child-pid":4200}\n' });
+      let resume = () => {};
+      let entered = () => {};
+      const waiting = new Promise<void>((resolve) => { entered = resolve; });
+      value.hooks.openvmmReady.mockImplementation(async () => {
+        entered();
+        await new Promise<void>((resolve) => { resume = resolve; });
+      });
+      const execution = value.executor.execute({
+        plan: plan(), request: value.executionRequest, hooks: value.hooks,
+      });
+      const result = expect(execution).rejects.toThrow('NVX readiness timed out');
+      await waiting;
+      await jest.advanceTimersByTimeAsync(120_000);
+      await result;
+      resume();
+      await Promise.resolve();
+      expect(value.order).not.toContain('release:01');
+      expect(value.dependencies.writeFile).toHaveBeenCalledWith(`${CGROUP}/cgroup.kill`, '1');
+      expect(value.child.stdio[9].writableEnded).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('terminates the process group and cgroup on cancellation before readiness', async () => {
     const controller = new AbortController();
     const value = harness();

@@ -202,12 +202,19 @@ export async function runNvxPreflight(
     NvxTrustedArtifactName,
     string,
   ][]) {
-    sourceStats[name] = await assertTrustedFile(
-      artifactPath,
-      `NVX ${name} artifact`,
-      isExecutableArtifact(name),
-      dependencies,
-    );
+    try {
+      sourceStats[name] = await assertTrustedFile(
+        artifactPath,
+        `NVX ${name} artifact`,
+        isExecutableArtifact(name),
+        dependencies,
+      );
+    } catch (error) {
+      if (name === 'nvx' && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new Error(`Missing trusted NVX launcher ${artifactPath}; stage the attested nvx executable beside openvmm`);
+      }
+      throw error;
+    }
     assertManifestSize(
       name,
       sourceStats[name].size,

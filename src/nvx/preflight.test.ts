@@ -199,6 +199,19 @@ describe('NVX preflight', () => {
     await expect(runNvxPreflight(options, deps)).rejects.toThrow(/nvx artifact must be executable/);
   });
 
+  it('explains where to stage a missing launcher', async () => {
+    const { lstat } = dependencies();
+    const deps = dependencies({
+      lstat: async filePath => {
+        if (filePath === options.artifacts.nvx) {
+          throw Object.assign(new Error('not found'), { code: 'ENOENT' });
+        }
+        return lstat(filePath);
+      },
+    });
+    await expect(runNvxPreflight(options, deps)).rejects.toThrow(/stage the attested nvx executable beside openvmm/);
+  });
+
   it('rejects source artifacts whose sizes do not match the manifest before copying', async () => {
     const { lstat } = dependencies();
     const deps = dependencies({
