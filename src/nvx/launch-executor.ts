@@ -16,13 +16,13 @@ import {
   DENIED_X86_64_SYSCALLS,
   X32_SYSCALL_BIT,
 } from './openvmm-seccomp';
-import { createOpenvmmStdoutGate, endStream, pump, writeStream } from './openvmm-streams';
+import { endStream, pump } from './openvmm-streams';
 import { readSandboxStatus } from './sandbox-status';
+import { readSupervisedStatus, type NvxReadyIdentity } from './supervised-status';
+import { resolveNvxHostPids } from './confinement-host-pids';
+import { parseProcessStartTime } from './confinement-verify-parsers';
 
-const OPENVMM_DISCOVERY_TIMEOUT_MS = 5_000;
-const PROCESS_POLL_MS = 20;
-const TERMINATION_GRACE_MS = 2_000;
-const OPENVMM_REPL_PROMPT_TIMEOUT_MS = 5_000;
+const TERMINATION_GRACE_MS = 11_000;
 
 type NvxLaunchChild = Omit<ChildProcess, 'stdio'> & {
   stdin: Writable | null;
@@ -37,6 +37,8 @@ type NvxLaunchChild = Omit<ChildProcess, 'stdio'> & {
     Writable | null,
     null,
     null,
+    Readable | null,
+    Writable | null,
   ];
 };
 
@@ -48,7 +50,8 @@ interface NvxLaunchOptions {
 
 interface OpenvmmLaunch {
   readonly pid: number;
-  readonly stdin: Writable;
+  readonly workloadGate: Writable;
+  readonly nvxStatus: Readable;
   readonly stdout: Readable | null;
   readonly stderr: Readable | null;
   readonly sandboxGate: Writable;
@@ -72,7 +75,7 @@ export interface NvxLaunchExecutorDependencies {
       cwd: string;
       env: NodeJS.ProcessEnv;
       detached: boolean;
-      stdio: ['pipe', 'pipe', 'pipe', 'pipe', 'pipe', 'pipe', number, number];
+      stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe', 'pipe', number, number, 'pipe', 'pipe'];
     },
   ): NvxLaunchChild;
   readFile(filePath: string, encoding: 'utf8'): Promise<string>;
@@ -97,13 +100,15 @@ const defaultDependencies: NvxLaunchExecutorDependencies = {
   stat: (filePath) => fs.stat(filePath, { bigint: true }),
   open: fs.open,
   kill: (pid, signal) => process.kill(pid, signal),
-  sleep: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+  sleep: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds).unref()),
   prepareExecution: (request, outcomePath) =>
     NvxPreparedExecution.create(request, outcomePath),
 };
 
-export class DirectOpenvmmLaunchExecutor implements NvxLaunchExecutor {
+export class SupervisedNvxLaunchExecutor implements NvxLaunchExecutor {
   private child: NvxLaunchChild | undefined;
+  private sandboxPid: number | undefined;
+  private exit: ReturnType<typeof waitForExit> | undefined;
   private cgroupPath: string | undefined;
   private terminating: Promise<void> | undefined;
 
@@ -112,41 +117,39 @@ export class DirectOpenvmmLaunchExecutor implements NvxLaunchExecutor {
   ) {}
 
   async execute(options: NvxLaunchOptions): Promise<NvxOneShotExecutionResult> {
-    if (this.child) throw new Error('NVX direct executor already has an active launch');
+    if (this.child) throw new Error('NVX executor already has an active launch');
     const prepared = await this.dependencies.prepareExecution(
       options.request,
       options.plan.outcomePath,
     );
     const launch = await this.startLaunch(options);
-    const stdoutGate = createOpenvmmStdoutGate(
-      launch.stdout,
-      (chunk) => prepared.onStdout(chunk),
-    );
-    const stderrPump = pump(launch.stderr, (chunk) => prepared.onStderr(chunk));
+    const output = Promise.all([
+      pump(launch.stdout, (chunk) => prepared.onStdout(chunk)),
+      pump(launch.stderr, (chunk) => prepared.onStderr(chunk)),
+    ]);
+    void output.catch(() => undefined);
     const sandboxStatus = readSandboxStatus(launch.sandboxStatus);
+    const status = readSupervisedStatus(launch.nvxStatus);
     const supervision = this.supervise(options.request, launch.hasExited);
 
     try {
-      await this.waitForReadiness(options, launch, sandboxStatus.pid, supervision);
-      if (supervision.interrupted()) {
-        await this.terminate();
-      } else {
-        stdoutGate.arm();
-        await writeStream(launch.stdin, Buffer.from([0x11]));
-        await stdoutGate.waitForPrompt(OPENVMM_REPL_PROMPT_TIMEOUT_MS);
-        await writeStream(launch.stdin, Buffer.from('resume\n'));
+      await this.waitForReadiness(options, launch, sandboxStatus.pid, status.ready);
+      if (supervision.interrupted() || this.terminating || launch.hasExited() || status.ended()) {
+        throw new Error('NVX stopped before workload release');
       }
-
-      const processResult = await this.finishLaunch(launch.exit, supervision, [
-        stdoutGate.completed, stderrPump, sandboxStatus.completed,
+      await endStream(launch.workloadGate, Buffer.from([1]));
+      const [processResult, terminal] = await Promise.all([
+        this.finishLaunch(launch.exit, supervision, [sandboxStatus.completed]),
+        status.completed,
+        output,
       ]);
-      return await prepared.finish(processResult);
+      return await prepared.finish(processResult, terminal);
     } catch (error) {
+      if (!launch.workloadGate.writableEnded) launch.workloadGate.end();
       await this.terminate();
       if (supervision.interrupted()) {
+        await output;
         const processResult = await this.finishLaunch(launch.exit, supervision, [
-          stdoutGate.completed,
-          stderrPump,
           sandboxStatus.completed.catch(() => undefined),
         ]);
         return prepared.finish(processResult);
@@ -179,7 +182,7 @@ export class DirectOpenvmmLaunchExecutor implements NvxLaunchExecutor {
               TERM: 'dumb',
             },
             detached: true,
-            stdio: ['pipe', 'pipe', 'pipe', 'pipe', 'pipe', 'pipe', images[0].fd, images[1].fd],
+            stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe', 'pipe', images[0].fd, images[1].fd, 'pipe', 'pipe'],
           },
         );
         this.child = child;
@@ -187,18 +190,20 @@ export class DirectOpenvmmLaunchExecutor implements NvxLaunchExecutor {
           launcherExited = true;
           return result;
         });
+        this.exit = exit;
         void exit.catch(() => undefined);
       } finally {
         await closeImages(images);
       }
       if (
         !child.pid ||
-        !child.stdin ||
         !child.stdio[3] ||
         !child.stdio[4] ||
-        !child.stdio[5]
+        !child.stdio[5] ||
+        !child.stdio[8] ||
+        !child.stdio[9]
       ) {
-        throw new Error('NVX direct executor did not receive required process file descriptors');
+        throw new Error('NVX executor did not receive required process file descriptors');
       }
       await endStream(
         child.stdio[5],
@@ -206,7 +211,8 @@ export class DirectOpenvmmLaunchExecutor implements NvxLaunchExecutor {
       );
       return {
         pid: child.pid,
-        stdin: child.stdin,
+        nvxStatus: child.stdio[8],
+        workloadGate: child.stdio[9],
         stdout: child.stdout,
         stderr: child.stderr,
         sandboxGate: child.stdio[3],
@@ -228,7 +234,7 @@ export class DirectOpenvmmLaunchExecutor implements NvxLaunchExecutor {
     options: NvxLaunchOptions,
     launch: OpenvmmLaunch,
     sandboxPidReported: Promise<number>,
-    supervision: LaunchSupervision,
+    ready: Promise<NvxReadyIdentity>,
   ): Promise<void> {
     await options.hooks.launcherStarted(launch.pid);
     const sandboxPid = await Promise.race([
@@ -236,20 +242,28 @@ export class DirectOpenvmmLaunchExecutor implements NvxLaunchExecutor {
       rejectOnExit(launch.exit, 'before Bubblewrap reported its sandbox PID'),
     ]);
     await options.hooks.sandboxStarted(sandboxPid);
+    this.sandboxPid = sandboxPid;
     launch.sandboxGate.end();
 
-    const openvmmPid = await Promise.race([
-      discoverOpenvmmPid(
-        options.plan.layout.cgroupPath,
-        options.request.nvxRoot + '/openvmm',
-        this.dependencies,
-        () => supervision.interrupted() || launch.hasExited(),
-      ),
-      rejectOnExit(launch.exit, 'before AWF discovered the OpenVMM process'),
+    const identity = await Promise.race([
+      ready,
+      rejectOnExit(launch.exit, 'before NVX reported readiness'),
     ]);
+    const { openvmmPid } = await resolveNvxHostPids({
+      cgroupPath: options.plan.layout.cgroupPath,
+      launcherPid: launch.pid,
+      sandboxPid,
+      reportedPid: identity.pid,
+      startTimeTicks: identity.startTime,
+      nvxRoot: options.request.nvxRoot,
+    }, this.dependencies);
     const mountNamespace = await this.dependencies.readlink(`/proc/${openvmmPid}/ns/mnt`);
     const mountNamespaceInode = parseMountNamespaceInode(mountNamespace);
     await options.hooks.openvmmReady(openvmmPid, mountNamespaceInode);
+    const stat = await this.dependencies.readFile(`/proc/${openvmmPid}/stat`, 'utf8');
+    if (parseProcessStartTime(stat) !== String(identity.startTime)) {
+      throw new Error('NVX OpenVMM start time changed during admission');
+    }
   }
 
   private supervise(request: NvxOneShotExecutionRequest, hasExited: () => boolean): LaunchSupervision {
@@ -300,6 +314,8 @@ export class DirectOpenvmmLaunchExecutor implements NvxLaunchExecutor {
 
   private resetLaunch(): void {
     this.child = undefined;
+    this.sandboxPid = undefined;
+    this.exit = undefined;
     this.cgroupPath = undefined;
     this.terminating = undefined;
   }
@@ -310,8 +326,16 @@ export class DirectOpenvmmLaunchExecutor implements NvxLaunchExecutor {
     const cgroupPath = this.cgroupPath;
     if (!child?.pid && !cgroupPath) return;
     this.terminating = (async () => {
-      await this.signalLaunch(child?.pid, cgroupPath, 'SIGTERM');
-      await this.dependencies.sleep(TERMINATION_GRACE_MS);
+      const gate = child?.stdio[9];
+      if (gate && !gate.writableEnded) gate.end();
+      if (this.sandboxPid && this.exit) {
+        try {
+          this.dependencies.kill(this.sandboxPid, 'SIGINT');
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+        }
+        await Promise.race([this.exit.catch(() => undefined), this.dependencies.sleep(TERMINATION_GRACE_MS)]);
+      }
       await this.signalLaunch(child?.pid, cgroupPath, 'SIGKILL');
     })();
     return this.terminating;
@@ -408,28 +432,6 @@ async function openCheckedImages(
     await closeImages(images);
     throw error;
   }
-}
-
-async function discoverOpenvmmPid(
-  cgroupPath: string,
-  expectedExecutable: string,
-  dependencies: NvxLaunchExecutorDependencies,
-  cancelled: () => boolean,
-): Promise<number> {
-  const expected = await dependencies.stat(expectedExecutable);
-  const deadline = Date.now() + OPENVMM_DISCOVERY_TIMEOUT_MS;
-  while (Date.now() < deadline && !cancelled()) {
-    for (const pid of await readCgroupPids(cgroupPath, dependencies)) {
-      try {
-        const executable = await dependencies.stat(`/proc/${pid}/exe`);
-        if (executable.dev === expected.dev && executable.ino === expected.ino) return pid;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      }
-    }
-    await dependencies.sleep(PROCESS_POLL_MS);
-  }
-  throw new Error('Timed out discovering the exact OpenVMM process in the NVX cgroup');
 }
 
 async function readCgroupPids(

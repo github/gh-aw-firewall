@@ -6,8 +6,6 @@ import type { NvxFilesystemBundle } from './filesystem-builder';
 import {
   buildNvxOneShotArguments,
   appendMountArguments,
-  buildNvxKernelCommandLine,
-  nvxShareName,
   validateNvxExecutionRequest,
   NvxOneShotAdapter,
   testHelpers,
@@ -44,7 +42,7 @@ async function fixture(): Promise<{
   await fs.mkdir(path.join(nvxRoot, 'bin'), { recursive: true });
   await fs.mkdir(runDirectory);
   await fs.chmod(runDirectory, 0o700);
-  await fs.writeFile(path.join(nvxRoot, 'bin', 'nvx-rs'), 'launcher');
+  await fs.writeFile(path.join(nvxRoot, 'bin', 'nvx'), 'launcher');
   const layerPath = path.join(runDirectory, 'distro.erofs');
   const scratchPath = path.join(runDirectory, 'scratch.ext4');
   await fs.writeFile(layerPath, 'layer');
@@ -140,10 +138,7 @@ function outcome(category: 'success' | 'guest-exit' | 'vmm-failure', statusCode:
 describe('NVX one-shot execution adapter', () => {
   it('preserves the original exports as references to the extracted implementations', () => {
     expect(adapter.appendMountArguments).toBe(argumentsModule.appendMountArguments);
-    expect(adapter.buildNvxKernelCommandLine).toBe(argumentsModule.buildNvxKernelCommandLine);
     expect(adapter.buildNvxOneShotArguments).toBe(argumentsModule.buildNvxOneShotArguments);
-    expect(adapter.nvxShareName).toBe(argumentsModule.nvxShareName);
-    expect(adapter.usesNvxAggregateMount).toBe(argumentsModule.usesNvxAggregateMount);
     expect(adapter.validateNvxExecutionRequest).toBe(validation.validateNvxExecutionRequest);
     expect(adapter.NVX_ONE_SHOT_CPU_PROFILE).toBe(validation.NVX_ONE_SHOT_CPU_PROFILE);
     expect(testHelpers.runNvxProcess).toBe(runNvxProcess);
@@ -197,7 +192,7 @@ describe('NVX one-shot execution adapter', () => {
     ...overrides,
   });
 
-  it('lowers multiple direct shares with the upstream target-hashed child names', () => {
+  it('keeps each share policy attached to its NVX mount', () => {
     const args: string[] = [];
     appendMountArguments(args, [
       mount('/workspace', {
@@ -208,26 +203,21 @@ describe('NVX one-shot execution adapter', () => {
       }),
       mount('/toolcache'),
     ]);
-    expect(nvxShareName(0, '/workspace')).toBe(
-      `0-${createHash('sha256').update('/workspace').digest('hex').slice(0, 32)}`,
-    );
     expect(args).toEqual([
-      '--mount-aggregate', '/run/nvx/shares',
-      '--mount-child', `${nvxShareName(0, '/workspace')},/host/workspace,rw`,
+      '--mount', '/workspace,/host/workspace,rw',
       '--mount-deny', '/host/workspace/private',
       '--mount-allow', '/host/workspace/private/payload',
       '--mount-write', '/host/workspace/dist',
-      '--mount-child', `${nvxShareName(1, '/toolcache')},/host/toolcache,ro`,
+      '--mount', '/toolcache,/host/toolcache,ro',
       '--mount-owner', 'caller',
     ]);
   });
 
-  it('uses an aggregate for a single file but preserves one direct directory', () => {
+  it('lets NVX distinguish file shares from directory shares', () => {
     const fileArgs: string[] = [];
     appendMountArguments(fileArgs, [mount('/config', { file: true })]);
     expect(fileArgs).toEqual([
-      '--mount-aggregate', '/run/nvx/shares',
-      '--mount-child', `${nvxShareName(0, '/config')},/host/config,ro,file`,
+      '--mount', '/config,/host/config,ro',
       '--mount-owner', 'caller',
     ]);
     const directoryArgs: string[] = [];
@@ -237,26 +227,13 @@ describe('NVX one-shot execution adapter', () => {
     ]);
   });
 
-  it('budgets share mappings and OpenVMM bootstrap tokens including the terminating NUL', async () => {
+  it('sends long workload arguments over sandbox run instead of the kernel command line', async () => {
     const { root, request } = await fixture();
     try {
-      const mounts = [mount('/config', { file: true })];
-      const base = { ...request, mounts, args: [] };
-      const commandLine = buildNvxKernelCommandLine(base);
-      expect(commandLine).toContain(
-        `nvx_share=${nvxShareName(0, '/config')},/config,ro,file`,
-      );
-      const fragment = ' virtfs_dir=/run/nvx/shares virtfs_tag=microvm virtfs_mode=ro virtfs_aggregate=1';
-      const available = 1024 - Buffer.byteLength(commandLine + fragment) - 1 - ' nvx_arg='.length;
-      expect(() => buildNvxKernelCommandLine({ ...base, args: ['x'.repeat(available)] })).not.toThrow();
-      expect(() => buildNvxKernelCommandLine({ ...base, args: ['x'.repeat(available + 1)] }))
-        .toThrow(/1024-byte/);
-      const single = { ...request, mounts: [mount('/workspace')], args: [] };
-      const singleBase = buildNvxKernelCommandLine(single);
-      const singleFragment = ' virtfs_dir=/workspace virtfs_tag=microvm virtfs_mode=ro';
-      const singleAvailable = 1024 - Buffer.byteLength(singleBase + singleFragment) - 1 - ' nvx_arg='.length;
-      expect(() => buildNvxKernelCommandLine({ ...single, args: ['x'.repeat(singleAvailable + 1)] }))
-        .toThrow(/1024-byte/);
+      const argument = '--' + 'x'.repeat(1024);
+      const args = buildNvxOneShotArguments({ ...request, args: [argument] });
+      expect(args).toContain(`--arg=${argument}`);
+      expect(args).not.toContain('--cmdline');
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
@@ -346,8 +323,8 @@ describe('NVX one-shot execution adapter', () => {
         request,
         path.join(request.filesystem.runDirectory, 'outcome.json'),
       );
-      expect(args.slice(0, 2)).toEqual(['sandbox', 'run']);
-      expect(args).not.toContain('--cpu-profile');
+      expect(args.slice(0, 4)).toEqual(['--root', request.nvxRoot, 'sandbox', 'run']);
+      expect(args).toEqual(expect.arrayContaining(['--cpu-profile', 'host']));
       expect(args).toEqual(expect.arrayContaining([
         '--layer',
         `distro,${request.filesystem.layers[0].path},11111111-2222-5333-8444-555555555555`,
@@ -377,14 +354,32 @@ describe('NVX one-shot execution adapter', () => {
     }
   });
 
-  it('does not pass the obsolete CPU profile option to NVX', async () => {
+  it('preserves a requested NVX CPU profile and rounds up control timeout seconds', async () => {
     const { root, request } = await fixture();
     try {
       const args = buildNvxOneShotArguments(
-        { ...request, cpuProfile: 'intel.icelake-sp.v1' },
+        { ...request, cpuProfile: 'intel.icelake-sp.v1', timeoutMs: 120_001 },
         path.join(request.filesystem.runDirectory, 'outcome.json'),
       );
-      expect(args).not.toContain('--cpu-profile');
+      expect(args[args.indexOf('--cpu-profile') + 1]).toBe('intel.icelake-sp.v1');
+      expect(args[args.indexOf('--timeout') + 1]).toBe('121');
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects relative launch paths instead of relying on the launcher working directory', async () => {
+    const { root, request } = await fixture();
+    try {
+      expect(() => buildNvxOneShotArguments({ ...request, nvxRoot: 'artifacts' }))
+        .toThrow(/absolute/);
+      expect(() => buildNvxOneShotArguments({
+        ...request,
+        filesystem: {
+          ...request.filesystem,
+          scratch: { ...request.filesystem.scratch, path: 'scratch.ext4' },
+        },
+      })).toThrow(/absolute/);
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
@@ -493,7 +488,7 @@ describe('NVX one-shot execution adapter', () => {
       });
 
       expect(dependencies.runProcess).toHaveBeenCalledWith(expect.objectContaining({
-        command: path.join(request.nvxRoot, 'bin', 'nvx-rs'),
+        command: path.join(request.nvxRoot, 'bin', 'nvx'),
         args: expect.arrayContaining(['sandbox', 'run']),
       }));
       expect(result).toMatchObject({

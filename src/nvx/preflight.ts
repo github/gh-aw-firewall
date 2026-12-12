@@ -205,7 +205,7 @@ export async function runNvxPreflight(
     sourceStats[name] = await assertTrustedFile(
       artifactPath,
       `NVX ${name} artifact`,
-      name === 'openvmm',
+      isExecutableArtifact(name),
       dependencies,
     );
     assertManifestSize(
@@ -268,7 +268,7 @@ export async function runNvxPreflight(
       const snapshotStat = await assertTrustedFile(
         artifactPath,
         `snapshotted NVX ${artifactName} artifact`,
-        artifactName === 'openvmm',
+        isExecutableArtifact(artifactName),
         dependencies,
       );
       assertManifestSize(
@@ -294,6 +294,7 @@ function assertSnapshotLayout(
 ): void {
   const expected: NvxArtifactSnapshot = {
     directory: layout.artifactSnapshotDirectory,
+    nvx: path.join(layout.artifactSnapshotDirectory, 'nvx'),
     openvmm: path.join(layout.artifactSnapshotDirectory, 'openvmm'),
     kernel: path.join(layout.artifactSnapshotDirectory, 'vmlinux'),
     initramfs: path.join(layout.artifactSnapshotDirectory, 'initramfs.cpio.gz'),
@@ -305,6 +306,10 @@ function assertSnapshotLayout(
       throw new Error(`NVX artifact snapshot ${key} must be ${expected[key]}`);
     }
   }
+}
+
+function isExecutableArtifact(name: NvxTrustedArtifactName): boolean {
+  return name === 'nvx' || name === 'openvmm';
 }
 
 async function assertTrustedFile(
@@ -339,7 +344,7 @@ async function createArtifactSnapshot(
     for (const name of Object.keys(options.artifacts) as NvxTrustedArtifactName[]) {
       const destination = path.join(directory, path.basename(options.artifacts[name]));
       await fs.copyFile(options.artifacts[name], destination, constants.COPYFILE_EXCL);
-      await fs.chmod(destination, name === 'openvmm' ? 0o555 : 0o444);
+      await fs.chmod(destination, isExecutableArtifact(name) ? 0o555 : 0o444);
       copied[name] = destination;
     }
     const manifestPath = path.join(directory, 'manifest.json');
@@ -355,6 +360,7 @@ async function createArtifactSnapshot(
     await fs.chmod(directory, 0o555);
     return {
       directory,
+      nvx: copied.nvx,
       openvmm: copied.openvmm,
       kernel: copied.kernel,
       initramfs: copied.initramfs,

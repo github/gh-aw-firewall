@@ -103,6 +103,11 @@ describe('NVX deterministic filesystem builder', () => {
       ]));
       expect((await fs.stat(bundle.layers[0].path)).mode & 0o777).toBe(0o400);
       expect((await fs.stat(bundle.scratch.path)).mode & 0o777).toBe(0o600);
+      const staged = path.join(builder.stagingDirectory, 'distro');
+      expect(await fs.readFile(path.join(staged, 'etc/passwd'), 'utf8'))
+        .toBe('awf:x:65534:65534:AWF workload:/home/awf:/bin/sh\n');
+      expect(await fs.readFile(path.join(staged, 'etc/group'), 'utf8')).toBe('awf:x:65534:\n');
+      expect((await fs.stat(path.join(staged, 'home/awf'))).isDirectory()).toBe(true);
       expect(await fs.readFile(
         path.join(builder.stagingDirectory, 'distro', 'tool'),
         'utf8',
@@ -138,6 +143,54 @@ describe('NVX deterministic filesystem builder', () => {
           gid: 65534,
         },
       });
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  linuxIt('reuses distro identities and repairs the workload home and primary group', async () => {
+    const root = await fs.mkdtemp(path.join(process.cwd(), 'awf-nvx-images-'));
+    const distro = path.join(root, 'distro');
+    const passwd = 'root:x:0:0:root:/root:/bin/sh\nrunner:x:1001:123:Runner:/missing:/bin/sh\n';
+    const group = 'root:x:0:\nusers:x:2345:\n';
+    await fs.mkdir(path.join(distro, 'etc'), { recursive: true });
+    await fs.writeFile(path.join(distro, 'etc/passwd'), passwd);
+    await fs.writeFile(path.join(distro, 'etc/group'), group);
+    const builder = new NvxFilesystemBuilder({
+      runId: 'account', workDir: root, layers: [{ role: 'distro', sourcePath: distro }],
+      scratchUid: 1001, scratchGid: 2345,
+    }, imageDependencies());
+    try {
+      await builder.prepare();
+      const staged = path.join(builder.stagingDirectory, 'distro');
+      expect(await fs.readFile(path.join(staged, 'etc/passwd'), 'utf8'))
+        .toBe('root:x:0:0:root:/root:/bin/sh\nrunner:x:1001:2345:Runner:/home/awf:/bin/sh\n');
+      expect(await fs.readFile(path.join(staged, 'etc/group'), 'utf8')).toBe(group);
+      expect(await fs.readFile(path.join(distro, 'etc/passwd'), 'utf8')).toBe(passwd);
+      expect(fs.chown).toHaveBeenCalledWith(
+        path.join(builder.stagingDirectory, 'account/home/awf'), 1001, 2345,
+      );
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  linuxIt('rejects ambiguous or symlinked account databases before making the image', async () => {
+    const root = await fs.mkdtemp(path.join(process.cwd(), 'awf-nvx-images-'));
+    const distro = path.join(root, 'distro');
+    const passwd = path.join(distro, 'etc/passwd');
+    await fs.mkdir(path.join(distro, 'etc'), { recursive: true });
+    const dependencies = imageDependencies();
+    const builder = new NvxFilesystemBuilder({
+      runId: 'invalid-account', workDir: root, layers: [{ role: 'distro', sourcePath: distro }],
+    }, dependencies);
+    try {
+      await fs.writeFile(passwd, 'nobody:x:65534:65534::/:/bin/sh\n'.repeat(2));
+      await expect(builder.prepare()).rejects.toThrow(/ambiguous NVX \/etc\/passwd/);
+      await fs.unlink(passwd);
+      await fs.symlink('other', passwd);
+      await expect(builder.prepare()).rejects.toThrow(/passwd must be a regular file/);
+      expect(dependencies.runTool).not.toHaveBeenCalled();
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
