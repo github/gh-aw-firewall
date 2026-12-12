@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
 import fs from 'fs';
 import * as http from 'http';
+import * as os from 'os';
 import * as path from 'path';
 import { PassThrough } from 'stream';
 import type { WrapperConfig } from '../types';
@@ -97,8 +98,8 @@ describe('server enclave lifecycle', () => {
   let previousDockerContext: string | undefined;
 
   beforeEach(() => {
-    workDir = fs.mkdtempSync(path.join(process.cwd(), '.server-lifecycle-test-'));
-    paths = resolveEnclavePaths(workDir, path.join(workDir, 'private'));
+    workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-srv-'));
+    paths = resolveEnclavePaths(workDir, workDir);
     fs.mkdirSync(paths.root, { recursive: true, mode: 0o700 });
     fs.mkdirSync(paths.hostExecutorDir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(paths.runIdPath, `${'b'.repeat(32)}\n`, { mode: 0o600 });
@@ -348,5 +349,170 @@ describe('server enclave lifecycle', () => {
 
     await expect(startServerEnclave(config, paths)).rejects.toThrow('startup failed');
     expect(fs.existsSync(path.join(paths.root, 'server-instance.json'))).toBe(true);
+  });
+
+  it('rejects remote, TLS TCP, or prefixed Docker targets and invalid context endpoints', async () => {
+    config.dockerHostPathPrefix = '/host';
+    await expect(startServerEnclave(config, paths)).rejects.toThrow(/local Docker daemon/);
+    delete config.dockerHostPathPrefix;
+
+    process.env.DOCKER_HOST = 'tcp://192.0.2.1:2375';
+    await expect(startServerEnclave(config, paths)).rejects.toThrow(/local Docker daemon/);
+
+    process.env.DOCKER_HOST = 'tcp://127.0.0.1:2376';
+    process.env.DOCKER_TLS_VERIFY = '1';
+    try {
+      await expect(startServerEnclave(config, paths)).rejects.toThrow(/TLS-dependent TCP/);
+    } finally {
+      delete process.env.DOCKER_TLS_VERIFY;
+      delete process.env.DOCKER_HOST;
+    }
+
+    execa.mockImplementationOnce(async () => ({ exitCode: 0, stdout: 'kept-context' }))
+      .mockImplementationOnce(async () => ({ exitCode: 0, stdout: 'not-json' }));
+    await expect(startServerEnclave(config, paths)).rejects.toThrow(/context endpoint/);
+
+    execa.mockImplementationOnce(async () => ({ exitCode: 0, stdout: 'kept-context' }))
+      .mockImplementationOnce(async () => ({ exitCode: 0, stdout: JSON.stringify({ Host: 'tcp://10.0.0.5:2375' }) }));
+    await expect(startServerEnclave(config, paths)).rejects.toThrow(/local Docker daemon/);
+  });
+
+  it('pulls missing images and rejects images declaring writable volumes', async () => {
+    let inspects = 0;
+    execa.mockImplementation(async (_binary: string, args: string[]) => {
+      if (args.includes('context') && args.includes('show')) return { exitCode: 0, stdout: 'kept-context' };
+      if (args.includes('context') && args.includes('inspect')) {
+        return { exitCode: 0, stdout: JSON.stringify({ Host: 'unix:///var/run/docker.sock' }) };
+      }
+      if (args.includes('ps')) return { exitCode: 0, stdout: '' };
+      if (args.includes('image') && args.includes('inspect')) {
+        inspects++;
+        return inspects === 1 ? { exitCode: 1, stdout: '' } : { exitCode: 0, stdout: '1' };
+      }
+      return { exitCode: 0, stdout: '' };
+    });
+
+    await expect(startServerEnclave(config, paths)).rejects.toThrow(/writable volumes/);
+    expect(execa.mock.calls.some(([, args]) => (args as string[]).includes('pull'))).toBe(true);
+  });
+
+  it('returns 404 on unknown routes, 502 on unexpected broker errors, and connects via busybox relay', async () => {
+    await startServerEnclave(config, paths);
+    const socketPath = path.join(paths.hostExecutorDir, 'http.sock');
+
+    const notFound = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const req = http.request({ socketPath, method: 'GET', path: '/other' }, res => {
+        const chunks: Buffer[] = [];
+        res.on('data', chunk => chunks.push(chunk));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }));
+      });
+      req.once('error', reject);
+      req.end();
+    });
+    expect(notFound.status).toBe(404);
+
+    requestBroker.mockRejectedValueOnce(new Error('unexpected failure'));
+    await expect(post(socketPath, '{"path":"/"}')).resolves.toEqual({
+      status: 502,
+      body: JSON.stringify({ status: 'error', reason: 'request_failed' }),
+    });
+
+    const BrokerCtor = jest.requireMock('./server-http').ServerHttpBroker as jest.Mock;
+    const connectFn = BrokerCtor.mock.calls[BrokerCtor.mock.calls.length - 1][1] as (
+      ms: number,
+    ) => { stream: unknown; settled: Promise<void> };
+    const relayChild = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(),
+      stdin: new PassThrough(),
+      kill: jest.fn(),
+    });
+    spawn.mockImplementationOnce(() => relayChild);
+    const { stream, settled } = connectFn(1500);
+    expect(spawn).toHaveBeenLastCalledWith(
+      'docker',
+      expect.arrayContaining(['exec', '-i', containerId, '/busybox', 'nc', '127.0.0.1', '8080']),
+      expect.objectContaining({ timeout: 1500 }),
+    );
+    (stream as EventEmitter).emit('close');
+    expect(relayChild.kill).toHaveBeenCalled();
+    relayChild.emit('close', 0);
+    await expect(settled).resolves.toBeUndefined();
+
+    const errorChild = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(),
+      stdin: new PassThrough(),
+      kill: jest.fn(),
+    });
+    spawn.mockImplementationOnce(() => errorChild);
+    const failed = connectFn(1500);
+    (failed.stream as EventEmitter).on('error', () => undefined);
+    errorChild.emit('error', new Error('exec failed'));
+    await expect(failed.settled).rejects.toThrow('exec failed');
+  });
+
+  it('handles watchdog readiness failure, early exit cleanup, sweep errors, and readiness retry', async () => {
+    process.env.DOCKER_HOST = 'unix:///var/run/docker.sock';
+    const failWatchdog = Object.assign(new EventEmitter(), {
+      exitCode: 1,
+      signalCode: null,
+      unref: jest.fn(),
+      stdout: new PassThrough(),
+    });
+    spawn.mockImplementationOnce(() => {
+      process.nextTick(() => failWatchdog.emit('exit', 1));
+      return failWatchdog;
+    });
+    await expect(startServerEnclave(config, paths)).rejects.toThrow(/exited before readiness/);
+
+    execa.mockImplementationOnce(async () => ({ exitCode: 1, stdout: '' }));
+    await expect(startServerEnclave(config, paths)).rejects.toThrow(/Failed to list orphaned/);
+
+    const BrokerCtor = jest.requireMock('./server-http').ServerHttpBroker as jest.Mock;
+    const healthy = jest.fn()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    BrokerCtor.mockImplementationOnce(() => ({
+      healthy,
+      request: (...args: unknown[]) => requestBroker(...args),
+    }));
+    const killSpy = jest.spyOn(process, 'kill').mockImplementation(() => true);
+    const liveWatchdog = Object.assign(new EventEmitter(), {
+      pid: 42424,
+      exitCode: null,
+      signalCode: null,
+      unref: jest.fn(),
+      stdout: new PassThrough(),
+    });
+    spawn.mockImplementationOnce(() => {
+      process.nextTick(() => {
+        liveWatchdog.emit('spawn');
+        liveWatchdog.stdout.write('READY');
+      });
+      return liveWatchdog;
+    });
+    try {
+      await startServerEnclave(config, paths);
+      expect(healthy).toHaveBeenCalledTimes(2);
+      liveWatchdog.emit('exit', 1);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(killSpy).toHaveBeenCalledWith(-42424, 'SIGTERM');
+    } finally {
+      killSpy.mockRestore();
+    }
+  });
+
+  it('rejects sweep inspect and rm failures', async () => {
+    process.env.DOCKER_HOST = 'unix:///var/run/docker.sock';
+    execa.mockImplementationOnce(async () => ({ exitCode: 0, stdout: containerId }))
+      .mockImplementationOnce(async () => ({ exitCode: 1, stdout: '' }));
+    await expect(startServerEnclave(config, paths)).rejects.toThrow(/Failed to inspect orphaned/);
+
+    execa.mockImplementationOnce(async () => ({ exitCode: 0, stdout: containerId }))
+      .mockImplementationOnce(async () => ({
+        exitCode: 0,
+        stdout: JSON.stringify({ 'awf.enclave.server': 'true', 'awf.enclave.expires-at': '1' }),
+      }))
+      .mockImplementationOnce(async () => ({ exitCode: 1, stderr: 'permission denied' }));
+    await expect(startServerEnclave(config, paths)).rejects.toThrow(/Failed to remove expired/);
   });
 });

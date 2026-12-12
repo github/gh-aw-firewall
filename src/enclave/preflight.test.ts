@@ -48,11 +48,17 @@ describe('validateEnclavesConfig', () => {
 
   it('rechecks normalized server constraints and prevents repository mixing', () => {
     const enclaves = normalizeEnclavesConfig([{ server }])!;
+    enclaves.server!.image = 'unpinned:latest';
+    enclaves.server!.memoryLimit = 'not-a-size';
+    enclaves.server!.cpuLimit = '0';
     enclaves.server!.maxResponseBytes = 262145;
     enclaves.server!.healthcheck = 'http://other.test/';
     enclaves.executors.script.enabled = true;
     const errors = validateEnclavesStructure(config({ enclaves })).join('\n');
     expect(errors).toMatch(/mutually exclusive/);
+    expect(errors).toMatch(/image/);
+    expect(errors).toMatch(/memoryLimit/);
+    expect(errors).toMatch(/cpuLimit/);
     expect(errors).toMatch(/healthcheck/);
     expect(errors).toMatch(/maxResponseBytes/);
   });
