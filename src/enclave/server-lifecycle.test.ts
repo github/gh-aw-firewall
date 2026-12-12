@@ -18,7 +18,12 @@ jest.mock('execa', () => ({
 jest.mock('child_process', () => ({
   ...jest.requireActual('child_process'),
   spawn: jest.fn(() => {
-    const child = Object.assign(new EventEmitter(), { unref: jest.fn(), stdout: new PassThrough() });
+    const child = Object.assign(new EventEmitter(), {
+      exitCode: null,
+      signalCode: null,
+      unref: jest.fn(),
+      stdout: new PassThrough(),
+    });
     process.nextTick(() => {
       child.emit('spawn');
       child.stdout.write('READY');
@@ -173,8 +178,8 @@ describe('server enclave lifecycle', () => {
     expect(args).toContain('--config');
     expect(args).toContain('--host');
     expect(args).toContain('unix:///var/run/docker.sock');
-    expect(args).toContain('label=awf.enclave.server=true');
-    expect(args).toContain(`label=awf.enclave.expires-at=${metadata.expiresAt}`);
+    expect(args).toContain('awf.enclave.server=true');
+    expect(args).toContain(`awf.enclave.expires-at=${metadata.expiresAt}`);
     const sanitizedConfig = args[args.indexOf('--config') + 1];
     expect(JSON.parse(fs.readFileSync(path.join(sanitizedConfig, 'config.json'), 'utf8')))
       .toEqual({});
@@ -236,6 +241,7 @@ describe('server enclave lifecycle', () => {
         return { exitCode: 0, stdout: JSON.stringify({ Host: 'unix:///var/run/docker.sock' }) };
       }
       if (args.includes('ps')) return { exitCode: 0, stdout: containerPresent ? containerId : '' };
+      if (args.includes('image') && args.includes('inspect')) return { exitCode: 0, stdout: '0' };
       if (args.includes('inspect') && args.includes('--format')) {
         return {
           exitCode: 0,
@@ -245,7 +251,6 @@ describe('server enclave lifecycle', () => {
           }),
         };
       }
-      if (args.includes('image') && args.includes('inspect')) return { exitCode: 0, stdout: '0' };
       if (args.includes('create')) {
         containerPresent = true;
         return { exitCode: 0, stdout: containerId };

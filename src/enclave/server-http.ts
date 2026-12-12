@@ -243,15 +243,21 @@ export class ServerHttpBroker {
       });
       let finished = false;
       let finalError: ServerHttpBrokerError | undefined;
-      let timer: NodeJS.Timeout;
+      let timer: NodeJS.Timeout | undefined;
       const cleanup = (): void => {
-        clearTimeout(timer);
+        if (timer) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
         signal?.removeEventListener('abort', onAbort);
       };
       const finish = (error?: ServerHttpBrokerError, response?: Response): void => {
         if (finished) return;
         finished = true;
-        clearTimeout(timer);
+        if (timer) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
         finalError = error;
         if (error) signal?.removeEventListener('abort', onAbort);
         req.destroy();

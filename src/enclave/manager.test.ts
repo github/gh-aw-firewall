@@ -201,23 +201,36 @@ describe('prepareEnclaves fail-closed preflight', () => {
     const image = `ghcr.io/example/service@sha256:${'b'.repeat(64)}`;
     const wrapper = config(workDir, [{ server: { image, port: 3000, healthcheck: '/health' } }]);
     const id = 'c'.repeat(64);
-    mockExeca.mockResolvedValueOnce({ exitCode: 0, stdout: '0' })
+    const previousDockerHost = process.env.DOCKER_HOST;
+    const previousDockerContext = process.env.DOCKER_CONTEXT;
+    process.env.DOCKER_HOST = 'unix:///var/run/docker.sock';
+    delete process.env.DOCKER_CONTEXT;
+    mockExeca.mockResolvedValueOnce({ exitCode: 0, stdout: '' })
+      .mockResolvedValueOnce({ exitCode: 0, stdout: '0' })
       .mockResolvedValueOnce({ exitCode: 0, stdout: id })
       .mockRejectedValueOnce(new Error('Kata shim unavailable'));
     const clone = jest.fn();
-    await expect(prepareEnclaves(wrapper, {
-      env: enclaveEnv({ GH_TOKEN: undefined }),
-      assertPrimaryAvailable: async () => undefined,
-      gitRunner: clone,
-    })).rejects.toThrow('Kata shim unavailable');
-    expect(clone).not.toHaveBeenCalled();
-    expect(mockExeca.mock.calls.map(([, args]) => args)).toEqual([
-      expect.arrayContaining(['image', 'inspect', image]),
-      expect.arrayContaining(['create', 'io.containerd.kata-clh.v2', '--network', 'none', '--read-only', image]),
-      ['start', id],
-      ['rm', '-fv', id],
-    ]);
-    expect(fs.existsSync(resolveEnclavePaths(workDir).seedMapPath)).toBe(false);
+    try {
+      await expect(prepareEnclaves(wrapper, {
+        env: enclaveEnv({ GH_TOKEN: undefined }),
+        assertPrimaryAvailable: async () => undefined,
+        gitRunner: clone,
+      })).rejects.toThrow('Kata shim unavailable');
+      expect(clone).not.toHaveBeenCalled();
+      expect(mockExeca.mock.calls.map(([, args]) => args)).toEqual([
+        expect.arrayContaining(['ps', '-aq', '--no-trunc', '--filter', 'label=awf.enclave.server=true']),
+        expect.arrayContaining(['image', 'inspect', image]),
+        expect.arrayContaining(['create', 'io.containerd.kata-clh.v2', '--network', 'none', '--read-only', image]),
+        expect.arrayContaining(['start', id]),
+        expect.arrayContaining(['rm', '-fv', id]),
+      ]);
+      expect(fs.existsSync(resolveEnclavePaths(workDir).seedMapPath)).toBe(false);
+    } finally {
+      if (previousDockerHost === undefined) delete process.env.DOCKER_HOST;
+      else process.env.DOCKER_HOST = previousDockerHost;
+      if (previousDockerContext === undefined) delete process.env.DOCKER_CONTEXT;
+      else process.env.DOCKER_CONTEXT = previousDockerContext;
+    }
   });
 
   beforeEach(() => {

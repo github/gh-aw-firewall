@@ -96,6 +96,14 @@ function entryCommon(entry: RawEnclaveScriptEntry | RawEnclaveAgentEntry | undef
  * for trusted executor-level tooling; run validation still checks consistency.
  */
 export function normalizeEnclavesConfig(
+  raw: (RawEnclaveScriptEntry | RawEnclaveAgentEntry)[] | undefined,
+  selection?: { primaryRuntime?: string },
+): EnclavesConfig | undefined;
+export function normalizeEnclavesConfig(
+  raw: RawEnclavesConfig | undefined,
+  selection?: { primaryRuntime?: string },
+): EnclavesConfig | undefined;
+export function normalizeEnclavesConfig(
   raw: RawEnclavesConfig | undefined,
   selection?: { primaryRuntime?: string },
 ): EnclavesConfig | undefined {

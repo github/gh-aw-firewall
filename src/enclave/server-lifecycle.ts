@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'child_process';
 import { once } from 'events';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'fs';
 import { createServer, type Server } from 'http';
 import { join } from 'path';
 import { Duplex } from 'stream';
@@ -384,10 +384,12 @@ export async function startServerEnclave(config: WrapperConfig, paths: EnclavePa
   let target: DockerTarget | undefined;
   let watchdog: ChildProcess | undefined;
   let createAttempted = false;
-  let creating: Promise<string>;
   const stop = () => {
     stopping ??= (async () => {
-      clearTimeout(timer);
+      if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
       if (socket?.listening) socket.close();
       socket?.closeAllConnections();
       const id = await creating.catch(() => undefined);
@@ -408,7 +410,7 @@ export async function startServerEnclave(config: WrapperConfig, paths: EnclavePa
     void stopping.finally(() => active.delete(config.workDir)).catch(() => undefined);
     return stopping;
   };
-  creating = (async () => {
+  const creating: Promise<string> = (async () => {
     target = await resolveDockerTarget(expiresAt);
     if (stopping || Date.now() >= expiresAt) throw new Error('Server enclave TTL expired during startup');
     // Arm before create: if AWF dies after Docker allocates the container,
