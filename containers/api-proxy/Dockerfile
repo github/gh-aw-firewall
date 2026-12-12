@@ -102,7 +102,7 @@ COPY server.js logging.js metrics.js rate-limiter.js rate-limiter-window.js \
      routing-planner.js routing-provider-executor.js routing-router-client.js routing-runtime.js routing-persistence.js \
      routing-session-failure.js routing-session-reflect.js routing-session-subagents.js \
      routing-subagents.js routing-subagent-workers.js routing-subagent-budget.js \
-     model-admission.js tier-model-selector.js \
+     model-admission.js tier-model-selector.js tier-selector-discovery.js tier-selector-router.js \
      tier-selector-validation.js tier-selector-ranking.js tier-selector-proxy-auto.js ./
 COPY management/ ./management/
 COPY guards/ ./guards/

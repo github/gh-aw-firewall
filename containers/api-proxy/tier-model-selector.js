@@ -6,17 +6,15 @@ const {
   hasVerifiedFallbackPricing,
 } = require('./model-admission');
 const { proxyEligibilityStore } = require('./model-eligibility');
-const { NATIVE_PROVIDER_HOSTS, getReasoningScope } = require('./model-reasoning');
-const { stripRedundantProviderPrefix } = require('./model-utils');
+const { NATIVE_PROVIDER_HOSTS } = require('./model-reasoning');
+const { isNativeAdapter } = require('./routing-catalogue');
+const { DEFAULT_CODING_TIERS } = require('./routing-fallback-order');
+const { SELECT_MODEL_DISCOVERY_WAIT_MS, discoverSelectorCatalogue } = require('./tier-selector-discovery');
 const {
-  PROTOCOL_TO_CANONICAL_ENDPOINT,
-  buildNormalizedCatalogueSnapshot,
-  isNativeAdapter,
-} = require('./routing-catalogue');
-const { toRouteCandidates, validateRouteResponse } = require('./routing-contract');
-const { createRoutingError } = require('./routing-errors');
-const { DEFAULT_CODING_TIERS, lookupTierInfo } = require('./routing-fallback-order');
-const { runBoundedOperation } = require('./routing-planner');
+  SELECT_MODEL_ROUTER_MAX_CONCURRENCY,
+  SELECT_MODEL_ROUTER_TIMEOUT_MS,
+  selectWithRouterFallback,
+} = require('./tier-selector-router');
 const {
   MAX_CANDIDATE_MODEL_PATTERNS,
   MAX_CANDIDATE_MODEL_PATTERN_LENGTH,
@@ -43,153 +41,6 @@ const SELECTOR_NATIVE_PROVIDER_HOSTS = Object.freeze({
   ...NATIVE_PROVIDER_HOSTS,
   gemini: 'generativelanguage.googleapis.com',
 });
-const SELECT_MODEL_DISCOVERY_WAIT_MS = 5_000;
-const SELECT_MODEL_ROUTER_TIMEOUT_MS = 1_500;
-const SELECT_MODEL_ROUTER_MAX_CONCURRENCY = 4;
-const ROUTER_PROVIDER_MAP = Object.freeze({
-  'github-copilot': Object.freeze({ prefix: 'github-copilot', aliases: Object.freeze(['copilot']) }),
-  openai: Object.freeze({ prefix: 'openai', aliases: Object.freeze([]) }),
-  anthropic: Object.freeze({ prefix: 'anthropic', aliases: Object.freeze([]) }),
-  gemini: Object.freeze({ prefix: 'google', aliases: Object.freeze(['google', 'gemini']) }),
-});
-const VALID_ROUTER_MODEL_ID_RE = /^[^/]+\/[^/]+$/;
-const NEUTRAL_SELECTOR_CONVERSATION = Object.freeze([
-  Object.freeze({
-    role: 'user',
-    parts: Object.freeze([Object.freeze({ text: 'Neutral model selection.' })]),
-  }),
-]);
-const snapshotCache = new WeakMap();
-
-function toRouterCandidate(candidate) {
-  const slash = candidate.model.indexOf('/');
-  if (slash === -1) return null;
-  const rawProvider = candidate.model.slice(0, slash);
-  let modelName = candidate.model.slice(slash + 1);
-  const mapping = Object.hasOwn(ROUTER_PROVIDER_MAP, rawProvider)
-    ? ROUTER_PROVIDER_MAP[rawProvider]
-    : null;
-  const prefix = mapping ? mapping.prefix : rawProvider;
-  if (mapping) {
-    for (const alias of mapping.aliases) {
-      modelName = stripRedundantProviderPrefix(modelName, alias);
-    }
-  }
-  const routerModel = `${prefix}/${modelName}`;
-  if (!VALID_ROUTER_MODEL_ID_RE.test(routerModel)) return null;
-  return routerModel === candidate.model ? candidate : { ...candidate, model: routerModel };
-}
-
-async function selectRouterRankedCandidate({
-  pool,
-  objective,
-  conversation = null,
-  classification = null,
-  routerClient,
-  tryAcquireRouterSlot = null,
-  routerTimeoutMs = SELECT_MODEL_ROUTER_TIMEOUT_MS,
-  signal,
-  policy,
-  eligibilityRequest,
-  pricingCatalogue,
-  codingTiers,
-}) {
-  if (signal?.aborted) return null;
-  const routeModels = toRouteCandidates(pool).map(toRouterCandidate).filter(Boolean);
-  // The shipped cost tables rank explicit model and effort pairs.
-  if (!routeModels.some(candidate => candidate.effort !== undefined)) return null;
-
-  const release = tryAcquireRouterSlot ? tryAcquireRouterSlot() : () => {};
-  if (!release) return null;
-
-  try {
-    const routeObjective = Object.freeze({ goal: 'cost', mode: objective });
-    const routeConversation = Array.isArray(conversation) && conversation.length > 0
-      ? conversation
-      : NEUTRAL_SELECTOR_CONVERSATION;
-    const routeRequest = {
-      objective: routeObjective,
-      conversation: routeConversation,
-      models: routeModels,
-      ...(classification === null ? {} : { classification }),
-    };
-    const routeTrace = Object.freeze({
-      attributes: Object.freeze({
-        'gh_aw_router.goal': routeObjective.goal,
-        'gh_aw_router.mode': routeObjective.mode,
-        'gh_aw_router.classification.present': classification !== null,
-      }),
-      describeResult: response => {
-        const choice = validateRouteResponse(response, routeModels).ranked_choices[0];
-        return {
-          'gh_aw_router.selected.model': choice.model,
-          ...(typeof choice.effort === 'string' ? { 'gh_aw_router.selected.effort': choice.effort } : {}),
-        };
-      },
-    });
-    const rawRoute = await runBoundedOperation(
-      ({ signal: attemptSignal, timeoutMs }) =>
-        routerClient.route(routeRequest, { signal: attemptSignal, timeoutMs, trace: routeTrace }),
-      {
-        signal,
-        deadline: Date.now() + routerTimeoutMs,
-        timeoutMs: routerTimeoutMs,
-        timeoutError: () => createRoutingError('routing_timeout', 'Model selector router request timed out'),
-      },
-    );
-    const route = validateRouteResponse(rawRoute, routeModels);
-    for (const rankedChoice of route.ranked_choices) {
-      const mapping = pool.byId[rankedChoice.id];
-      if (!mapping) continue;
-      if (!passesStaticModelPreflight(mapping.wireModel, mapping.provider, {
-        policy,
-        eligibilityRequest,
-        pricingCatalogue,
-      })) {
-        continue;
-      }
-      const endpoint = mapping.protocol && Object.hasOwn(PROTOCOL_TO_CANONICAL_ENDPOINT, mapping.protocol)
-        ? PROTOCOL_TO_CANONICAL_ENDPOINT[mapping.protocol]
-        : null;
-      const { tier } = lookupTierInfo(mapping.wireModel, mapping.provider, codingTiers);
-      return Object.freeze({
-        status: 'selected',
-        provider: mapping.provider,
-        wire_model: mapping.wireModel,
-        endpoint,
-        effort: Object.hasOwn(mapping.choice, 'effort') ? mapping.choice.effort : null,
-        tier,
-        selection_source: 'router',
-      });
-    }
-    return null;
-  } catch {
-    return null;
-  } finally {
-    release();
-  }
-}
-
-function getCachedNormalizedSnapshot({ provider, discoveredModels, runtimeModels, scope }) {
-  const scopeKey = JSON.stringify(scope || null);
-  const cached = snapshotCache.get(discoveredModels);
-  if (
-    cached &&
-    cached.provider === provider &&
-    cached.runtimeModels === runtimeModels &&
-    cached.scopeKey === scopeKey
-  ) {
-    return cached.snapshot;
-  }
-  const snapshot = buildNormalizedCatalogueSnapshot({
-    provider,
-    discoveredModels,
-    runtimeModels,
-    scope,
-  });
-  snapshotCache.set(discoveredModels, { provider, runtimeModels, scopeKey, snapshot });
-  return snapshot;
-}
 
 function isSupportedSelectorAdapter(adapter, provider) {
   if (!adapter || adapter.name !== provider || !SUPPORTED_SELECTOR_PROVIDERS.includes(provider)) {
@@ -268,21 +119,11 @@ function emitSubagentSelection(recordSubagentSelection, role, result) {
 async function selectModelForManagement(request, deps) {
   const {
     getAdapters,
-    getCachedModels,
-    getRoutingModelMetadata = () => ({}),
-    getProviderDiscoveryState,
-    waitForProviderDiscovery,
-    waitForPricingCatalogue = null,
     modelPolicy = null,
-    discoveryWaitMs = SELECT_MODEL_DISCOVERY_WAIT_MS,
     codingTiers = DEFAULT_CODING_TIERS,
     eligibilityStore = proxyEligibilityStore,
-    routerClient = null,
-    tryAcquireRouterSlot = null,
-    routerTimeoutMs = SELECT_MODEL_ROUTER_TIMEOUT_MS,
     getSubagentClassification = null,
     recordSubagentSelection = null,
-    signal,
   } = deps;
 
   const { provider } = request;
@@ -298,54 +139,12 @@ async function selectModelForManagement(request, deps) {
     });
   }
 
-  let discoveryState = getProviderDiscoveryState(provider);
-  if (discoveryState === 'pending') {
-    discoveryState = await waitForProviderDiscovery(provider, discoveryWaitMs);
-  }
-  if (discoveryState !== 'ready') {
-    return Object.freeze({
-      status: 'catalog_unavailable',
-      provider,
-      discovery_state: discoveryState,
-    });
-  }
-
-  if (typeof waitForPricingCatalogue === 'function') {
-    await waitForPricingCatalogue();
-  }
-  if (signal?.aborted) return null;
-
-  const info = adapter.getReflectionInfo?.();
-  const cacheKey = info && info.models_cache_key !== undefined && info.models_cache_key !== null
-    ? info.models_cache_key
-    : provider;
-  const cached = getCachedModels() || {};
-  const discoveredModels = cached[cacheKey];
-  if (!Array.isArray(discoveredModels)) {
-    return Object.freeze({
-      status: 'catalog_unavailable',
-      provider,
-      discovery_state: 'failed',
-    });
-  }
-
-  const runtimeMetadata = getRoutingModelMetadata() || {};
-  const runtimeModels = Array.isArray(runtimeMetadata[provider]) ? runtimeMetadata[provider] : [];
-  const scope = getReasoningScope(
-    provider,
-    adapter.getTargetHost?.(),
-    adapter.getTargetScheme?.(),
-  );
-  const catalogue = getCachedNormalizedSnapshot({
-    provider,
-    discoveredModels,
-    runtimeModels,
-    scope,
-  });
+  const discovery = await discoverSelectorCatalogue(provider, adapter, deps);
+  if (discovery?.status !== 'ready') return discovery;
 
   const policy = modelPolicy || {};
   const built = buildSelectorCandidatePool({
-    catalogue,
+    catalogue: discovery.catalogue,
     policy,
     candidateModels: request.candidateModels,
     endpoints: request.endpoints,
@@ -353,7 +152,7 @@ async function selectModelForManagement(request, deps) {
     allowNoEffort: request.allowNoEffort,
     effortOverride: request.effortOverride,
     eligibilityStore,
-    eligibilityScope: scope,
+    eligibilityScope: discovery.scope,
     allowEmptySupportedEfforts: true,
     allowSelectorEndpoints: true,
     requiresTools: true,
@@ -373,59 +172,23 @@ async function selectModelForManagement(request, deps) {
   const matchedSubagent = stagedSubagent && stagedSubagent.provider === provider
     ? stagedSubagent
     : null;
-  const matchedClassification = matchedSubagent?.classification ?? null;
+  const selection = await selectWithRouterFallback({
+    provider,
+    pool: built.pool,
+    objective: request.objective,
+    conversation: matchedSubagent?.conversation ?? null,
+    classification: matchedSubagent?.classification ?? null,
+    routerClient: deps.routerClient,
+    tryAcquireRouterSlot: deps.tryAcquireRouterSlot,
+    routerTimeoutMs: deps.routerTimeoutMs,
+    signal: deps.signal,
+    policy,
+    eligibilityRequest: built.eligibilityRequest,
+    pricingCatalogue,
+    codingTiers,
+  });
 
-  let selection = null;
-  if (request.objective !== 'default' && typeof routerClient?.route === 'function') {
-    selection = await selectRouterRankedCandidate({
-      pool: built.pool,
-      objective: request.objective,
-      conversation: matchedSubagent?.conversation ?? null,
-      classification: matchedClassification,
-      routerClient,
-      tryAcquireRouterSlot,
-      routerTimeoutMs,
-      signal,
-      policy,
-      eligibilityRequest: built.eligibilityRequest,
-      pricingCatalogue,
-      codingTiers,
-    });
-  }
-
-  if (signal?.aborted) return null;
-
-  if (!selection) {
-    const candidates = rankTierFallbackPool(built.pool, {
-      objective: request.objective,
-      classification: matchedClassification,
-      codingTiers,
-      policy,
-      eligibilityRequest: built.eligibilityRequest,
-      pricingCatalogue,
-      applyPreflight: true,
-    });
-
-    if (candidates.length === 0) {
-      return Object.freeze({
-        status: 'no_eligible_candidate',
-        provider,
-      });
-    }
-
-    const selected = candidates[0];
-    selection = Object.freeze({
-      status: 'selected',
-      provider: selected.provider,
-      wire_model: selected.wireModel,
-      endpoint: selected.endpoint,
-      effort: selected.effort,
-      tier: selected.tier,
-      selection_source: 'tier_fallback',
-    });
-  }
-
-  if (matchedSubagent) {
+  if (matchedSubagent && selection?.status === 'selected') {
     emitSubagentSelection(recordSubagentSelection, request.role, selection);
   }
   return selection;
