@@ -445,9 +445,15 @@ describe('applyGeneralWorkflowPatches published AWF maintenance workflows', () =
     expect(log).toContain('  Preserved published AWF binary and images for maintenance workflow');
   });
 
-  it('keeps the dispatcher lock compatible with its compiler-pinned image manifest', () => {
+  it.each([
+    'firewall-issue-dispatcher',
+    'weekly-package-boundaries',
+    'weekly-proxy-typecheck',
+    'weekly-registry-refactorer',
+    'weekly-utility-consolidator',
+  ])('keeps the %s lock compatible with its compiler-pinned image manifest', workflow => {
     const lock = fs.readFileSync(
-      path.join(__dirname, '../../.github/workflows/firewall-issue-dispatcher.lock.yml'),
+      path.join(__dirname, `../../.github/workflows/${workflow}.lock.yml`),
       'utf8',
     );
 
@@ -455,6 +461,7 @@ describe('applyGeneralWorkflowPatches published AWF maintenance workflows', () =
     expect(lock).toContain('install_awf_binary.sh" v');
     expect(lock).not.toContain('--build-local');
     expect(lock).not.toContain('Install awf binary (local)');
+    expect(applyGeneralWorkflowPatches(lock, `${workflow}.lock.yml`).content).toBe(lock);
   });
 
   it('continues using local builds for validation workflows', () => {
