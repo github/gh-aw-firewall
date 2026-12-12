@@ -32,6 +32,10 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 | sudo -n fails removing root-owned /tmp/gh-aw during setup or cleanup | B37 | runner | unresolved |
 | Copilot or threat-detect installer calls sudo because the compiled command lacks --rootless | B37 | runner | unresolved |
 | MCP gateway or safeoutputs container cannot read runner-owned mode 0600 config | B37 | runner | unresolved |
+| apiKeyHelper failed: exited 127: /bin/sh: line 1: /usr/local/bin/get-claude-key.sh: No such file or directory | B38 | runner | fixed |
+| apiKeyHelper failed: exited 127 | B38 | runner | fixed |
+| Claude config files retain the host-only apiKeyHelper path even though the helper was copied to /run/awf-lib | B38 | runner | fixed |
+| Claude authentication fails in chroot on a self-hosted runner whose UID is already used by a container user | B38 | runner | fixed |
 | 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
 | Release provenance lookup failed | C11 | runner | fixed |
 | OCI runtime create failed | RT-001 | runtime | needs-evidence |
@@ -258,6 +262,20 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 - **Action:** On gh-aw revisions containing PRs #75445 and #75446, set runner.installation: rootless when rootless installation is required; #75446 also falls back to rootless installation when passwordless sudo is unavailable. PR #75443 fixes the confirmed safeoutputs child identity omission; retain mode 0600 config permissions. These changes do not establish that shared /tmp/gh-aw cleanup or full per-run private runtime-root isolation is resolved: #75444 leaves legacy cleanup and runtime-path migration incomplete. Verify the compiled lock and compiler metadata, keep release bounds unknown, and reconcile any reported gateway identity failure with the original artifact because the v1.0.1 generator already emits --user. Do not add passwordless sudo or widen permissions, and do not treat a renamed shared directory as run-scoped isolation.
 - **Provenance:** issue: Self-hosted VM without sudo still needs four post-compile workarounds (https://github.com/github/gh-aw-firewall/issues/11130) · issue: MCP container identity and owner-only config access (https://github.com/github/gh-aw/issues/75439) · issue: Rootless threat-detect installation on native self-hosted runners (https://github.com/github/gh-aw/issues/75440) · issue: Private runtime root and run-scoped cleanup without sudo (https://github.com/github/gh-aw/issues/75441) · issue: No-sudo Copilot installation in agent and detection jobs (https://github.com/github/gh-aw/issues/75442) · pull-request: Use effective runner identity for safeoutputs child containers (https://github.com/github/gh-aw/pull/75443) · pull-request: Improve unprivileged cleanup; full runtime isolation remains incomplete (https://github.com/github/gh-aw/pull/75444) · pull-request: Add runner.installation rootless option (https://github.com/github/gh-aw/pull/75445) · pull-request: Automatically fall back to rootless installation without sudo (https://github.com/github/gh-aw/pull/75446) · doc: ARC/DinD topology differs from native self-hosted runners (docs/arc-dind.md)
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
+
+### B38 — Claude Code apiKeyHelper exits 127 in chroot because config references the host path
+
+- **Boundary:** runner · **Status:** fixed
+- **Affects:** runner=self-hosted, runtime=chroot, provider=anthropic, auth=api-key-helper
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** apiKeyHelper failed: exited 127: /bin/sh: line 1: /usr/local/bin/get-claude-key.sh: No such file or directory · apiKeyHelper failed: exited 127 · Claude config files retain the host-only apiKeyHelper path even though the helper was copied to /run/awf-lib · Claude authentication fails in chroot on a self-hosted runner whose UID is already used by a container user
+- **Discriminating conditions:** Claude Code runs in chroot mode with CLAUDE_CODE_API_KEY_HELPER set to a host path · On the affected self-hosted runner, the entrypoint skips UID/GID remapping because another container user owns the target UID · AWF builds predating github/gh-aw-firewall#12879 write Claude config before staging the helper
+- **Root cause:** The entrypoint wrote ~/.claude.json and ~/.claude/settings.json before copy_claude_key_helper() staged the helper. A later rewrite after privilege drop could fail silently because stderr was discarded. Claude then looked for /usr/local/bin/get-claude-key.sh under the host-mounted /usr instead of /run/awf-lib, and the shell exited 127.
+- **Safe probe:** `docker logs awf-agent 2>&1 | grep -oE 'apiKeyHelper failed: exited 127|Claude key helper copied to chroot at /run/awf-lib/|Could not copy Claude Code API key helper'` → Requires a retained awf-agent container (for example, --keep-containers). With the helper configured in chroot mode, expect the copy confirmation and no exit 127. A copy warning indicates staging failed. Exit 127 despite a copy confirmation can indicate a stale config path on an older build.
+- **Action:** Upgrade to AWF containing github/gh-aw-firewall#12879, which stages the helper in /run/awf-lib before configure_claude_api_key writes the config. Remove any host placeholder created solely as a workaround at /usr/local/bin/get-claude-key.sh. If staging warns, verify the helper exists and the entrypoint can read it. Do not widen mounts or add passwordless sudo.
+- **Related:** RT-005
+- **Provenance:** issue: apiKeyHelper path not rewritten when the host runner UID is 1000 (https://github.com/github/gh-aw-firewall/issues/12654) · pull-request: Fix Claude API key helper path in chroot (https://github.com/github/gh-aw-firewall/pull/12879) · code: Stage the helper before configuring Claude (containers/agent/entrypoint.sh) · code: copy_claude_key_helper() (containers/agent/lib/chroot-staging.sh) · code: configure_claude_api_key() (containers/agent/lib/agent-config.sh) · test: Claude helper staging with fresh and existing configs and on copy failure (tests/entrypoint-phase-functions.test.sh)
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-12
 
 ### C11 — GHE.com installs fail with 401 when public github.com release and attestation lookups carry an enterprise token
 

@@ -555,6 +555,11 @@ describe('diagnosis routing fixtures', () => {
       expected: 'B36',
     },
     {
+      name: 'Claude apiKeyHelper missing in chroot',
+      query: { text: 'apiKeyHelper failed: exited 127: /usr/local/bin/get-claude-key.sh: No such file or directory' },
+      expected: 'B38',
+    },
+    {
       name: 'no-sudo self-hosted setup cleanup',
       query: {
         text: 'sudo -n fails removing root-owned /tmp/gh-aw during setup or cleanup',
