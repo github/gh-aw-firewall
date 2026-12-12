@@ -1,6 +1,6 @@
 import { Duplex, PassThrough } from 'stream';
 import type { EnclaveServerExecutorConfig } from '../types/enclave-options';
-import { ServerHttpBroker } from './server-http';
+import { ServerHttpBroker, ServerHttpBrokerError } from './server-http';
 
 const config: EnclaveServerExecutorConfig = {
   enabled: true, runtime: 'docker', image: `server@sha256:${'a'.repeat(64)}`,
@@ -14,9 +14,16 @@ const redirect = (location: string): string =>
   `HTTP/1.1 303 See Other\r\nLocation: ${location}\r\nContent-Length: 0\r\n\r\n`;
 
 // Match the broker's child-process transport, not a net.Socket.
-function fixture(replies: (string | Buffer)[], options: Partial<EnclaveServerExecutorConfig> = {}) {
+function fixture(
+  replies: (string | Buffer)[],
+  options: Partial<EnclaveServerExecutorConfig> = {},
+  deferredSettlementIndexes: number[] = [],
+) {
   const requests: string[][] = [];
+  const transports: Duplex[] = [];
+  const settlements: Array<() => void> = [];
   const connect = jest.fn((_timeoutMs: number) => {
+    const index = transports.length;
     const readable = new PassThrough();
     const writable = new PassThrough();
     const parts: string[] = [];
@@ -24,20 +31,35 @@ function fixture(replies: (string | Buffer)[], options: Partial<EnclaveServerExe
     writable.on('data', chunk => parts.push(chunk.toString()));
     const reply = replies.shift();
     if (reply) setImmediate(() => readable.end(reply));
+    const transport = Duplex.from({ readable, writable } as unknown as Parameters<typeof Duplex.from>[0]);
+    let resolveSettlement!: () => void;
+    const settled = new Promise<void>(resolve => {
+      resolveSettlement = () => resolve();
+    });
+    settlements.push(resolveSettlement);
+    if (!deferredSettlementIndexes.includes(index)) transport.once('close', resolveSettlement);
+    transports.push(transport);
     // Node supports stream pairs, but @types/node only models Web stream pairs.
-    return Duplex.from({ readable, writable } as unknown as Parameters<typeof Duplex.from>[0]);
+    return { stream: transport, settled };
   });
-  return { broker: new ServerHttpBroker({ ...config, ...options }, connect), requests, connect };
+  return {
+    broker: new ServerHttpBroker({ ...config, ...options }, connect),
+    requests,
+    connect,
+    transports,
+    settlements,
+  };
 }
 
 describe('ServerHttpBroker', () => {
   it('uses the guest transport, encodes query and body, and returns bounded receipts', async () => {
     const { broker, requests } = fixture([ok], { receipts: true });
     const result = await broker.request({
-      method: 'POST', path: '/items', query: { q: 'a&b' }, headers: { 'X-Name': 'value' }, body: 'é',
+      method: 'POST', path: '/items?existing=a%20b%2f', query: { q: 'a&b' },
+      headers: { 'X-Name': 'value' }, body: 'é',
     });
     const raw = requests[0].join('');
-    expect(raw).toContain('POST /items?q=a%26b HTTP/1.1\r\n');
+    expect(raw).toContain('POST /items?existing=a%20b%2f&q=a%26b HTTP/1.1\r\n');
     expect(raw).toContain('Host: 127.0.0.1:8080\r\n');
     expect(raw).toContain('x-name: value\r\n');
     expect(raw).toContain('content-length: 2\r\n');
@@ -78,19 +100,28 @@ describe('ServerHttpBroker', () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
-  it('follows relative redirects with 303 method conversion and charges each hop', async () => {
-    const { broker, requests } = fixture([redirect('next'), ok], { maxRequests: 2 });
-    const result = await broker.request({ path: '/a/start', method: 'POST', body: 'x', redirect: 'follow' });
+  it('follows redirects without fragments and strips body headers when converting methods', async () => {
+    const { broker, requests } = fixture([redirect('/a/next?keep=a%2Fb#section'), ok], { maxRequests: 2 });
+    const result = await broker.request({
+      path: '/a/start?existing=a%20b', method: 'POST', body: 'x',
+      headers: { 'Content-Type': 'text/plain', 'Content-Encoding': 'identity', 'X-Name': 'value' },
+      redirect: 'follow',
+    });
     expect(result).not.toHaveProperty('receipt');
-    expect(requests[1].join('')).toContain('GET /a/next HTTP/1.1');
-    await expect(broker.request({ path: '/' })).rejects.toThrow(/quota/);
+    expect(requests[1].join('')).toContain('GET /a/next?keep=a%2Fb HTTP/1.1');
+    expect(requests[1].join('')).not.toMatch(/content-(?:type|encoding):/i);
+    expect(requests[1].join('')).toContain('x-name: value\r\n');
+    expect(requests[1].join('')).not.toContain('\r\n\r\nx');
+    await expect(broker.request({ path: '/' })).rejects.toMatchObject({ reason: 'quota_exhausted' });
   });
 
   it('does not follow off-origin redirects or redirects without explicit permission', async () => {
     const { broker, connect } = fixture([redirect('/next'), redirect('/next'), redirect('http://127.0.0.1:8081/')]);
     await expect(broker.request({ path: '/' })).resolves.toMatchObject({ status: 303 });
     await expect(broker.request({ path: '/', redirect: 'error' })).rejects.toThrow(/redirect/);
-    await expect(broker.request({ path: '/', redirect: 'follow' })).rejects.toThrow(/origin/);
+    const offOrigin = broker.request({ path: '/', redirect: 'follow' });
+    await expect(offOrigin).rejects.toThrow(/origin/);
+    await expect(offOrigin).rejects.toMatchObject({ reason: 'invalid_request' });
     expect(connect).toHaveBeenCalledTimes(3);
   });
 
@@ -100,7 +131,7 @@ describe('ServerHttpBroker', () => {
     try {
       const pending = broker.request({ path: '/', redirect: 'follow', timeoutMs: 500 });
       clock.mockReturnValue(501);
-      await expect(pending).rejects.toThrow(/timed out/);
+      await expect(pending).rejects.toMatchObject({ reason: 'timeout' });
       expect(connect).toHaveBeenCalledTimes(1);
     } finally {
       clock.mockRestore();
@@ -108,12 +139,82 @@ describe('ServerHttpBroker', () => {
   });
 
   it('keeps health checks outside the rate and request quotas', async () => {
-    const { broker, connect, requests } = fixture([ok, ok], { requestsPerSecond: 1, maxRequests: 2 });
+    const oversizedHealth = 'HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n123456789';
+    const { broker, connect, requests } = fixture([oversizedHealth, ok, ok], {
+      requestsPerSecond: 1, maxRequests: 2,
+    });
     await expect(broker.healthy()).resolves.toBe(true);
     expect(requests[0].join('')).toContain('GET /ready HTTP/1.1');
     expect(connect).toHaveBeenCalledWith(1000);
     await broker.request({ path: '/' });
-    await expect(broker.request({ path: '/' })).rejects.toThrow(/rate/);
+    await expect(broker.request({ path: '/' })).rejects.toMatchObject({ reason: 'rate_limited' });
+  });
+
+  it('waits for relay process settlement after a successful response', async () => {
+    const { broker, transports, settlements } = fixture([ok], {}, [0]);
+    let completed = false;
+    const pending = broker.request({ path: '/' }).then(result => {
+      completed = true;
+      return result;
+    });
+    await new Promise<void>(resolve => {
+      if (transports[0].closed) resolve();
+      else transports[0].once('close', resolve);
+    });
+    expect(completed).toBe(false);
+    settlements[0]();
+    await expect(pending).resolves.toMatchObject({ status: 200, body: 'ok' });
+    expect(completed).toBe(true);
+  });
+
+  it('honors cancellation while waiting for relay process settlement', async () => {
+    const { broker, transports, settlements } = fixture([ok], {}, [0]);
+    const controller = new AbortController();
+    const pending = broker.request({ path: '/' }, controller.signal);
+    await new Promise<void>(resolve => {
+      if (transports[0].closed) resolve();
+      else transports[0].once('close', resolve);
+    });
+    controller.abort();
+    settlements[0]();
+    await expect(pending).rejects.toMatchObject({ reason: 'cancelled' });
+  });
+
+  it('cancels the active relay after a redirect and settles with a typed error', async () => {
+    const { broker, requests, connect, transports, settlements } = fixture([redirect('/next')], {}, [1]);
+    const controller = new AbortController();
+    let completed = false;
+    const pending = broker.request({ path: '/', redirect: 'follow' }, controller.signal).finally(() => {
+      completed = true;
+    });
+    await new Promise<void>((resolve, reject) => {
+      const deadline = setTimeout(() => reject(new Error('Second redirect hop was not opened')), 1000);
+      const check = (): void => {
+        if (requests.length === 2) {
+          clearTimeout(deadline);
+          resolve();
+        } else {
+          setImmediate(check);
+        }
+      };
+      check();
+    });
+    const relayClosed = new Promise<void>(resolve => {
+      if (transports[1].closed) resolve();
+      else transports[1].once('close', resolve);
+    });
+    controller.abort();
+    await relayClosed;
+    expect(completed).toBe(false);
+    settlements[1]();
+    await expect(pending).rejects.toBeInstanceOf(ServerHttpBrokerError);
+    await expect(pending).rejects.toMatchObject({
+      name: 'ServerHttpBrokerError', reason: 'cancelled',
+    });
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(transports[0].destroyed).toBe(true);
+    expect(transports[1].destroyed).toBe(true);
+    expect(transports[1].closed).toBe(true);
   });
 
   it('bounds the response stream, header count, and time waiting for the guest', async () => {
@@ -121,8 +222,8 @@ describe('ServerHttpBroker', () => {
       'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\n123456789\r\n0\r\n\r\n',
       `HTTP/1.1 200 OK\r\n${'X-Example: a\r\n'.repeat(65)}Content-Length: 0\r\n\r\n`,
     ]);
-    await expect(broker.request({ path: '/' })).rejects.toThrow(/body too large/);
-    await expect(broker.request({ path: '/' })).rejects.toThrow(/headers/);
+    await expect(broker.request({ path: '/' })).rejects.toMatchObject({ reason: 'response_too_large' });
+    await expect(broker.request({ path: '/' })).rejects.toMatchObject({ reason: 'request_failed' });
     await expect(broker.request({ path: '/', timeoutMs: 30 })).rejects.toThrow(/timed out/);
   });
 });

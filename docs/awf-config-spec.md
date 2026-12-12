@@ -3898,6 +3898,9 @@ Kata Cloud Hypervisor shim (`io.containerd.kata-clh.v2`). This is independent of
 AWF's primary VM runtime. A missing shim fails startup. For a shared-kernel
 test, explicitly select `docker` (runc); AWF never downgrades automatically.
 Both modes require static BusyBox at `/usr/bin/busybox` on the daemon host.
+Docker contexts must select a Unix socket. A direct `DOCKER_HOST` may instead
+select a loopback TCP endpoint without TLS; TLS-dependent TCP endpoints are
+not supported.
 
 AWF starts a read-only container with no external network, published port,
 workspace, repository, Docker socket or runner credentials. Images declaring
@@ -3907,7 +3910,10 @@ a private Unix socket to ask AWF to carry HTTP over `docker exec` standard
 I/O to the configured guest loopback port. The service must answer a GET
 to `healthcheck` with 2xx within 30 seconds. Readiness probes do not count
 against the request quota. The lifetime includes startup. AWF removes the
-instance at expiry or job cleanup; start a new run for clean state.
+instance at expiry or job cleanup; start a new run for clean state. A separate
+watchdog retries expiry cleanup if AWF exits unexpectedly. If the watchdog is
+itself terminated (for example by a host reboot), a later server-enclave startup
+reconciles expired instances using Docker labels.
 
 Configure the trusted gateway (§14.3) to expose only `enclave_http_request`.
 For example, call it with:
@@ -3926,6 +3932,10 @@ counts toward the request and rate limits and shares the call deadline.
 
 Responses include `status`, `headers` and `body`. Non-UTF-8 bodies use
 `bodyEncoding: "base64"`. Oversized bodies fail rather than being truncated.
+Tool errors include `status: "error"` and a safe `reason`: `invalid_request`,
+`rate_limited`, `quota_exhausted`, `timeout`, `cancelled`,
+`response_too_large`, or `request_failed`. A rate-limited call may be retried;
+an exhausted quota cannot be reset within the run.
 Treat all responses as untrusted test data. With `receipts: true` (off by
 default), each completed call also returns a `receipt` with the image,
 method, status and SHA-256 hashes of the normalized request and final response.

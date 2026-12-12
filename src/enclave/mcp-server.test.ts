@@ -334,11 +334,30 @@ describe('server enclave MCP tool', () => {
     const error = { result: { isError: true, structuredContent: { status: 'error' } } };
     const received = jest.fn((_req: http.IncomingMessage, res: http.ServerResponse) => res.end('invalid'));
     broker.once('request', received);
-    expect(await call({ path: '/', body: 'é'.repeat(128 * 1024) })).toMatchObject(error);
+    expect(await call({ path: '/', body: 'é'.repeat(512 * 1024) })).toMatchObject(error);
     expect(received).not.toHaveBeenCalled();
     expect(await call({ path: '/' })).toMatchObject(error);
     broker.once('request', (_req, res) => res.end(JSON.stringify({ body: 'a'.repeat(2 * 1024 * 1024) })));
     expect(await call({ path: '/' })).toMatchObject(error);
+  });
+
+  it('forwards a maximum-sized JSON-escaped body and safe broker errors', async () => {
+    const body = '\0'.repeat(128 * 1024);
+    broker.once('request', async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      expect(JSON.parse(Buffer.concat(chunks).toString()).body).toBe(body);
+      res.writeHead(429).end(JSON.stringify({ status: 'error', reason: 'rate_limited' }));
+    });
+    expect((await call({ path: '/', body })).result).toMatchObject({
+      isError: true, structuredContent: { status: 'error', reason: 'rate_limited' },
+    });
+    broker.once('request', (_req, res) => {
+      res.writeHead(400).end(JSON.stringify({ status: 'error', reason: 'sensitive detail' }));
+    });
+    expect((await call({ path: '/' })).result).toMatchObject({
+      isError: true, structuredContent: { status: 'error', reason: 'request_failed' },
+    });
   });
 
   it('cancels an in-flight broker request on shutdown', async () => {
@@ -357,7 +376,15 @@ describe('AWF enclave MCP HTTP framing', () => {
 
   beforeEach(async () => {
     server = createMcpServer({
-      handlers: { [TOOL_NAME]: canonicalErrorBroker() },
+      handlers: {
+        [TOOL_NAME]: canonicalErrorBroker(),
+        enclave_http_request: {
+          handle: async (args: { body: string }) => ({
+            content: [{ type: 'text', text: String(args.body.length) }],
+            structuredContent: { size: args.body.length },
+          }),
+        },
+      },
       capability,
       maxScriptBytes: 65536,
     });
@@ -404,13 +431,22 @@ describe('AWF enclave MCP HTTP framing', () => {
       `Bearer ${capability}`,
     );
     expect(listed.status).toBe(200);
-    expect(JSON.parse(listed.body).result.tools).toHaveLength(1);
+    expect(JSON.parse(listed.body).result.tools).toHaveLength(2);
 
     const notified = await request(
       JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
       `Bearer ${capability}`,
     );
     expect(notified).toEqual({ status: 202, body: '' });
+  });
+
+  it('accepts worst-case JSON escaping for the configured maximum request body', async () => {
+    const response = await request(
+      JSON.stringify(rpc('tools/call', { name: 'enclave_http_request', arguments: { path: '/', body: '\0'.repeat(128 * 1024) } })),
+      'Bearer ' + capability,
+    );
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.body).result.structuredContent.size).toBe(128 * 1024);
   });
 });
 

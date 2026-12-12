@@ -6,7 +6,7 @@ const {
   strictParseJson,
 } = require('../../bounded-execution/finite-disclosure');
 const { TOOL_CALL_CAP_MESSAGE } = require('./tool-call-budget');
-const { serverTool } = require('./server-http');
+const { serverTool, MAX_REQUEST_BYTES } = require('./server-http');
 
 const MCP_PROTOCOL_VERSION = '2025-11-25';
 
@@ -321,7 +321,7 @@ async function dispatchJsonRpc(message, deps) {
 function parseJsonRpcBody(buffer) {
   const text = buffer.toString('utf8');
   if (!Buffer.from(text, 'utf8').equals(buffer)) return undefined;
-  if (Buffer.byteLength(text, 'utf8') > ((MAX_SCRIPT_BYTES + MAX_SCHEMA_BYTES) * 6) + 4096) return undefined;
+  if (buffer.length > MAX_REQUEST_BYTES) return undefined;
   const parsed = strictParseJson(text);
   return parsed && parsed.value;
 }

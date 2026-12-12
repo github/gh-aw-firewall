@@ -17,11 +17,11 @@ const { createStartupReporter, runStartupStage, startupDiagnostic } = require('.
 const { probeStartupEnvironment } = require('./environment-probes');
 const { createStartupPlan, getExecutorBackend } = require('./startup-plan');
 const { configureExecutor } = require('./startup-executors');
-const { createServerHandler, serverTool } = require('./server-http');
+const { createServerHandler, serverTool, MAX_REQUEST_BYTES } = require('./server-http');
 
 let startupReporter;
 
-const MAX_HTTP_BODY_BYTES = 420 * 1024;
+const MAX_HTTP_BODY_BYTES = MAX_REQUEST_BYTES;
 const RESPONSE_HEADERS = {
   'content-type': 'application/json',
   'cache-control': 'no-store',

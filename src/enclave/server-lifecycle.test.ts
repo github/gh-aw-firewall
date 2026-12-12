@@ -1,0 +1,347 @@
+import { EventEmitter } from 'events';
+import fs from 'fs';
+import * as http from 'http';
+import * as path from 'path';
+import { PassThrough } from 'stream';
+import type { WrapperConfig } from '../types';
+import { resolveEnclavePaths } from './paths';
+import { startServerEnclave, stopServerEnclave } from './server-lifecycle';
+
+const containerId = 'a'.repeat(64);
+const requestBroker = jest.fn();
+
+jest.mock('execa', () => ({
+  __esModule: true,
+  default: jest.fn(),
+}));
+
+jest.mock('child_process', () => ({
+  ...jest.requireActual('child_process'),
+  spawn: jest.fn(() => {
+    const child = Object.assign(new EventEmitter(), { unref: jest.fn(), stdout: new PassThrough() });
+    process.nextTick(() => {
+      child.emit('spawn');
+      child.stdout.write('READY');
+    });
+    return child;
+  }),
+}));
+
+jest.mock('./server-http', () => ({
+  ServerHttpBroker: jest.fn().mockImplementation(() => ({
+    healthy: jest.fn(async () => true),
+    request: (...args: unknown[]) => requestBroker(...args),
+  })),
+  ServerHttpBrokerError: class ServerHttpBrokerError extends Error {
+    constructor(readonly reason: string) { super(reason); }
+  },
+}));
+
+jest.mock('../docker-host', () => ({
+  getAwfDockerBinary: () => 'docker',
+  getLocalDockerEnv: () => ({ ...process.env }),
+}));
+
+const execa = jest.requireMock('execa').default as jest.Mock;
+const spawn = jest.requireMock('child_process').spawn as jest.Mock;
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(resolvePromise => { resolve = resolvePromise; });
+  return { promise, resolve };
+}
+
+function post(socketPath: string, value: string): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const request = http.request({
+      socketPath,
+      method: 'POST',
+      path: '/request',
+      headers: { 'Content-Type': 'application/json' },
+    }, response => {
+      const chunks: Buffer[] = [];
+      response.on('data', chunk => chunks.push(chunk));
+      response.on('end', () => resolve({
+        status: response.statusCode ?? 0,
+        body: Buffer.concat(chunks).toString('utf8'),
+      }));
+    });
+    request.once('error', reject);
+    request.end(value);
+  });
+}
+
+function startAbortedPost(socketPath: string): http.ClientRequest {
+  const request = http.request({
+    socketPath,
+    method: 'POST',
+    path: '/request',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  request.on('error', () => undefined);
+  request.end('{"path":"/"}');
+  return request;
+}
+
+describe('server enclave lifecycle', () => {
+  let workDir: string;
+  let paths: ReturnType<typeof resolveEnclavePaths>;
+  let config: WrapperConfig;
+  let previousDockerConfig: string | undefined;
+  let previousDockerHost: string | undefined;
+  let previousDockerContext: string | undefined;
+
+  beforeEach(() => {
+    workDir = fs.mkdtempSync(path.join(process.cwd(), '.server-lifecycle-test-'));
+    paths = resolveEnclavePaths(workDir, path.join(workDir, 'private'));
+    fs.mkdirSync(paths.root, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(paths.hostExecutorDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(paths.runIdPath, `${'b'.repeat(32)}\n`, { mode: 0o600 });
+    const dockerConfig = path.join(workDir, 'docker-config');
+    fs.mkdirSync(path.join(dockerConfig, 'contexts', 'meta'), { recursive: true });
+    fs.writeFileSync(path.join(dockerConfig, 'config.json'), JSON.stringify({
+      currentContext: 'kept-context',
+      proxies: { default: { httpsProxy: 'must-not-copy' } },
+    }));
+    previousDockerConfig = process.env.DOCKER_CONFIG;
+    previousDockerHost = process.env.DOCKER_HOST;
+    previousDockerContext = process.env.DOCKER_CONTEXT;
+    process.env.DOCKER_CONFIG = dockerConfig;
+    delete process.env.DOCKER_HOST;
+    delete process.env.DOCKER_CONTEXT;
+    config = {
+      workDir,
+      enclaves: {
+        server: {
+          enabled: true,
+          timeout: 60,
+          runtime: 'docker',
+          image: 'trusted/server',
+          memoryLimit: '128m',
+          cpuLimit: '1',
+          pidsLimit: 32,
+          port: 8080,
+          requestTimeoutMs: 1000,
+          healthcheck: '/',
+          maxRequestBytes: 1024,
+          maxResponseBytes: 1024,
+          maxRequests: 10,
+          requestsPerSecond: 10,
+        },
+      },
+    } as unknown as WrapperConfig;
+    requestBroker.mockReset().mockResolvedValue({ status: 'ok' });
+    execa.mockReset().mockImplementation(async (_binary: string, args: string[]) => {
+      if (args.includes('context') && args.includes('show')) {
+        return { exitCode: 0, stdout: 'kept-context' };
+      }
+      if (args.includes('context') && args.includes('inspect')) {
+        return { exitCode: 0, stdout: JSON.stringify({ Host: 'unix:///var/run/docker.sock' }) };
+      }
+      if (args.includes('ps')) return { exitCode: 0, stdout: '' };
+      if (args.includes('image') && args.includes('inspect')) return { exitCode: 0, stdout: '0' };
+      if (args.includes('create')) return { exitCode: 0, stdout: containerId };
+      return { exitCode: 0, stdout: '' };
+    });
+    spawn.mockClear();
+  });
+
+  afterEach(async () => {
+    await stopServerEnclave(config);
+    if (previousDockerConfig === undefined) delete process.env.DOCKER_CONFIG;
+    else process.env.DOCKER_CONFIG = previousDockerConfig;
+    if (previousDockerHost === undefined) delete process.env.DOCKER_HOST;
+    else process.env.DOCKER_HOST = previousDockerHost;
+    if (previousDockerContext === undefined) delete process.env.DOCKER_CONTEXT;
+    else process.env.DOCKER_CONTEXT = previousDockerContext;
+    fs.rmSync(workDir, { recursive: true, force: true });
+  });
+
+  it('persists expiry metadata, pins the selected local endpoint, and runs a watchdog before create', async () => {
+    await startServerEnclave(config, paths);
+    const metadata = JSON.parse(fs.readFileSync(path.join(paths.root, 'server-instance.json'), 'utf8'));
+    expect(metadata).toEqual(expect.objectContaining({
+      version: 1,
+      runId: 'b'.repeat(32),
+      expiresAt: expect.any(Number),
+      containerId,
+    }));
+
+    const createCall = execa.mock.calls.find(([, args]) => (args as string[]).includes('create'));
+    expect(createCall).toBeDefined();
+    const args = createCall![1] as string[];
+    expect(args).toContain('--config');
+    expect(args).toContain('--host');
+    expect(args).toContain('unix:///var/run/docker.sock');
+    expect(args).toContain('label=awf.enclave.server=true');
+    expect(args).toContain(`label=awf.enclave.expires-at=${metadata.expiresAt}`);
+    const sanitizedConfig = args[args.indexOf('--config') + 1];
+    expect(JSON.parse(fs.readFileSync(path.join(sanitizedConfig, 'config.json'), 'utf8')))
+      .toEqual({});
+
+    const watchdogCall = spawn.mock.calls[0];
+    expect(watchdogCall[0]).toBe('sh');
+    expect(watchdogCall[1][1]).toContain('--no-trunc');
+    expect(watchdogCall[1]).toEqual(expect.arrayContaining([
+      expect.stringContaining('while :; do'),
+      'awf-server-expiry',
+      expect.any(String),
+      'docker',
+      'unix:///var/run/docker.sock',
+      'b'.repeat(32),
+      String(metadata.expiresAt),
+    ]));
+    expect(watchdogCall[2]).toEqual(expect.objectContaining({ detached: true }));
+
+    const callOrder = execa.mock.calls.map(([, args]) => (args as string[]).join(' '));
+    expect(callOrder.findIndex(args => args.includes('create'))).toBeGreaterThan(-1);
+    expect(spawn.mock.invocationCallOrder[0]).toBeLessThan(
+      execa.mock.invocationCallOrder.find((_, index) =>
+        (execa.mock.calls[index][1] as string[]).includes('create'))!,
+    );
+  });
+
+  it('does not start a container whose create finishes after its entry-time TTL', async () => {
+    (config.enclaves!.server as { timeout: number }).timeout = 1;
+    execa.mockImplementation(async (_binary: string, args: string[]) => {
+      if (args.includes('context') && args.includes('show')) {
+        return { exitCode: 0, stdout: 'kept-context' };
+      }
+      if (args.includes('context') && args.includes('inspect')) {
+        return { exitCode: 0, stdout: JSON.stringify({ Host: 'unix:///var/run/docker.sock' }) };
+      }
+      if (args.includes('ps')) return { exitCode: 0, stdout: '' };
+      if (args.includes('image') && args.includes('inspect')) return { exitCode: 0, stdout: '0' };
+      if (args.includes('create')) {
+        await new Promise(resolve => setTimeout(resolve, 1_100));
+        return { exitCode: 0, stdout: containerId };
+      }
+      return { exitCode: 0, stdout: '' };
+    });
+
+    await expect(startServerEnclave(config, paths)).rejects.toThrow(/TTL expired during startup/);
+    expect(execa.mock.calls.some(([, args]) => (args as string[]).includes('start'))).toBe(false);
+  });
+
+  it('leaves failed TTL cleanup eligible for the next expired-container sweep', async () => {
+    (config.enclaves!.server as { timeout: number }).timeout = 1;
+    let containerPresent = false;
+    let removals = 0;
+    let expiredAt = 0;
+    execa.mockImplementation(async (_binary: string, args: string[]) => {
+      if (args.includes('context') && args.includes('show')) {
+        return { exitCode: 0, stdout: 'kept-context' };
+      }
+      if (args.includes('context') && args.includes('inspect')) {
+        return { exitCode: 0, stdout: JSON.stringify({ Host: 'unix:///var/run/docker.sock' }) };
+      }
+      if (args.includes('ps')) return { exitCode: 0, stdout: containerPresent ? containerId : '' };
+      if (args.includes('inspect') && args.includes('--format')) {
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({
+            'awf.enclave.server': 'true',
+            'awf.enclave.expires-at': String(expiredAt),
+          }),
+        };
+      }
+      if (args.includes('image') && args.includes('inspect')) return { exitCode: 0, stdout: '0' };
+      if (args.includes('create')) {
+        containerPresent = true;
+        return { exitCode: 0, stdout: containerId };
+      }
+      if (args.includes('rm')) {
+        removals++;
+        if (removals === 1) return { exitCode: 1, stderr: 'daemon unavailable' };
+        containerPresent = false;
+        return { exitCode: 0, stdout: '' };
+      }
+      return { exitCode: 0, stdout: '' };
+    });
+
+    await startServerEnclave(config, paths);
+    expiredAt = JSON.parse(fs.readFileSync(path.join(paths.root, 'server-instance.json'), 'utf8')).expiresAt;
+    const cleanupDeadline = Date.now() + 2_000;
+    while (removals === 0 && Date.now() < cleanupDeadline) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    expect(removals).toBe(1);
+    await new Promise(resolve => setTimeout(resolve, 20));
+
+    await startServerEnclave(config, paths);
+    expect(removals).toBe(2);
+    expect(execa.mock.calls.filter(([, args]) => (args as string[]).includes('create'))).toHaveLength(2);
+  });
+
+  it('passes client cancellation to the broker and waits for its relay promise to settle', async () => {
+    await startServerEnclave(config, paths);
+    const socketPath = path.join(paths.hostExecutorDir, 'http.sock');
+    const relay = deferred<unknown>();
+    let signal: AbortSignal | undefined;
+    requestBroker.mockImplementation((_input: unknown, passedSignal: AbortSignal) => {
+      signal = passedSignal;
+      return relay.promise;
+    });
+    const request = startAbortedPost(socketPath);
+    const deadline = Date.now() + 2_000;
+    while (!signal && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+    expect(signal).toBeDefined();
+    request.destroy();
+    const abortDeadline = Date.now() + 2_000;
+    while (!signal?.aborted && Date.now() < abortDeadline) await new Promise(resolve => setTimeout(resolve, 10));
+    expect(signal?.aborted).toBe(true);
+
+    let settled = false;
+    requestBroker.mock.results[0].value.finally(() => { settled = true; });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    relay.resolve({ status: 'ok' });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(settled).toBe(true);
+  });
+
+  it('serializes safe broker errors and enforces the 1 MiB host request cap', async () => {
+    await startServerEnclave(config, paths);
+    const socketPath = path.join(paths.hostExecutorDir, 'http.sock');
+    const BrokerError = jest.requireMock('./server-http').ServerHttpBrokerError as new (reason: string) => Error;
+    requestBroker.mockRejectedValueOnce(new BrokerError('rate_limited'));
+    await expect(post(socketPath, '{"path":"/"}')).resolves.toEqual({
+      status: 429,
+      body: JSON.stringify({ status: 'error', reason: 'rate_limited' }),
+    });
+
+    requestBroker.mockClear();
+    await expect(post(socketPath, '{')).resolves.toEqual({
+      status: 400,
+      body: JSON.stringify({ status: 'error', reason: 'invalid_request' }),
+    });
+    expect(requestBroker).not.toHaveBeenCalled();
+
+    await expect(post(socketPath, JSON.stringify({ data: 'x'.repeat(1024 * 1024) })))
+      .resolves.toEqual({
+        status: 413,
+        body: JSON.stringify({ status: 'error', reason: 'invalid_request' }),
+      });
+    expect(requestBroker).not.toHaveBeenCalled();
+  });
+
+  it('preserves the startup failure when container cleanup also fails', async () => {
+    execa.mockImplementation(async (_binary: string, args: string[]) => {
+      if (args.includes('context') && args.includes('show')) {
+        return { exitCode: 0, stdout: 'kept-context' };
+      }
+      if (args.includes('context') && args.includes('inspect')) {
+        return { exitCode: 0, stdout: JSON.stringify({ Host: 'unix:///var/run/docker.sock' }) };
+      }
+      if (args.includes('ps')) return { exitCode: 0, stdout: '' };
+      if (args.includes('image') && args.includes('inspect')) return { exitCode: 0, stdout: '0' };
+      if (args.includes('create')) return { exitCode: 0, stdout: containerId };
+      if (args.includes('start')) throw new Error('startup failed');
+      if (args.includes('rm')) throw new Error('cleanup failed');
+      return { exitCode: 0, stdout: '' };
+    });
+
+    await expect(startServerEnclave(config, paths)).rejects.toThrow('startup failed');
+    expect(fs.existsSync(path.join(paths.root, 'server-instance.json'))).toBe(true);
+  });
+});

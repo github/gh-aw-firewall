@@ -15,6 +15,37 @@ const maxHeaderBytes = 16 * 1024;
 const maxTargetBytes = 8192;
 const maxRedirects = 5;
 
+export type ServerHttpBrokerErrorReason =
+  | 'invalid_request'
+  | 'rate_limited'
+  | 'quota_exhausted'
+  | 'timeout'
+  | 'cancelled'
+  | 'response_too_large'
+  | 'request_failed';
+
+const brokerErrorMessages: Record<ServerHttpBrokerErrorReason, string> = {
+  invalid_request: 'Invalid server request, denied redirect, or origin mismatch',
+  rate_limited: 'Server request rate exceeded',
+  quota_exhausted: 'Server request quota exhausted',
+  timeout: 'Server request timed out',
+  cancelled: 'Server request cancelled',
+  response_too_large: 'Server response body too large',
+  request_failed: 'Server request failed (response headers or transport)',
+};
+
+export class ServerHttpBrokerError extends Error {
+  constructor(readonly reason: ServerHttpBrokerErrorReason) {
+    super(brokerErrorMessages[reason]);
+    this.name = 'ServerHttpBrokerError';
+  }
+}
+
+export interface ServerHttpConnectResult {
+  stream: Duplex;
+  settled: Promise<void>;
+}
+
 interface Request {
   method: string;
   path: string;
@@ -66,7 +97,7 @@ function requestHeaders(value: unknown): Record<string, string> {
 
 function target(path: unknown, base: URL, query?: unknown, redirect = false): string {
   if (typeof path !== 'string' || path.length > maxTargetBytes || (!redirect && !path.startsWith('/'))
-      || path.startsWith('//') || /[\\#\p{Cc}]/u.test(path)) {
+      || path.startsWith('//') || /[\\\p{Cc}]/u.test(path) || (!redirect && path.includes('#'))) {
     throw new Error('Invalid server request path');
   }
   let url: URL;
@@ -78,8 +109,10 @@ function target(path: unknown, base: URL, query?: unknown, redirect = false): st
   if (url.protocol !== 'http:' || url.origin !== base.origin || url.username || url.password || url.pathname.startsWith('//')) {
     throw new Error('Server request must stay on the configured origin');
   }
-  for (const [name, entry] of pairs(query)) url.searchParams.append(name, entry);
-  const result = url.pathname + url.search;
+  const additions = new URLSearchParams();
+  for (const [name, entry] of pairs(query)) additions.append(name, entry);
+  const addedQuery = additions.toString();
+  const result = url.pathname + url.search + (addedQuery ? `${url.search ? '&' : '?'}${addedQuery}` : '');
   if (Buffer.byteLength(result) > maxTargetBytes) throw new Error('Server request target too long');
   return result;
 }
@@ -95,7 +128,7 @@ export class ServerHttpBroker {
 
   constructor(
     private readonly config: EnclaveServerExecutorConfig,
-    private readonly connect: (timeoutMs: number) => Duplex,
+    private readonly connect: (timeoutMs: number) => ServerHttpConnectResult,
   ) {
     this.origin = new URL(`http://127.0.0.1:${config.port}`);
   }
@@ -103,14 +136,25 @@ export class ServerHttpBroker {
   async healthy(): Promise<boolean> {
     try {
       const path = target(this.config.healthcheck, this.origin);
-      const result = await this.send({ method: 'GET', path, headers: {} }, Math.min(1000, this.config.requestTimeoutMs));
+      const result = await this.send(
+        { method: 'GET', path, headers: {} }, Math.min(1000, this.config.requestTimeoutMs), false,
+      );
       return result.status >= 200 && result.status < 300;
     } catch {
       return false;
     }
   }
 
-  async request(input: unknown): Promise<unknown> {
+  async request(input: unknown, signal?: AbortSignal): Promise<unknown> {
+    try {
+      return await this.requestInternal(input, signal);
+    } catch (error) {
+      if (error instanceof ServerHttpBrokerError) throw error;
+      throw new ServerHttpBrokerError('invalid_request');
+    }
+  }
+
+  private async requestInternal(input: unknown, signal?: AbortSignal): Promise<unknown> {
     const start = performance.now();
     if (!record(input) || Object.keys(input).some(key => !fields.has(key))) throw new Error('Invalid server request');
     const { method = 'GET', body, redirect = 'manual', timeoutMs = this.config.requestTimeoutMs } = input;
@@ -126,15 +170,22 @@ export class ServerHttpBroker {
     const initial = { method, path: target(input.path, this.origin, input.query), headers: requestHeaders(input.headers), body };
     let current: Request = initial;
     for (let redirects = 0; ; redirects++) {
+      if (signal?.aborted) throw new ServerHttpBrokerError('cancelled');
       const now = performance.now();
       const remaining = Math.ceil(start + timeoutMs - now);
-      if (remaining <= 0) throw new Error('Server request timed out');
-      if (this.count >= this.config.maxRequests) throw new Error('Server request quota exhausted');
+      if (remaining <= 0) throw new ServerHttpBrokerError('timeout');
+      if (this.count >= this.config.maxRequests) throw new ServerHttpBrokerError('quota_exhausted');
       this.recent = this.recent.filter(time => now - time < 1000);
-      if (this.recent.length >= this.config.requestsPerSecond) throw new Error('Server request rate exceeded');
+      if (this.recent.length >= this.config.requestsPerSecond) throw new ServerHttpBrokerError('rate_limited');
       this.recent.push(now);
       this.count++;
-      const response = await this.send(current, remaining);
+      let response: Response;
+      try {
+        response = await this.send(current, remaining, true, signal);
+      } catch (error) {
+        if (error instanceof ServerHttpBrokerError) throw error;
+        throw new ServerHttpBrokerError('request_failed');
+      }
       const location = response.headers.location;
       if (!location || ![301, 302, 303, 307, 308].includes(response.status) || redirect === 'manual') {
         if (!this.config.receipts) return response;
@@ -149,53 +200,101 @@ export class ServerHttpBroker {
           },
         };
       }
-      if (redirect === 'error' || redirects >= maxRedirects) throw new Error('Server redirect denied');
+      if (redirect === 'error' || redirects >= maxRedirects) throw new ServerHttpBrokerError('invalid_request');
       const path = target(location, new URL(current.path, this.origin), undefined, true);
       const get = (response.status === 303 && current.method !== 'HEAD')
         || ([301, 302].includes(response.status) && current.method === 'POST');
-      current = get ? { method: 'GET', path, headers: current.headers } : { ...current, path };
+      if (get) {
+        const headers = Object.fromEntries(
+          Object.entries(current.headers).filter(([name]) => !name.startsWith('content-') && name !== 'digest'),
+        );
+        current = { method: 'GET', path, headers };
+      } else {
+        current = { ...current, path };
+      }
     }
   }
 
-  private send(input: Request, timeoutMs: number): Promise<Response> {
+  private send(
+    input: Request,
+    timeoutMs: number,
+    captureBody = true,
+    signal?: AbortSignal,
+  ): Promise<Response> {
     return new Promise<Response>((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new ServerHttpBrokerError('cancelled'));
+        return;
+      }
       const headers = {
         ...input.headers,
         connection: 'close',
         ...(input.body !== undefined && { 'content-length': Buffer.byteLength(input.body) }),
       };
+      let relaySettlement: Promise<boolean> = Promise.resolve(false);
       // Omit agent: false: that would install a new Agent instead of using the guest transport.
       const req = http.request({
         hostname: this.origin.hostname, port: this.config.port, method: input.method, path: input.path,
-        headers, maxHeaderSize: maxHeaderBytes, createConnection: () => this.connect(timeoutMs),
+        headers, maxHeaderSize: maxHeaderBytes, createConnection: () => {
+          const connection = this.connect(timeoutMs);
+          relaySettlement = connection.settled.then(() => false, () => true);
+          return connection.stream;
+        },
       });
-      const fail = (message: string): void => {
+      let finished = false;
+      let finalError: ServerHttpBrokerError | undefined;
+      let timer: NodeJS.Timeout;
+      const cleanup = (): void => {
         clearTimeout(timer);
-        reject(new Error(message));
-        req.destroy();
+        signal?.removeEventListener('abort', onAbort);
       };
-      const timer = setTimeout(() => fail('Server request timed out'), timeoutMs);
+      const finish = (error?: ServerHttpBrokerError, response?: Response): void => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        finalError = error;
+        if (error) signal?.removeEventListener('abort', onAbort);
+        req.destroy();
+        void relaySettlement.then(failed => {
+          cleanup();
+          if (finalError) reject(finalError);
+          else if (failed || !response) reject(new ServerHttpBrokerError('request_failed'));
+          else resolve(response);
+        });
+      };
+      const fail = (reason: ServerHttpBrokerErrorReason): void => finish(new ServerHttpBrokerError(reason));
+      const onAbort = (): void => {
+        if (finished) finalError ??= new ServerHttpBrokerError('cancelled');
+        else fail('cancelled');
+      };
+      timer = setTimeout(() => fail('timeout'), timeoutMs);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
       req.maxHeadersCount = maxHeaders + 1;
-      req.on('error', () => fail('Server request failed'));
+      req.on('error', () => fail('request_failed'));
       req.on('response', res => {
-        res.on('error', () => fail('Server response failed'));
-        if (res.rawHeaders.length > maxHeaders * 2) return fail('Too many server response headers');
+        res.on('error', () => fail('request_failed'));
+        if (res.rawHeaders.length > maxHeaders * 2) return fail('request_failed');
         const chunks: Buffer[] = [];
         let bytes = 0;
         res.on('data', (chunk: Buffer) => {
-          bytes += chunk.length;
-          if (bytes > this.config.maxResponseBytes) return fail('Server response body too large');
-          chunks.push(chunk);
+          if (captureBody) {
+            bytes += chunk.length;
+            if (bytes > this.config.maxResponseBytes) return fail('response_too_large');
+            chunks.push(chunk);
+          }
         });
         res.on('end', () => {
-          clearTimeout(timer);
+          if (finished) return;
           const body = Buffer.concat(chunks);
-          resolve({
+          finish(undefined, {
             status: res.statusCode!,
             headers: res.headers,
             ...(isUtf8(body) ? { body: body.toString('utf8') } : { body: body.toString('base64'), bodyEncoding: 'base64' }),
           });
-          req.destroy();
         });
       });
       req.end(input.body);

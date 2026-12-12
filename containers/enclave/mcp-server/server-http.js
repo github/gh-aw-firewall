@@ -1,6 +1,19 @@
 'use strict';
 
 const stringMap = { type: 'object', additionalProperties: { type: 'string' } };
+const MAX_REQUEST_BYTES = 1024 * 1024;
+const errorReasons = new Set([
+  'invalid_request', 'rate_limited', 'quota_exhausted', 'timeout',
+  'cancelled', 'response_too_large', 'request_failed',
+]);
+function toolError(reason) {
+  const result = { status: 'error', reason };
+  return {
+    content: [{ type: 'text', text: JSON.stringify(result) }],
+    structuredContent: result,
+    isError: true,
+  };
+}
 const serverTool = Object.freeze({
   name: 'enclave_http_request',
   description: 'Send an HTTP request to the configured enclave server using an origin-relative path starting with /.',
@@ -23,7 +36,7 @@ const serverTool = Object.freeze({
 async function forward(socketPath, args, signal) {
   const http = require('node:http');
   const body = Buffer.from(JSON.stringify(args));
-  if (body.length > 256 * 1024) throw new Error('Request too large');
+  if (body.length > MAX_REQUEST_BYTES) return toolError('invalid_request');
   // Only the JSON payload comes from the caller. The broker owns validation,
   // destination selection and all outbound HTTP behavior.
   const response = await new Promise((resolve, reject) => {
@@ -41,10 +54,13 @@ async function forward(socketPath, args, signal) {
     if (size > 2 * 1024 * 1024) throw new Error('Response too large');
     chunks.push(chunk);
   }
-  if (response.statusCode !== 200) throw new Error('Broker request failed');
   const text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
   const result = JSON.parse(text);
   if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('Invalid response');
+  if (response.statusCode !== 200) {
+    return toolError(result.status === 'error' && errorReasons.has(result.reason)
+      ? result.reason : 'request_failed');
+  }
   return { content: [{ type: 'text', text }], structuredContent: result };
 }
 
@@ -52,20 +68,18 @@ function createServerHandler(socketPath) {
   const shutdown = new AbortController();
   return {
     async handle(args, signal) {
+      const deadline = AbortSignal.timeout(65_000);
       try {
-        const signals = [shutdown.signal, AbortSignal.timeout(65_000)];
+        const signals = [shutdown.signal, deadline];
         if (signal) signals.push(signal);
         return await forward(socketPath, args, AbortSignal.any(signals));
       } catch {
-        return {
-          content: [{ type: 'text', text: '{"status":"error"}' }],
-          structuredContent: { status: 'error' },
-          isError: true,
-        };
+        return toolError(signal?.aborted || shutdown.signal.aborted
+          ? 'cancelled' : deadline.aborted ? 'timeout' : 'request_failed');
       }
     },
     close() { shutdown.abort(); },
   };
 }
 
-module.exports = { createServerHandler, serverTool };
+module.exports = { createServerHandler, serverTool, MAX_REQUEST_BYTES };
