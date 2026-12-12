@@ -52,7 +52,7 @@ describe('cleanup VMM device ACLs', () => {
     ['accessedAclTemporaryUids', { '/dev/null': [] }],
   ] as const)('rejects an unsupported device in %s', (field, value) => {
     expect(() => validateAcl({
-      accessedAclPaths: ['/dev/kvm'],
+      ...(field === 'aclPaths' ? {} : { accessedAclPaths: ['/dev/kvm'] }),
       [field]: value,
     })).toThrow('cleanup VMM identity is malformed');
   });
