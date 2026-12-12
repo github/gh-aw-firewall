@@ -59,8 +59,8 @@ case "$RUNTIME" in
     layer="$RUNNER_TEMP/agent-runtime-nvx-layer"
     mkdir -p "$layer"
     sudo tar -xzf "$artifacts/layer.tar.gz" -C "$layer"
-    sudo chown root:root "$artifacts"/{openvmm,vmlinux,initramfs.cpio.gz,manifest.json,manifest.sigstore.jsonl}
-    sudo chmod 0555 "$artifacts/openvmm"
+    sudo chown root:root "$artifacts"/{nvx,openvmm,vmlinux,initramfs.cpio.gz,manifest.json,manifest.sigstore.jsonl}
+    sudo chmod 0555 "$artifacts/nvx" "$artifacts/openvmm"
     sudo chmod 0444 "$artifacts"/{vmlinux,initramfs.cpio.gz,manifest.json,manifest.sigstore.jsonl}
     args+=(
       --container-runtime nvx --nvx-preview --nvx-layer "$layer"

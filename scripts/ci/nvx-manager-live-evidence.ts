@@ -224,6 +224,7 @@ export async function runCase(
         'manifest.sigstore.jsonl',
       ),
       artifacts: {
+        nvx: path.join(inputs.artifacts, 'nvx'),
         openvmm: path.join(inputs.artifacts, 'openvmm'),
         kernel: path.join(inputs.artifacts, 'vmlinux'),
         initramfs: path.join(inputs.artifacts, 'initramfs.cpio.gz'),

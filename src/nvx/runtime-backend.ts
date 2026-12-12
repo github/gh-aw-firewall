@@ -305,6 +305,7 @@ export class NvxRuntimeBackend implements ExternalAgentRuntimeBackend {
         manifestPath: nvx.artifactManifestPath!,
         artifactManifestBundlePath: nvx.artifactManifestBundlePath!,
         artifacts: {
+          nvx: path.join(path.dirname(nvx.openvmmPath!), 'nvx'),
           openvmm: nvx.openvmmPath!,
           kernel: nvx.kernelPath!,
           initramfs: nvx.initramfsPath!,
@@ -318,10 +319,8 @@ export class NvxRuntimeBackend implements ExternalAgentRuntimeBackend {
         scratchGid: identity.gid,
       },
       execution: {
-        // The guest contract accepts a single absolute entrypoint plus
-        // whitespace-free `nvx_arg=` tokens only, so the per-run environment,
-        // working directory, and agent command are delivered through the
-        // AWF-owned guest script merged into the distro image instead.
+        // Keep the command and environment in the guest script, not in the
+        // host-visible arguments to `nvx sandbox run`.
         entrypoint: NVX_GUEST_RUN_SCRIPT,
         args: [],
         workloadUid: identity.uid,

@@ -20,7 +20,7 @@ export const NVX_GUEST_HOME = '/tmp/awf-home';
  * Immutable seed for allowed host tool state. The guest entrypoint copies this
  * into {@link NVX_GUEST_HOME} before the workload starts.
  */
-export const NVX_GUEST_HOME_SEED = '/home/awf';
+export const NVX_GUEST_HOME_SEED = '/.awf-home';
 /** Guest path of the AWF-generated per-run entrypoint script. */
 export const NVX_GUEST_RUN_SCRIPT = '/etc/awf/nvx-run.sh';
 export { NVX_DEFAULT_MOUNT_POLICY, NVX_MOUNT_POLICIES, type NvxMountPolicy };

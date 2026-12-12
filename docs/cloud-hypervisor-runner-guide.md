@@ -162,8 +162,10 @@ bundle in a trusted, non-workspace directory, such as a root-owned
 **NVX artifacts.** NVX expects artifacts from the same AWF release as the CLI
 (`v<AWF version>`). From that release, download `nvx-test-x86_64.tar.gz`,
 `nvx-test-x86_64.manifest.json`, and
-`nvx-test-x86_64.manifest.sigstore.jsonl`, and stage `openvmm`, `vmlinux`, and
-`initramfs.cpio.gz` in a trusted directory such as `/opt/awf-nvx/<awf-tag>`.
+`nvx-test-x86_64.manifest.sigstore.jsonl`, and stage the attested `nvx` executable
+beside `openvmm`, along with `vmlinux` and `initramfs.cpio.gz`, in a trusted
+directory such as `/opt/awf-nvx/<awf-tag>`. Both executables must be root-owned
+and executable; AWF locates `nvx` in the directory containing `--nvx-openvmm`.
 Prepare a reviewed, unpacked guest root filesystem directory for `--nvx-layer`
 from a digest-pinned source. AWF builds the EROFS layer from this directory.
 

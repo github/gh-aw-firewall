@@ -26,6 +26,7 @@ export function buildNvxArtifactManifest(
     },
     architecture: 'x86_64',
     artifacts: {
+      nvx: { file: 'nvx', sizeBytes: 100, sha256: digests.nvx ?? '1'.repeat(64) },
       openvmm: { file: 'openvmm', sizeBytes: 100, sha256: digests.openvmm ?? '2'.repeat(64) },
       kernel: { file: 'vmlinux', sizeBytes: 100, sha256: digests.kernel ?? '3'.repeat(64) },
       initramfs: { file: 'initramfs.cpio.gz', sizeBytes: 100, sha256: digests.initramfs ?? '4'.repeat(64) },

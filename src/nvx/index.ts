@@ -90,7 +90,7 @@ export type {
 export {
   NvxCgroupManager,
   NvxVmmIdentityManager,
-  buildDirectOpenvmmArguments,
+  buildSupervisedNvxArguments,
   buildNvxPhase3dLaunchPlan,
   createNvxAccountName,
   createNvxNetworkPlan,
@@ -148,7 +148,7 @@ export type {
   NvxManagerDependencies,
 } from './manager';
 export {
-  DirectOpenvmmLaunchExecutor,
+  SupervisedNvxLaunchExecutor,
 } from './launch-executor';
 export type {
   NvxLaunchExecutorDependencies,

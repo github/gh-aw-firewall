@@ -9,16 +9,15 @@ import {
 import {
   buildNvxConstrainedLaunchCommand,
   computeNvxCgroupLimits,
+  NVX_JAILED_DISTRO,
+  NVX_JAILED_SCRATCH,
   type NvxCgroupLimits,
   type NvxLaunchCommand,
 } from './confinement';
 import type { NvxFilesystemBundle } from './filesystem-builder';
 import type { NvxRuntimeToolPaths, NvxVmmIdentity } from './identity';
 import {
-  appendMountArguments,
-  buildNvxKernelCommandLine,
-  NVX_ONE_SHOT_CPU_PROFILE,
-  validateNvxExecutionRequest,
+  buildNvxOneShotArguments,
   type NvxOneShotExecutionRequest,
 } from './one-shot-adapter';
 import type { NvxLiveMount } from './live-mount-policy';
@@ -110,9 +109,8 @@ export function buildNvxPhase3dLaunchPlan(options: {
   });
   const outcomePath = path.join(layout.runDirectory, 'outcome.json');
   const guestFilesystem = toNvxGuestFilesystemBundle(layout, options.filesystem);
-  const guestOutcomePath = toNvxGuestRunPath(layout, outcomePath);
   const liveMounts = toJailedLiveMounts(options.execution.mounts ?? []);
-  const openvmmArguments = buildDirectOpenvmmArguments({
+  const nvxArguments = buildSupervisedNvxArguments({
     ...options.execution,
     nvxRoot: NVX_GUEST_ARTIFACT_ROOT,
     filesystem: guestFilesystem,
@@ -123,7 +121,7 @@ export function buildNvxPhase3dLaunchPlan(options: {
         (endpoint) => `${endpoint.ip}/32:tcp:${endpoint.port}`,
       ),
     },
-  }, guestOutcomePath);
+  });
   return {
     layout,
     identity: options.identity,
@@ -153,76 +151,20 @@ export function buildNvxPhase3dLaunchPlan(options: {
         jailPath: mount.hostPath,
         mode: mount.mode,
       })),
-      openvmmArguments,
+      nvxArguments,
     }),
     outcomePath,
   };
 }
 
-export function buildDirectOpenvmmArguments(
+export function buildSupervisedNvxArguments(
   request: NvxOneShotExecutionRequest,
-  outcomePath: string,
 ): readonly string[] {
-  validateNvxExecutionRequest(request);
-  const uid = request.workloadUid ?? 65534;
-  const gid = request.workloadGid ?? 65534;
-  const ordered = request.filesystem.layers;
-  if (ordered.length !== 1 || ordered[0].role !== 'distro') {
-    throw new Error('NVX launch requires exactly one distro layer');
-  }
-  const args: string[] = ['--machine', 'microvm', '--paused'];
-  for (const layer of ordered) {
-    args.push(
-      '--microvm-sandbox-block',
-      `${layer.role}:file:/proc/self/fd/6,ro`,
-    );
-  }
-  args.push(
-    '--microvm-sandbox-block',
-    'scratch:file:/proc/self/fd/7',
-    '--microvm-workload-identity',
-    `${uid}:${gid}`,
-    '--microvm-lifecycle',
-    'one-shot',
-    '--single-process',
-    '--hypervisor',
-    'kvm',
-    '--cpu-profile',
-    request.cpuProfile ?? NVX_ONE_SHOT_CPU_PROFILE,
-    '--memory',
-    `${request.memoryMib ?? 512}M`,
-    '--kernel',
-    path.join(request.nvxRoot, 'vmlinux'),
-    '--initrd',
-    path.join(request.nvxRoot, 'initramfs.cpio.gz'),
-    '--cmdline',
-    buildNvxKernelCommandLine(request),
-    '--net',
-    request.network.guestAddress,
-    '--network-profile',
-    'portable',
-    '--network-egress',
-    'deny',
-    '--network-ingress',
-    'deny',
-  );
-  appendMountArguments(args, request.mounts ?? []);
-  for (const rule of request.network.egressAllow ?? []) {
-    args.push('--network-egress-allow', rule);
-  }
-  for (const rule of request.network.egressDeny ?? []) {
-    args.push('--network-egress-deny', rule);
-  }
-  const forwards = request.network.hostLoopbackForwards ?? [];
-  args.push(
-    '--host-loopback', forwards.length > 0 ? 'allow' : 'deny',
-  );
-  if (request.network.proxyAddress !== undefined) {
-    args.push('--network-proxy', request.network.proxyAddress);
-  }
-  for (const forward of forwards) args.push('--host-loopback-forward', forward);
-  args.push('--microvm-report', outcomePath);
-  return args;
+  return [
+    ...buildNvxOneShotArguments(request),
+    '--json-status-fd', '8',
+    '--block-fd', '9',
+  ];
 }
 
 function toJailedLiveMounts(
@@ -260,17 +202,20 @@ function toNvxGuestFilesystemBundle(
   layout: NvxRunLayout,
   bundle: NvxFilesystemBundle,
 ): NvxFilesystemBundle {
+  for (const image of [...bundle.layers, bundle.scratch]) {
+    toNvxGuestRunPath(layout, image.path);
+  }
   return {
     ...bundle,
     runDirectory: toNvxGuestRunPath(layout, bundle.runDirectory),
     manifestPath: toNvxGuestRunPath(layout, bundle.manifestPath),
     layers: bundle.layers.map((layer) => ({
       ...layer,
-      path: toNvxGuestRunPath(layout, layer.path),
+      path: NVX_JAILED_DISTRO,
     })),
     scratch: {
       ...bundle.scratch,
-      path: toNvxGuestRunPath(layout, bundle.scratch.path),
+      path: NVX_JAILED_SCRATCH,
     },
   };
 }

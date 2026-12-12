@@ -50,7 +50,7 @@ export function buildNvxConstrainedLaunchCommand(options: {
     readonly jailPath: string;
     readonly mode: 'ro' | 'rw';
   }[];
-  readonly openvmmArguments: readonly string[];
+  readonly nvxArguments: readonly string[];
 }): NvxLaunchCommand {
   assertSafeName(options.namespaceName, 'NVX network namespace');
   assertPositiveInteger(options.identity.uid, 'NVX VMM uid');
@@ -58,7 +58,7 @@ export function buildNvxConstrainedLaunchCommand(options: {
   for (const [name, value] of Object.entries(options.tools)) {
     assertAbsolutePath(value, `NVX ${name} tool`);
   }
-  for (const argument of options.openvmmArguments) {
+  for (const argument of options.nvxArguments) {
     if (argument.includes('\0')) throw new Error('NVX launch arguments must not contain NUL bytes');
   }
   const paths = validateNvxConfinementPaths(options);
@@ -66,7 +66,7 @@ export function buildNvxConstrainedLaunchCommand(options: {
     paths,
     identity: options.identity,
     setpriv: options.tools.setpriv,
-    openvmmArguments: options.openvmmArguments,
+    nvxArguments: options.nvxArguments,
   });
 
   return {
