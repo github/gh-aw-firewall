@@ -4,7 +4,7 @@ import * as http from 'http';
 import type { Duplex } from 'stream';
 import type { EnclaveServerExecutorConfig } from '../types/enclave-options';
 
-const fields = new Set(['method', 'path', 'query', 'headers', 'body', 'redirect', 'timeoutMs']);
+const fields = new Set(['method', 'path', 'rawPath', 'query', 'headers', 'body', 'bodyEncoding', 'redirect', 'timeoutMs']);
 const methods = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 const reservedHeaders = new Set([
   'content-length', 'transfer-encoding', 'connection', 'keep-alive',
@@ -50,7 +50,7 @@ interface Request {
   method: string;
   path: string;
   headers: Record<string, string>;
-  body?: string;
+  body?: Buffer;
 }
 
 interface Response {
@@ -98,8 +98,10 @@ function requestHeaders(value: unknown): Record<string, string> {
   return Object.fromEntries(headers);
 }
 
-function target(path: unknown, base: URL, query?: unknown, redirect = false): string {
+function target(path: unknown, base: URL, query?: unknown, mode: 'normalized' | 'raw' | 'redirect' = 'normalized'): string {
+  const redirect = mode === 'redirect';
   if (typeof path !== 'string' || path.length > maxTargetBytes || (!redirect && !path.startsWith('/'))
+      || (mode === 'raw' && /[^\x21-\x7e]/.test(path))
       || path.startsWith('//') || /[\\\p{Cc}]/u.test(path) || (!redirect && path.includes('#'))) {
     throw new Error('Invalid server request path');
   }
@@ -115,12 +117,14 @@ function target(path: unknown, base: URL, query?: unknown, redirect = false): st
   const additions = new URLSearchParams();
   for (const [name, entry] of pairs(query)) additions.append(name, entry);
   const addedQuery = additions.toString();
-  const result = url.pathname + url.search + (addedQuery ? `${url.search ? '&' : '?'}${addedQuery}` : '');
+  const resource = mode === 'raw' ? path : url.pathname + url.search;
+  const separator = url.search ? '&' : resource.endsWith('?') ? '' : '?';
+  const result = resource + (addedQuery ? separator + addedQuery : '');
   if (Buffer.byteLength(result) > maxTargetBytes) throw new Error('Server request target too long');
   return result;
 }
 
-function digest(value: Request | Response): string {
+function digest(value: object): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
@@ -160,18 +164,29 @@ export class ServerHttpBroker {
   private async requestInternal(input: unknown, signal?: AbortSignal): Promise<unknown> {
     const start = performance.now();
     if (!record(input) || Object.keys(input).some(key => !fields.has(key))) throw new Error('Invalid server request');
-    const { method = 'GET', body, redirect = 'manual', timeoutMs = this.config.requestTimeoutMs } = input;
+    const { method = 'GET', body, bodyEncoding, rawPath = false, redirect = 'manual', timeoutMs = this.config.requestTimeoutMs } = input;
+    if (typeof rawPath !== 'boolean') throw new Error('Invalid raw path option');
     if (typeof method !== 'string' || !methods.has(method)) throw new Error('Invalid server request method');
     if (redirect !== 'manual' && redirect !== 'follow' && redirect !== 'error') throw new Error('Invalid redirect policy');
     if (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > this.config.requestTimeoutMs) {
       throw new Error('Invalid server request timeout');
     }
-    if (body !== undefined && (typeof body !== 'string' || method === 'GET' || method === 'HEAD'
-        || Buffer.byteLength(body) > this.config.maxRequestBytes)) {
-      throw new Error('Invalid or oversized server request body');
+    let decoded: Buffer | undefined;
+    if (body !== undefined || bodyEncoding !== undefined) {
+      if (typeof body !== 'string' || method === 'GET' || method === 'HEAD'
+          || (bodyEncoding !== undefined && bodyEncoding !== 'utf8' && bodyEncoding !== 'base64')) {
+        throw new Error('Invalid server request body');
+      }
+      decoded = Buffer.from(body, bodyEncoding ?? 'utf8');
+      if (decoded.length > this.config.maxRequestBytes || (bodyEncoding === 'base64' && decoded.toString('base64') !== body)) {
+        throw new Error('Invalid or oversized server request body');
+      }
     }
-    const initial = { method, path: target(input.path, this.origin, input.query), headers: requestHeaders(input.headers), body };
-    let current: Request = initial;
+    const initial = {
+      method, path: target(input.path, this.origin, input.query, rawPath ? 'raw' : 'normalized'),
+      headers: requestHeaders(input.headers), body, bodyEncoding,
+    };
+    let current: Request = { method, path: initial.path, headers: initial.headers, body: decoded };
     for (let redirects = 0; ; redirects++) {
       if (signal?.aborted) throw new ServerHttpBrokerError('cancelled');
       const now = performance.now();
@@ -204,7 +219,7 @@ export class ServerHttpBroker {
         };
       }
       if (redirect === 'error' || redirects >= maxRedirects) throw new ServerHttpBrokerError('invalid_request');
-      const path = target(location, new URL(current.path, this.origin), undefined, true);
+      const path = target(location, new URL(current.path, this.origin), undefined, 'redirect');
       const get = (response.status === 303 && current.method !== 'HEAD')
         || ([301, 302].includes(response.status) && current.method === 'POST');
       if (get) {
@@ -232,7 +247,7 @@ export class ServerHttpBroker {
       const headers = {
         ...input.headers,
         connection: 'close',
-        ...(input.body !== undefined && { 'content-length': Buffer.byteLength(input.body) }),
+        ...(input.body !== undefined && { 'content-length': input.body.length }),
       };
       let relaySettlement: Promise<boolean> = Promise.resolve(false);
       // Omit agent: false: that would install a new Agent instead of using the guest transport.

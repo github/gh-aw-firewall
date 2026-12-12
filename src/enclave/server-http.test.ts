@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { Duplex, PassThrough } from 'stream';
 import type { EnclaveServerExecutorConfig } from '../types/enclave-options';
 import { ServerHttpBroker, ServerHttpBrokerError } from './server-http';
@@ -29,7 +30,7 @@ function fixture(
     const writable = new PassThrough();
     const parts: string[] = [];
     requests.push(parts);
-    writable.on('data', chunk => parts.push(chunk.toString()));
+    writable.on('data', chunk => parts.push(chunk.toString('latin1')));
     const reply = replies.shift();
     if (reply) setImmediate(() => readable.end(reply));
     const transport = Duplex.from({ readable, writable } as unknown as Parameters<typeof Duplex.from>[0]);
@@ -64,7 +65,7 @@ describe('ServerHttpBroker', () => {
     expect(raw).toContain('Host: 127.0.0.1:8080\r\n');
     expect(raw).toContain('x-name: value\r\n');
     expect(raw).toContain('content-length: 2\r\n');
-    expect(raw).toMatch(/\r\n\r\né$/);
+    expect(raw.endsWith(`\r\n\r\n${Buffer.from('é').toString('latin1')}`)).toBe(true);
     expect(result).not.toHaveProperty('bodyEncoding');
     expect(result).toMatchObject({
       status: 200, headers: { 'content-length': '2' }, body: 'ok',
@@ -76,6 +77,45 @@ describe('ServerHttpBroker', () => {
         responseSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
       },
     });
+  });
+
+  it('sends exact decoded bytes at the limit and hashes the canonical request', async () => {
+    const bytes = Buffer.from([255, 0, 128, 13, 10, 1, 2, 3]);
+    const reply = Buffer.concat([Buffer.from('HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\n'), bytes]);
+    const { broker, requests } = fixture([reply, reply], { receipts: true });
+    const input = { method: 'POST', path: '/', headers: {}, body: bytes.toString('base64'), bodyEncoding: 'base64' };
+    const result = await broker.request(input);
+    expect(await broker.request(input)).toEqual(result);
+    expect(result).toMatchObject({
+      body: input.body, bodyEncoding: 'base64',
+      receipt: { requestSha256: createHash('sha256').update(JSON.stringify(input)).digest('hex') },
+    });
+    const raw = requests[0].join('');
+    expect(raw).toContain('content-length: 8\r\n');
+    expect(raw.endsWith(`\r\n\r\n${bytes.toString('latin1')}`)).toBe(true);
+  });
+
+  it('preserves raw targets only on request and appends encoded query parameters', async () => {
+    const { broker, requests } = fixture([ok, ok]);
+    const input = { path: '/a/./b/../c?x=%2f', query: { q: 'a&b' } };
+    await broker.request(input);
+    await broker.request({ ...input, rawPath: true });
+    expect(requests[0].join('')).toContain('GET /a/c?x=%2f&q=a%26b HTTP/1.1');
+    expect(requests[1].join('')).toContain('GET /a/./b/../c?x=%2f&q=a%26b HTTP/1.1');
+  });
+
+  it('rejects malformed encodings and unsafe raw targets before connecting', async () => {
+    const { broker, connect } = fixture([]);
+    const binary = { method: 'POST', path: '/', bodyEncoding: 'base64' };
+    for (const input of [
+      binary, { ...binary, bodyEncoding: 'utf8' }, { ...binary, bodyEncoding: 'hex', body: 'ff' },
+      ...['YQ', 'YR==', 'YQ==\n', '-_==', '!', 'AAAAAAAAAAAA'].map(body => ({ ...binary, body })),
+      ...['GET', 'HEAD'].map(method => ({ ...binary, method, body: 'YQ==' })),
+      { path: '/', rawPath: 1 },
+      ...['//other', 'http://other', '/\\other', '/#', '/a b', '/\r\n', '/\u0085', '/./'.repeat(3000)]
+        .map(path => ({ path, rawPath: true })),
+    ]) await expect(broker.request(input)).rejects.toMatchObject({ reason: 'invalid_request' });
+    expect(connect).not.toHaveBeenCalled();
   });
 
   it('preserves non-UTF8 response bytes and records the final status after redirects', async () => {
