@@ -1,7 +1,7 @@
 {
-  "revision": "6d5b63435cd79cc7bf4ad6d47de4af86eacaaffb1b07d222904a6f507143d755",
+  "revision": "34af55cf07fab7bf70d6b7f2df0bf0447591f9afb8cb8c543827f99b8805da25",
   "schemaVersion": 1,
-  "sha256": "4a8b7dd3a7ee780a8c3fdc395cfbe65ac2a018479a2339448727f66465154a0b",
-  "snapshot": "snapshots/pricing/v1/6d5b63435cd79cc7bf4ad6d47de4af86eacaaffb1b07d222904a6f507143d755.json",
-  "sourceCommit": "b70c477ce052c07155455092fcbe4e67eb6e33a6"
+  "sha256": "b4ce572150a03b653a8c4f2bf2eb3528e0a19ad22a5bba988b9db439c7895110",
+  "snapshot": "snapshots/pricing/v1/34af55cf07fab7bf70d6b7f2df0bf0447591f9afb8cb8c543827f99b8805da25.json",
+  "sourceCommit": "d6d6845e14c2f6c257e62edfd85c4731b5a7966d"
 }
