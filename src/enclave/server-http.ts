@@ -111,7 +111,8 @@ function target(path: unknown, base: URL, query?: unknown, mode: 'normalized' | 
   } catch {
     throw new Error('Invalid server request URL');
   }
-  if (url.protocol !== 'http:' || url.origin !== base.origin || url.username || url.password || url.pathname.startsWith('//')) {
+  if (url.protocol !== 'http:' || url.origin !== base.origin || url.username || url.password
+      || (mode !== 'raw' && url.pathname.startsWith('//'))) {
     throw new Error('Server request must stay on the configured origin');
   }
   const additions = new URLSearchParams();

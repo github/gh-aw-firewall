@@ -4,6 +4,8 @@ const stringMap = { type: 'object', additionalProperties: { type: 'string' } };
 // Server limits in awf-config-schema.json. JSON escaping can expand a byte
 // sixfold (more than base64); reserve the rest for headers, framing and receipts.
 const MAX_REQUEST_BYTES = 8 * (128 * 1024);
+// Bound the JSON-RPC wrapper separately so oversized arguments reach the tool.
+const MAX_TRANSPORT_BYTES = MAX_REQUEST_BYTES + 64 * 1024;
 const MAX_RESPONSE_BYTES = 8 * (256 * 1024);
 const errorReasons = new Set([
   'invalid_request', 'rate_limited', 'quota_exhausted', 'timeout',
@@ -87,4 +89,4 @@ function createServerHandler(socketPath) {
   };
 }
 
-module.exports = { createServerHandler, serverTool, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES };
+module.exports = { createServerHandler, serverTool, MAX_REQUEST_BYTES, MAX_TRANSPORT_BYTES, MAX_RESPONSE_BYTES };

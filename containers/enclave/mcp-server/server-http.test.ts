@@ -1,7 +1,10 @@
 import * as http from 'http';
 import schema from '../../../src/awf-config-schema.json';
 
-const { createServerHandler, serverTool, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES } = require('./server-http.js');
+const {
+  createServerHandler, serverTool, MAX_REQUEST_BYTES, MAX_TRANSPORT_BYTES, MAX_RESPONSE_BYTES,
+} = require('./server-http.js');
+const { createMcpServer } = require('./server.js');
 const limits = schema.properties.enclaves.items.properties.server.properties.limits.properties;
 
 describe('server HTTP tool envelopes', () => {
@@ -58,5 +61,55 @@ describe('server HTTP tool envelopes', () => {
     expect(await handler.handle({ path: '/' })).toMatchObject({
       isError: true, structuredContent: { reason: 'response_too_large' },
     });
+  });
+
+  it('enforces argument and transport limits through the MCP HTTP server', async () => {
+    const capability = 'test-capability';
+    const server = createMcpServer({ capability, handlers: { [serverTool.name]: handler } });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('missing test listener');
+    const call = (body: string) => new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const request = http.request({
+        host: '127.0.0.1', port: address.port, path: '/mcp', method: 'POST',
+        headers: { authorization: 'Bearer ' + capability },
+      }, response => {
+        const chunks: Buffer[] = [];
+        response.on('data', chunk => chunks.push(chunk));
+        response.on('end', () => resolve({
+          status: response.statusCode || 0, body: Buffer.concat(chunks).toString(),
+        }));
+      });
+      request.on('error', reject);
+      request.end(body);
+    });
+    const args = (size: number) => ({
+      path: '/', body: 'x'.repeat(size - Buffer.byteLength(JSON.stringify({ path: '/', body: '' }))),
+    });
+    const message = (size: number) => JSON.stringify({
+      jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: { name: serverTool.name, arguments: args(size) },
+    });
+    try {
+      broker.once('request', (req, res) => {
+        req.resume();
+        req.on('end', () => res.end('{"status":200}'));
+      });
+      const atLimit = await call(message(MAX_REQUEST_BYTES));
+      expect(atLimit.status).toBe(200);
+      expect(JSON.parse(atLimit.body).result.structuredContent).toEqual({ status: 200 });
+
+      const oversized = await call(message(MAX_REQUEST_BYTES + 1));
+      expect(oversized.status).toBe(200);
+      expect(JSON.parse(oversized.body).result).toMatchObject({
+        isError: true, structuredContent: { status: 'error', reason: 'invalid_request' },
+      });
+
+      const overTransport = await call(message(MAX_TRANSPORT_BYTES + 1));
+      expect(overTransport.status).toBe(400);
+      expect(JSON.parse(overTransport.body).error.code).toBe(-32700);
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
   });
 });

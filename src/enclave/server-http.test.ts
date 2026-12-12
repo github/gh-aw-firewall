@@ -106,6 +106,14 @@ describe('ServerHttpBroker', () => {
     expect(requests[1].join('')).toContain('GET /a/./b/../c?x=%2f&q=a%26b HTTP/1.1');
   });
 
+  it('forwards raw targets whose normalized pathname starts with two slashes', async () => {
+    const { broker, requests, connect } = fixture([ok]);
+    await broker.request({ path: '/a/..//file?x=1', rawPath: true, query: { q: 'a&b' } });
+    expect(requests[0].join('')).toContain('GET /a/..//file?x=1&q=a%26b HTTP/1.1');
+    await expect(broker.request({ path: '/a/..//file' })).rejects.toMatchObject({ reason: 'invalid_request' });
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects malformed encodings and unsafe raw targets before connecting', async () => {
     const { broker, connect } = fixture([]);
     const binary = { method: 'POST', path: '/', bodyEncoding: 'base64' };
@@ -188,6 +196,13 @@ describe('ServerHttpBroker', () => {
     await expect(offOrigin).rejects.toThrow(/origin/);
     await expect(offOrigin).rejects.toMatchObject({ reason: 'invalid_request' });
     expect(connect).toHaveBeenCalledTimes(3);
+  });
+
+  it('rejects redirects whose normalized pathname starts with two slashes', async () => {
+    const { broker, connect } = fixture([redirect('/a/..//file')]);
+    await expect(broker.request({ path: '/', redirect: 'follow' }))
+      .rejects.toMatchObject({ reason: 'invalid_request' });
+    expect(connect).toHaveBeenCalledTimes(1);
   });
 
   it('uses one deadline for the entire redirect chain', async () => {
