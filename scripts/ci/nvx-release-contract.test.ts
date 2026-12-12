@@ -127,16 +127,23 @@ releaseContract('pinned real NVX release launch contract', () => {
       const launcher = path.join(request.nvxRoot, 'bin', 'nvx');
       const output = execFileSync(launcher, [
         ...buildNvxOneShotArguments(execution), '--dry-run',
-      ], { encoding: 'utf8', timeout: 30_000 });
+      ], {
+        encoding: 'utf8', timeout: 30_000,
+        // The checkout's TMPDIR can exceed the AF_UNIX control socket path limit.
+        env: { ...process.env, TMPDIR: '/tmp' },
+      });
       const commands = output.split('\n').filter((line) => line.startsWith('>> '));
       expect(commands).toHaveLength(1);
       const [binary, ...actual] = shellWords(commands[0].slice(3));
       expect(binary).toBe(path.join(path.resolve(packageRoot!), 'bin', 'openvmm'));
       const values = (flag: string) => actual.flatMap((arg, i) => arg === flag ? [actual[i + 1]] : []);
       const kernel = values('--cmdline')[0];
-      expect(kernel).toContain('nvx_control_tty=');
+      expect(kernel).toContain('nvx_mode=managed');
       expect(kernel).not.toMatch(/nvx_(entrypoint|arg)=/);
+      expect(kernel).toContain('nvx_identity=65534:65534');
       expect(kernel).toContain(`erofs:${distroUuid}`);
+      expect(actual).toContain('--microvm-control-console');
+      expect(actual).toContain('--microvm-control-auth-stdin');
       expect(values('--microvm-sandbox-block')).toEqual([
         expect.stringMatching(/^distro:file:.+,ro$/),
         expect.stringMatching(/^scratch:file:[^,]+$/),
@@ -144,13 +151,8 @@ releaseContract('pinned real NVX release launch contract', () => {
       expect(values('--network-egress')).toEqual(['deny']);
       expect(values('--network-ingress')).toEqual(['deny']);
       expect(values('--host-loopback')).toEqual(['deny']);
-      expect(values('--microvm-workload-identity')).toEqual(['65534:65534']);
       expect(values('--cpu-profile')).toEqual(['host']);
-      if (mounts.length > 1 || mounts.some((mount) => mount.file)) {
-        expect(values('--mount-aggregate')).toEqual(['/run/nvx/shares']);
-        expect(values('--mount-child')).toHaveLength(mounts.length);
-        expect(values('--mount')).toHaveLength(0);
-      }
+      for (const mount of mounts) expect(output).toContain(mount.hostPath);
     },
     30_000,
   );

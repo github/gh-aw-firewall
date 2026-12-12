@@ -136,6 +136,20 @@ function outcome(category: 'success' | 'guest-exit' | 'vmm-failure', statusCode:
 }
 
 describe('NVX one-shot execution adapter', () => {
+  it('matches the supervised terminal status to the launcher without a report file', async () => {
+    const { root, request } = await fixture();
+    try {
+      const execution = await adapter.NvxPreparedExecution.create(request);
+      const result = { exitCode: 42, signal: null, timedOut: false, cancelled: false };
+      await expect(execution.finish(result, { category: 'guest-exit', exitCode: 42 }))
+        .resolves.toMatchObject({ category: 'guest-exit', exitCode: 42 });
+      await expect(execution.finish(result, { category: 'success', exitCode: 0 }))
+        .rejects.toMatchObject({ category: 'outcome-mismatch' });
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('preserves the original exports as references to the extracted implementations', () => {
     expect(adapter.appendMountArguments).toBe(argumentsModule.appendMountArguments);
     expect(adapter.buildNvxOneShotArguments).toBe(argumentsModule.buildNvxOneShotArguments);

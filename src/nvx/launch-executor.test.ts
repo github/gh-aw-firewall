@@ -675,6 +675,17 @@ describe('supervised NVX launch executor', () => {
     expect(value.order).not.toContain('release:01');
   });
 
+  it.each(['SIGTERM', 'SIGKILL'])('tears down the cgroup on %s before draining orphaned pipes', async signal => {
+    const value = harness({ status: '{"child-pid":4200}\n' });
+    value.child.stdio[9].removeAllListeners('data');
+    value.child.stdio[9].once('data', () => value.child.emit('exit', null, signal));
+    await expect(value.executor.execute({
+      plan: plan(), request: value.executionRequest, hooks: value.hooks,
+    })).rejects.toThrow(/Missing or incomplete NVX terminal record/);
+    expect(value.dependencies.writeFile).toHaveBeenCalledWith(`${CGROUP}/cgroup.kill`, '1');
+    expect(value.dependencies.kill).not.toHaveBeenCalledWith(4200, 'SIGINT');
+  });
+
   it('interrupts NVX on cancellation during admission without releasing the workload', async () => {
     const value = harness({ status: '{"child-pid":4200}\n' });
     const controller = new AbortController();

@@ -60,6 +60,15 @@ describe('NVX confinement jail arguments', () => {
     expect(wrapper).toContain('os.path.samefile(7, "/run/awf-images/scratch.ext4") or sys.exit');
   });
 
+  it('creates traversable artifact parents before binding files for the unprivileged supervisor', () => {
+    const args = build().jailArguments;
+    const start = args.indexOf('/opt/awf-nvx');
+    expect(args.slice(start - 1, start + 5)).toEqual([
+      '--dir', '/opt/awf-nvx', '--dir', '/opt/awf-nvx/bin', '--dir', '/opt/awf-nvx/guest',
+    ]);
+    expect(start).toBeLessThan(args.indexOf('/opt/awf-nvx/bin/nvx'));
+  });
+
   it.each([
     ['ro', '--ro-bind'],
     ['rw', '--bind'],

@@ -16,7 +16,7 @@ import {
   DENIED_X86_64_SYSCALLS,
   X32_SYSCALL_BIT,
 } from './openvmm-seccomp';
-import { endStream, pump } from './openvmm-streams';
+import { endStream, pump } from './supervised-streams';
 import { readSandboxStatus } from './sandbox-status';
 import { readSupervisedStatus, type NvxReadyIdentity } from './supervised-status';
 import { resolveNvxHostPids } from './confinement-host-pids';
@@ -108,6 +108,7 @@ const defaultDependencies: NvxLaunchExecutorDependencies = {
 export class SupervisedNvxLaunchExecutor implements NvxLaunchExecutor {
   private child: NvxLaunchChild | undefined;
   private sandboxPid: number | undefined;
+  private launcherExited = false;
   private exit: ReturnType<typeof waitForExit> | undefined;
   private cgroupPath: string | undefined;
   private terminating: Promise<void> | undefined;
@@ -145,8 +146,7 @@ export class SupervisedNvxLaunchExecutor implements NvxLaunchExecutor {
       ]);
       return await prepared.finish(processResult, terminal);
     } catch (error) {
-      if (!launch.workloadGate.writableEnded) launch.workloadGate.end();
-      await this.terminate();
+      await this.stopLaunch(!launch.workloadGate.writableEnded);
       if (supervision.interrupted()) {
         await output;
         const processResult = await this.finishLaunch(launch.exit, supervision, [
@@ -165,7 +165,6 @@ export class SupervisedNvxLaunchExecutor implements NvxLaunchExecutor {
     const images = await openCheckedImages(options.request, this.dependencies);
     this.cgroupPath = options.plan.layout.cgroupPath;
     let child: NvxLaunchChild;
-    let launcherExited = false;
     let exit: ReturnType<typeof waitForExit>;
     try {
       try {
@@ -187,7 +186,7 @@ export class SupervisedNvxLaunchExecutor implements NvxLaunchExecutor {
         );
         this.child = child;
         exit = waitForExit(child).then((result) => {
-          launcherExited = true;
+          this.launcherExited = true;
           return result;
         });
         this.exit = exit;
@@ -218,7 +217,7 @@ export class SupervisedNvxLaunchExecutor implements NvxLaunchExecutor {
         sandboxGate: child.stdio[3],
         sandboxStatus: child.stdio[4],
         exit,
-        hasExited: () => launcherExited,
+        hasExited: () => this.launcherExited,
       };
     } catch (error) {
       try {
@@ -302,7 +301,7 @@ export class SupervisedNvxLaunchExecutor implements NvxLaunchExecutor {
     completed: readonly Promise<void>[],
   ): Promise<NvxProcessResult> {
     const processExit = await exit;
-    if (supervision.interrupted()) await this.terminate();
+    if (supervision.interrupted() || processExit.signal) await this.terminate();
     await Promise.all(completed);
     return {
       exitCode: processExit.exitCode,
@@ -314,6 +313,7 @@ export class SupervisedNvxLaunchExecutor implements NvxLaunchExecutor {
 
   private resetLaunch(): void {
     this.child = undefined;
+    this.launcherExited = false;
     this.sandboxPid = undefined;
     this.exit = undefined;
     this.cgroupPath = undefined;
@@ -321,6 +321,10 @@ export class SupervisedNvxLaunchExecutor implements NvxLaunchExecutor {
   }
 
   async terminate(): Promise<void> {
+    return this.stopLaunch(false);
+  }
+
+  private async stopLaunch(withhold: boolean): Promise<void> {
     if (this.terminating) return this.terminating;
     const child = this.child;
     const cgroupPath = this.cgroupPath;
@@ -328,25 +332,28 @@ export class SupervisedNvxLaunchExecutor implements NvxLaunchExecutor {
     this.terminating = (async () => {
       const gate = child?.stdio[9];
       if (gate && !gate.writableEnded) gate.end();
-      if (this.sandboxPid && this.exit) {
-        try {
-          this.dependencies.kill(this.sandboxPid, 'SIGINT');
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+      if (this.sandboxPid && this.exit && !this.launcherExited) {
+        // An admission failure uses EOF so NVX can report workload-withheld.
+        // Cancellation targets only NVX, not OpenVMM or the Bubblewrap monitor.
+        if (!withhold) {
+          try {
+            this.dependencies.kill(this.sandboxPid, 'SIGINT');
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+          }
         }
         await Promise.race([this.exit.catch(() => undefined), this.dependencies.sleep(TERMINATION_GRACE_MS)]);
       }
-      await this.signalLaunch(child?.pid, cgroupPath, 'SIGKILL');
+      await this.killLaunch(this.launcherExited ? undefined : child?.pid, cgroupPath);
     })();
     return this.terminating;
   }
 
-  private async signalLaunch(
+  private async killLaunch(
     launcherPid: number | undefined,
     cgroupPath: string | undefined,
-    signal: NodeJS.Signals,
   ): Promise<void> {
-    if (signal === 'SIGKILL' && cgroupPath) {
+    if (cgroupPath) {
       try {
         await this.dependencies.writeFile(`${cgroupPath}/cgroup.kill`, '1');
       } catch (error) {
@@ -359,14 +366,14 @@ export class SupervisedNvxLaunchExecutor implements NvxLaunchExecutor {
       : [];
     for (const pid of [...new Set(pids)].sort((left, right) => right - left)) {
       try {
-        this.dependencies.kill(pid, signal);
+        this.dependencies.kill(pid, 'SIGKILL');
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
       }
     }
     if (launcherPid) {
       try {
-        this.dependencies.kill(-launcherPid, signal);
+        this.dependencies.kill(-launcherPid, 'SIGKILL');
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
       }
