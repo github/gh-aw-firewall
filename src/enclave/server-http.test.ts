@@ -73,7 +73,9 @@ describe('ServerHttpBroker', () => {
         image: config.image,
         method: 'POST',
         status: 200,
-        requestSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+        requestSha256: createHash('sha256').update(JSON.stringify({
+          method: 'POST', path: '/items?existing=a%20b%2f&q=a%26b', headers: { 'x-name': 'value' }, body: 'é',
+        })).digest('hex'),
         responseSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
       },
     });

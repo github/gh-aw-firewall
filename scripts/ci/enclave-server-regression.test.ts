@@ -173,6 +173,7 @@ describe('server enclave regression configuration and assertions', () => {
         structuredContent,
       },
     });
+    const binary = { status: 200, body: '/wCA', bodyEncoding: 'base64', receipt: { requestSha256: 'a'.repeat(64) } };
     const validResponses = {
       initialHealth: toolResult(3, { status: 200, body: '', receipt: { requestId: '1' } }),
       setUnhealthy: toolResult(4, { status: 200, body: '' }),
@@ -182,8 +183,18 @@ describe('server enclave regression configuration and assertions', () => {
         body: `Host: ${FORWARDED_HOST}\nX-Forwarded-For: ${FORWARDED_FOR}\nForwarded: ${FORWARDED_HEADER}\n`,
       }),
       blockedHeader: toolResult(7, { status: 'error', reason: 'invalid_request' }, true),
+      binary: toolResult(8, binary),
+      repeated: toolResult(9, binary),
+      raw: toolResult(10, { status: 301, headers: { location: '/health' } }),
+      invalid: toolResult(11, { status: 'error', reason: 'invalid_request' }, true),
     };
     expect(() => validateHttpProbe(validResponses)).not.toThrow();
+    for (const mismatch of [
+      { binary: toolResult(8, { ...binary, body: 'AAAA' }) },
+      { repeated: toolResult(9, { ...binary, receipt: { requestSha256: 'b'.repeat(64) } }) },
+      { raw: toolResult(10, { status: 503 }) },
+      { invalid: toolResult(11, { status: 200 }) },
+    ]) expect(() => validateHttpProbe({ ...validResponses, ...mismatch })).toThrow();
     expect(() => validateHttpProbe({
       ...validResponses,
       statefulHealth: toolResult(5, { status: 200, body: '' }),

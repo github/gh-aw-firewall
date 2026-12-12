@@ -13,6 +13,7 @@ const TMPFS_LIMIT = '32m';
 const FORWARDED_HOST = 'regression.example.test';
 const FORWARDED_FOR = '203.0.113.10';
 const FORWARDED_HEADER = `for=${FORWARDED_FOR};proto=https`;
+const BINARY_BODY = Buffer.from([0xff, 0, 0x80]);
 
 function configuration(runtime, source, workDir) {
   if (runtime !== 'docker' || !/^[a-f0-9]{40}$/.test(source || '')) {
@@ -130,6 +131,26 @@ function validateHttpProbe(responses) {
     || blocked.structured.reason !== 'invalid_request') {
     throw gateFailure('result', 'expected-result-mismatch', 'probe-mismatch');
   }
+  const binary = parseServerToolResponse(responses.binary, 8);
+  const repeated = parseServerToolResponse(responses.repeated, 9);
+  const hash = binary.structured.receipt?.requestSha256;
+  if (!/^[a-f0-9]{64}$/.test(hash) || hash !== repeated.structured.receipt?.requestSha256) {
+    throw gateFailure('result', 'expected-result-mismatch', 'probe-mismatch');
+  }
+  for (const reply of [binary, repeated]) {
+    if (reply.isError || reply.structured.status !== 200 || reply.structured.bodyEncoding !== 'base64'
+      || typeof reply.structured.body !== 'string'
+      || !Buffer.from(reply.structured.body, 'base64').subarray(-BINARY_BODY.length).equals(BINARY_BODY)) {
+      throw gateFailure('result', 'expected-result-mismatch', 'probe-mismatch');
+    }
+  }
+  // Go's ServeMux redirects the unnormalized target before the health handler runs.
+  const raw = parseServerToolResponse(responses.raw, 10);
+  const invalid = parseServerToolResponse(responses.invalid, 11);
+  if (raw.isError || raw.structured.status !== 301 || raw.structured.headers?.location !== '/health'
+    || !invalid.isError || invalid.structured.reason !== 'invalid_request') {
+    throw gateFailure('result', 'expected-result-mismatch', 'probe-mismatch');
+  }
 }
 
 function assertCleanup(workDir, serverContainerId) {
@@ -244,37 +265,32 @@ async function main(environment = process.env) {
     serverContainerId = ids[0];
     const [inspected] = JSON.parse(execFileSync('docker', ['inspect', serverContainerId], { encoding: 'utf8' }));
     validateServerContainer(inspected);
-    const initialHealth = await live.requestMcp(handoff.endpoint, gatewayKey, 3, 'tools/call', {
-      name: 'enclave_http_request',
-      arguments: { path: '/health' },
+    const call = (id, args) => live.requestMcp(handoff.endpoint, gatewayKey, id, 'tools/call', {
+      name: 'enclave_http_request', arguments: args,
     });
-    const setUnhealthy = await live.requestMcp(handoff.endpoint, gatewayKey, 4, 'tools/call', {
-      name: 'enclave_http_request',
-      arguments: { path: '/health', method: 'POST', body: '503' },
-    });
-    const statefulHealth = await live.requestMcp(handoff.endpoint, gatewayKey, 5, 'tools/call', {
-      name: 'enclave_http_request',
-      arguments: { path: '/health' },
-    });
-    const forwardedHeaders = await live.requestMcp(handoff.endpoint, gatewayKey, 6, 'tools/call', {
-      name: 'enclave_http_request',
-      arguments: {
-        path: '/',
-        headers: {
-          Host: FORWARDED_HOST,
-          'X-Forwarded-For': FORWARDED_FOR,
-          Forwarded: FORWARDED_HEADER,
-        },
+    const initialHealth = await call(3, { path: '/health' });
+    const setUnhealthy = await call(4, { path: '/health', method: 'POST', body: '503' });
+    const statefulHealth = await call(5, { path: '/health' });
+    const forwardedHeaders = await call(6, {
+      path: '/',
+      headers: {
+        Host: FORWARDED_HOST,
+        'X-Forwarded-For': FORWARDED_FOR,
+        Forwarded: FORWARDED_HEADER,
       },
     });
-    const blockedHeader = await live.requestMcp(handoff.endpoint, gatewayKey, 7, 'tools/call', {
-      name: 'enclave_http_request',
-      arguments: {
-        path: '/',
-        headers: { 'Proxy-Authorization': 'Basic Zm9vOmJhcg==' },
-      },
+    const blockedHeader = await call(7, {
+      path: '/',
+      headers: { 'Proxy-Authorization': 'Basic Zm9vOmJhcg==' },
     });
-    validateHttpProbe({ initialHealth, setUnhealthy, statefulHealth, forwardedHeaders, blockedHeader });
+    const upload = { method: 'POST', path: '/', body: BINARY_BODY.toString('base64'), bodyEncoding: 'base64' };
+    const binary = await call(8, upload);
+    const repeated = await call(9, upload);
+    const raw = await call(10, { path: '/./health', rawPath: true });
+    const invalid = await call(11, { ...upload, body: 'not base64' });
+    validateHttpProbe({
+      initialHealth, setUnhealthy, statefulHealth, forwardedHeaders, blockedHeader, binary, repeated, raw, invalid,
+    });
     passed('result');
     resultValidated = true;
   } catch (error) {
