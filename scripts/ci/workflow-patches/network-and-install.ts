@@ -26,6 +26,7 @@ const publishedAwfWorkflowLockFiles = new Set([
   'self-hosted-runner-doctor-updater.lock.yml',
   'test-quality-improver.lock.yml',
   'update-release-notes.lock.yml',
+  'weekly-package-boundaries.lock.yml',
 ]);
 
 const cloudHypervisorBundleRetryWorkflowLockFiles = new Set([
