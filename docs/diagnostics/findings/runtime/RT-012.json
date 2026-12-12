@@ -1,0 +1,69 @@
+{
+  "$schema": "../../schema.json",
+  "id": "RT-012",
+  "boundary": "runtime",
+  "title": "Claude apiKeyHelper exits 127 in chroot when the config keeps a host-only helper path",
+  "symptoms": [
+    "Claude Code fails with 'apiKeyHelper failed: exited 127' and '/bin/sh: ... get-claude-key.sh: No such file or directory' inside chroot mode",
+    "The entrypoint reports the helper copied to /run/awf-lib, yet Claude's config still references /usr/local/bin/get-claude-key.sh"
+  ],
+  "conditions": [
+    "The agent runs Claude Code (--engine claude or an equivalent Claude API key helper) with chroot mode enabled",
+    "CLAUDE_CODE_API_KEY_HELPER names a host-only path that is shadowed by the chroot's host /usr bind",
+    "The host runner UID differs from the container user, so the config is written before the privilege drop and the old post-copy rewrite could fail silently"
+  ],
+  "affects": {
+    "runner": "self-hosted",
+    "runtime": "chroot",
+    "provider": "anthropic",
+    "authMode": "api-key-helper"
+  },
+  "versions": {
+    "introduced": "unknown",
+    "fixed": "unknown"
+  },
+  "status": "needs-evidence",
+  "rootCause": "The helper was copied to /run/awf-lib and config files were written before the privilege drop, but the path rewrite that pointed Claude's config at the chroot-visible copy ran after the drop and discarded its errors, so the config kept the host-only path that the chroot cannot resolve. The fix on the default branch (#12879) stages the helper before configure_claude_api_key writes either config file and keeps the rewritten path, with a warning when staging fails. The source is verified in copy_claude_key_helper() in containers/agent/lib/chroot-staging.sh and in its regression cases in tests/entrypoint-phase-functions.test.sh. Hosted or self-hosted acceptance and release scope are not verified here, so the status stays needs-evidence until a run confirms the helper resolves inside the chroot.",
+  "probe": {
+    "command": "sh -c 'test -x /run/awf-lib/get-claude-key.sh && echo helper-staged-in-chroot || echo helper-not-staged'",
+    "expect": "Run as the agent command after entrypoint initialization and privilege drop, inside the chroot. helper-staged-in-chroot means the staged helper is executable at its chroot-visible path. helper-not-staged means the entrypoint did not stage it, so check the entrypoint warning from copy_claude_key_helper(). The probe reads only file metadata: it never opens ~/.claude.json or any credential file, prints no helper output, and exchanges no token.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Use AWF source that includes copy_claude_key_helper() in containers/agent/lib/chroot-staging.sh (#12879), invoked before configure_claude_api_key in containers/agent/entrypoint.sh. If the failure persists on fixed source, collect the entrypoint line that reports whether the helper was staged and the exit message, and confirm the helper path in the Claude config is the /run/awf-lib path. Do not widen mounts, expose the host /usr to the agent, or hard-code a credential into a config file to work around the path.",
+  "references": [
+    {
+      "kind": "pull-request",
+      "ref": "https://github.com/github/gh-aw-firewall/pull/12879",
+      "title": "Fix Claude API key helper path in chroot"
+    },
+    {
+      "kind": "issue",
+      "ref": "https://github.com/github/gh-aw-firewall/issues/12654",
+      "title": "apiKeyHelper path not rewritten to /run/awf-lib/get-claude-key.sh on UID 1000 self-hosted runners (closed by #12879)"
+    },
+    {
+      "kind": "code",
+      "ref": "containers/agent/lib/chroot-staging.sh",
+      "title": "copy_claude_key_helper() stages the helper before Claude config is written"
+    },
+    {
+      "kind": "code",
+      "ref": "containers/agent/entrypoint.sh",
+      "title": "Calls copy_claude_key_helper before configure_claude_api_key in chroot mode"
+    },
+    {
+      "kind": "code",
+      "ref": "containers/agent/lib/agent-config.sh",
+      "title": "configure_claude_api_key() writes apiKeyHelper into ~/.claude.json and settings.json"
+    },
+    {
+      "kind": "test",
+      "ref": "tests/entrypoint-phase-functions.test.sh",
+      "title": "Fresh and existing config cases, staging failure warning, and call ordering for copy_claude_key_helper"
+    }
+  ],
+  "related": ["RT-006"],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-12"
+}
