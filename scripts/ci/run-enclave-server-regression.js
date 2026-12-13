@@ -20,7 +20,6 @@ function configuration(runtime, source, workDir) {
     throw new Error('Invalid server enclave regression selection');
   }
   return {
-    enclaveDebugPublic: true,
     network: {
       isolation: true,
       allowDomains: ['github.com', 'githubusercontent.com'],
