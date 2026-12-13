@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "status": "proposed-awaiting-human-review",
-  "baseRevision": "d6d6845e14c2f6c257e62edfd85c4731b5a7966d",
-  "reviewBaseRevision": "d6d6845e14c2f6c257e62edfd85c4731b5a7966d",
+  "baseRevision": "555fbb293b9f1694a157144e5082bdaa7dd596d2",
+  "reviewBaseRevision": "555fbb293b9f1694a157144e5082bdaa7dd596d2",
   "codingTierGaps": [
     {
       "lookupId": "claude-opus-4-6",
@@ -167,93 +167,79 @@
       "file": "containers/api-proxy/models.dev.catalog.json",
       "changes": [
         {
-          "pointer": "/backendScopedFallback/openrouter~1deepseek~1deepseek-v4-pro/pricing/cachedInput",
-          "before": "0.23",
+          "pointer": "/backendScopedFallback/openrouter~1amazon~1ergo-1.0:tee/pricing/cachedInput",
+          "before": "0.0256275",
+          "after": "0.02135625"
+        },
+        {
+          "pointer": "/backendScopedFallback/openrouter~1amazon~1ergo-1.0:tee/pricing/input",
+          "before": "0.765",
+          "after": "0.6375"
+        },
+        {
+          "pointer": "/backendScopedFallback/openrouter~1amazon~1ergo-1.0:tee/pricing/output",
+          "before": "2.385",
+          "after": "1.9875"
+        },
+        {
+          "pointer": "/backendScopedFallback/openrouter~1qwen~1qwen3-vl-235b-a22b-instruct/pricing/cachedInput",
+          "before": "0.1",
+          "after": "0.11"
+        },
+        {
+          "pointer": "/backendScopedFallback/openrouter~1qwen~1qwen3-vl-235b-a22b-instruct/pricing/input",
+          "before": "0.21",
           "after": "0.2"
         },
         {
-          "pointer": "/backendScopedFallback/openrouter~1deepseek~1deepseek-v4-pro/pricing/input",
-          "before": "0.42095",
-          "after": "0.89"
+          "pointer": "/backendScopedFallback/openrouter~1qwen~1qwen3-vl-235b-a22b-instruct/pricing/output",
+          "before": "1.9",
+          "after": "0.88"
         },
         {
-          "pointer": "/backendScopedFallback/openrouter~1deepseek~1deepseek-v4-pro/pricing/output",
-          "before": "1.5368",
-          "after": "1.5069"
+          "pointer": "/backendScopedFallback/openrouter~1qwen~1qwen4-35b-a3b:tee/pricing/cachedInput",
+          "before": "0.002925",
+          "after": "0.00145"
         },
         {
-          "pointer": "/backendScopedFallback/openrouter~1deepseek~1deepseek-v4.1-flash-1017",
-          "before": {
-            "exists": true,
-            "pricing": {
-              "modelId": "deepseek/deepseek-v4.1-flash-1017",
-              "input": "0.045",
-              "output": "0.25",
-              "cachedInput": "0.0025",
-              "cacheWrite": null
-            }
-          },
-          "after": null
+          "pointer": "/backendScopedFallback/openrouter~1qwen~1qwen4-35b-a3b:tee/pricing/input",
+          "before": "0.039",
+          "after": "0.029"
         },
         {
-          "pointer": "/backendScopedFallback/openrouter~1moonshotai~1kimi-k3/pricing/cachedInput",
-          "before": "0.182",
-          "after": "0.15"
+          "pointer": "/backendScopedFallback/openrouter~1qwen~1qwen4-35b-a3b:tee/pricing/output",
+          "before": "0.29",
+          "after": "0.175"
         },
         {
-          "pointer": "/backendScopedFallback/openrouter~1moonshotai~1kimi-k3/pricing/input",
-          "before": "0.192",
-          "after": "1.5"
+          "pointer": "/backendScopedFallback/openrouter~1z-ai~1glm-4.7/pricing/cachedInput",
+          "before": "0.08",
+          "after": "0.11"
         },
         {
-          "pointer": "/backendScopedFallback/openrouter~1moonshotai~1kimi-k3/pricing/output",
-          "before": "15.9",
-          "after": "7.5"
+          "pointer": "/backendScopedFallback/openrouter~1z-ai~1glm-4.7/pricing/input",
+          "before": "0.4",
+          "after": "0.6"
         },
         {
-          "pointer": "/backendScopedFallback/openrouter~1qwen~1qwen3.5-9b/pricing/cachedInput",
-          "before": "0.0765",
-          "after": "0.075"
+          "pointer": "/backendScopedFallback/openrouter~1z-ai~1glm-4.7/pricing/output",
+          "before": "1.75",
+          "after": "2.2"
         },
         {
-          "pointer": "/backendScopedFallback/openrouter~1qwen~1qwen3.5-9b/pricing/input",
-          "before": "0.085",
-          "after": "0.083"
+          "pointer": "/backendScopedFallback/openrouter~1z-ai~1glm-5.2/pricing/cachedInput",
+          "before": "0.006",
+          "after": "0.14"
         },
         {
-          "pointer": "/backendScopedFallback/openrouter~1qwen~1qwen3.5-9b/pricing/output",
-          "before": "0.125",
-          "after": "0.122"
+          "pointer": "/backendScopedFallback/openrouter~1z-ai~1glm-5.2/pricing/input",
+          "before": "0.007",
+          "after": "0.62"
         },
         {
-          "pointer": "/backendScopedFallback/openrouter~1qwen~1qwen3.6-35b-a3b/pricing/cachedInput",
-          "before": "0.099",
-          "after": "0.108"
-        },
-        {
-          "pointer": "/backendScopedFallback/openrouter~1qwen~1qwen3.6-35b-a3b/pricing/input",
-          "before": "0.11",
-          "after": "0.12"
-        },
-        {
-          "pointer": "/backendScopedFallback/openrouter~1qwen~1qwen3.6-35b-a3b/pricing/output",
-          "before": "0.824",
-          "after": "0.9"
-        },
-        {
-          "pointer": "/backendScopedFallback/openrouter~1qwen~1qwen3.8-27b/pricing/cachedInput",
-          "before": "0.018",
-          "after": "0.059"
-        },
-        {
-          "pointer": "/backendScopedFallback/openrouter~1qwen~1qwen3.8-27b/pricing/input",
-          "before": "0.04",
-          "after": "0.06"
-        },
-        {
-          "pointer": "/backendScopedFallback/openrouter~1qwen~1qwen3.8-27b/pricing/output",
-          "before": "1.35",
-          "after": "1.96"
+          "pointer": "/backendScopedFallback/openrouter~1z-ai~1glm-5.2/pricing/output",
+          "before": "5.8",
+          "after": "2.42"
         }
       ]
     }
@@ -263,49 +249,24 @@
       "file": "containers/api-proxy/models.dev.catalog.json",
       "changes": [
         {
-          "pointer": "/importedOnlyBackendMedian/componentDonors/cachedInput",
-          "before": 353,
-          "after": 352
-        },
-        {
-          "pointer": "/importedOnlyBackendMedian/componentDonors/input",
-          "before": 353,
-          "after": 352
-        },
-        {
-          "pointer": "/importedOnlyBackendMedian/componentDonors/output",
-          "before": 353,
-          "after": 352
-        },
-        {
-          "pointer": "/importedOnlyBackendMedian/componentDonors/reasoning",
-          "before": 353,
-          "after": 352
-        },
-        {
-          "pointer": "/importedOnlyBackendMedian/donorCount",
-          "before": 353,
-          "after": 352
-        },
-        {
           "pointer": "/importedOnlyBackendMedian/pricing/cachedInput",
-          "before": "0.05",
-          "after": "0.05332"
+          "before": "0.05332",
+          "after": "0.05782"
         },
         {
           "pointer": "/importedOnlyBackendMedian/pricing/input",
-          "before": "0.3",
-          "after": "0.325"
+          "before": "0.325",
+          "after": "0.34"
         },
         {
           "pointer": "/importedOnlyBackendMedian/pricing/output",
-          "before": "1.2505",
-          "after": "1.32525"
+          "before": "1.32525",
+          "after": "1.25025"
         },
         {
           "pointer": "/importedOnlyBackendMedian/pricing/reasoning",
-          "before": "1.2505",
-          "after": "1.32525"
+          "before": "1.32525",
+          "after": "1.25025"
         }
       ]
     }
@@ -315,109 +276,94 @@
       "file": "containers/api-proxy/models.dev.catalog.json",
       "changes": [
         {
-          "pointer": "/runtimeResolution/@lookup=deepseek-v4-1-flash-1017/pricing/cachedInput",
-          "before": 0.0025,
-          "after": 0.003
+          "pointer": "/runtimeResolution/@lookup=ergo-1-0:tee/pricing/cachedInput",
+          "before": 0.025627499999999998,
+          "after": 0.02135625
         },
         {
-          "pointer": "/runtimeResolution/@lookup=deepseek-v4-1-flash-1017/pricing/input",
-          "before": 0.045,
-          "after": 0.15
+          "pointer": "/runtimeResolution/@lookup=ergo-1-0:tee/pricing/input",
+          "before": 0.765,
+          "after": 0.6375000000000001
         },
         {
-          "pointer": "/runtimeResolution/@lookup=deepseek-v4-1-flash-1017/pricing/output",
-          "before": 0.25,
+          "pointer": "/runtimeResolution/@lookup=ergo-1-0:tee/pricing/output",
+          "before": 2.3850000000000002,
+          "after": 1.9875
+        },
+        {
+          "pointer": "/runtimeResolution/@lookup=glm-4-7/pricing/cachedInput",
+          "before": 0.08,
+          "after": 0.11
+        },
+        {
+          "pointer": "/runtimeResolution/@lookup=glm-4-7/pricing/input",
+          "before": 0.39999999999999997,
           "after": 0.6
         },
         {
-          "pointer": "/runtimeResolution/@lookup=deepseek-v4-pro/pricing/cachedInput",
-          "before": 0.22999999999999998,
-          "after": 0.19999999999999998
+          "pointer": "/runtimeResolution/@lookup=glm-4-7/pricing/output",
+          "before": 1.75,
+          "after": 2.2
         },
         {
-          "pointer": "/runtimeResolution/@lookup=deepseek-v4-pro/pricing/input",
-          "before": 0.42095000000000005,
-          "after": 0.8899999999999999
+          "pointer": "/runtimeResolution/@lookup=glm-5-2/pricing/cachedInput",
+          "before": 0.006,
+          "after": 0.14
         },
         {
-          "pointer": "/runtimeResolution/@lookup=deepseek-v4-pro/pricing/output",
-          "before": 1.5368,
-          "after": 1.5069
+          "pointer": "/runtimeResolution/@lookup=glm-5-2/pricing/input",
+          "before": 0.007,
+          "after": 0.62
         },
         {
-          "pointer": "/runtimeResolution/@lookup=kimi-k3/pricing/cachedInput",
-          "before": 0.182,
-          "after": 0.15
-        },
-        {
-          "pointer": "/runtimeResolution/@lookup=kimi-k3/pricing/input",
-          "before": 0.192,
-          "after": 1.5
-        },
-        {
-          "pointer": "/runtimeResolution/@lookup=kimi-k3/pricing/output",
-          "before": 15.9,
-          "after": 7.5
+          "pointer": "/runtimeResolution/@lookup=glm-5-2/pricing/output",
+          "before": 5.800000000000001,
+          "after": 2.42
         },
         {
           "pointer": "/runtimeResolution/@lookup=minimax-m3-1-flash/pricing/cachedInput",
-          "before": 0.0075,
-          "after": 0.015
+          "before": 0.015,
+          "after": 0.0075
         },
         {
           "pointer": "/runtimeResolution/@lookup=minimax-m3-1-flash/pricing/input",
-          "before": 0.075,
-          "after": 0.15
-        },
-        {
-          "pointer": "/runtimeResolution/@lookup=minimax-m3-1-flash/pricing/output",
-          "before": 0.3,
-          "after": 0.6
-        },
-        {
-          "pointer": "/runtimeResolution/@lookup=qwen3-5-9b/pricing/cachedInput",
-          "before": 0.0765,
+          "before": 0.15,
           "after": 0.075
         },
         {
-          "pointer": "/runtimeResolution/@lookup=qwen3-5-9b/pricing/input",
-          "before": 0.08499999999999999,
-          "after": 0.083
+          "pointer": "/runtimeResolution/@lookup=minimax-m3-1-flash/pricing/output",
+          "before": 0.6,
+          "after": 0.3
         },
         {
-          "pointer": "/runtimeResolution/@lookup=qwen3-5-9b/pricing/output",
-          "before": 0.125,
-          "after": 0.12200000000000001
+          "pointer": "/runtimeResolution/@lookup=qwen3-vl-235b-a22b-instruct/pricing/cachedInput",
+          "before": 0.09999999999999999,
+          "after": 0.11
         },
         {
-          "pointer": "/runtimeResolution/@lookup=qwen3-6-35b-a3b/pricing/cachedInput",
-          "before": 0.099,
-          "after": 0.108
+          "pointer": "/runtimeResolution/@lookup=qwen3-vl-235b-a22b-instruct/pricing/input",
+          "before": 0.21,
+          "after": 0.19999999999999998
         },
         {
-          "pointer": "/runtimeResolution/@lookup=qwen3-6-35b-a3b/pricing/input",
-          "before": 0.11,
-          "after": 0.12
+          "pointer": "/runtimeResolution/@lookup=qwen3-vl-235b-a22b-instruct/pricing/output",
+          "before": 1.9,
+          "after": 0.88
         },
         {
-          "pointer": "/runtimeResolution/@lookup=qwen3-6-35b-a3b/pricing/output",
-          "before": 0.824,
-          "after": 0.8999999999999999
+          "pointer": "/runtimeResolution/@lookup=qwen4-35b-a3b:tee/pricing/cachedInput",
+          "before": 0.002925,
+          "after": 0.00145
         },
         {
-          "pointer": "/runtimeResolution/@lookup=qwen3-8-27b/pricing/cachedInput",
-          "before": 0.018,
-          "after": 0.059
+          "pointer": "/runtimeResolution/@lookup=qwen4-35b-a3b:tee/pricing/input",
+          "before": 0.039,
+          "after": 0.029
         },
         {
-          "pointer": "/runtimeResolution/@lookup=qwen3-8-27b/pricing/input",
-          "before": 0.04,
-          "after": 0.06
-        },
-        {
-          "pointer": "/runtimeResolution/@lookup=qwen3-8-27b/pricing/output",
-          "before": 1.35,
-          "after": 1.96
+          "pointer": "/runtimeResolution/@lookup=qwen4-35b-a3b:tee/pricing/output",
+          "before": 0.29,
+          "after": 0.175
         }
       ]
     }
@@ -438,7 +384,7 @@
       "finalUrl": "https://docs.github.com/en/copilot/reference/ai-models/supported-models",
       "sha256": "632260b02c06ac3181025b7a725747b4e41165f4ecce5639741699547a9711ca",
       "textSha256": "8bd6069e926bf0306a328d51c355320c5ec50cf4ebf1c6e2878f1c6643d71acb",
-      "retrievedAt": "2026-12-12T12:36:03.512Z",
+      "retrievedAt": "2026-12-13T00:56:28.870Z",
       "status": "ok"
     },
     {
@@ -449,7 +395,7 @@
       "finalUrl": "https://docs.github.com/en/copilot/reference/ai-models/model-comparison",
       "sha256": "df1a87588856d741e04e571ed04b6c2900323fe8af663ab3f717269a4c7870da",
       "textSha256": "660a2f33a97e507f0925eb75cca70d1cfee768c71f95a88ad83f4494cad2970e",
-      "retrievedAt": "2026-12-12T12:36:03.600Z",
+      "retrievedAt": "2026-12-13T00:56:28.960Z",
       "status": "ok"
     },
     {
@@ -460,7 +406,7 @@
       "finalUrl": "https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing",
       "sha256": "24f456fe87e6f7e9e7fae469b94af8a605d3e86e7e483abbafa819937f726db9",
       "textSha256": "65bb34c281f7b05b10bc0e64fe792bcbb52e7444f774df8af43d346eaec2b3e9",
-      "retrievedAt": "2026-12-12T12:36:03.697Z",
+      "retrievedAt": "2026-12-13T00:56:29.048Z",
       "status": "ok",
       "pricing": {
         "tables": [
@@ -1291,7 +1237,7 @@
       "finalUrl": "https://docs.github.com/en/copilot/reference/ai-models/supported-models",
       "sha256": "632260b02c06ac3181025b7a725747b4e41165f4ecce5639741699547a9711ca",
       "textSha256": "8bd6069e926bf0306a328d51c355320c5ec50cf4ebf1c6e2878f1c6643d71acb",
-      "retrievedAt": "2026-12-12T12:36:03.738Z",
+      "retrievedAt": "2026-12-13T00:56:29.094Z",
       "status": "ok"
     },
     {
@@ -1300,9 +1246,9 @@
       "kind": "documentation",
       "url": "https://github.blog/changelog/label/copilot/",
       "finalUrl": "https://blog.github.com/changelog/?label=copilot",
-      "sha256": "478349deef3e4d5d7c020e2f8d26fa19aadf66575e96d415918563856e80765b",
-      "textSha256": "0cd17c6ea1b259807b5225c853df479a4f3b9ecabbf394198553b95466877e7f",
-      "retrievedAt": "2026-12-12T12:36:03.811Z",
+      "sha256": "dfd04fa1d6832e2b12ae2e76df52a659633af9afb11ecd882d6690592f2e7b35",
+      "textSha256": "451c13f4a4aff41e36a7767d92e78d049a4ac58cdf7595784576afd655bce3c2",
+      "retrievedAt": "2026-12-13T00:56:29.302Z",
       "status": "ok"
     },
     {
@@ -1311,9 +1257,9 @@
       "kind": "documentation",
       "url": "https://developers.openai.com/api/docs/models",
       "finalUrl": "https://developers.openai.com/api/docs/models",
-      "sha256": "f1c677c883222f4351bf18b03fe3c12c34466a6eb96298cf7875446cbd6d01b7",
+      "sha256": "238fc969acb8226b512e9a14d9f5284ef4217c95c96fa47d5216421f5bf7afe9",
       "textSha256": "79ae5d6e450e737c0fd2e67e04725448f1c2dd2c40a16c4d6b8fa179303c38c5",
-      "retrievedAt": "2026-12-12T12:36:04.194Z",
+      "retrievedAt": "2026-12-13T00:56:29.591Z",
       "status": "ok"
     },
     {
@@ -1322,9 +1268,9 @@
       "kind": "announcement",
       "url": "https://openai.com/index/introducing-gpt-5-4-mini-and-nano/",
       "finalUrl": "https://openai.com/index/introducing-gpt-5-4-mini-and-nano/",
-      "sha256": "74da6709dcfbac8b82977db44165842888d704c7a10b8fd25bda948fe22d072a",
+      "sha256": "4a548b548e4dc09ce731d3bb4b4f792fc43ef22a220f8397bcb2dc8100268310",
       "textSha256": "9f3d3e30bbddc08cc550fd11588384faa4688daac289459e21e44b4dc35863e7",
-      "retrievedAt": "2026-12-12T12:36:04.334Z",
+      "retrievedAt": "2026-12-13T00:56:29.733Z",
       "status": "ok"
     },
     {
@@ -1333,9 +1279,9 @@
       "kind": "documentation",
       "url": "https://developers.openai.com/api/docs/pricing",
       "finalUrl": "https://developers.openai.com/api/docs/pricing",
-      "sha256": "fe3d0392fc6a36af1eff5e3a1bf290d0ce8d9e6ff24348560e484c34ecd18d9b",
+      "sha256": "dffe498d34137e264474858b5cd99b41af82ce05e8adb22afaee08ca5a3ee8de",
       "textSha256": "94a0ec22c38c8a48b28f8e6d4437817fccf0a238d30c529d8232655fc881a850",
-      "retrievedAt": "2026-12-12T12:36:04.377Z",
+      "retrievedAt": "2026-12-13T00:56:29.766Z",
       "status": "ok"
     },
     {
@@ -1344,9 +1290,9 @@
       "kind": "documentation",
       "url": "https://developers.openai.com/api/reference/responses/overview",
       "finalUrl": "https://developers.openai.com/api/reference/responses/overview",
-      "sha256": "5815a21487e3650d668d6a0b1577cf4c55a98f244c7b7418b19690ff59868aa7",
+      "sha256": "a1677ea5fa0a4291b985649f95fd2a4bfc8234cd2dcd3eacd445c7adcbdf1daf",
       "textSha256": "8bd7acca409ba4e75b20a45c22a33209f8213a39448ee3c980e44454da4ec1f0",
-      "retrievedAt": "2026-12-12T12:36:04.482Z",
+      "retrievedAt": "2026-12-13T00:56:29.798Z",
       "status": "ok"
     },
     {
@@ -1355,9 +1301,9 @@
       "kind": "documentation",
       "url": "https://developers.openai.com/api/docs/guides/reasoning",
       "finalUrl": "https://developers.openai.com/api/docs/guides/reasoning",
-      "sha256": "f53deab3e7cf52ed59434ebdb9488407a10c16bf3a6df82f7e39746a386aabe7",
+      "sha256": "0ce38c082a71e6c2a073e4313dfcf2d10ba4daa5598b61f1b821657d5bbf857d",
       "textSha256": "693db3e6d9b4f76d5ed8981f4e3367481922a8f2ccf544f739e6e609ac2711ad",
-      "retrievedAt": "2026-12-12T12:36:04.522Z",
+      "retrievedAt": "2026-12-13T00:56:29.834Z",
       "status": "ok"
     },
     {
@@ -1366,9 +1312,9 @@
       "kind": "documentation",
       "url": "https://developers.openai.com/api/docs/guides/decisions",
       "finalUrl": "https://developers.openai.com/api/docs/guides/decisions",
-      "sha256": "68d89a69c0969731cc80ddf9b80971cf280bd8f1977e486b2a7910656f9f58f6",
+      "sha256": "2136d26a69d96b2b06fea59792f1ef0cf31fa74961224c4e91afa29a65a9e4b7",
       "textSha256": "d251a68fcd3c0b6bd9b5cb1a4753e79ba9a1e0efb1b5901714f92f70fec781fb",
-      "retrievedAt": "2026-12-12T12:36:04.569Z",
+      "retrievedAt": "2026-12-13T00:56:29.877Z",
       "status": "ok"
     },
     {
@@ -1379,7 +1325,7 @@
       "finalUrl": "https://raw.githubusercontent.com/openai/openai-python/main/src/openai/resources/decisions.py",
       "sha256": "611c66fb31858d0f37e61e7dbd7c9e5dd7140bdd23aceef70bf449b6658972d2",
       "textSha256": "238637d725bcfd1909de60be909effd3ec05a64779a21d9f9682f8699bfb7d3f",
-      "retrievedAt": "2026-12-12T12:36:04.702Z",
+      "retrievedAt": "2026-12-13T00:56:30.024Z",
       "status": "ok"
     },
     {
@@ -1390,7 +1336,7 @@
       "finalUrl": "https://raw.githubusercontent.com/github/gh-aw/4c2be18cc2076f2a37e8f0258c298026a4ae413b/actions/setup/js/scripts/test_decisions_client.cjs",
       "sha256": "1e7d299f591f51c2c3199dbc11859c6d7b59dae62e2ab2c190873327f3d729a7",
       "textSha256": "6331b389def103481cfde2ace8777083d0f1c47153b5c7bad617cfc1196cb151",
-      "retrievedAt": "2026-12-12T12:36:04.838Z",
+      "retrievedAt": "2026-12-13T00:56:30.163Z",
       "status": "ok"
     },
     {
@@ -1401,7 +1347,7 @@
       "finalUrl": "https://raw.githubusercontent.com/github/gh-aw-firewall/c7915c87916b010d457d9daa82db4d6e36bf5b19/docs/auth-matrix.md",
       "sha256": "931e4e7cebff202541a7127d8ee5cf7b875013900e4cb6932c1450bccf704261",
       "textSha256": "bf5ff84337780a4601cdeb3b0ae1d41e3c1791f86375026cf1ec0a8f186a05f9",
-      "retrievedAt": "2026-12-12T12:36:05.114Z",
+      "retrievedAt": "2026-12-13T00:56:30.304Z",
       "status": "ok"
     },
     {
@@ -1410,9 +1356,9 @@
       "kind": "documentation",
       "url": "https://platform.claude.com/docs/en/about-claude/models/overview",
       "finalUrl": "https://platform.claude.com/docs/en/models/overview",
-      "sha256": "a6a872bd8297afb38ca5069b544a4e12120f4d2c73fb1c2021ef10cfe09ead4d",
+      "sha256": "c0f5a4952e728e4d1c1e8401b9990f98783628712f1271b33f0ae440d17c8b41",
       "textSha256": "275377b72bba925dbc83bcb38c715e72f9b5020abf7b7ea0ce33cd1bcc424a05",
-      "retrievedAt": "2026-12-12T12:36:05.680Z",
+      "retrievedAt": "2026-12-13T00:56:30.681Z",
       "status": "ok"
     },
     {
@@ -1421,9 +1367,9 @@
       "kind": "documentation",
       "url": "https://platform.claude.com/docs/en/about-claude/pricing",
       "finalUrl": "https://platform.claude.com/docs/en/about-claude/pricing",
-      "sha256": "69d1dec47282694ec1ff23a87bd26bf3f51f4b4555bf10be4850e220330b7c6f",
+      "sha256": "c7e6b41bb37aa312471e2198f7c3064e15744aca8d20bbe425debc47bb256082",
       "textSha256": "ff2e59669285979b3cd918ef223214629ce6b4f6551b5a5f877bd9db12a1d463",
-      "retrievedAt": "2026-12-12T12:36:06.109Z",
+      "retrievedAt": "2026-12-13T00:56:31.029Z",
       "status": "ok"
     },
     {
@@ -1434,7 +1380,7 @@
       "finalUrl": "https://aistudio.google.com/docs/models?hl=en",
       "sha256": "907479aca8acf021c71f33e13e35f320f8d0f063137be778f293aefda9eb059e",
       "textSha256": "eff2f3ccd5a9c9e881e7cd259d39cb95479f74d2a4350f1e8db9d01423639032",
-      "retrievedAt": "2026-12-12T12:36:06.812Z",
+      "retrievedAt": "2026-12-13T00:56:31.561Z",
       "status": "ok"
     },
     {
@@ -1445,7 +1391,7 @@
       "finalUrl": "https://aistudio.google.com/docs/thinking?generate-content=true",
       "sha256": "2b7ad2c9d83b0a0c8d2445900f5cba246f8467a28560aa3104edba3591bfa127",
       "textSha256": "ce306f0345627cf76ec7418cfda9e69789a73816340274396a86e8a7d691a66b",
-      "retrievedAt": "2026-12-12T12:36:07.045Z",
+      "retrievedAt": "2026-12-13T00:56:31.891Z",
       "status": "ok"
     },
     {
@@ -1454,9 +1400,9 @@
       "kind": "documentation",
       "url": "https://docs.x.ai/developers/models",
       "finalUrl": "https://docs.grok.com/developers/models",
-      "sha256": "138f3d3ddfdc65070e20799672e75d672735f9438e63b494fc12326a53652ee7",
+      "sha256": "94791b1e18378618b3cbf50e8f6e401c36c38aa1baf23ab40121fc6b1b6d14a8",
       "textSha256": "3710985f3ce88f3bf2f6129a9bf78e6bd28a8ba43bdc0db4e6969f7cf9084415",
-      "retrievedAt": "2026-12-12T12:36:07.215Z",
+      "retrievedAt": "2026-12-13T00:56:32.196Z",
       "status": "ok"
     },
     {
@@ -1465,9 +1411,9 @@
       "kind": "catalogue",
       "url": "https://openrouter.ai/api/v1/models",
       "finalUrl": "https://openrouter.ai/api/v1/models",
-      "sha256": "d62ced3756ef3f901bde9be1a8b37833887decb2ba5b366bd489ac5876f9c372",
-      "textSha256": "d62ced3756ef3f901bde9be1a8b37833887decb2ba5b366bd489ac5876f9c372",
-      "retrievedAt": "2026-12-12T12:36:07.264Z",
+      "sha256": "edd1a63b675072fd1c4f2a06a004fded7f68ab604f8c642112c8cb91f172268b",
+      "textSha256": "edd1a63b675072fd1c4f2a06a004fded7f68ab604f8c642112c8cb91f172268b",
+      "retrievedAt": "2026-12-13T00:56:32.254Z",
       "status": "ok",
       "import": {
         "accepted": 432,
@@ -1517,315 +1463,206 @@
       "file": "containers/api-proxy/models.dev.catalog.json",
       "changes": [
         {
-          "pointer": "/data/@id=deepseek~1deepseek-v4-pro/pricing/completion",
-          "before": "0.0000015368",
-          "after": "0.0000015069"
+          "pointer": "/data/@id=amazon~1ergo-1.0:tee/pricing/completion",
+          "before": "0.000002385",
+          "after": "0.0000019875"
         },
         {
-          "pointer": "/data/@id=deepseek~1deepseek-v4-pro/pricing/input_cache_read",
-          "before": "0.00000023",
-          "after": "0.0000002"
+          "pointer": "/data/@id=amazon~1ergo-1.0:tee/pricing/input_cache_read",
+          "before": "0.0000000256275",
+          "after": "0.00000002135625"
         },
         {
-          "pointer": "/data/@id=deepseek~1deepseek-v4-pro/pricing/prompt",
-          "before": "0.00000042095",
-          "after": "0.00000089"
-        },
-        {
-          "pointer": "/data/@id=deepseek~1deepseek-v4.1-flash-1017/maxCompletion",
-          "before": 943718,
-          "after": 393216
-        },
-        {
-          "pointer": "/data/@id=deepseek~1deepseek-v4.1-flash-1017/pricing/completion",
-          "before": "0.00000025",
-          "after": "0.0000006"
-        },
-        {
-          "pointer": "/data/@id=deepseek~1deepseek-v4.1-flash-1017/pricing/input_cache_read",
-          "before": "0.0000000025",
-          "after": "0.000000003"
-        },
-        {
-          "pointer": "/data/@id=deepseek~1deepseek-v4.1-flash-1017/pricing/overrides",
-          "before": null,
-          "after": [
-            {
-              "completion": "0.0000006",
-              "input_cache_read": "0.000000003",
-              "prompt": "0.00000015",
-              "utc_days": [
-                "saturday",
-                "sunday"
-              ]
-            },
-            {
-              "completion": "0.0000006",
-              "input_cache_read": "0.000000003",
-              "prompt": "0.00000015",
-              "utc_days": [
-                "monday",
-                "tuesday",
-                "wednesday",
-                "thursday",
-                "friday"
-              ],
-              "utc_end": 100,
-              "utc_start": 0
-            },
-            {
-              "completion": "0.0000012",
-              "input_cache_read": "0.000000006",
-              "prompt": "0.0000003",
-              "utc_days": [
-                "monday",
-                "tuesday",
-                "wednesday",
-                "thursday",
-                "friday"
-              ],
-              "utc_end": 400,
-              "utc_start": 100
-            },
-            {
-              "completion": "0.0000006",
-              "input_cache_read": "0.000000003",
-              "prompt": "0.00000015",
-              "utc_days": [
-                "monday",
-                "tuesday",
-                "wednesday",
-                "thursday",
-                "friday"
-              ],
-              "utc_end": 600,
-              "utc_start": 400
-            },
-            {
-              "completion": "0.0000012",
-              "input_cache_read": "0.000000006",
-              "prompt": "0.0000003",
-              "utc_days": [
-                "monday",
-                "tuesday",
-                "wednesday",
-                "thursday",
-                "friday"
-              ],
-              "utc_end": 1000,
-              "utc_start": 600
-            },
-            {
-              "completion": "0.0000006",
-              "input_cache_read": "0.000000003",
-              "prompt": "0.00000015",
-              "utc_days": [
-                "monday",
-                "tuesday",
-                "wednesday",
-                "thursday",
-                "friday"
-              ],
-              "utc_end": 0,
-              "utc_start": 1000
-            }
-          ]
-        },
-        {
-          "pointer": "/data/@id=deepseek~1deepseek-v4.1-flash-1017/pricing/prompt",
-          "before": "0.000000045",
-          "after": "0.00000015"
+          "pointer": "/data/@id=amazon~1ergo-1.0:tee/pricing/prompt",
+          "before": "0.000000765",
+          "after": "0.0000006375"
         },
         {
           "pointer": "/data/@id=minimax~1minimax-m3.1-flash/pricing/completion",
-          "before": "0.0000003",
-          "after": "0.0000006"
+          "before": "0.0000006",
+          "after": "0.0000003"
         },
         {
           "pointer": "/data/@id=minimax~1minimax-m3.1-flash/pricing/input_cache_read",
-          "before": "0.0000000075",
-          "after": "0.000000015"
+          "before": "0.000000015",
+          "after": "0.0000000075"
         },
         {
           "pointer": "/data/@id=minimax~1minimax-m3.1-flash/pricing/prompt",
-          "before": "0.000000075",
-          "after": "0.00000015"
-        },
-        {
-          "pointer": "/data/@id=moonshotai~1kimi-k3/pricing/completion",
-          "before": "0.0000159",
-          "after": "0.0000075"
-        },
-        {
-          "pointer": "/data/@id=moonshotai~1kimi-k3/pricing/input_cache_read",
-          "before": "0.000000182",
-          "after": "0.00000015"
-        },
-        {
-          "pointer": "/data/@id=moonshotai~1kimi-k3/pricing/prompt",
-          "before": "0.000000192",
-          "after": "0.0000015"
-        },
-        {
-          "pointer": "/data/@id=qwen~1qwen3.5-9b/pricing/completion",
-          "before": "0.000000125",
-          "after": "0.000000122"
-        },
-        {
-          "pointer": "/data/@id=qwen~1qwen3.5-9b/pricing/input_cache_read",
-          "before": "0.0000000765",
+          "before": "0.00000015",
           "after": "0.000000075"
         },
         {
-          "pointer": "/data/@id=qwen~1qwen3.5-9b/pricing/prompt",
-          "before": "0.000000085",
-          "after": "0.000000083"
+          "pointer": "/data/@id=qwen~1qwen3-vl-235b-a22b-instruct/maxCompletion",
+          "before": 32768,
+          "after": 16384
         },
         {
-          "pointer": "/data/@id=qwen~1qwen3.6-35b-a3b/pricing/completion",
-          "before": "0.000000824",
-          "after": "0.0000009"
+          "pointer": "/data/@id=qwen~1qwen3-vl-235b-a22b-instruct/pricing/completion",
+          "before": "0.0000019",
+          "after": "0.00000088"
         },
         {
-          "pointer": "/data/@id=qwen~1qwen3.6-35b-a3b/pricing/input_cache_read",
-          "before": "0.000000099",
-          "after": "0.000000108"
+          "pointer": "/data/@id=qwen~1qwen3-vl-235b-a22b-instruct/pricing/input_cache_read",
+          "before": "0.0000001",
+          "after": "0.00000011"
         },
         {
-          "pointer": "/data/@id=qwen~1qwen3.6-35b-a3b/pricing/prompt",
-          "before": "0.00000011",
-          "after": "0.00000012"
+          "pointer": "/data/@id=qwen~1qwen3-vl-235b-a22b-instruct/pricing/prompt",
+          "before": "0.00000021",
+          "after": "0.0000002"
         },
         {
-          "pointer": "/data/@id=qwen~1qwen3.8-27b/maxCompletion",
-          "before": 65536,
-          "after": 235929
+          "pointer": "/data/@id=qwen~1qwen3-vl-235b-a22b-instruct/providerContext",
+          "before": 131072,
+          "after": 262144
         },
         {
-          "pointer": "/data/@id=qwen~1qwen3.8-27b/pricing/completion",
-          "before": "0.00000135",
-          "after": "0.00000196"
+          "pointer": "/data/@id=qwen~1qwen4-35b-a3b:tee/pricing/completion",
+          "before": "0.00000029",
+          "after": "0.000000175"
         },
         {
-          "pointer": "/data/@id=qwen~1qwen3.8-27b/pricing/input_cache_read",
-          "before": "0.000000018",
-          "after": "0.000000059"
+          "pointer": "/data/@id=qwen~1qwen4-35b-a3b:tee/pricing/input_cache_read",
+          "before": "0.000000002925",
+          "after": "0.00000000145"
         },
         {
-          "pointer": "/data/@id=qwen~1qwen3.8-27b/pricing/prompt",
-          "before": "0.00000004",
-          "after": "0.00000006"
+          "pointer": "/data/@id=qwen~1qwen4-35b-a3b:tee/pricing/prompt",
+          "before": "0.000000039",
+          "after": "0.000000029"
         },
         {
-          "pointer": "/runtimeResolution/@lookup=deepseek-v4-1-flash-1017/pricing/cachedInput",
-          "before": 0.0025,
-          "after": 0.003
+          "pointer": "/data/@id=z-ai~1glm-4.7/expiration",
+          "before": null,
+          "after": "2026-12-31"
         },
         {
-          "pointer": "/runtimeResolution/@lookup=deepseek-v4-1-flash-1017/pricing/input",
-          "before": 0.045,
-          "after": 0.15
+          "pointer": "/data/@id=z-ai~1glm-4.7/pricing/completion",
+          "before": "0.00000175",
+          "after": "0.0000022"
         },
         {
-          "pointer": "/runtimeResolution/@lookup=deepseek-v4-1-flash-1017/pricing/output",
-          "before": 0.25,
+          "pointer": "/data/@id=z-ai~1glm-4.7/pricing/input_cache_read",
+          "before": "0.00000008",
+          "after": "0.00000011"
+        },
+        {
+          "pointer": "/data/@id=z-ai~1glm-4.7/pricing/prompt",
+          "before": "0.0000004",
+          "after": "0.0000006"
+        },
+        {
+          "pointer": "/data/@id=z-ai~1glm-5.2/pricing/completion",
+          "before": "0.0000058",
+          "after": "0.00000242"
+        },
+        {
+          "pointer": "/data/@id=z-ai~1glm-5.2/pricing/input_cache_read",
+          "before": "0.000000006",
+          "after": "0.00000014"
+        },
+        {
+          "pointer": "/data/@id=z-ai~1glm-5.2/pricing/prompt",
+          "before": "0.000000007",
+          "after": "0.00000062"
+        },
+        {
+          "pointer": "/runtimeResolution/@lookup=ergo-1-0:tee/pricing/cachedInput",
+          "before": 0.025627499999999998,
+          "after": 0.02135625
+        },
+        {
+          "pointer": "/runtimeResolution/@lookup=ergo-1-0:tee/pricing/input",
+          "before": 0.765,
+          "after": 0.6375000000000001
+        },
+        {
+          "pointer": "/runtimeResolution/@lookup=ergo-1-0:tee/pricing/output",
+          "before": 2.3850000000000002,
+          "after": 1.9875
+        },
+        {
+          "pointer": "/runtimeResolution/@lookup=glm-4-7/pricing/cachedInput",
+          "before": 0.08,
+          "after": 0.11
+        },
+        {
+          "pointer": "/runtimeResolution/@lookup=glm-4-7/pricing/input",
+          "before": 0.39999999999999997,
           "after": 0.6
         },
         {
-          "pointer": "/runtimeResolution/@lookup=deepseek-v4-pro/pricing/cachedInput",
-          "before": 0.22999999999999998,
-          "after": 0.19999999999999998
+          "pointer": "/runtimeResolution/@lookup=glm-4-7/pricing/output",
+          "before": 1.75,
+          "after": 2.2
         },
         {
-          "pointer": "/runtimeResolution/@lookup=deepseek-v4-pro/pricing/input",
-          "before": 0.42095000000000005,
-          "after": 0.8899999999999999
+          "pointer": "/runtimeResolution/@lookup=glm-5-2/pricing/cachedInput",
+          "before": 0.006,
+          "after": 0.14
         },
         {
-          "pointer": "/runtimeResolution/@lookup=deepseek-v4-pro/pricing/output",
-          "before": 1.5368,
-          "after": 1.5069
+          "pointer": "/runtimeResolution/@lookup=glm-5-2/pricing/input",
+          "before": 0.007,
+          "after": 0.62
         },
         {
-          "pointer": "/runtimeResolution/@lookup=kimi-k3/pricing/cachedInput",
-          "before": 0.182,
-          "after": 0.15
-        },
-        {
-          "pointer": "/runtimeResolution/@lookup=kimi-k3/pricing/input",
-          "before": 0.192,
-          "after": 1.5
-        },
-        {
-          "pointer": "/runtimeResolution/@lookup=kimi-k3/pricing/output",
-          "before": 15.9,
-          "after": 7.5
+          "pointer": "/runtimeResolution/@lookup=glm-5-2/pricing/output",
+          "before": 5.800000000000001,
+          "after": 2.42
         },
         {
           "pointer": "/runtimeResolution/@lookup=minimax-m3-1-flash/pricing/cachedInput",
-          "before": 0.0075,
-          "after": 0.015
+          "before": 0.015,
+          "after": 0.0075
         },
         {
           "pointer": "/runtimeResolution/@lookup=minimax-m3-1-flash/pricing/input",
-          "before": 0.075,
-          "after": 0.15
-        },
-        {
-          "pointer": "/runtimeResolution/@lookup=minimax-m3-1-flash/pricing/output",
-          "before": 0.3,
-          "after": 0.6
-        },
-        {
-          "pointer": "/runtimeResolution/@lookup=qwen3-5-9b/pricing/cachedInput",
-          "before": 0.0765,
+          "before": 0.15,
           "after": 0.075
         },
         {
-          "pointer": "/runtimeResolution/@lookup=qwen3-5-9b/pricing/input",
-          "before": 0.08499999999999999,
-          "after": 0.083
+          "pointer": "/runtimeResolution/@lookup=minimax-m3-1-flash/pricing/output",
+          "before": 0.6,
+          "after": 0.3
         },
         {
-          "pointer": "/runtimeResolution/@lookup=qwen3-5-9b/pricing/output",
-          "before": 0.125,
-          "after": 0.12200000000000001
+          "pointer": "/runtimeResolution/@lookup=qwen3-vl-235b-a22b-instruct/pricing/cachedInput",
+          "before": 0.09999999999999999,
+          "after": 0.11
         },
         {
-          "pointer": "/runtimeResolution/@lookup=qwen3-6-35b-a3b/pricing/cachedInput",
-          "before": 0.099,
-          "after": 0.108
+          "pointer": "/runtimeResolution/@lookup=qwen3-vl-235b-a22b-instruct/pricing/input",
+          "before": 0.21,
+          "after": 0.19999999999999998
         },
         {
-          "pointer": "/runtimeResolution/@lookup=qwen3-6-35b-a3b/pricing/input",
-          "before": 0.11,
-          "after": 0.12
+          "pointer": "/runtimeResolution/@lookup=qwen3-vl-235b-a22b-instruct/pricing/output",
+          "before": 1.9,
+          "after": 0.88
         },
         {
-          "pointer": "/runtimeResolution/@lookup=qwen3-6-35b-a3b/pricing/output",
-          "before": 0.824,
-          "after": 0.8999999999999999
+          "pointer": "/runtimeResolution/@lookup=qwen4-35b-a3b:tee/pricing/cachedInput",
+          "before": 0.002925,
+          "after": 0.00145
         },
         {
-          "pointer": "/runtimeResolution/@lookup=qwen3-8-27b/pricing/cachedInput",
-          "before": 0.018,
-          "after": 0.059
+          "pointer": "/runtimeResolution/@lookup=qwen4-35b-a3b:tee/pricing/input",
+          "before": 0.039,
+          "after": 0.029
         },
         {
-          "pointer": "/runtimeResolution/@lookup=qwen3-8-27b/pricing/input",
-          "before": 0.04,
-          "after": 0.06
-        },
-        {
-          "pointer": "/runtimeResolution/@lookup=qwen3-8-27b/pricing/output",
-          "before": 1.35,
-          "after": 1.96
+          "pointer": "/runtimeResolution/@lookup=qwen4-35b-a3b:tee/pricing/output",
+          "before": 0.29,
+          "after": 0.175
         }
       ],
       "reviewRequired": [
         "compatibility-contraction-and-scope",
         "efforts-and-limits",
         "human-review-required",
+        "lifecycle-retirement-replacement",
         "pricing-including-decreases-and-expiry"
       ],
       "addedModels": [],
@@ -1840,18 +1677,18 @@
       "changes": [
         {
           "pointer": "/retrievedAt",
-          "before": "2026-12-12T00:52:16.221Z",
-          "after": "2026-12-12T12:36:07.264Z"
+          "before": "2026-12-12T12:36:07.264Z",
+          "after": "2026-12-13T00:56:32.254Z"
         },
         {
           "pointer": "/revision",
-          "before": "f76ddf6f59850464d7d7f1efb7eb34d81faf4c553bc2294f8337bc18d4664982",
-          "after": "d62ced3756ef3f901bde9be1a8b37833887decb2ba5b366bd489ac5876f9c372"
+          "before": "d62ced3756ef3f901bde9be1a8b37833887decb2ba5b366bd489ac5876f9c372",
+          "after": "edd1a63b675072fd1c4f2a06a004fded7f68ab604f8c642112c8cb91f172268b"
         },
         {
           "pointer": "/sha256",
-          "before": "f76ddf6f59850464d7d7f1efb7eb34d81faf4c553bc2294f8337bc18d4664982",
-          "after": "d62ced3756ef3f901bde9be1a8b37833887decb2ba5b366bd489ac5876f9c372"
+          "before": "d62ced3756ef3f901bde9be1a8b37833887decb2ba5b366bd489ac5876f9c372",
+          "after": "edd1a63b675072fd1c4f2a06a004fded7f68ab604f8c642112c8cb91f172268b"
         }
       ],
       "reviewRequired": [
@@ -1861,9 +1698,9 @@
       "removedModels": [],
       "previousProvenance": {
         "source": "https://openrouter.ai/api/v1/models",
-        "revision": "f76ddf6f59850464d7d7f1efb7eb34d81faf4c553bc2294f8337bc18d4664982",
-        "retrievedAt": "2026-12-12T00:52:16.221Z",
-        "sha256": "f76ddf6f59850464d7d7f1efb7eb34d81faf4c553bc2294f8337bc18d4664982",
+        "revision": "d62ced3756ef3f901bde9be1a8b37833887decb2ba5b366bd489ac5876f9c372",
+        "retrievedAt": "2026-12-12T12:36:07.264Z",
+        "sha256": "d62ced3756ef3f901bde9be1a8b37833887decb2ba5b366bd489ac5876f9c372",
         "license": "Model API does not declare a catalogue/model license; no license rights inferred."
       },
       "proposal": {
