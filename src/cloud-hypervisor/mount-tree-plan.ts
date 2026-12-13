@@ -79,11 +79,14 @@ export function resolveMountPlan(
     assertCleanAbsolutePath(mask.destination, `${label} destination`);
     assertContainedPath(directoryExport.source, mask.destination, `${label} destination`);
     assertNoOverlap(maskDestinations, mask.destination, label);
-    // A mask can never overlap a writable overlay: one hides the path from
-    // the guest entirely, the other re-exposes host content there. Letting
-    // both apply to the same path would make the outcome depend on staging
-    // order instead of failing closed.
-    if (destinations.some((existing) => containsOrEquals(existing, mask.destination))) {
+    // A writable overlay can re-expose masked content through either its
+    // source or destination, even when those paths differ.
+    if (
+      plan.writableOverlays.some((overlay) =>
+        containsOrEquals(overlay.source, mask.destination) ||
+        containsOrEquals(overlay.destination, mask.destination),
+      )
+    ) {
       throw new Error(
         `Cloud Hypervisor ${label} destination overlaps a writable overlay: ${mask.destination}`,
       );

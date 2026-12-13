@@ -52,4 +52,32 @@ describe('resolveMountPlan', () => {
       );
     },
   );
+
+  it.each(['private', 'private/data', 'private/data/child'])(
+    'rejects a mask at %s overlapping a remapped writable source',
+    (relativePath) => {
+      const source = `${workspace.source}/private/data`;
+      const mountPlan = plan(
+        [{ source, destination: `${workspace.source}/output`, kind: 'directory' }],
+        workspace.tag,
+        [{ destination: `${workspace.source}/${relativePath}` }],
+      );
+      expect(() => resolveMountPlan(options(mountPlan))).toThrow(
+        /overlaps a writable overlay/,
+      );
+    },
+  );
+
+  it('allows masks and remapped sources with sibling path prefixes', () => {
+    const source = `${workspace.source}/private-data`;
+    const mountPlan = plan(
+      [{ source, destination: `${workspace.source}/output`, kind: 'directory' }],
+      workspace.tag,
+      [{ destination: `${workspace.source}/private` }],
+    );
+    expect(resolveMountPlan(options(mountPlan))).toEqual({
+      overlays: [{ source, stagedDestination: `${ROOT}/output`, kind: 'directory' }],
+      masks: [{ stagedDestination: `${ROOT}/private` }],
+    });
+  });
 });
