@@ -105,6 +105,9 @@ Reuse these instead of duplicating their commands:
 | apiKeyHelper failed: exited 127 | B38 | runner | fixed |
 | Claude config files retain the host-only apiKeyHelper path even though the helper was copied to /run/awf-lib | B38 | runner | fixed |
 | Claude authentication fails in chroot on a self-hosted runner whose UID is already used by a container user | B38 | runner | fixed |
+| EACCES reading mcp-config/mcp-servers.json | B39 | runner | needs-evidence |
+| EACCES during redaction of token-tracker-audit.jsonl | B39 | runner | needs-evidence |
+| Failed to transfer safeoutputs ownership to chroot user | B39 | runner | needs-evidence |
 | 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
 | Release provenance lookup failed | C11 | runner | fixed |
 | OCI runtime create failed | RT-001 | runtime | needs-evidence |
@@ -345,6 +348,19 @@ Reuse these instead of duplicating their commands:
 - **Related:** RT-005
 - **Provenance:** issue: apiKeyHelper path not rewritten when the host runner UID is 1000 (https://github.com/github/gh-aw-firewall/issues/12654) · pull-request: Fix Claude API key helper path in chroot (https://github.com/github/gh-aw-firewall/pull/12879) · code: Stage the helper before configuring Claude (containers/agent/entrypoint.sh) · code: copy_claude_key_helper() (containers/agent/lib/chroot-staging.sh) · code: configure_claude_api_key() (containers/agent/lib/agent-config.sh) · test: Claude helper staging with fresh and existing configs and on copy failure (tests/entrypoint-phase-functions.test.sh)
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-12
+
+### B39 — Rootless Docker sub-UID mapping may block agent input access and audit redaction
+
+- **Boundary:** runner · **Status:** needs-evidence
+- **Affects:** runner=self-hosted|arc-dind, runtime=docker-rootless, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** EACCES reading mcp-config/mcp-servers.json · EACCES during redaction of token-tracker-audit.jsonl · Failed to transfer safeoutputs ownership to chroot user
+- **Discriminating conditions:** A self-hosted or ARC runner runs a rootless Docker daemon as the runner user · AWF runs api-proxy, cli-proxy and the agent with the runner's nonzero UID inside the containers · Runner inputs under ${RUNNER_TEMP}/gh-aw or sidecar outputs are mode 0600 or otherwise private to their owner
+- **Root cause:** Suspected, not reproduced by maintainers: rootless Docker maps container root to the runner but maps the nonzero UID returned by getSafeHostUid() to a subordinate host UID. The agent may then be unable to read runner-owned inputs, and the runner may be unable to read sidecar-owned audit files. The reporter in github/gh-aw-firewall#13075 measured container UID 1001 mapping to host UID 101000 on rootless Docker 29.
+- **Safe probe:** `docker info --format '{{json .SecurityOptions}}'` → Look for name=rootless on the daemon AWF uses. A successful list without it points away from B39; check B24 for native root without SUDO_UID. A failed probe is inconclusive.
+- **Action:** No upstream fix has shipped. Use an approved rootful Docker daemon if available. Track github/gh-aw-firewall#13075 rather than relying on the fork. After upgrading, repeat the probe and record the released version and whether input access and redaction succeed.
+- **Provenance:** issue: Run the sidecars and the agent as container root under a rootless Docker daemon (https://github.com/github/gh-aw-firewall/issues/13075) · code: getSafeHostUid() resolves the runner UID without checking the daemon's UID mapping (src/host-identity.ts)
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
 
 ### C11 — GHE.com installs fail with 401 when public github.com release and attestation lookups carry an enterprise token
 
