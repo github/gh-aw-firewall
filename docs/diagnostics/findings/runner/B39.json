@@ -14,7 +14,7 @@
     "Runner inputs under ${RUNNER_TEMP}/gh-aw or sidecar outputs are mode 0600 or otherwise private to their owner"
   ],
   "affects": {
-    "runner": "self-hosted",
+    "runner": "self-hosted|arc-dind",
     "runtime": "docker-rootless",
     "provider": "any",
     "authMode": "any"

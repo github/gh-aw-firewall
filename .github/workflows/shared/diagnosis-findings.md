@@ -283,7 +283,7 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 ### B39 — Rootless Docker sub-UID mapping may block agent input access and audit redaction
 
 - **Boundary:** runner · **Status:** needs-evidence
-- **Affects:** runner=self-hosted, runtime=docker-rootless, provider=any, auth=any
+- **Affects:** runner=self-hosted|arc-dind, runtime=docker-rootless, provider=any, auth=any
 - **Versions:** introduced=unknown, fixed=unknown
 - **Symptoms:** EACCES reading mcp-config/mcp-servers.json · EACCES during redaction of token-tracker-audit.jsonl · Failed to transfer safeoutputs ownership to chroot user
 - **Discriminating conditions:** A self-hosted or ARC runner runs a rootless Docker daemon as the runner user · AWF runs api-proxy, cli-proxy and the agent with the runner's nonzero UID inside the containers · Runner inputs under ${RUNNER_TEMP}/gh-aw or sidecar outputs are mode 0600 or otherwise private to their owner
