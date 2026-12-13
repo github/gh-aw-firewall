@@ -19,7 +19,9 @@ docker push "$image:fixture"
 reference=$(docker image inspect --format='{{index .RepoDigests 0}}' "$image:fixture")
 docker image rm "$image:fixture"
 
+deadline=240s
+if [[ ${2:-} == --unified ]]; then deadline=660s; fi
 sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,ImageOS \
   AWF_CLOUD_HYPERVISOR_DEVELOPMENT_ALLOW_UNATTESTED_ARTIFACTS=1 \
-  timeout --kill-after=30s 240s "$(command -v node)" \
-  tests/integration/enclave-server-kvm.cjs "$artifacts" "$reference"
+  timeout --kill-after=30s "$deadline" "$(command -v node)" \
+  tests/integration/enclave-server-kvm.cjs "$artifacts" "$reference" "${@:2}"

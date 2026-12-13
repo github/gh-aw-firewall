@@ -334,10 +334,15 @@ jobs:
           docker build -t ghcr.io/github/gh-aw-firewall/squid:latest containers/squid
           docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
             -t ghcr.io/github/gh-aw-firewall/api-proxy:latest containers/api-proxy
+          docker build -f containers/enclave/Dockerfile --target enclave-mcp-server \
+            --build-arg "AWF_SOURCE_REVISION=$(git rev-parse HEAD)" \
+            -t ghcr.io/github/gh-aw-firewall/enclave-mcp-server:latest containers
+          docker build -f scripts/ci/cloud-hypervisor-enclave-gateway.Dockerfile \
+            -t awf-cloud-hypervisor-enclave-live-gateway:test .
 
-      - name: Exercise OCI server enclave isolation, HTTP and expiry on KVM
-        timeout-minutes: 8
-        run: bash tests/integration/enclave-server-kvm.sh "$RUNNER_TEMP/cloud-hypervisor-test-x86_64"
+      - name: Exercise primary and OCI server enclave isolation, HTTP and expiry on KVM
+        timeout-minutes: 14
+        run: bash tests/integration/enclave-server-kvm.sh "$RUNNER_TEMP/cloud-hypervisor-test-x86_64" --unified
 
       - name: Run live fail-closed smoke/security coverage
         run: |
