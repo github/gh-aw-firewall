@@ -159,6 +159,7 @@ describe('auth doctor updater workflow config', () => {
       checkout: Record<string, unknown>;
     };
     expect(config.env.DIAGNOSIS_INTAKE_RUNTIME_MERGE_METADATA).toBe('true');
+    expect(config.env.DIAGNOSIS_INTAKE_RUNTIME_METADATA_BATCH_LIMIT).toBe('10');
     expect(config.checkout).toEqual({
       ref: 'refs/heads/main',
       'fetch-depth': 1000,
@@ -178,6 +179,7 @@ describe('auth doctor updater workflow config', () => {
       'persist-credentials': false,
     });
     expect(lock.env?.DIAGNOSIS_INTAKE_RUNTIME_MERGE_METADATA).toBe('true');
+    expect(lock.env?.DIAGNOSIS_INTAKE_RUNTIME_METADATA_BATCH_LIMIT).toBe('10');
     for (const fragment of [
       'Auth-only evidence-source override',
       'never a fallback after an integrity denial',
@@ -188,6 +190,12 @@ describe('auth doctor updater workflow config', () => {
       '`git merge-base --is-ancestor`',
       'merge commit\'s first parent',
       'including the checkout',
+      'Before any candidate metadata or delta checks',
+      'Otherwise preserve `publication-pending` and its existing evidence',
+      'Do not review the delta again or require merge metadata',
+      'If the merge commit is absent, not an ancestor, or its first parent is missing for an unexplained reason',
+      'write `needs-evidence` and keep it eligible for automatic retries',
+      'the commit appears as an exact line in the file from `git rev-parse --git-path shallow`',
     ]) {
       expect(source).toContain(fragment);
     }
