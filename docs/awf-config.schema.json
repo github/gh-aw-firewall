@@ -1828,7 +1828,8 @@
                   "cloud-hypervisor",
                   "docker"
                 ],
-                "default": "cloud-hypervisor"
+                "default": "cloud-hypervisor",
+                "description": "Must match the primary sandbox backend. Cloud Hypervisor runs the server and primary in separate microVMs. For a Docker primary, explicitly select docker."
               },
               "receipts": {
                 "type": "boolean",
@@ -2268,7 +2269,7 @@
               "sbx",
               "cloud-hypervisor"
             ],
-            "description": "Trusted enclave executor runtime. Omission inherits the primary sandbox backend (Docker when container.containerRuntime is absent). Explicit selections must match the primary backend; mixed-backend runs are rejected without fallback. Cloud Hypervisor primary-with-enclave execution remains gated, and NVX enclaves are not implemented."
+            "description": "Trusted enclave executor runtime. Omission inherits the primary sandbox backend (Docker when container.containerRuntime is absent). Explicit selections must match the primary backend; mixed-backend runs are rejected without fallback. Cloud Hypervisor repository executors remain gated, and NVX enclaves are not implemented."
           },
           "image": {
             "type": "string",

@@ -166,8 +166,8 @@ describe('Cloud Hypervisor Copilot agent enclave smoke', () => {
     } finally {
       process.env = original;
     }
-    const dockerPrimaryEnclaves = normalizeEnclavesConfig(entries, { primaryRuntime: 'docker' });
-    expect(dockerPrimaryEnclaves?.executors.agent.runtime).toBe('cloud-hypervisor');
+    expect(() => normalizeEnclavesConfig(entries, { primaryRuntime: 'docker' }))
+      .toThrow(/one sandbox backend/);
     expect(source).toContain('eight-request and');
     expect(source).toContain('2,048-token advisory invocation budgets');
   });

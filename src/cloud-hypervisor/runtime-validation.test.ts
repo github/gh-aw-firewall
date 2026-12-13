@@ -55,20 +55,28 @@ describe('Cloud Hypervisor runtime validation', () => {
     eligibilitySpy.mockRestore();
   });
 
-  it('requires a boot rootfs for the default server even with a Docker primary', () => {
+  it('admits standalone VM servers outside acceptance workflows and requires a boot rootfs', () => {
     const server = config({
-      containerRuntime: 'docker',
       enclaves: normalizeEnclavesConfig([{ server: {
-        image: `ghcr.io/example/server@sha256:${digest}`, port: 8080, healthcheck: '/',
+        image: `ghcr.io/example/server@sha256:${digest}`, port: 8080, healthcheck: '/', runtime: 'cloud-hypervisor',
       } }]),
     });
     expect(usesCloudHypervisorEnclaveRuntime(server)).toBe(true);
+    expect(validateEnclavesConfig(server)).toEqual([]);
     expect(() => assertCloudHypervisorSelection(server)).not.toThrow();
     expect(() => assertCloudHypervisorRuntimeCompatibility(server)).not.toThrow();
     expect(() => assertCloudHypervisorRuntimeCompatibility(server, {
       ...server.cloudHypervisor!, rootfsPath: undefined,
     })).toThrow(/rootfs/);
     expect(() => assertCloudHypervisorSelection({ ...server, cloudHypervisor: undefined })).toThrow(/configuration/);
+    const mixed = { ...server, containerRuntime: 'docker' };
+    expect(() => assertCloudHypervisorSelection(mixed)).toThrow(/server backend/);
+    expect(() => assertCloudHypervisorPreSecurityCompatibility(mixed)).toThrow(/server backend/);
+    expect(() => assertCloudHypervisorRuntimeCompatibility({ ...server, enableApiProxy: false }))
+      .toThrow(/credential isolation/);
+    server.enclaves!.executors.script.enabled = true;
+    server.enclaves!.executors.script.runtime = 'cloud-hypervisor';
+    expect(() => assertCloudHypervisorPreSecurityCompatibility(server)).toThrow(/reserved/);
   });
 
   it('accepts only a complete explicitly selected preview on an eligible host', () => {
@@ -136,7 +144,7 @@ describe('Cloud Hypervisor runtime validation', () => {
     })).toThrow(/one sandbox backend/);
   });
 
-  it('accepts static VM agents under Docker without requiring a primary VM rootfs', () => {
+  it('rejects static VM agents under Docker before checking artifacts', () => {
     const enclaveOnly = config({
       containerRuntime: 'docker',
       enclaves: normalizeEnclavesConfig([{
@@ -145,15 +153,15 @@ describe('Cloud Hypervisor runtime validation', () => {
       }]),
       cloudHypervisor: { ...config().cloudHypervisor!, rootfsPath: undefined },
     });
-    expect(() => assertCloudHypervisorRuntimeCompatibility(enclaveOnly)).not.toThrow();
+    expect(() => assertCloudHypervisorRuntimeCompatibility(enclaveOnly)).toThrow(/one sandbox backend/);
     expect(() => assertCloudHypervisorRuntimeCompatibility({
       ...enclaveOnly,
       cloudHypervisor: { ...enclaveOnly.cloudHypervisor!, developmentAllowUnattestedArtifacts: true },
-    })).toThrow(/require attested common artifacts/);
+    })).toThrow(/one sandbox backend/);
     expect(() => assertCloudHypervisorRuntimeCompatibility({
       ...enclaveOnly,
       cloudHypervisor: { ...enclaveOnly.cloudHypervisor!, kernelPath: undefined },
-    })).toThrow(/explicit kernel and guest supervisor/);
+    })).toThrow(/one sandbox backend/);
   });
 
   it('still requires a primary rootfs when the primary Cloud Hypervisor runtime is selected', () => {

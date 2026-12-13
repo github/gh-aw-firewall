@@ -3656,15 +3656,15 @@ These guarantees require the AWF-owned enclave server and dedicated API proxy im
 
 `gvisor` requires an exactly registered `runsc` runtime and never falls back. `sbx` remains fail-closed for both executors until the audited capability proof lands.
 
-**One workload backend per run:** omitted enclave `runtime` values inherit the
+**One workload backend per run:** omitted repository executor `runtime` values inherit the
 primary selection in `container.containerRuntime`. An omitted primary selection
 means Docker/runc. Explicit enclave selections must match that backend; gVisor
 is distinct from Docker even though both use Docker orchestration. A mismatch
 fails before seed staging or infrastructure startup, rather than changing either
 selection or falling back. Each workload still uses its own isolated instance.
 Supporting Squid, proxy, and MCP infrastructure may remain in Docker.
-Cloud Hypervisor inheritance is implemented, but primary-with-enclave execution
-remains gated until lifecycle integration lands. NVX enclaves remain unsupported.
+Cloud Hypervisor supports a standalone HTTP server (§14.1b). Repository
+executors retain their acceptance gates. NVX enclaves remain unsupported.
 
 `cloud-hypervisor` selects the trusted host enclave executor governed by
 [ADR 0002](adr/0002-cloud-hypervisor-enclave-executor.md), not the primary-agent
@@ -3680,15 +3680,12 @@ hosts fail explicitly before staging/listener/VM creation; there is no bypass
 flag.
 The initial scope is static script and static agent entries only. Dynamic
 entries, custom `image` overrides, mixed container/VM enclave runtimes,
-Docker host path prefixes, primary sbx/NVX/Cloud Hypervisor combinations, and static
+Docker host path prefixes, primary sbx/NVX combinations, and static
 GitHub tools lacking a scoped executor bearer handoff are rejected.
 No unavailable configuration falls back to another runtime.
 
-An enclave-only `cloud-hypervisor` selection does not implicitly switch the
-primary agent. A static Cloud Hypervisor agent enclave may run under a Docker
-primary, provided every enabled enclave executor uses Cloud Hypervisor.
-Other backend mismatches still fail closed, and general all-VM primary-agent
-execution with enclaves retains its separate acceptance gates.
+Selecting `cloud-hypervisor` on an enclave does not switch the primary agent.
+Even a static VM agent enclave requires a Cloud Hypervisor primary.
 
 Static GitHub tools on VM agents require the trusted compiler's
 `AWF_ENCLAVE_GITHUB_EXECUTOR_CAPABILITY` handoff and a gateway enforcing that
@@ -3879,6 +3876,11 @@ OCI digest and an image whose default command starts the service. Replace the
 example digest with the one produced by your build.
 
 ```yaml
+container:
+  containerRuntime: cloud-hypervisor
+cloudHypervisor:
+  previewEnabled: true
+  # Supply the release artifact settings described below.
 enclaves:
   - server:
       image: ghcr.io/example/services/content-api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
@@ -3904,8 +3906,8 @@ enclaves:
 The example shows the default limits and lifetime in seconds. For the default
 `cloud-hypervisor` runtime, configure the top-level `cloudHypervisor` preview
 with the attested primary kernel, rootfs, server-capable `awf-supervisor`, VMM
-and manifest from the same release. This applies even with a Docker primary.
-Use an eligible Linux x86-64 KVM runner with a local Docker daemon. AWF verifies
+and manifest from the same release. The primary and server run in separate
+microVMs. Use a GitHub-hosted Ubuntu x86-64 KVM runner with a local Docker daemon. AWF verifies
 the boot artifacts and fails closed; it never switches to Docker execution.
 
 Docker pulls and exports the pinned Linux/amd64 image **without starting it**.
@@ -3928,7 +3930,8 @@ optimization; until then, image size and service memory compete for VM RAM.
 `cpu_limit` accepts 0.01–8 CPUs; AWF rounds up to whole
 vCPUs and enforces the fractional quota on the VMM cgroup.
 
-For shared-kernel execution, explicitly select `docker` (runc). Only this
+For shared-kernel execution, set `server.runtime: docker` and use the default
+Docker primary (omit `containerRuntime` and the `cloudHypervisor` section). Only this
 backend requires static BusyBox at `/usr/bin/busybox` on the daemon host.
 Docker contexts must select a Unix socket. A direct `DOCKER_HOST` may instead
 select a loopback TCP endpoint without TLS for Docker execution; TLS-dependent TCP endpoints are

@@ -128,12 +128,14 @@ describe('Cloud Hypervisor enclave gateway fixture', () => {
       expect(enabled.container.containerRuntime).toBe('docker');
       expect(disabled.container.containerRuntime).toBe('cloud-hypervisor');
       expect(JSON.stringify(toAwfConfig(enabled))).not.toContain(value.bearer);
+      expect(() => normalizeEnclavesConfig(enabled.enclaves, { primaryRuntime: 'docker' }))
+        .toThrow(/one sandbox backend/);
       const wrapper = {
         ...enabled, containerRuntime: enabled.container.containerRuntime,
         networkIsolation: true, enableApiProxy: true,
         workDir: '/work', enclaves: normalizeEnclavesConfig(enabled.enclaves),
       } as WrapperConfig;
-      expect(() => assertCloudHypervisorPreSecurityCompatibility(wrapper)).not.toThrow();
+      expect(() => assertCloudHypervisorPreSecurityCompatibility(wrapper)).toThrow(/one sandbox backend/);
       expect(() => assertCloudHypervisorPreSecurityCompatibility({
         ...wrapper, containerRuntime: 'cloud-hypervisor',
       })).toThrow(/primary-agent execution with enclaves is reserved/);
@@ -143,9 +145,8 @@ describe('Cloud Hypervisor enclave gateway fixture', () => {
       expect(scriptOnly.enclaves[0].agent).toBeUndefined();
       const agentOnly = makeConfig(artifacts, '/work', '/workspace', { githubCapability: value }, 'agent-only');
       expect(agentOnly.container.containerRuntime).toBe('docker');
-      expect(() => assertCloudHypervisorPreSecurityCompatibility({
-        ...wrapper, enclaves: normalizeEnclavesConfig(agentOnly.enclaves),
-      })).not.toThrow();
+      expect(() => normalizeEnclavesConfig(agentOnly.enclaves, { primaryRuntime: 'docker' }))
+        .toThrow(/one sandbox backend/);
       const handoffEnvironment = { ...environmentFor(value), MCP_GATEWAY_API_KEY: apiKey };
       expect(() => takeStaticGithubExecutorCapability(wrapper, handoffEnvironment)).not.toThrow();
       expect(getStaticGithubExecutorCapability(wrapper)).toEqual(value);

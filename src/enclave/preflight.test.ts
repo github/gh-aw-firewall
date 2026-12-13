@@ -31,7 +31,7 @@ describe('validateEnclavesConfig', () => {
   it('requires the trusted gateway but no repository credential for a standalone server', () => {
     const wrapper = config({
       enclaves: normalizeEnclavesConfig([{ server }]),
-      containerRuntime: 'gvisor',
+      containerRuntime: 'docker',
       topologyAttach: ['awmg-mcpg'],
       networkIsolation: true,
     });
@@ -44,6 +44,8 @@ describe('validateEnclavesConfig', () => {
       MCP_GATEWAY_API_KEY: 'g'.repeat(48),
     } });
     expect(result.seedStagingRequired).toBe(false);
+    expect(validateEnclavesConfig({ ...wrapper, containerRuntime: 'gvisor' }))
+      .toEqual([expect.stringContaining('server backend "docker" differs from primary backend "gvisor"')]);
   });
 
   it('rechecks normalized server constraints and prevents repository mixing', () => {

@@ -14,7 +14,7 @@ import {
   isCloudHypervisorDailyRegressionWorkflow,
   cloudHypervisorDailyRegressionRejection,
 } from '../enclave/cloud-hypervisor-conformance-acceptance';
-import { validateRunSandboxBackend } from '../enclave/run-backend';
+import { isStandaloneCloudHypervisorServer, validateRunSandboxBackend } from '../enclave/run-backend';
 
 /**
  * Explicit, fail-closed compatibility guards for the Cloud Hypervisor
@@ -193,6 +193,7 @@ export function assertCloudHypervisorPreSecurityCompatibility(config: WrapperCon
   if (
     primaryCloudHypervisor
     && config.enclaves?.enabled
+    && !isStandaloneCloudHypervisorServer(config.enclaves)
     && !isCloudHypervisorScriptAcceptanceWorkflow(config)
     && !isCloudHypervisorAgentAcceptanceWorkflow(config)
     && !isCloudHypervisorConformanceAcceptanceWorkflow(config)

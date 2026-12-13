@@ -97,7 +97,7 @@ function entryCommon(entry: RawEnclaveScriptEntry | RawEnclaveAgentEntry | undef
  * Normalizes the gh-aw keyed-array enclave frontmatter into AWF's trusted
  * runtime configuration.
  *
- * A standalone server has an independent runtime. Repository entries must
+ * A standalone server defaults to Cloud Hypervisor. Repository entries must
  * carry exactly one `script` or `agent` key, with at most one of each.
  * Production assembly supplies the primary selection to inherit omitted
  * runtimes and reject conflicts. Without it this is a structural normalizer
@@ -124,7 +124,7 @@ export function normalizeEnclavesConfig(
     if (raw.length !== 1) throw new Error('enclaves[].server must be the only enclave entry');
     const errors = validateWithSchema({ enclaves: raw });
     if (errors.length) throw new Error(errors.join('; '));
-    return normalizeServer(server);
+    return validateSelection(normalizeServer(server), selection);
   }
 
   let script: RawEnclaveScriptEntry | undefined;
@@ -181,6 +181,10 @@ export function normalizeEnclavesConfig(
       },
     },
   };
+  return validateSelection(normalized, selection);
+}
+
+function validateSelection(normalized: EnclavesConfig, selection?: { primaryRuntime?: string }): EnclavesConfig {
   if (selection) {
     const errors = validateRunSandboxBackend(selection.primaryRuntime, normalized);
     if (errors.length) throw new Error(errors.join('; '));

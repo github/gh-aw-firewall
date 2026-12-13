@@ -21,7 +21,7 @@ import {
   ServerHttpBroker, ServerHttpBrokerError, type ServerHttpBrokerErrorReason, type ServerHttpConnectResult,
 } from './server-http';
 
-const active = new Map<string, () => Promise<void>>();
+const active = new Map<string, { stop: () => Promise<void>; ready: (config: WrapperConfig) => Promise<boolean> }>();
 const relay = '/busybox';
 const serverLabel = 'awf.enclave.server';
 const expiryLabel = 'awf.enclave.expires-at';
@@ -482,6 +482,7 @@ export async function startServerEnclave(config: WrapperConfig, paths: EnclavePa
   let target: DockerTarget | undefined;
   let watchdog: ChildProcess | undefined;
   let vm: Awaited<ReturnType<typeof startServerVm>> | undefined;
+  let broker: ServerHttpBroker | undefined;
   let createAttempted = false;
   const stop = () => {
     stopping ??= (async () => {
@@ -568,7 +569,16 @@ export async function startServerEnclave(config: WrapperConfig, paths: EnclavePa
     writeMetadata(paths, metadata);
     return id;
   })();
-  active.set(config.workDir, stop);
+  active.set(config.workDir, {
+    stop,
+    ready: async candidate => {
+      checkActive();
+      if (candidate.enclaves?.server !== server || socket?.listening !== true || !broker) return false;
+      const healthy = await broker.healthy();
+      checkActive();
+      return healthy && socket?.listening === true;
+    },
+  });
   timer = setTimeout(() => {
     void stop().catch(() => logger.error('Server enclave TTL cleanup failed'));
   }, Math.max(0, expiresAt - Date.now()));
@@ -590,7 +600,7 @@ export async function startServerEnclave(config: WrapperConfig, paths: EnclavePa
       throw new Error('Server enclave transport is missing');
     }
     checkActive();
-    const broker = new ServerHttpBroker(server, transport);
+    broker = new ServerHttpBroker(server, transport);
     const deadline = Math.min(Date.now() + server.readinessTimeout * 1000, expiresAt);
     while (!stopping && !(await broker.healthy())) {
       if (Date.now() >= deadline) {
@@ -618,6 +628,10 @@ export async function startServerEnclave(config: WrapperConfig, paths: EnclavePa
   }
 }
 
+export async function assertServerEnclaveReady(config: WrapperConfig): Promise<void> {
+  if (!(await active.get(config.workDir)?.ready(config))) throw new Error('Server enclave is not ready');
+}
+
 export async function stopServerEnclave(config: WrapperConfig): Promise<void> {
-  await active.get(config.workDir)?.();
+  await active.get(config.workDir)?.stop();
 }
