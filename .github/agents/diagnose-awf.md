@@ -825,7 +825,7 @@ Reuse these instead of duplicating their commands:
 - **Action:** Match compiler, AWF and mcpg contracts using checked-in lock metadata and current integration docs. Static entries require the documented gateway spec floor; dynamic repository admission requires mcpg v0.4.18 or newer because earlier duration decoding used nanoseconds. Preserve the bounded retry deadline and terminal failures; do not bypass the gateway or infer that a larger timeout fixes a contract mismatch.
 - **Related:** AUTH-003
 - **Provenance:** pull-request: https://github.com/github/gh-aw-firewall/pull/9488 · code: src/enclave/gateway.ts · test: src/enclave/gateway.test.ts · test: src/enclave/github-gateway.test.ts · doc: docs/enclaves-architecture.md#topology-and-readiness
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-06-12
 
 ### CI-003 — Cloud Hypervisor regression admission rejects a regional Actions OIDC endpoint
 
@@ -839,7 +839,7 @@ Reuse these instead of duplicating their commands:
 - **Action:** Use source containing regional endpoint validation and finite admission subreasons with the exact signed ordinary-workflow profile. Keep HTTPS namespace, signature, claims, source pins, runtime, artifact and storage requirements. Let AWF create its work directory so a harness-owned directory does not create secondary cleanup rejection. Hosted acceptance remains separate.
 - **Related:** AUTH-002, RT-004
 - **Provenance:** pull-request: https://github.com/github/gh-aw-firewall/pull/11192 · pull-request: https://github.com/github/gh-aw-firewall/pull/11223 · code: src/enclave/cloud-hypervisor-conformance-acceptance.ts · test: src/cloud-hypervisor/runtime-validation.test.ts · test: scripts/ci/enclave-agent-regression.test.ts · doc: docs/cloud-hypervisor-foundation.md
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-06-12
 
 ### CI-004 — Enclave regression fails after a successful invocation at a finalization gate
 
@@ -853,7 +853,7 @@ Reuse these instead of duplicating their commands:
 - **Action:** Use source that retains audit outside the AWF work directory and emits the bounded finalization record. Fix the gate named by primaryFailure; treat secondary failures (for example cleanup) as separate causes. Do not relax audit, ownership or cleanup checks, and do not retain raw exception text or audit payloads. Hosted acceptance remains separate.
 - **Related:** CI-002, CI-003
 - **Provenance:** pull-request: https://github.com/github/gh-aw-firewall/pull/11194 · code: scripts/ci/run-enclave-agent-regression.js · code: scripts/ci/collect-enclave-smoke-debug.cjs · test: scripts/ci/collect-enclave-smoke-debug.test.ts · test: scripts/ci/enclave-agent-regression.test.ts · doc: docs/cloud-hypervisor-foundation.md
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-06-12
 
 ### CI-005 — Daily agent regression rejects an exit-0 run at a completion or routing evidence gate
 
@@ -867,7 +867,7 @@ Reuse these instead of duplicating their commands:
 - **Action:** Use source that emits the marker on its own line and collects marker-check.json and the routing audit projection. Fix the classified gate; do not loosen exact marker, proof/response or nonzero-exit checks, and do not accept start/close events as routing success. Hosted acceptance remains separate.
 - **Related:** CI-004
 - **Provenance:** pull-request: https://github.com/github/gh-aw-firewall/pull/11158 · pull-request: https://github.com/github/gh-aw-firewall/pull/11191 · code: scripts/ci/collect-agent-regression-evidence.cjs · code: scripts/ci/run-agent-regression-guest.sh · test: scripts/ci/collect-agent-regression-evidence.test.ts · test: scripts/ci/agent-runtime-regression.test.ts
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-06-12
 
 ### CI-006 — Claude enclave agent exits 1 before initialization with an invalid launch option
 
@@ -881,7 +881,7 @@ Reuse these instead of duplicating their commands:
 - **Action:** Use source whose trusted child-environment builder fixes the policy (host default; none with a closed Read/Write/Edit/Bash/Glob/Grep allowlist for unattended runs). Do not allow request-controlled policy or broad environment passthrough. Hosted acceptance remains separate.
 - **Related:** CI-004
 - **Provenance:** pull-request: https://github.com/github/gh-aw-firewall/pull/11222 · code: containers/enclave/agent-entrypoint.py · test: src/enclave/claude-unattended.test.ts · test: src/enclave/agent-entrypoint-diagnostics.test.ts
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-06-12
 
 ### CI-007 — Prestarted enclave gateway cannot resolve the private enclave service after network attachment
 
