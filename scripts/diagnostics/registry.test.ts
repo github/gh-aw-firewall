@@ -560,6 +560,37 @@ describe('diagnosis routing fixtures', () => {
       expected: 'B38',
     },
     {
+      name: 'rootless Docker agent cannot read MCP inputs',
+      query: { text: 'Invalid MCP configuration: EACCES reading /tmp/gh-aw/mcp-config/mcp-servers.json' },
+      expected: 'B39',
+    },
+    {
+      name: 'rootless Docker audit file unreadable during redaction',
+      query: { text: 'token-tracker-audit.jsonl redaction EACCES' },
+      expected: 'B39',
+    },
+    {
+      name: 'ARC rootless Docker audit file unreadable during redaction',
+      query: {
+        text: 'token-tracker-audit.jsonl redaction EACCES',
+        runner: 'arc-dind', runtime: 'docker-rootless',
+      },
+      expected: 'B39',
+    },
+    {
+      name: 'self-hosted rootless Docker audit file unreadable during redaction',
+      query: {
+        text: 'token-tracker-audit.jsonl redaction EACCES',
+        runner: 'self-hosted', runtime: 'docker-rootless',
+      },
+      expected: 'B39',
+    },
+    {
+      name: 'rootless Docker safeoutputs ownership warning',
+      query: { text: 'Failed to transfer /gh-aw/safeoutputs ownership to chroot user' },
+      expected: 'B39',
+    },
+    {
       name: 'no-sudo self-hosted setup cleanup',
       query: {
         text: 'sudo -n fails removing root-owned /tmp/gh-aw during setup or cleanup',

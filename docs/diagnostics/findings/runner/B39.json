@@ -1,0 +1,49 @@
+{
+  "$schema": "../../schema.json",
+  "id": "B39",
+  "boundary": "runner",
+  "title": "Rootless Docker sub-UID mapping may block agent input access and audit redaction",
+  "symptoms": [
+    "EACCES reading mcp-config/mcp-servers.json",
+    "EACCES during redaction of token-tracker-audit.jsonl",
+    "Failed to transfer safeoutputs ownership to chroot user"
+  ],
+  "conditions": [
+    "A self-hosted or ARC runner runs a rootless Docker daemon as the runner user",
+    "AWF runs api-proxy, cli-proxy and the agent with the runner's nonzero UID inside the containers",
+    "Runner inputs under ${RUNNER_TEMP}/gh-aw or sidecar outputs are mode 0600 or otherwise private to their owner"
+  ],
+  "affects": {
+    "runner": "self-hosted|arc-dind",
+    "runtime": "docker-rootless",
+    "provider": "any",
+    "authMode": "any"
+  },
+  "versions": {
+    "introduced": "unknown",
+    "fixed": "unknown"
+  },
+  "status": "needs-evidence",
+  "rootCause": "Suspected, not reproduced by maintainers: rootless Docker maps container root to the runner but maps the nonzero UID returned by getSafeHostUid() to a subordinate host UID. The agent may then be unable to read runner-owned inputs, and the runner may be unable to read sidecar-owned audit files. The reporter in github/gh-aw-firewall#13075 measured container UID 1001 mapping to host UID 101000 on rootless Docker 29.",
+  "probe": {
+    "command": "docker info --format '{{json .SecurityOptions}}'",
+    "expect": "Look for name=rootless on the daemon AWF uses. A successful list without it points away from B39; check B24 for native root without SUDO_UID. A failed probe is inconclusive.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "No upstream fix has shipped. Use an approved rootful Docker daemon if available. Track github/gh-aw-firewall#13075 rather than relying on the fork. After upgrading, repeat the probe and record the released version and whether input access and redaction succeed.",
+  "references": [
+    {
+      "kind": "issue",
+      "ref": "https://github.com/github/gh-aw-firewall/issues/13075",
+      "title": "Run the sidecars and the agent as container root under a rootless Docker daemon"
+    },
+    {
+      "kind": "code",
+      "ref": "src/host-identity.ts",
+      "title": "getSafeHostUid() resolves the runner UID without checking the daemon's UID mapping"
+    }
+  ],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-31"
+}
