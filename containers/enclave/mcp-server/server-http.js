@@ -1,7 +1,12 @@
 'use strict';
 
 const stringMap = { type: 'object', additionalProperties: { type: 'string' } };
-const MAX_REQUEST_BYTES = 1024 * 1024;
+// Server limits in awf-config-schema.json. JSON escaping can expand a byte
+// sixfold (more than base64); reserve the rest for headers, framing and receipts.
+const MAX_REQUEST_BYTES = 8 * (128 * 1024);
+// Bound the JSON-RPC wrapper separately so oversized arguments reach the tool.
+const MAX_TRANSPORT_BYTES = MAX_REQUEST_BYTES + 64 * 1024;
+const MAX_RESPONSE_BYTES = 8 * (256 * 1024);
 const errorReasons = new Set([
   'invalid_request', 'rate_limited', 'quota_exhausted', 'timeout',
   'cancelled', 'response_too_large', 'request_failed',
@@ -22,9 +27,11 @@ const serverTool = Object.freeze({
     properties: {
       method: { type: 'string' },
       path: { type: 'string' },
+      rawPath: { type: 'boolean' },
       query: stringMap,
       headers: stringMap,
       body: { type: 'string' },
+      bodyEncoding: { type: 'string', enum: ['utf8', 'base64'] },
       redirect: { type: 'string', enum: ['manual', 'follow', 'error'] },
       timeoutMs: { type: 'number' },
     },
@@ -51,7 +58,7 @@ async function forward(socketPath, args, signal) {
   let size = 0;
   for await (const chunk of response) {
     size += chunk.length;
-    if (size > 2 * 1024 * 1024) throw new Error('Response too large');
+    if (size > MAX_RESPONSE_BYTES) return toolError('response_too_large');
     chunks.push(chunk);
   }
   const text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
@@ -82,4 +89,4 @@ function createServerHandler(socketPath) {
   };
 }
 
-module.exports = { createServerHandler, serverTool, MAX_REQUEST_BYTES };
+module.exports = { createServerHandler, serverTool, MAX_REQUEST_BYTES, MAX_TRANSPORT_BYTES, MAX_RESPONSE_BYTES };

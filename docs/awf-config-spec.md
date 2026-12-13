@@ -3935,8 +3935,21 @@ For example, call it with:
 ```
 
 Only `path` is required. Use an origin-relative path, string maps for query
-parameters and headers, and a UTF-8 body. Methods are GET (default), HEAD,
+parameters and headers, and an optional string `body`. Methods are GET (default), HEAD,
 POST, PUT, PATCH, DELETE and OPTIONS. GET and HEAD cannot carry a body.
+`bodyEncoding` requires `body` and accepts `"utf8"` (default) or `"base64"`.
+For binary uploads, use canonical standard base64 with required padding and
+no whitespace. For example, `{"method":"POST","path":"/upload","body":"/wCA","bodyEncoding":"base64"}`
+sends three bytes. `limits.max_request_bytes` and `Content-Length` apply to
+the decoded bytes. Response limits likewise apply before base64 encoding.
+
+By default AWF normalizes dot segments in the path. Set `rawPath: true` to
+forward the original printable ASCII target (for example, `/a/../b?x=1`)
+before appending encoded `query` parameters. Percent-encode non-ASCII text.
+The target must start with a single `/`, contain no whitespace, controls,
+backslashes or fragments, and fit in 8192 bytes including the query.
+Origin checks still apply, and redirects use normal URL resolution.
+
 AWF controls the destination, framing, hop-by-hop, and `Proxy-*` headers;
 `Host` (non-empty, without whitespace), `Forwarded`, and `X-Forwarded-*`
 headers may be supplied for virtual-host and reverse-proxy header testing while
@@ -3953,7 +3966,8 @@ Tool errors include `status: "error"` and a safe `reason`: `invalid_request`,
 an exhausted quota cannot be reset within the run.
 Treat all responses as untrusted test data. With `receipts: true` (off by
 default), each completed call also returns a `receipt` with the image,
-method, status and SHA-256 hashes of the normalized request and final response.
+method, status and SHA-256 hashes of the initial request and final response.
+The request hash includes the forwarded target and any explicit `bodyEncoding`.
 The MCP server records these receipts as `server-http-receipt` events in
 `enclave-host-executor.jsonl`, without the bodies or headers.
 
