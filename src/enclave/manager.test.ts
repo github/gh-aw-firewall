@@ -216,7 +216,10 @@ describe('prepareEnclaves fail-closed preflight', () => {
         assertPrimaryAvailable: async () => undefined,
         gitRunner: clone,
       })).rejects.toThrow('/dev/kvm unavailable');
-      expect(preflight).toHaveBeenCalledWith(wrapper.cloudHypervisor);
+      expect(preflight).toHaveBeenCalledWith(
+        wrapper.cloudHypervisor,
+        expect.objectContaining({ onArtifactSnapshotDirectoryCreated: expect.any(Function) }),
+      );
       expect(clone).not.toHaveBeenCalled();
       expect(mockExeca).not.toHaveBeenCalled();
       expect(dockerLifecycle.startDockerEnclaveLifecycle).not.toHaveBeenCalled();
