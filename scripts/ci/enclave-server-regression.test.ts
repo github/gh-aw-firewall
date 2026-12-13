@@ -2,6 +2,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
 import Ajv2020 from 'ajv/dist/2020';
+import { assertCloudHypervisorSelection } from '../../src/cloud-hypervisor/runtime-validation';
+import { buildConfig } from '../../src/commands/build-config';
+import { mapAwfFileConfigToCliOptions } from '../../src/config-mapper';
+import { buildMinimalBuildConfigInput } from '../../src/test-helpers/build-config.test-utils';
 import { normalizeEnclavesConfig } from '../../src/parsers/enclave-parser';
 import { validateRunSandboxBackend } from '../../src/enclave/run-backend';
 
@@ -100,6 +104,18 @@ describe('server enclave regression configuration and assertions', () => {
     });
     expect(() => configuration('cloud-hypervisor', source, '/private/work')).toThrow();
     expect(() => configuration('docker', 'not-a-sha', '/private/work')).toThrow();
+  });
+
+  it('passes backend selection without opting the custom server image into public debug', () => {
+    const file = configuration('docker', source, '/private/work');
+    const input = buildMinimalBuildConfigInput();
+    const config = buildConfig({
+      ...input,
+      options: { ...input.options, ...mapAwfFileConfigToCliOptions(file) },
+    });
+    expect(() => assertCloudHypervisorSelection(config)).not.toThrow();
+    expect(() => assertCloudHypervisorSelection({ ...config, enclaveDebugPublic: true }))
+      .toThrow(/Public enclave debug requires/);
   });
 
   it('accepts server-only MCP tool profiles and public diagnostic projections', () => {
