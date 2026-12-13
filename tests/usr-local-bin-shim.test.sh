@@ -70,11 +70,12 @@ fi
 # 2. Unknown binaries are reported as not found: exactly status 1 with no
 #    output. Any other failure (e.g. 127 for an undefined function) must not
 #    masquerade as a clean "not found".
-missing_out="$(run_case resolve_chroot_binary_path definitely-not-installed 2>/dev/null)" && missing_status=0 || missing_status=$?
-if [ "${missing_status}" -eq 1 ] && [ -z "${missing_out}" ]; then
+missing_out="${TMPDIR_TEST}/missing-output"
+run_case resolve_chroot_binary_path definitely-not-installed > "${missing_out}" 2>/dev/null && missing_status=0 || missing_status=$?
+if [ "${missing_status}" -eq 1 ] && [ ! -s "${missing_out}" ]; then
   pass "resolve_chroot_binary_path() returns 1 with no output for a missing binary"
 else
-  fail "resolve_chroot_binary_path() missing binary: status=${missing_status}, output='${missing_out}'"
+  fail "resolve_chroot_binary_path() missing binary: status=${missing_status}, output bytes (hex)='$(od -An -v -tx1 < "${missing_out}")'"
 fi
 
 # 3. ensure_usr_local_bin_shims() creates the hardcoded path when it is missing
