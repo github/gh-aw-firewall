@@ -67,11 +67,14 @@ else
   fail "resolve_chroot_binary_path() did not resolve copilot via GITHUB_PATH (got '${resolved:-}')"
 fi
 
-# 2. Unknown binaries are reported as not found
-if run_case resolve_chroot_binary_path definitely-not-installed >/dev/null 2>&1; then
-  fail "resolve_chroot_binary_path() should fail for a missing binary"
+# 2. Unknown binaries are reported as not found: exactly status 1 with no
+#    output. Any other failure (e.g. 127 for an undefined function) must not
+#    masquerade as a clean "not found".
+missing_out="$(run_case resolve_chroot_binary_path definitely-not-installed 2>/dev/null)" && missing_status=0 || missing_status=$?
+if [ "${missing_status}" -eq 1 ] && [ -z "${missing_out}" ]; then
+  pass "resolve_chroot_binary_path() returns 1 with no output for a missing binary"
 else
-  pass "resolve_chroot_binary_path() fails for a missing binary"
+  fail "resolve_chroot_binary_path() missing binary: status=${missing_status}, output='${missing_out}'"
 fi
 
 # 3. ensure_usr_local_bin_shims() creates the hardcoded path when it is missing
