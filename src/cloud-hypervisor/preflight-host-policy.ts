@@ -9,9 +9,10 @@ import {
   HostPreflightReporter, hostPreflightReason, markHostPreflightError,
 } from './host-preflight-progress';
 import { resolveTrustedHostTool } from './artifact-trust';
-import type { CloudHypervisorHostToolPaths, CloudHypervisorPreflightDependencies } from './preflight';
-
-type CloudHypervisorNonDockerHostToolPaths = Omit<CloudHypervisorHostToolPaths, 'docker'>;
+import type {
+  CloudHypervisorNonDockerHostToolPaths,
+  CloudHypervisorPreflightDependencies,
+} from './preflight';
 
 const CLOUD_HYPERVISOR_HOST_TOOLS: (keyof CloudHypervisorNonDockerHostToolPaths)[] = [
   'getent', 'getfacl', 'groupdel', 'id', 'ip', 'nft', 'sysctl', 'flock', 'mke2fs', 'debugfs', 'e2fsck',

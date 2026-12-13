@@ -6,7 +6,11 @@ import * as path from 'path';
 import { PassThrough } from 'stream';
 import type { WrapperConfig } from '../types';
 import { resolveEnclavePaths } from './paths';
-import { startServerEnclave, stopServerEnclave } from './server-lifecycle';
+import {
+  exportServerImageToStream, startServerEnclave, stopServerEnclave,
+} from './server-lifecycle';
+import { normalizeEnclavesConfig } from '../parsers/enclave-parser';
+import * as serverVm from './server-cloud-hypervisor';
 
 const containerId = 'a'.repeat(64);
 const requestBroker = jest.fn();
@@ -157,6 +161,7 @@ describe('server enclave lifecycle', () => {
 
   afterEach(async () => {
     await stopServerEnclave(config);
+    jest.restoreAllMocks();
     if (previousDockerConfig === undefined) delete process.env.DOCKER_CONFIG;
     else process.env.DOCKER_CONFIG = previousDockerConfig;
     if (previousDockerHost === undefined) delete process.env.DOCKER_HOST;
@@ -164,6 +169,51 @@ describe('server enclave lifecycle', () => {
     if (previousDockerContext === undefined) delete process.env.DOCKER_CONTEXT;
     else process.env.DOCKER_CONTEXT = previousDockerContext;
     fs.rmSync(workDir, { recursive: true, force: true });
+  });
+
+  it('kills a Docker export when its output consumer closes early', async () => {
+    const child = new EventEmitter();
+    const kill = jest.fn(() => {
+      process.nextTick(() => child.emit('close', null, 'SIGKILL'));
+      return true;
+    });
+    Object.assign(child, {
+      exitCode: null,
+      signalCode: null,
+      stdout: new PassThrough(),
+      kill,
+    });
+    spawn.mockImplementationOnce(() => child);
+    const output = new PassThrough();
+    const exported = exportServerImageToStream('docker', ['export'], {}, output, 1000);
+    output.destroy();
+    await expect(exported).rejects.toThrow(/Failed to export server image/);
+    expect(kill).toHaveBeenCalledWith('SIGKILL');
+  });
+
+  describe('Cloud Hypervisor', () => {
+    beforeEach(() => {
+      config.enclaves = normalizeEnclavesConfig([{ server: {
+        image: `ghcr.io/example/server@sha256:${containerId}`, port: 8080, healthcheck: '/',
+      } }]);
+    });
+
+    it('rejects missing artifacts without falling back to Docker', async () => {
+      await expect(startServerEnclave(config, paths)).rejects.toThrow(/pinned kernel/);
+      expect(execa.mock.calls.some(([, args]) => args.includes('create') || args.includes('start'))).toBe(false);
+      expect(fs.existsSync(path.join(paths.root, 'server-instance.json'))).toBe(false);
+    });
+
+    it('shares readiness and broker handling but uses only the VM transport', async () => {
+      const vm = { connect: jest.fn(), stop: jest.fn(async () => undefined) };
+      jest.spyOn(serverVm, 'startServerVm').mockResolvedValue(vm);
+      await startServerEnclave(config, paths);
+      expect(jest.requireMock('./server-http').ServerHttpBroker).toHaveBeenCalledWith(config.enclaves!.server, vm.connect);
+      expect(execa.mock.calls.some(([, args]) => args.includes('create') || args.includes('start'))).toBe(false);
+      await stopServerEnclave(config);
+      expect(vm.stop).toHaveBeenCalledTimes(1);
+      expect(fs.existsSync(path.join(paths.hostExecutorDir, 'http.sock'))).toBe(false);
+    });
   });
 
   it('persists expiry metadata, pins the selected local endpoint, and runs a watchdog before create', async () => {
@@ -192,6 +242,7 @@ describe('server enclave lifecycle', () => {
     expect(watchdogCall[0]).toBe(process.execPath);
     expect(watchdogCall[1][0]).toBe('-e');
     expect(watchdogCall[1][1]).toContain('--no-trunc');
+    expect(watchdogCall[1][1]).toContain('reapExpiredServerRun');
     expect(watchdogCall[1]).toEqual(expect.arrayContaining([
       expect.stringContaining('while (true)'),
       '300',

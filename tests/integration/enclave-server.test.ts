@@ -9,15 +9,16 @@ import type { WrapperConfig } from '../../src/types';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { createServerHandler } = require('../../containers/enclave/mcp-server/server-http');
 
-const runtime = process.env.AWF_SERVER_ACCEPTANCE;
-const acceptance = runtime === 'docker' || runtime === 'cloud-hypervisor' ? test : test.skip;
+// KVM acceptance uses the compiled CLI and a purpose-built OCI fixture in
+// enclave-server-kvm.cjs, not Docker's container inspection API.
+const acceptance = process.env.AWF_SERVER_ACCEPTANCE === 'docker' ? test : test.skip;
 
 acceptance('server enclave keeps state, publishes no port and expires without a client call', async () => {
   const image = 'docker.io/traefik/whoami@sha256:c4717a8d1f0134a7444e24f881160e033991f23027c6c5a9a3f8fd22e70d1d44';
   const config = {
     workDir: fs.mkdtempSync('/tmp/awf-server-'),
     enclaves: normalizeEnclavesConfig([{
-      server: { image, runtime: runtime === 'docker' ? 'docker' : 'cloud-hypervisor', port: 80, healthcheck: '/health' },
+      server: { image, runtime: 'docker', port: 80, healthcheck: '/health' },
       timeout: 10,
     }]),
   } as WrapperConfig;

@@ -7,6 +7,9 @@ import { createMainAction } from './commands/main-action';
 import { registerSubcommands } from './commands/subcommands';
 import { withEarlyStartupDiagnostics } from './logs/early-startup-diagnostics';
 
+// The detached server watchdog loads this entry point in single-file releases.
+export { DurableCloudHypervisorCleanupRegistry } from './cloud-hypervisor/cleanup-registry';
+
 program.action(createMainAction(program.getOptionValueSource.bind(program)));
 registerSubcommands(program);
 

@@ -53,7 +53,8 @@ export function usesCloudHypervisorEnclaveRuntime(
   const executors = config.enclaves?.executors;
   return Boolean(
     (executors?.script.enabled && executors.script.runtime === 'cloud-hypervisor')
-    || (executors?.agent.enabled && executors.agent.runtime === 'cloud-hypervisor'),
+    || (executors?.agent.enabled && executors.agent.runtime === 'cloud-hypervisor')
+    || (config.enclaves?.server?.enabled && config.enclaves.server.runtime === 'cloud-hypervisor'),
   );
 }
 
@@ -110,11 +111,13 @@ export function assertCloudHypervisorRuntimeCompatibility(
     throw new Error('Cloud Hypervisor preview requires API proxy credential isolation');
   }
   assertCloudHypervisorPreSecurityCompatibility(config);
+  const needsRootfs = isPrimaryCloudHypervisorRuntime(config)
+    || config.enclaves?.server?.runtime === 'cloud-hypervisor';
   if (!cloudHypervisor.kernelPath ||
-      (isPrimaryCloudHypervisorRuntime(config) && !cloudHypervisor.rootfsPath) ||
+      (needsRootfs && !cloudHypervisor.rootfsPath) ||
       !cloudHypervisor.supervisorPath) {
     throw new Error(
-      isPrimaryCloudHypervisorRuntime(config)
+      needsRootfs
         ? 'Cloud Hypervisor preview requires explicit kernel, rootfs, and guest supervisor artifacts'
         : 'Cloud Hypervisor enclave preview requires explicit kernel and guest supervisor artifacts',
     );

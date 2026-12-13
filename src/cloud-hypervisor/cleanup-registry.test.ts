@@ -19,6 +19,24 @@ describe('DurableCloudHypervisorCleanupRegistry orchestration', () => {
   });
 
   describe('record creation and VMM cleanup', () => {
+    it('reaps only the matching expired server record while its owner is alive', async () => {
+      const registry = new DurableCloudHypervisorCleanupRegistry(harness.dependencies());
+      const paths = {
+        ...harness.runPaths('expired-live-server'),
+        workloadIdentity: {
+          kind: 'server-enclave' as const, ownerId: 'server', invocationId: 'expired-live-server',
+        },
+      };
+      await registry.createPending(paths, process.execPath, '/usr/bin/ip');
+      await expect(registry.reapExpiredServerRun(
+        paths.runId, Date.now() + 60_000, '/usr/bin/ip', '/usr/bin/umount',
+      )).rejects.toThrow(/has not expired/);
+      await expect(registry.reapExpiredServerRun(
+        paths.runId, Date.now() - 1, '/usr/bin/ip', '/usr/bin/umount',
+      )).resolves.toBe(true);
+      expect(await registry.hasPendingRecord(paths.runId)).toBe(false);
+    });
+
     it('atomically creates a private record before any resource identity is live', async () => {
       const registry = new DurableCloudHypervisorCleanupRegistry(harness.dependencies());
       const paths = harness.runPaths('recorded-run');

@@ -1,3 +1,4 @@
+import { join } from 'path';
 import type { MicrovmNetworkPlan } from '../microvm/network';
 import { MICROVM_SCRATCH_INIT_GUEST_PATH } from '../microvm/scratch-init';
 import type { CloudHypervisorOptions } from '../types/runtime-options';
@@ -23,6 +24,7 @@ import type { VirtiofsdDevice } from './virtiofsd';
 const CLOUD_HYPERVISOR_GUEST_SUPERVISOR = '/usr/sbin/awf-supervisor';
 
 export interface CloudHypervisorVmConfigInput {
+  server?: boolean;
   config: CloudHypervisorOptions;
   paths: CloudHypervisorRunPaths;
   networkPlan?: MicrovmNetworkPlan;
@@ -42,7 +44,11 @@ export function buildCloudHypervisorVmConfig({
   guestConfig,
   enclaveResources,
   fsDevices = [],
+  server = false,
 }: CloudHypervisorVmConfigInput) {
+  if (server && (networkPlan || guestConfig || fsDevices.length || enclaveResources)) {
+    throw new Error('Cloud Hypervisor servers cannot attach networking, exports or a command channel');
+  }
   const profileResources = guestConfig?.enclaveResources;
   if (profileResources || enclaveResources) {
     const resources = profileResources;
@@ -85,6 +91,9 @@ export function buildCloudHypervisorVmConfig({
     },
     payload: {
       kernel: paths.kernelPath,
+      ...(server ? {
+        cmdline: `console=ttyS0 reboot=k panic=0 root=/dev/vda rootfstype=ext4 ro init=${CLOUD_HYPERVISOR_GUEST_SUPERVISOR} awf.server=1`,
+      } : {}),
       ...(guestConfig
         ? { cmdline: buildSupervisorBootArgs(networkPlan, guestConfig, config.scratchMib) }
         : {}),
@@ -92,9 +101,11 @@ export function buildCloudHypervisorVmConfig({
     disks: [{
       id: 'rootfs',
       path: paths.rootfsPath,
-      readonly: Boolean(effectiveResources),
+      readonly: server || Boolean(effectiveResources),
       image_type: 'Raw' as const,
-    }],
+    }, ...(server ? [{
+      id: 'server', path: join(paths.runDirectory, 'server.raw'), readonly: true, image_type: 'Raw' as const,
+    }] : [])],
     ...(fsDevices.length > 0
       ? {
           fs: fsDevices.map((device) => ({
@@ -121,7 +132,7 @@ export function buildCloudHypervisorVmConfig({
     rng: { src: '/dev/urandom' },
     serial: { mode: 'File' as const, file: paths.serialLogPath },
     console: { mode: 'Off' as const },
-    ...(guestConfig
+    ...(guestConfig || server
       ? { vsock: { cid: CLOUD_HYPERVISOR_GUEST_CID, socket: paths.vsockSocketPath } }
       : {}),
     watchdog: false,

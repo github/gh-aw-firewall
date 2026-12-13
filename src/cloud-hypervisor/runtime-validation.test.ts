@@ -55,6 +55,22 @@ describe('Cloud Hypervisor runtime validation', () => {
     eligibilitySpy.mockRestore();
   });
 
+  it('requires a boot rootfs for the default server even with a Docker primary', () => {
+    const server = config({
+      containerRuntime: 'docker',
+      enclaves: normalizeEnclavesConfig([{ server: {
+        image: `ghcr.io/example/server@sha256:${digest}`, port: 8080, healthcheck: '/',
+      } }]),
+    });
+    expect(usesCloudHypervisorEnclaveRuntime(server)).toBe(true);
+    expect(() => assertCloudHypervisorSelection(server)).not.toThrow();
+    expect(() => assertCloudHypervisorRuntimeCompatibility(server)).not.toThrow();
+    expect(() => assertCloudHypervisorRuntimeCompatibility(server, {
+      ...server.cloudHypervisor!, rootfsPath: undefined,
+    })).toThrow(/rootfs/);
+    expect(() => assertCloudHypervisorSelection({ ...server, cloudHypervisor: undefined })).toThrow(/configuration/);
+  });
+
   it('accepts only a complete explicitly selected preview on an eligible host', () => {
     const valid = config();
     expect(() => assertCloudHypervisorSelection(valid)).not.toThrow();

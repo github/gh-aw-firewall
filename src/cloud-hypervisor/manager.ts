@@ -49,7 +49,10 @@ import { startCloudHypervisor } from './manager-start';
 import { stopCloudHypervisor } from './manager-stop';
 import { HostPreflightCleanupError, type HostPreflightReporter } from './host-preflight-progress';
 import { VirtiofsdManager } from './virtiofsd';
-import { DurableCloudHypervisorCleanupRegistry } from './cleanup-registry';
+import {
+  DurableCloudHypervisorCleanupRegistry,
+  type CloudHypervisorCleanupHandle,
+} from './cleanup-registry';
 import { CloudHypervisorVmmIdentityManager } from './vmm-identity';
 import { CloudHypervisorEmptyNetworkNamespace } from './network-namespace';
 import {
@@ -253,6 +256,14 @@ export class CloudHypervisorManager {
     );
   }
 
+  adoptPreRegisteredCleanupRecord(cleanupRecord: CloudHypervisorCleanupHandle): void {
+    if (this.state.cleanupRecord) {
+      throw new Error('Cloud Hypervisor cleanup record is already registered');
+    }
+    this.state.cleanupRecord = cleanupRecord;
+    this.state.artifactSnapshotCaptured = true;
+  }
+
   async start(): Promise<CloudHypervisorApiClient> {
     return startCloudHypervisor({
       config: this.config,
@@ -275,6 +286,11 @@ export class CloudHypervisorManager {
     if (this.launchReport) await this.launchReport.check('vm-boot', () => client.vmBoot());
     else await client.vmBoot();
     this.state.instanceStarted = true;
+    if (this.workloadProfile.kind === 'server-enclave') {
+      if (!this.state.vmmIdentity) throw new Error('Cloud Hypervisor server identity is missing');
+      await this.state.vmmIdentity.validateOwnedPaths([this.paths.vsockSocketPath]);
+      return;
+    }
     const guestConfig = this.workloadProfile.guest;
     if (guestConfig) {
       const identity = this.state.vmmIdentity;

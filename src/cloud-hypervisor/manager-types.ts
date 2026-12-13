@@ -43,7 +43,7 @@ export const CLOUD_HYPERVISOR_CAPTURE_LIMIT_BYTES = 1024 * 1024;
 export const CLOUD_HYPERVISOR_GUEST_VSOCK_PORT = 52;
 
 export type CloudHypervisorWorkloadKind =
-  'primary-agent' | 'script-enclave' | 'agent-enclave';
+  'primary-agent' | 'script-enclave' | 'agent-enclave' | 'server-enclave';
 
 export interface CloudHypervisorWorkloadIdentity {
   readonly kind: CloudHypervisorWorkloadKind;
@@ -87,6 +87,8 @@ export interface CloudHypervisorRunPaths {
 }
 
 export interface CloudHypervisorManagerDependencies {
+  /** Host-only writer for the read-only OCI disk, after durable run registration. */
+  stageServerDisk?(destination: string): Promise<void>;
   /** Host-derived, mount-isolated destination; never accepted from a guest request. */
   enclaveDebugArtifactDirectory?: string;
   /** Root-owned parent that protects retained enclave debug artifacts. */

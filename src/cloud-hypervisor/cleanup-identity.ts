@@ -237,7 +237,7 @@ export function isTrustedArtifactSnapshotDirectory(
 
 function validateWorkloadIdentity(identity: CloudHypervisorWorkloadIdentity): void {
   if (
-    !['primary-agent', 'script-enclave', 'agent-enclave'].includes(identity?.kind) ||
+    !['primary-agent', 'script-enclave', 'agent-enclave', 'server-enclave'].includes(identity?.kind) ||
     !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(identity.ownerId) ||
     (
       identity.invocationId !== undefined &&

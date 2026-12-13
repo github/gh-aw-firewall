@@ -19,7 +19,10 @@ import {
   hasCompleteArtifactDigests,
 } from './artifact-trust';
 import { HostPreflightReporter, markHostPreflightError } from './host-preflight-progress';
-import type { CloudHypervisorHostToolPaths, CloudHypervisorPreflightDependencies } from './preflight';
+import type {
+  CloudHypervisorNonDockerHostToolPaths,
+  CloudHypervisorPreflightDependencies,
+} from './preflight';
 
 interface ArtifactConfig extends CloudHypervisorOptions {
   commonOnly: boolean;
@@ -109,7 +112,7 @@ export async function checkArtifactBinaryTrust(
 export async function createPreflightArtifactSnapshot(
   report: HostPreflightReporter,
   dependencies: CloudHypervisorPreflightDependencies,
-  config: ArtifactConfig & { virtiofsdBinary: string; tools: Pick<CloudHypervisorHostToolPaths, 'rsync'> },
+  config: ArtifactConfig & { virtiofsdBinary: string; tools: CloudHypervisorNonDockerHostToolPaths },
 ): Promise<CloudHypervisorCommonArtifactSnapshot> {
   const developmentBypass = config.developmentAllowUnattestedArtifacts === true;
   await report.check('kernel-trust', () => assertTrustedRegularFile(
@@ -175,12 +178,26 @@ export async function createPreflightArtifactSnapshot(
   };
   const copy = (source: string, destination: string) =>
     dependencies.copySparseFile(config.tools.rsync, source, destination);
+  const onDirectoryCreated = dependencies.onArtifactSnapshotDirectoryCreated
+    ? async (directory: string) => {
+      await dependencies.onArtifactSnapshotDirectoryCreated!(
+        directory, commonSources.cloudHypervisorBinary, config.tools,
+      );
+    }
+    : undefined;
   return report.check('artifact-snapshot', () => config.commonOnly
-    ? dependencies.createCommonArtifactSnapshot(commonSources, copy)
-    : dependencies.createArtifactSnapshot({
-      ...commonSources, rootfsPath: config.rootfsPath!,
-      ...(rootfsSbomPath ? { rootfsSbomPath } : {}),
-    }, copy));
+    ? (onDirectoryCreated
+      ? dependencies.createCommonArtifactSnapshot(commonSources, copy, onDirectoryCreated)
+      : dependencies.createCommonArtifactSnapshot(commonSources, copy))
+    : (onDirectoryCreated
+      ? dependencies.createArtifactSnapshot({
+        ...commonSources, rootfsPath: config.rootfsPath!,
+        ...(rootfsSbomPath ? { rootfsSbomPath } : {}),
+      }, copy, onDirectoryCreated)
+      : dependencies.createArtifactSnapshot({
+        ...commonSources, rootfsPath: config.rootfsPath!,
+        ...(rootfsSbomPath ? { rootfsSbomPath } : {}),
+      }, copy)));
 }
 
 export async function verifyPreflightArtifactBinaries(

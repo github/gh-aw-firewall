@@ -91,13 +91,14 @@ export async function startCloudHypervisor(
       vmmTools,
     ));
     const guestIdentity = guestConfig?.identity ?? dependencies.resolveIdentity();
-    const cleanupRecord = await dependencies.cleanupRegistry.createPending(
-      paths,
-      artifacts.cloudHypervisorBinary,
-      artifacts.tools.ip,
+    const cleanupRecord = state.cleanupRecord ?? await dependencies.cleanupRegistry.createPending(
+      paths, artifacts.cloudHypervisorBinary, artifacts.tools.ip,
     );
     state.cleanupRecord = cleanupRecord;
-    await cleanupRecord.captureArtifactSnapshot(artifacts.artifactSnapshotDirectory);
+    if (!state.artifactSnapshotCaptured) {
+      await cleanupRecord.captureArtifactSnapshot(artifacts.artifactSnapshotDirectory);
+      state.artifactSnapshotCaptured = true;
+    }
     const vmmIdentityManager = dependencies.createVmmIdentity(paths.runId, vmmTools, {
       prepareAccount: (name) => cleanupRecord.prepareVmmAccount(name),
       captureIdentity: (identity) => cleanupRecord.captureVmmIdentity(identity),

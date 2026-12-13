@@ -82,7 +82,19 @@ export interface CloudHypervisorAgentEnclaveProfile extends CloudHypervisorWorkl
   readonly publicFixtureDebug?: true;
 }
 
+export interface CloudHypervisorServerProfile extends CloudHypervisorWorkloadProfileBase {
+  readonly kind: 'server-enclave';
+  readonly identity: { kind: 'server-enclave'; ownerId: 'server'; invocationId: string };
+  readonly artifact: 'primary';
+  readonly network: CloudHypervisorNoNetworkProfile;
+  readonly guest?: never;
+  readonly exportPlan?: never;
+  readonly rawOutput: 'discard';
+  readonly cpuQuotaMilli: number;
+}
+
 export type CloudHypervisorWorkloadProfile =
+  | CloudHypervisorServerProfile
   | CloudHypervisorPrimaryAgentProfile
   | CloudHypervisorScriptEnclaveProfile
   | CloudHypervisorAgentEnclaveProfile;
