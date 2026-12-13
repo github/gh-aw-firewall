@@ -3,7 +3,7 @@ import { once } from 'events';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'fs';
 import { createServer, type Server } from 'http';
 import { join } from 'path';
-import { Duplex } from 'stream';
+import { Duplex, type Writable } from 'stream';
 import { setTimeout as sleep } from 'timers/promises';
 import execa from 'execa';
 import { getAwfDockerBinary, getLocalDockerEnv } from '../docker-host';
@@ -54,6 +54,35 @@ function remainingTimeout(deadline: number, ceiling: number): number {
   const remaining = Math.ceil(deadline - Date.now());
   if (remaining <= 0) throw new Error('Server enclave TTL expired during startup');
   return Math.min(ceiling, remaining);
+}
+
+export function exportServerImageToStream(
+  dockerBinary: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  output: Writable,
+  timeout: number,
+): Promise<string> {
+  const child = spawn(dockerBinary, args, { env, stdio: ['ignore', 'pipe', 'ignore'] });
+  const timer = setTimeout(() => child.kill('SIGKILL'), timeout);
+  const stopOnOutputClose = () => {
+    if (!output.writableFinished) child.kill('SIGKILL');
+  };
+  output.once('close', stopOnOutputClose);
+  return new Promise((resolve, reject) => {
+    child.once('error', error => {
+      clearTimeout(timer);
+      output.off('close', stopOnOutputClose);
+      reject(error);
+    });
+    child.once('close', code => {
+      clearTimeout(timer);
+      output.off('close', stopOnOutputClose);
+      if (code === 0) resolve('');
+      else reject(new Error('Failed to export server image'));
+    });
+    child.stdout?.pipe(output);
+  });
 }
 
 async function resolveDockerTarget(deadline: number): Promise<DockerTarget> {
@@ -185,8 +214,20 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     while (process.ppid === owner && Date.now() < Number(expiresAt)) await sleep(1000);
   } else if (seconds > 0) await sleep(seconds * 1000);
   let empty = 0;
+  let expiryGrace = false;
   while (true) {
-    if (registry && process.ppid !== owner) {
+    if (registry && !expiryGrace && Date.now() >= Number(expiresAt) && process.ppid === owner) {
+      expiryGrace = true;
+      await sleep(8000);
+    }
+    if (registry && Date.now() >= Number(expiresAt)) {
+      try {
+        const found = await registry.reapExpiredServerRun(
+          runId, Number(expiresAt), tools.ip, tools.umount, tools,
+        );
+        if (!found) registry = undefined;
+      } catch {}
+    } else if (registry && process.ppid !== owner) {
       try {
         await registry.reapPending(tools.ip, tools.umount, tools);
         registry = undefined;
@@ -210,7 +251,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
         }
       }
     } catch {}
-    if (found === 0) {
+    if (found === 0 && !registry) {
       empty += 1;
       if (empty >= grace) process.exit(0);
     } else {
@@ -495,13 +536,21 @@ export async function startServerEnclave(config: WrapperConfig, paths: EnclavePa
       vm = await startServerVm(config, runId, arm, async destination => {
         checkActive();
         await prepare();
-        await stageServerImage(server, destination, async args => {
+        await stageServerImage(server, destination, async (args, output?: Writable) => {
           if (args[0] === 'create') {
             checkActive();
             createAttempted = true;
           }
+          if (args[0] === 'export') {
+            if (!output) throw new Error('Missing server image export stream');
+            return exportServerImageToStream(
+              getAwfDockerBinary(), dockerArgs(target!, args, dockerConfig),
+              dockerEnv(target!), output, remainingTimeout(expiresAt, 120_000),
+            );
+          }
           const { stdout } = await execa(getAwfDockerBinary(), dockerArgs(target!, args, dockerConfig), {
-            env: dockerEnv(target!), timeout: args[0] === 'rm' ? 5_000 : remainingTimeout(expiresAt, 120_000),
+            env: dockerEnv(target!),
+            timeout: args[0] === 'rm' || args[0] === 'ps' ? 5_000 : remainingTimeout(expiresAt, 120_000),
           });
           if (args[0] === 'rm') createAttempted = false;
           return stdout;

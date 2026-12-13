@@ -1,6 +1,7 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- Test fixture paths are scoped to a private directory. */
-import { mkdtemp, readFile, readdir, rm, stat, truncate, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Writable } from 'node:stream';
 import type { EnclaveServerExecutorConfig } from '../types/enclave-options';
 import { serverResources, stageServerImage } from './server-oci';
 
@@ -46,17 +47,27 @@ describe('stageServerImage', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  function fixture(overrides: object = {}, exportImage = async (file: string) => writeFile(file, tar)) {
-    const docker = jest.fn(async (args: string[]) => {
+  function fixture(
+    overrides: object = {},
+    exportImage = async (output: Writable) => {
+      output.end(tar);
+    },
+    serverConfig: EnclaveServerExecutorConfig = server,
+  ) {
+    const docker = jest.fn(async (args: string[], output?: Writable) => {
       switch (args[0]) {
         case 'image': return JSON.stringify([{ ...image, ...overrides }]);
         case 'create': return `${id}\n`;
-        case 'export': await exportImage(args[2]); return '';
+        case 'export':
+          if (!output) throw new Error('Missing export output');
+          await exportImage(output);
+          return '';
         case 'rm': return id;
+        case 'ps': return '';
         default: throw new Error('Unexpected Docker operation');
       }
     });
-    const stage = () => stageServerImage(server, destination, docker, Date.now() + 10000, labels);
+    const stage = () => stageServerImage(serverConfig, destination, docker, Date.now() + 10000, labels);
     return { docker, stage };
   }
 
@@ -66,12 +77,18 @@ describe('stageServerImage', () => {
     expect(docker.mock.calls.map(([args]) => args)).toEqual([
       ['image', 'inspect', server.image],
       ['create', '--pull=never', '--network=none', ...labels, server.image],
-      ['export', '--output', expect.stringContaining(dir), id],
+      ['export', id],
       ['rm', '-fv', id],
     ]);
     expect(await readdir(dir)).toEqual(['disk.raw']);
-    expect((await stat(destination)).mode & 0o777).toBe(0o400);
-    const disk = await readFile(destination);
+    const diskHandle = await open(destination, 'r');
+    let disk: Buffer;
+    try {
+      expect((await diskHandle.stat()).mode & 0o777).toBe(0o400);
+      disk = await diskHandle.readFile();
+    } finally {
+      await diskHandle.close();
+    }
     const end = 4 + disk.readUInt32LE();
     expect(JSON.parse(disk.toString('utf8', 4, end))).toEqual({
       argv: ['/app/service', '--serve'], env: ['TITLE=Démo'], workingDir: '/app', user: '1000:1000',
@@ -106,11 +123,19 @@ describe('stageServerImage', () => {
   });
 
   it.each(['failed', 'oversized'])('cleans up after a %s export', async failure => {
-    const { docker, stage } = fixture({}, async file => {
-      await writeFile(file, tar);
+    const { docker, stage } = fixture({}, async output => {
       if (failure === 'failed') throw new Error('Export failed');
-      await truncate(file, 2 ** 29);
-    });
+      for (let index = 0; index < 129; index++) {
+        if (!output.write(Buffer.alloc(1024 * 1024))) {
+          await new Promise<void>(resolve => {
+            output.once('drain', resolve);
+            output.once('close', resolve);
+          });
+          if (output.destroyed) return;
+        }
+      }
+      output.end();
+    }, { ...server, memoryLimit: '256m' });
     await expect(stage()).rejects.toThrow();
     expect(docker).toHaveBeenLastCalledWith(['rm', '-fv', id]);
     expect(await readdir(dir)).toEqual([]);
@@ -120,6 +145,19 @@ describe('stageServerImage', () => {
     const docker = () => new Promise<string>(() => {});
     await expect(stageServerImage(server, destination, docker, Date.now() + 20, labels))
       .rejects.toThrow(/timed out/);
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it('reconciles this run’s staging containers when create times out', async () => {
+    const docker = jest.fn(async (args: string[]) => {
+      if (args[0] === 'image') return JSON.stringify([image]);
+      if (args[0] === 'create') return new Promise<string>(() => {});
+      if (args[0] === 'ps') return '';
+      throw new Error('Unexpected Docker operation');
+    });
+    await expect(stageServerImage(server, destination, docker, Date.now() + 20, labels))
+      .rejects.toThrow(/timed out/);
+    expect(docker.mock.calls.filter(([args]) => args[0] === 'ps')).toHaveLength(5);
     expect(await readdir(dir)).toEqual([]);
   });
 });

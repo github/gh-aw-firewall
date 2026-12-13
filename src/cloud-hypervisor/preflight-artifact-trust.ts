@@ -109,7 +109,7 @@ export async function checkArtifactBinaryTrust(
 export async function createPreflightArtifactSnapshot(
   report: HostPreflightReporter,
   dependencies: CloudHypervisorPreflightDependencies,
-  config: ArtifactConfig & { virtiofsdBinary: string; tools: Pick<CloudHypervisorHostToolPaths, 'rsync'> },
+  config: ArtifactConfig & { virtiofsdBinary: string; tools: CloudHypervisorHostToolPaths },
 ): Promise<CloudHypervisorCommonArtifactSnapshot> {
   const developmentBypass = config.developmentAllowUnattestedArtifacts === true;
   await report.check('kernel-trust', () => assertTrustedRegularFile(
@@ -175,12 +175,17 @@ export async function createPreflightArtifactSnapshot(
   };
   const copy = (source: string, destination: string) =>
     dependencies.copySparseFile(config.tools.rsync, source, destination);
+  const onDirectoryCreated = async (directory: string) => {
+    await dependencies.onArtifactSnapshotDirectoryCreated?.(
+      directory, commonSources.cloudHypervisorBinary, config.tools,
+    );
+  };
   return report.check('artifact-snapshot', () => config.commonOnly
-    ? dependencies.createCommonArtifactSnapshot(commonSources, copy)
+    ? dependencies.createCommonArtifactSnapshot(commonSources, copy, onDirectoryCreated)
     : dependencies.createArtifactSnapshot({
       ...commonSources, rootfsPath: config.rootfsPath!,
       ...(rootfsSbomPath ? { rootfsSbomPath } : {}),
-    }, copy));
+    }, copy, onDirectoryCreated));
 }
 
 export async function verifyPreflightArtifactBinaries(

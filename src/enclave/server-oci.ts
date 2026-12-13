@@ -1,6 +1,7 @@
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createWriteStream } from 'node:fs';
 import { link, mkdtemp, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { PassThrough, type Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { EnclaveServerExecutorConfig } from '../types/enclave-options';
 
@@ -92,10 +93,30 @@ async function bounded<T>(operation: () => Promise<T>, timeout: number): Promise
   }
 }
 
+async function removeStagingContainers(
+  docker: (args: string[], output?: Writable) => Promise<string>,
+  labels: string[],
+): Promise<void> {
+  const filters = labels.flatMap((label, index) =>
+    label === '--label' && labels[index + 1] ? ['--filter', `label=${labels[index + 1]}`] : []);
+  for (const delay of [0, 100, 300, 600, 1000]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    try {
+      const ids = await docker(['ps', '-aq', '--no-trunc', ...filters]);
+      for (const id of ids.split(/\s+/).filter(value => /^[a-f0-9]{64}$/.test(value))) {
+        await docker(['rm', '-fv', id]).catch(() => undefined);
+      }
+    } catch {
+      // The original staging error remains authoritative; the watchdog is the
+      // final recovery path if Docker cannot be reconciled here.
+    }
+  }
+}
+
 export async function stageServerImage(
   server: EnclaveServerExecutorConfig,
   destination: string,
-  docker: (args: string[]) => Promise<string>,
+  docker: (args: string[], output?: Writable) => Promise<string>,
   expiresAt: number,
   labels: string[],
 ): Promise<void> {
@@ -105,26 +126,55 @@ export async function stageServerImage(
   const run = (args: string[]) => bounded(() => docker(args), remaining(deadline));
   const header = imageHeader(server, await run(['image', 'inspect', server.image]), maxBytes);
   const dir = await mkdtemp(join(dirname(destination), '.server-oci-'));
-  const archive = join(dir, 'rootfs.tar');
   const raw = join(dir, 'server.raw');
   try {
-    const id = (await run(['create', '--pull=never', '--network=none', ...labels, server.image])).trim();
-    if (!/^[a-f0-9]{64}$/.test(id)) throw new Error('Invalid server staging container ID');
+    let id: string;
     try {
-      await run(['export', '--output', archive, id]);
+      id = (await run(['create', '--pull=never', '--network=none', ...labels, server.image])).trim();
+    } catch (error) {
+      await removeStagingContainers(docker, labels);
+      throw error;
+    }
+    if (!/^[a-f0-9]{64}$/.test(id)) {
+      await removeStagingContainers(docker, labels);
+      throw new Error('Invalid server staging container ID');
+    }
+    try {
+      const output = new PassThrough();
+      const exported = bounded(() => docker(['export', id], output), remaining(deadline));
+      let size = 0;
+      async function* blocks() {
+        yield header;
+        for await (const chunk of output) {
+          size += chunk.length;
+          if (size > maxBytes) throw new Error('Server export outside VM staging limit');
+          yield chunk;
+        }
+        if (!size) throw new Error('Server export is empty');
+        yield Buffer.alloc((512 - (header.length + size) % 512) % 512);
+      }
+      const signal = AbortSignal.timeout(remaining(deadline));
+      try {
+        await Promise.all([
+          pipeline(blocks(), createWriteStream(raw, { flags: 'wx', mode: 0o400 }), { signal }),
+          exported,
+        ]);
+      } catch (error) {
+        output.destroy();
+        await exported.catch(() => undefined);
+        throw error;
+      }
     } finally {
-      await bounded(() => docker(['rm', '-fv', id]), 5000);
+      try {
+        await bounded(() => docker(['rm', '-fv', id]), 5000);
+      } catch (error) {
+        await removeStagingContainers(docker, labels);
+        throw error;
+      }
     }
     /* eslint-disable security/detect-non-literal-fs-filename -- Only host-owned destination and private mkdtemp paths. */
-    const { size } = await stat(archive);
-    if (!size || size > maxBytes) throw new Error('Server export outside VM staging limit');
-    async function* blocks() {
-      yield header;
-      yield* createReadStream(archive, { end: size - 1 });
-      yield Buffer.alloc((512 - (header.length + size) % 512) % 512);
-    }
-    const signal = AbortSignal.timeout(remaining(deadline));
-    await pipeline(blocks(), createWriteStream(raw, { flags: 'wx', mode: 0o400 }), { signal });
+    const { size } = await stat(raw);
+    if (!size || size > maxBytes + header.length + 511) throw new Error('Server export outside VM staging limit');
     remaining(deadline);
     await link(raw, destination);
     /* eslint-enable security/detect-non-literal-fs-filename */

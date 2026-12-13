@@ -125,7 +125,11 @@ func runSupervisor() error {
 	if os.Getpid() == 1 {
 		if slices.Contains(strings.Fields(string(cmdline)), "awf.server=1") {
 			defer syscall.Reboot(syscall.LINUX_REBOOT_CMD_POWER_OFF)
-			return runServer()
+			if err := runServer(); err != nil {
+				fmt.Fprintf(os.Stderr, "awf server: %v\n", err)
+				return err
+			}
+			return nil
 		}
 		if err := mountDevpts(); err != nil {
 			return err

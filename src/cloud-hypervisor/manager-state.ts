@@ -25,6 +25,7 @@ export class CloudHypervisorRuntimeState {
   cgroup?: CloudHypervisorCgroup;
   cleanupRecord?: CloudHypervisorCleanupHandle;
   cleanupRecordReady = false;
+  artifactSnapshotCaptured = false;
   vmmIdentity?: CloudHypervisorVmmIdentityManager;
   confinementEvidence?: CloudHypervisorConfinementEvidence;
   instanceStarted = false;

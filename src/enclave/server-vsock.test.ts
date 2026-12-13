@@ -34,13 +34,20 @@ describe('connectServerVsock', () => {
     const connected = once(server, 'connection');
     const result = broker.request({ path: '/items' });
     const [peer] = await connected;
+    let received = '';
+    const requestReceived = new Promise<string>(resolve => {
+      peer.on('data', chunk => {
+        received += chunk.toString();
+        if (received.includes('GET /items HTTP/1.1\r\n')) resolve(received);
+      });
+    });
     const [connect] = await once(peer, 'data');
     expect(connect.toString()).toBe('CONNECT 5001\n');
     peer.write('OK ');
     await new Promise(resolve => setImmediate(resolve));
     peer.write('12345\n');
-    const [request] = await once(peer, 'data');
-    expect(request.toString()).toContain('GET /items HTTP/1.1\r\n');
+    const request = await requestReceived;
+    expect(request).toContain('AWF/1 2000\n');
     const closed = once(peer, 'close');
     peer.write('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok');
     await expect(result).resolves.toMatchObject({ status: 200, body: 'ok' });
@@ -58,6 +65,24 @@ describe('connectServerVsock', () => {
     for await (const chunk of stream) response += chunk;
     expect(response).toBe('firstlast');
     await settled;
+  });
+
+  it('uses the dedicated guest control port without an HTTP deadline prelude', async () => {
+    let received = '';
+    server.once('connection', peer => {
+      peer.on('data', chunk => {
+        received += chunk.toString();
+        if (received === 'CONNECT 5002\n') peer.write('OK 123\n');
+      });
+      peer.once('end', () => peer.end('OK\n'));
+    });
+    const { stream, settled } = connectServerVsock(path, 1000, 5002);
+    stream.end('SHUTDOWN\n');
+    let response = '';
+    for await (const chunk of stream) response += chunk.toString();
+    await settled;
+    expect(received).toBe('CONNECT 5002\nSHUTDOWN\n');
+    expect(response).toBe('OK\n');
   });
 
   it.each([

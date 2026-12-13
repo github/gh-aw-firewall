@@ -52,27 +52,58 @@ func lookupServerAccount(root, file, value string) ([]string, error) {
 	return nil, errors.New("unknown server account")
 }
 
+func lookupServerUID(root string, uid int) ([]string, error) {
+	etc, err := os.Lstat(root + "/etc")
+	if err != nil || !etc.IsDir() {
+		return nil, errors.New("missing server account directory")
+	}
+	path := root + "/etc/passwd"
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
+		return nil, errors.New("invalid server account file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		fields := strings.Split(scanner.Text(), ":")
+		if len(fields) >= 4 && fields[2] == strconv.Itoa(uid) {
+			return fields, nil
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return nil, errors.New("unknown server account")
+}
+
 func serverIdentity(root, user string) (int, int, error) {
 	name, group, explicit := strings.Cut(user, ":")
 	if name == "" || name == "root" {
 		name = "0"
 	}
 	uid, err := serverID(name)
+	var passwdEntry []string
 	if err != nil {
-		entry, err := lookupServerAccount(root, "passwd", name)
+		passwdEntry, err = lookupServerAccount(root, "passwd", name)
 		if err != nil {
 			return 0, 0, err
 		}
-		uid, err = serverID(entry[2])
+		uid, err = serverID(passwdEntry[2])
 		if err != nil {
 			return 0, 0, err
 		}
-		if !explicit {
-			gid, err := serverID(entry[3])
-			return uid, gid, err
-		}
+	} else if !explicit {
+		passwdEntry, _ = lookupServerUID(root, uid)
 	}
 	if !explicit {
+		if len(passwdEntry) >= 4 {
+			gid, err := serverID(passwdEntry[3])
+			return uid, gid, err
+		}
 		return uid, uid, nil
 	}
 	if group == "root" {
@@ -128,6 +159,21 @@ func restrictServerSockets() error {
 	return nil
 }
 
+func serverEnvironment(environment []string) ([]string, string) {
+	search := "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	hasPath := false
+	for _, variable := range environment {
+		if value, ok := strings.CutPrefix(variable, "PATH="); ok {
+			hasPath = true
+			search = value
+		}
+	}
+	if !hasPath {
+		environment = append(append([]string(nil), environment...), "PATH="+search)
+	}
+	return environment, search
+}
+
 // A fresh copy of the trusted static supervisor performs all irreversible
 // changes. OCI environment variables are supplied only to the final exec.
 func execServer() error {
@@ -151,6 +197,9 @@ func execServer() error {
 	if err := os.Chdir("/"); err != nil {
 		return err
 	}
+	if err := syscall.Setrlimit(rlimitNproc, &syscall.Rlimit{Cur: c.PidsLimit, Max: c.PidsLimit}); err != nil {
+		return err
+	}
 	if err := syscall.Setgroups(nil); err != nil {
 		return err
 	}
@@ -172,19 +221,11 @@ func execServer() error {
 	if err := setNoNewPrivilegesAllThreads(); err != nil {
 		return err
 	}
-	if err := syscall.Setrlimit(rlimitNproc, &syscall.Rlimit{Cur: c.PidsLimit, Max: c.PidsLimit}); err != nil {
-		return err
-	}
 	if err := os.Chdir(c.WorkingDir); err != nil {
 		return err
 	}
 	os.Clearenv()
-	search := "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-	for _, variable := range c.Env {
-		if value, ok := strings.CutPrefix(variable, "PATH="); ok {
-			search = value
-		}
-	}
+	environment, search := serverEnvironment(c.Env)
 	if err := os.Setenv("PATH", search); err != nil {
 		return err
 	}
@@ -195,5 +236,5 @@ func execServer() error {
 	if err := restrictServerSockets(); err != nil {
 		return err
 	}
-	return syscall.Exec(path, c.Argv, c.Env)
+	return syscall.Exec(path, c.Argv, environment)
 }

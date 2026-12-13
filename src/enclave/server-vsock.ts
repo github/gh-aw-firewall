@@ -2,7 +2,11 @@ import { createConnection } from 'net';
 import { Duplex } from 'stream';
 import type { ServerHttpConnectResult } from './server-http';
 
-export function connectServerVsock(socketPath: string, timeoutMs: number): ServerHttpConnectResult {
+export function connectServerVsock(
+  socketPath: string,
+  timeoutMs: number,
+  guestPort = 5001,
+): ServerHttpConnectResult {
   const socket = createConnection({ path: socketPath, allowHalfOpen: true });
   let ready = false;
   let line = '';
@@ -38,7 +42,7 @@ export function connectServerVsock(socketPath: string, timeoutMs: number): Serve
       else resolve();
     });
   });
-  socket.once('connect', () => socket.write('CONNECT 5001\n'));
+  socket.once('connect', () => socket.write(`CONNECT ${guestPort}\n`));
   socket.on('error', () => stream.destroy(new Error('Server vsock transport failed')));
   socket.once('end', () => {
     if (ready) stream.push(null);
@@ -61,8 +65,21 @@ export function connectServerVsock(socketPath: string, timeoutMs: number): Serve
       }
       ready = true;
       clearTimeout(timer);
-      pending?.();
-      pending = undefined;
+      const releasePending = () => {
+        pending?.();
+        pending = undefined;
+      };
+      if (guestPort === 5001) {
+        socket.write(`AWF/1 ${timeoutMs}\n`, error => {
+          if (error) {
+            stream.destroy(new Error('Server vsock transport failed'));
+            return;
+          }
+          releasePending();
+        });
+      } else {
+        releasePending();
+      }
       chunk = chunk.subarray(lf + 1);
     }
     if (chunk.length && !stream.push(chunk)) socket.pause();

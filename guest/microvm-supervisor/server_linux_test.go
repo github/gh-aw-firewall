@@ -70,7 +70,8 @@ func TestServerIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	for user, pair := range map[string][2]int{
-		"": {65534, 65534}, "0:0": {65534, 65534}, "app": {1001, 1002}, "app:data": {1001, 1003}, "123:456": {123, 456},
+		"": {65534, 65534}, "0:0": {65534, 65534}, "app": {1001, 1002}, "app:data": {1001, 1003},
+		"1001": {1001, 1002}, "123:456": {123, 456}, "123": {123, 123},
 	} {
 		uid, gid, err := serverIdentity(root, user)
 		if err != nil || uid != pair[0] || gid != pair[1] {
@@ -79,6 +80,29 @@ func TestServerIdentity(t *testing.T) {
 	}
 	if _, _, err := serverIdentity(root, "missing"); err == nil {
 		t.Error("accepted unknown user")
+	}
+}
+
+func TestServerEnvironmentRetainsDefaultPath(t *testing.T) {
+	environment, search := serverEnvironment([]string{"TITLE=service"})
+	if search != "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" ||
+		!strings.Contains(strings.Join(environment, "\n"), "PATH="+search) {
+		t.Fatalf("default PATH missing: %q %q", search, environment)
+	}
+	environment, search = serverEnvironment([]string{"PATH=/custom/bin", "TITLE=service"})
+	if search != "/custom/bin" || strings.Join(environment, "\n") != "PATH=/custom/bin\nTITLE=service" {
+		t.Fatalf("explicit PATH changed: %q %q", search, environment)
+	}
+}
+
+func TestServerStopSignal(t *testing.T) {
+	for value, want := range map[string]syscall.Signal{
+		"SIGTERM": syscall.SIGTERM, "USR1": syscall.SIGUSR1, "SIGABRT": syscall.SIGABRT,
+		"30": syscall.Signal(30), "invalid": syscall.SIGTERM,
+	} {
+		if got := serverStopSignal(value); got != want {
+			t.Errorf("serverStopSignal(%q) = %v, want %v", value, got, want)
+		}
 	}
 }
 
@@ -108,7 +132,7 @@ func TestServerBridgeHalfClose(t *testing.T) {
 	defer server.Close()
 	server.SetDeadline(time.Now().Add(3 * time.Second))
 	done := make(chan struct{})
-	go func() { bridgeServer(client, upstream); close(done) }()
+	go func() { bridgeServer(client, upstream, time.Second); close(done) }()
 	if _, err := host.WriteString("request"); err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +153,46 @@ func TestServerBridgeHalfClose(t *testing.T) {
 		t.Fatal("bridge did not terminate")
 	}
 	if body, err := io.ReadAll(host); err != nil || string(body) != response {
+		t.Fatalf("response: %q %v", body, err)
+	}
+}
+
+func TestServerBridgeStopsReadingAfterEarlyResponse(t *testing.T) {
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := os.NewFile(uintptr(fds[0]), "host")
+	client := os.NewFile(uintptr(fds[1]), "client")
+	defer host.Close()
+	defer client.Close()
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	upstream, err := net.DialTCP("tcp4", nil, listener.Addr().(*net.TCPAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upstream.Close()
+	server, err := listener.AcceptTCP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	done := make(chan struct{})
+	go func() { bridgeServer(client, upstream, time.Second); close(done) }()
+	if _, err := io.WriteString(server, "early response"); err != nil {
+		t.Fatal(err)
+	}
+	server.CloseWrite()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("bridge retained a relay slot after an early response")
+	}
+	if body, err := io.ReadAll(host); err != nil || string(body) != "early response" {
 		t.Fatalf("response: %q %v", body, err)
 	}
 }

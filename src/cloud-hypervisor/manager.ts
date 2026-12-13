@@ -49,7 +49,10 @@ import { startCloudHypervisor } from './manager-start';
 import { stopCloudHypervisor } from './manager-stop';
 import { HostPreflightCleanupError, type HostPreflightReporter } from './host-preflight-progress';
 import { VirtiofsdManager } from './virtiofsd';
-import { DurableCloudHypervisorCleanupRegistry } from './cleanup-registry';
+import {
+  DurableCloudHypervisorCleanupRegistry,
+  type CloudHypervisorCleanupHandle,
+} from './cleanup-registry';
 import { CloudHypervisorVmmIdentityManager } from './vmm-identity';
 import { CloudHypervisorEmptyNetworkNamespace } from './network-namespace';
 import {
@@ -251,6 +254,14 @@ export class CloudHypervisorManager {
       runId,
       this.workloadProfile.identity,
     );
+  }
+
+  adoptPreRegisteredCleanupRecord(cleanupRecord: CloudHypervisorCleanupHandle): void {
+    if (this.state.cleanupRecord) {
+      throw new Error('Cloud Hypervisor cleanup record is already registered');
+    }
+    this.state.cleanupRecord = cleanupRecord;
+    this.state.artifactSnapshotCaptured = true;
   }
 
   async start(): Promise<CloudHypervisorApiClient> {

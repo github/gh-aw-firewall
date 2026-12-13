@@ -15,6 +15,9 @@ import (
 )
 
 func runServer() error {
+	if err := os.WriteFile("/proc/sys/net/ipv4/ip_unprivileged_port_start", []byte("0"), 0644); err != nil {
+		return fmt.Errorf("allow unprivileged server ports: %w", err)
+	}
 	disk, err := os.Open(serverDisk)
 	if err != nil {
 		return err
@@ -42,6 +45,11 @@ func runServer() error {
 		return err
 	}
 	defer listener.Close()
+	shutdownListener, err := listenVsock(5002)
+	if err != nil {
+		return err
+	}
+	defer shutdownListener.Close()
 	stops := make(chan os.Signal, 1)
 	signal.Notify(stops, syscall.SIGTERM, syscall.SIGINT, syscall.SIGPWR)
 	defer signal.Stop(stops)
@@ -56,11 +64,39 @@ func runServer() error {
 	go func() { done <- reapServer(cmd.Process.Pid) }()
 	failed := make(chan error, 1)
 	go func() { failed <- relayServer(listener, c.Port) }()
+	shutdowns := make(chan *os.File, 1)
+	go func() {
+		for {
+			connection, err := shutdownListener.Accept()
+			if err != nil {
+				return
+			}
+			var command [9]byte
+			if _, err := io.ReadFull(connection, command[:]); err == nil && string(command[:]) == "SHUTDOWN\n" {
+				shutdowns <- connection
+				return
+			}
+			connection.Close()
+		}
+	}()
 	select {
 	case err := <-done:
 		return err
 	case err := <-failed:
 		return err
+	case connection := <-shutdowns:
+		defer connection.Close()
+		syscall.Kill(-cmd.Process.Pid, serverStopSignal(c.StopSignal))
+		select {
+		case err := <-done:
+			_, _ = connection.Write([]byte("OK\n"))
+			return err
+		case <-time.After(cancelGrace):
+			syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			err := <-done
+			_, _ = connection.Write([]byte("OK\n"))
+			return err
+		}
 	case <-stops:
 		syscall.Kill(-cmd.Process.Pid, serverStopSignal(c.StopSignal))
 	}
@@ -78,18 +114,68 @@ func serverStopSignal(value string) syscall.Signal {
 		return syscall.Signal(n)
 	}
 	switch strings.TrimPrefix(strings.ToUpper(value), "SIG") {
+	case "ABRT":
+		return syscall.SIGABRT
+	case "ALRM":
+		return syscall.SIGALRM
+	case "BUS":
+		return syscall.SIGBUS
+	case "CHLD", "CLD":
+		return syscall.SIGCHLD
+	case "CONT":
+		return syscall.SIGCONT
+	case "FPE":
+		return syscall.SIGFPE
+	case "ILL":
+		return syscall.SIGILL
 	case "INT":
 		return syscall.SIGINT
+	case "IO":
+		return syscall.SIGIO
+	case "PIPE":
+		return syscall.SIGPIPE
+	case "POLL":
+		return syscall.SIGPOLL
+	case "PROF":
+		return syscall.SIGPROF
+	case "PWR":
+		return syscall.SIGPWR
 	case "QUIT":
 		return syscall.SIGQUIT
+	case "SEGV":
+		return syscall.SIGSEGV
+	case "STKFLT":
+		return syscall.SIGSTKFLT
+	case "STOP":
+		return syscall.SIGSTOP
+	case "SYS":
+		return syscall.SIGSYS
+	case "TRAP":
+		return syscall.SIGTRAP
+	case "TSTP":
+		return syscall.SIGTSTP
+	case "TTIN":
+		return syscall.SIGTTIN
+	case "TTOU":
+		return syscall.SIGTTOU
+	case "URG":
+		return syscall.SIGURG
 	case "HUP":
 		return syscall.SIGHUP
 	case "USR1":
 		return syscall.SIGUSR1
 	case "USR2":
 		return syscall.SIGUSR2
+	case "VTALRM":
+		return syscall.SIGVTALRM
 	case "KILL":
 		return syscall.SIGKILL
+	case "WINCH":
+		return syscall.SIGWINCH
+	case "XCPU":
+		return syscall.SIGXCPU
+	case "XFSZ":
+		return syscall.SIGXFSZ
 	default:
 		return syscall.SIGTERM
 	}
@@ -126,6 +212,11 @@ func relayServer(listener *vsockListener, port uint16) error {
 		if err != nil {
 			return err
 		}
+		timeout, err := readServerDeadline(client)
+		if err != nil {
+			client.Close()
+			continue
+		}
 		select {
 		case slots <- struct{}{}:
 			go func() {
@@ -136,7 +227,7 @@ func relayServer(listener *vsockListener, port uint16) error {
 					return
 				}
 				defer upstream.Close()
-				bridgeServer(client, upstream.(*net.TCPConn))
+				bridgeServer(client, upstream.(*net.TCPConn), timeout)
 			}()
 		default:
 			client.Close()
@@ -144,8 +235,36 @@ func relayServer(listener *vsockListener, port uint16) error {
 	}
 }
 
-func bridgeServer(client *os.File, upstream *net.TCPConn) {
+func readServerDeadline(client *os.File) (time.Duration, error) {
+	var line strings.Builder
+	var one [1]byte
+	for line.Len() < 32 {
+		if _, err := client.Read(one[:]); err != nil {
+			return 0, err
+		}
+		if one[0] == '\n' {
+			fields := strings.Fields(line.String())
+			if len(fields) != 2 || fields[0] != "AWF/1" {
+				return 0, errors.New("invalid server request deadline")
+			}
+			milliseconds, err := strconv.ParseInt(fields[1], 10, 32)
+			if err != nil || milliseconds < 1 || milliseconds > 24*60*60*1000 {
+				return 0, errors.New("invalid server request deadline")
+			}
+			return time.Duration(milliseconds) * time.Millisecond, nil
+		}
+		line.WriteByte(one[0])
+	}
+	return 0, errors.New("oversized server request deadline")
+}
+
+func bridgeServer(client *os.File, upstream *net.TCPConn, timeout time.Duration) {
 	// A request EOF is not cancellation: the response can arrive afterward.
+	timer := time.AfterFunc(timeout, func() {
+		client.Close()
+		upstream.Close()
+	})
+	defer timer.Stop()
 	sent := make(chan struct{})
 	go func() {
 		defer close(sent)
@@ -159,6 +278,7 @@ func bridgeServer(client *os.File, upstream *net.TCPConn) {
 		syscall.Shutdown(int(client.Fd()), syscall.SHUT_RDWR)
 	} else {
 		syscall.Shutdown(int(client.Fd()), syscall.SHUT_WR)
+		syscall.Shutdown(int(client.Fd()), syscall.SHUT_RD)
 	}
 	<-sent
 }

@@ -3909,19 +3909,23 @@ Use an eligible Linux x86-64 KVM runner with a local Docker daemon. AWF verifies
 the boot artifacts and fails closed; it never switches to Docker execution.
 
 Docker pulls and exports the pinned Linux/amd64 image **without starting it**.
-AWF attaches the export and execution metadata as a second read-only disk.
-Guest init unpacks the filesystem in guest RAM, remounts it read-only, brings
-up only loopback, and runs `Entrypoint` followed by `Cmd` with the image's
+AWF streams the export and execution metadata into a second read-only disk.
+Guest init unpacks the filesystem into a RAM-backed `tmpfs`, remounts it
+read-only, brings up only loopback, and runs `Entrypoint` followed by `Cmd` with the image's
 `Env`, `WorkingDir` and `User`. Omitted or root identities use 65534; use an
 explicit nonzero `UID:GID` to control both. The workload runs without Linux
 capabilities, with no new privileges and an `RLIMIT_NPROC` process limit.
 The VM has no NIC or host filesystem shares. The broker connects over vsock
 to a guest relay fixed to `127.0.0.1:<port>`.
 
-Set `memory_limit` to 256–8192 whole MiB including the guest OS and image.
-The image size, exported tar and each `tmpfs_limit` must individually fit
-within half that budget. Allow extra room for filesystem metadata and the
-running service. `cpu_limit` accepts 0.01–8 CPUs; AWF rounds up to whole
+Set `memory_limit` to 256–8192 whole MiB. The uncompressed image filesystem
+resides in guest RAM and must fit within half this limit; the remaining budget
+is shared by the guest OS, service, and writable mounts. Each `tmpfs_limit`
+must also individually fit within half the limit. Allow extra room for
+filesystem metadata and peak service use; larger images require a proportionally
+larger `memory_limit`. A block-backed guest root filesystem is a future
+optimization; until then, image size and service memory compete for VM RAM.
+`cpu_limit` accepts 0.01–8 CPUs; AWF rounds up to whole
 vCPUs and enforces the fractional quota on the VMM cgroup.
 
 For shared-kernel execution, explicitly select `docker` (runc). Only this
