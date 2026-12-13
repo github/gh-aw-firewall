@@ -149,67 +149,80 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
     workflow: job.workflow,
     run: { id: job.run_id, attempt: job.attempt },
   };
-  if (summary === null || summary === undefined || !validSummary(summary, job, level)) {
-    const echo = isRecord(summary) ? summary : {};
-    return Object.assign(receipt, {
-      generation: stringOrNull(echo.generation),
-      mode: stringOrNull(echo.mode),
-      scope: stringOrNull(echo.scope),
-      role: 'ordinary',
-      explore_allowed: false,
-      selected: ordinary,
-      ordinary,
-      would: null,
-      incumbent: null,
-      costs: {},
-      concurrency: null,
-      reason: summary === null || summary === undefined ? 'summary_missing' : 'invalid_evidence',
-    });
+  if (!validSummary(summary, job, level)) {
+    return ordinaryReceipt(receipt, summary, ordinary);
   }
 
-  const { mode, explore } = summary;
-  const failurePrice = PRICE[level === undefined ? summary.level : level];
-  const records = new Map(summary.pairs.map(entry => [entry.pair, entry]));
-  const position = new Map(rank.map((pair, index) => [pair, index]));
-  const incumbentBefore = summary.incumbent;
-  const allowed = explore.allowed === true && job.attempt === 1;
-  const concurrency = { turn: explore.turn, in_flight: explore.in_flight, capacity: null };
-  Object.assign(receipt, {
+  const ctx = selectionContext(summary, rank, job, price, level);
+  const decision = priceCandidates(ctx, chooseBaseline(ctx));
+  const want = chooseChallenger(ctx, decision);
+  const blockedReason = gateExplore(ctx, want);
+  return finish(receipt, ctx, decision, ordinary, want, blockedReason);
+}
+
+function ordinaryReceipt(receipt, summary, ordinary) {
+  const echo = isRecord(summary) ? summary : {};
+  return Object.assign(receipt, {
+    generation: stringOrNull(echo.generation),
+    mode: stringOrNull(echo.mode),
+    scope: stringOrNull(echo.scope),
+    role: 'ordinary',
+    explore_allowed: false,
+    selected: ordinary,
+    ordinary,
+    would: null,
+    incumbent: null,
+    costs: {},
+    concurrency: null,
+    reason: summary === null || summary === undefined ? 'summary_missing' : 'invalid_evidence',
+  });
+}
+
+function finish(receipt, ctx, decision, ordinary, want, blockedReason) {
+  const { summary, allowed, costs } = ctx;
+  const { mode, explore, incumbent: before } = summary;
+  const { baseline, provisional, switched } = decision;
+  const after = provisional ? before : baseline;
+  const test = want !== null && blockedReason === null;
+  const selected = test ? want : baseline;
+  const observe = mode === 'observe';
+  let reason = blockedReason;
+  if (want === null) {
+    reason = switched ? 'incumbent_switched' : after !== before ? 'incumbent_chosen' : 'no_challenger';
+  } else if (test) {
+    reason = 'challenger_hopeful_clears_need';
+  }
+  const costRecord = {};
+  for (const [pair, [credits, basis]] of costs) costRecord[pair] = { credits, basis };
+  return Object.assign(receipt, {
     generation: summary.generation,
     mode,
     scope: summary.scope,
     explore_allowed: allowed,
+    role: observe ? 'observe' : test ? 'test' : 'serve',
+    selected: observe ? ordinary : selected,
+    ordinary,
+    would: observe ? selected : null,
+    incumbent: { before, after: observe ? before : after },
+    costs: costRecord,
+    concurrency: { turn: explore.turn, in_flight: explore.in_flight, capacity: want === null ? null : 1 },
+    reason,
   });
+}
 
-  const runsOf = pair => records.get(pair)?.runs ?? 0;
+function selectionContext(summary, rank, job, price, level) {
+  const failurePrice = PRICE[level === undefined ? summary.level : level];
+  const records = new Map(summary.pairs.map(entry => [entry.pair, entry]));
+  const position = new Map(rank.map((pair, index) => [pair, index]));
+  const allowed = summary.explore.allowed === true && job.attempt === 1;
   const canBeIncumbent = pair => {
     const entry = records.get(pair);
     return Boolean(entry && entry.wins > 0 && entry.last_ok !== false);
   };
-  const ratesOf = pair => {
+  const keyOf = (pair, credits, hopeful) => {
     const entry = records.get(pair);
-    const wins = entry ? entry.wins : 0;
-    const losses = entry ? entry.losses : 0;
-    return [rate(wins, losses, false), rate(wins, losses, true)];
-  };
-  const keyOf = (pair, credits, hopeful) =>
-    [score(credits, ratesOf(pair)[hopeful ? 1 : 0], failurePrice), position.get(pair) ?? position.size, pair];
-
-  const finish = (role, selected, reason, incumbentAfter, costs) => {
-    if (mode === 'observe') {
-      Object.assign(receipt, {
-        role: 'observe', selected: ordinary, ordinary, would: selected,
-        incumbent: { before: incumbentBefore, after: incumbentBefore },
-      });
-    } else {
-      Object.assign(receipt, {
-        role, selected, ordinary, would: null,
-        incumbent: { before: incumbentBefore, after: incumbentAfter },
-      });
-    }
-    const costRecord = {};
-    for (const [pair, [credits, basis]] of costs) costRecord[pair] = { credits, basis };
-    return Object.assign(receipt, { costs: costRecord, concurrency, reason });
+    const p = rate(entry?.wins ?? 0, entry?.losses ?? 0, hopeful);
+    return [score(credits, p, failurePrice), position.get(pair) ?? position.size, pair];
   };
 
   const measured = pair => {
@@ -236,49 +249,53 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
     return [estimate, 'estimated'];
   };
 
-  let baseline = rank.includes(incumbentBefore) ? incumbentBefore : null;
-  let provisional = false;
-  if (baseline === null) {
-    const promotable = rank.filter(canBeIncumbent);
-    if (promotable.length > 0) {
-      const priced = promotable.filter(pair => measured(pair));
-      baseline = priced.length > 0
-        ? argmin(priced, pair => keyOf(pair, measured(pair)[0], false))
-        : promotable[0];
-    } else {
-      baseline = rank[0];
-      provisional = true;
+  return { summary, rank, job, allowed, records, costs: new Map(), canBeIncumbent, keyOf, measured, costWith };
+}
+
+function chooseBaseline({ summary, rank, canBeIncumbent, measured, keyOf }) {
+  const { incumbent } = summary;
+  if (rank.includes(incumbent)) return { baseline: incumbent, provisional: false };
+
+  const promotable = rank.filter(canBeIncumbent);
+  if (promotable.length === 0) return { baseline: rank[0], provisional: true };
+  const priced = promotable.filter(pair => measured(pair));
+  const baseline = priced.length > 0
+    ? argmin(priced, pair => keyOf(pair, measured(pair)[0], false))
+    : promotable[0];
+  return { baseline, provisional: false };
+}
+
+function priceCandidates(ctx, { baseline, provisional }) {
+  const { rank, records, costs, canBeIncumbent, costWith, keyOf } = ctx;
+  const baselineCost = costWith(baseline, baseline, provisional);
+  const current = { baseline, baselineCost, provisional, switched: false };
+  if (!baselineCost) return current;
+  costs.set(baseline, baselineCost);
+  if (provisional) return current;
+
+  const tried = [];
+  for (const pair of rank) {
+    if (pair === baseline || !records.get(pair)?.runs || !canBeIncumbent(pair)) continue;
+    const cost = costWith(pair, baseline);
+    if (cost) {
+      costs.set(pair, cost);
+      tried.push(pair);
     }
   }
-
-  let switched = false;
-  const costs = new Map();
-  let baselineCost = costWith(baseline, baseline, provisional);
-  if (baselineCost) {
-    costs.set(baseline, baselineCost);
-    if (!provisional) {
-      const tried = new Map();
-      for (const pair of rank) {
-        if (pair === baseline || runsOf(pair) === 0 || !canBeIncumbent(pair)) continue;
-        const cost = costWith(pair, baseline);
-        if (cost) tried.set(pair, cost);
-      }
-      for (const [pair, cost] of tried) costs.set(pair, cost);
-      if (tried.size > 0) {
-        const best = argmin(tried.keys(), pair => keyOf(pair, tried.get(pair)[0], false));
-        if (keyOf(best, tried.get(best)[0], false)[0] < keyOf(baseline, baselineCost[0], true)[0]) {
-          baseline = best;
-          switched = true;
-          // A pair that won on an estimate but cannot price itself keeps the estimate it won with.
-          baselineCost = costWith(baseline, baseline) ?? tried.get(best);
-          costs.set(baseline, baselineCost);
-        }
-      }
-    }
+  if (tried.length === 0) return current;
+  const expectedKey = pair => keyOf(pair, costs.get(pair)[0], false);
+  const best = argmin(tried, expectedKey);
+  if (expectedKey(best)[0] < keyOf(baseline, baselineCost[0], true)[0]) {
+    // A pair that won on an estimate but cannot price itself keeps the estimate it won with.
+    const bestCost = costWith(best, best) ?? costs.get(best);
+    costs.set(best, bestCost);
+    return { baseline: best, baselineCost: bestCost, provisional, switched: true };
   }
+  return current;
+}
 
-  const incumbentAfter = provisional ? incumbentBefore : baseline;
-
+function chooseChallenger(ctx, { baseline, baselineCost, provisional }) {
+  const { rank, records, costs, costWith, keyOf } = ctx;
   const baselineRecord = baseline === undefined ? undefined : records.get(baseline);
   const failedUnpriceableProvisional = provisional && !baselineCost &&
     Boolean(baselineRecord && (baselineRecord.last_ok === false || baselineRecord.losses > 0));
@@ -317,18 +334,17 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
     }
   }
 
-  if (want === null) {
-    const reason = switched ? 'incumbent_switched' : incumbentAfter !== incumbentBefore ? 'incumbent_chosen' : 'no_challenger';
-    return finish('serve', baseline, reason, incumbentAfter, costs);
-  }
-  concurrency.capacity = 1;
+  return want;
+}
+
+function gateExplore({ summary, job, allowed }, want) {
+  if (want === null) return null;
+  const { mode, explore } = summary;
   // Observe mode reports what live mode would run, so its denial counts as permission here.
   const permitted = allowed || (mode === 'observe' && explore.reason === 'observe' && job.attempt === 1);
-  let blockedReason = null;
-  if (!permitted) blockedReason = job.attempt === 1 ? 'explore_denied' : 'attempt_not_first';
-  else if (!explore.turn || explore.in_flight !== 0) blockedReason = 'no_turn';
-  if (blockedReason !== null) return finish('serve', baseline, blockedReason, incumbentAfter, costs);
-  return finish('test', want, 'challenger_hopeful_clears_need', incumbentAfter, costs);
+  if (!permitted) return job.attempt === 1 ? 'explore_denied' : 'attempt_not_first';
+  if (!explore.turn || explore.in_flight !== 0) return 'no_turn';
+  return null;
 }
 
 module.exports = {
