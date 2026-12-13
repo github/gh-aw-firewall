@@ -115,6 +115,15 @@ describe('daily agent/runtime regression workflow', () => {
       .toBe(step('build', 'Upload shared AWF build').with?.name);
   });
 
+  it('packages the MCP modules needed to load the KVM server test without a checkout', () => {
+    const build = step('build', 'Build and package shared images and CLI').run!;
+    const archive = build.replace(/\\\n/g, ' ').split('\n').find(line => line.includes('tar -czf "$output/awf.tar.gz"'));
+    expect(archive?.split(/\s+/)).toEqual(expect.arrayContaining([
+      'containers/enclave/mcp-server/server-http.js',
+      'containers/enclave/mcp-server/tool-call-budget.js',
+    ]));
+  });
+
   it('builds the Cloud Hypervisor guest from source and shares one pinned NVX guest', () => {
     const build = step('build-cloud-hypervisor', 'Build and verify guest artifacts').run;
     expect(step('build', 'Build and package shared images and CLI').run)
