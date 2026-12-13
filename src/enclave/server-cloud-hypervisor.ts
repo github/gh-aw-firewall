@@ -7,7 +7,10 @@ import {
   createCloudHypervisorRunPaths,
   resolveCloudHypervisorManagerDependencies,
 } from '../cloud-hypervisor/manager';
-import { runCloudHypervisorPreflight, type CloudHypervisorHostToolPaths } from '../cloud-hypervisor/preflight';
+import {
+  runCloudHypervisorPreflight,
+  type CloudHypervisorNonDockerHostToolPaths,
+} from '../cloud-hypervisor/preflight';
 import type { CloudHypervisorRunPaths } from '../cloud-hypervisor/manager';
 import type { CloudHypervisorCleanupHandle } from '../cloud-hypervisor/cleanup-registry';
 import type { WrapperConfig } from '../types';
@@ -28,7 +31,7 @@ async function shutdownServerVsock(socketPath: string): Promise<void> {
 export async function startServerVm(
   config: WrapperConfig,
   runId: string,
-  arm: (tools: CloudHypervisorHostToolPaths) => Promise<void>,
+  arm: (tools: CloudHypervisorNonDockerHostToolPaths) => Promise<void>,
   stageServerDisk: (destination: string) => Promise<void>,
   checkActive: () => void,
 ) {
@@ -39,7 +42,7 @@ export async function startServerVm(
   }
   const { memoryMib, vcpuCount, cpuQuotaMilli } = serverResources(server);
   const dependencies = resolveCloudHypervisorManagerDependencies({ stageServerDisk });
-  const workloadIdentity = { kind: 'server-enclave' as const, ownerId: 'server', invocationId: runId };
+  const workloadIdentity = { kind: 'server-enclave' as const, ownerId: 'server' as const, invocationId: runId };
   let artifacts: Awaited<ReturnType<typeof runCloudHypervisorPreflight>> | undefined;
   let paths: CloudHypervisorRunPaths | undefined;
   let cleanupRecord: CloudHypervisorCleanupHandle | undefined;

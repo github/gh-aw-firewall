@@ -1,5 +1,5 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- Test fixture paths are scoped to a private directory. */
-import { mkdtemp, open, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, readFile, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Writable } from 'node:stream';
 import type { EnclaveServerExecutorConfig } from '../types/enclave-options';

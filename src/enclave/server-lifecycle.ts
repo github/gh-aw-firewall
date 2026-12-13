@@ -12,7 +12,7 @@ import { isLoopbackTcpDockerHostUri } from '../option-parsers';
 import type { WrapperConfig } from '../types';
 import type { EnclaveServerExecutorConfig } from '../types/enclave-options';
 import { readEnclaveRunId, type EnclavePaths } from './paths';
-import type { CloudHypervisorHostToolPaths } from '../cloud-hypervisor/preflight';
+import type { CloudHypervisorNonDockerHostToolPaths } from '../cloud-hypervisor/preflight';
 import { startServerVm } from './server-cloud-hypervisor';
 import { stageServerImage } from './server-oci';
 import { validateEnclaveServer } from './preflight-server';
@@ -193,7 +193,7 @@ async function startExpiryWatchdog(
   runId: string,
   expiresAt: number,
   target: DockerTarget,
-  tools?: CloudHypervisorHostToolPaths,
+  tools?: CloudHypervisorNonDockerHostToolPaths,
 ): Promise<ChildProcess> {
   const seconds = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
   const watchdogScript = `
@@ -514,7 +514,7 @@ export async function startServerEnclave(config: WrapperConfig, paths: EnclavePa
     if (stopping || Date.now() >= expiresAt) throw new Error('Server enclave TTL expired during startup');
     if (watchdog) assertExpiryWatchdogRunning(watchdog);
   };
-  const arm = async (tools?: CloudHypervisorHostToolPaths) => {
+  const arm = async (tools?: CloudHypervisorNonDockerHostToolPaths) => {
     watchdog = await startExpiryWatchdog(runId, expiresAt, target!, tools);
     watchdog.once('exit', () => {
       if (Date.now() < expiresAt && !stopping) {

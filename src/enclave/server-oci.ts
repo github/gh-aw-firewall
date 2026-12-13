@@ -139,6 +139,7 @@ export async function stageServerImage(
       await removeStagingContainers(docker, labels);
       throw new Error('Invalid server staging container ID');
     }
+    let exportError: unknown;
     try {
       const output = new PassThrough();
       const exported = bounded(() => docker(['export', id], output), remaining(deadline));
@@ -164,14 +165,16 @@ export async function stageServerImage(
         await exported.catch(() => undefined);
         throw error;
       }
-    } finally {
-      try {
-        await bounded(() => docker(['rm', '-fv', id]), 5000);
-      } catch (error) {
-        await removeStagingContainers(docker, labels);
-        throw error;
-      }
+    } catch (error) {
+      exportError = error;
     }
+    try {
+      await bounded(() => docker(['rm', '-fv', id]), 5000);
+    } catch (error) {
+      await removeStagingContainers(docker, labels);
+      if (exportError === undefined) throw error;
+    }
+    if (exportError !== undefined) throw exportError;
     /* eslint-disable security/detect-non-literal-fs-filename -- Only host-owned destination and private mkdtemp paths. */
     const { size } = await stat(raw);
     if (!size || size > maxBytes + header.length + 511) throw new Error('Server export outside VM staging limit');

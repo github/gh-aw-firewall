@@ -36,7 +36,7 @@ describe('connectServerVsock', () => {
     const [peer] = await connected;
     let received = '';
     const requestReceived = new Promise<string>(resolve => {
-      peer.on('data', chunk => {
+      peer.on('data', (chunk: Buffer) => {
         received += chunk.toString();
         if (received.includes('GET /items HTTP/1.1\r\n')) resolve(received);
       });

@@ -72,7 +72,7 @@ export interface CloudHypervisorPreflightDependencies extends CloudHypervisorArt
   onArtifactSnapshotDirectoryCreated?: (
     directory: string,
     cloudHypervisorBinary: string,
-    tools: CloudHypervisorHostToolPaths,
+    tools: CloudHypervisorNonDockerHostToolPaths,
   ) => Promise<void>;
   platform: NodeJS.Platform;
   arch: string;
@@ -133,6 +133,8 @@ export type CloudHypervisorHostToolPaths = Readonly<{
   useradd: string;
   userdel: string;
 }>;
+
+export type CloudHypervisorNonDockerHostToolPaths = Omit<CloudHypervisorHostToolPaths, 'docker'>;
 
 const defaultDependencies: CloudHypervisorPreflightDependencies = {
   ...defaultHostPolicyDependencies,
