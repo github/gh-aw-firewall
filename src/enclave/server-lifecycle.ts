@@ -21,7 +21,7 @@ import {
   ServerHttpBroker, ServerHttpBrokerError, type ServerHttpBrokerErrorReason, type ServerHttpConnectResult,
 } from './server-http';
 
-const active = new Map<string, () => Promise<void>>();
+const active = new Map<string, { stop: () => Promise<void>; ready: (config: WrapperConfig) => boolean }>();
 const relay = '/busybox';
 const serverLabel = 'awf.enclave.server';
 const expiryLabel = 'awf.enclave.expires-at';
@@ -568,7 +568,13 @@ export async function startServerEnclave(config: WrapperConfig, paths: EnclavePa
     writeMetadata(paths, metadata);
     return id;
   })();
-  active.set(config.workDir, stop);
+  active.set(config.workDir, {
+    stop,
+    ready: candidate => {
+      checkActive();
+      return candidate.enclaves?.server === server && socket?.listening === true;
+    },
+  });
   timer = setTimeout(() => {
     void stop().catch(() => logger.error('Server enclave TTL cleanup failed'));
   }, Math.max(0, expiresAt - Date.now()));
@@ -618,6 +624,10 @@ export async function startServerEnclave(config: WrapperConfig, paths: EnclavePa
   }
 }
 
+export function assertServerEnclaveReady(config: WrapperConfig): void {
+  if (!active.get(config.workDir)?.ready(config)) throw new Error('Server enclave is not ready');
+}
+
 export async function stopServerEnclave(config: WrapperConfig): Promise<void> {
-  await active.get(config.workDir)?.();
+  await active.get(config.workDir)?.stop();
 }

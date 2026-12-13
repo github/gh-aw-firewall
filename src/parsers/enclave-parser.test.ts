@@ -23,7 +23,7 @@ describe('normalizeEnclavesConfig', () => {
     healthcheck: '/healthz',
   };
 
-  it('normalizes server controls without inheriting the primary runtime or staging repos', () => {
+  it('normalizes default Cloud Hypervisor server controls without staging repos', () => {
     const config = normalizeEnclavesConfig([{
       server: {
         ...server,
@@ -37,7 +37,7 @@ describe('normalizeEnclavesConfig', () => {
         },
       },
       timeout: 200,
-    }], { primaryRuntime: 'docker' });
+    }], { primaryRuntime: 'cloud-hypervisor' });
     expect(config).toMatchObject({
       enabled: true,
       privateRepos: [],
@@ -49,6 +49,14 @@ describe('normalizeEnclavesConfig', () => {
         maxRequestBytes: 1024, maxResponseBytes: 8192, requestsPerSecond: 5, requestTimeoutMs: 3000,
       },
     });
+  });
+
+  it('requires the primary to match the default or explicit server backend', () => {
+    expect(() => normalizeEnclavesConfig([{ server }], {})).toThrow(/server backend.*primary backend "docker"/);
+    const docker = { server: { ...server, runtime: 'docker' as const } };
+    expect(normalizeEnclavesConfig([docker], {})?.server?.runtime).toBe('docker');
+    expect(() => normalizeEnclavesConfig([docker], { primaryRuntime: 'cloud-hypervisor' }))
+      .toThrow(/server backend.*primary backend "cloud-hypervisor"/);
   });
 
   it.each([
@@ -120,13 +128,13 @@ describe('normalizeEnclavesConfig', () => {
     expect(config?.executors.agent.enabled).toBe(false);
   });
 
-  it('preserves an explicitly selected VM agent under a Docker primary', () => {
+  it('preserves an explicitly selected VM agent under a matching primary', () => {
     const config = normalizeEnclavesConfig([{
       agent: { model: 'gpt-5', tools: { github: {
         allowed: ['issue_read'], allowedRepos: [repository.repo],
       } } },
       runtime: 'cloud-hypervisor', repos: [repository],
-    }], { primaryRuntime: 'docker' });
+    }], { primaryRuntime: 'cloud-hypervisor' });
     expect(config?.executors.agent.runtime).toBe('cloud-hypervisor');
     expect(config?.executors.agent.tools?.github?.allowed).toEqual(['issue_read']);
     expect(config?.executors.script.enabled).toBe(false);

@@ -202,6 +202,7 @@ describe('prepareEnclaves fail-closed preflight', () => {
   it('fails server VM preflight without staging seeds or retrying with a shared kernel', async () => {
     const image = `ghcr.io/example/service@sha256:${'b'.repeat(64)}`;
     const wrapper = config(workDir, [{ server: { image, port: 3000, healthcheck: '/health' } }]);
+    wrapper.containerRuntime = 'cloud-hypervisor';
     wrapper.cloudHypervisor = makeCloudHypervisorPreviewConfig();
     const preflight = jest.spyOn(vmPreflight, 'runCloudHypervisorPreflight')
       .mockRejectedValueOnce(new Error('/dev/kvm unavailable'));
@@ -213,7 +214,7 @@ describe('prepareEnclaves fail-closed preflight', () => {
     try {
       await expect(prepareEnclaves(wrapper, {
         env: enclaveEnv({ GH_TOKEN: undefined }),
-        assertPrimaryAvailable: async () => undefined,
+        assertCloudHypervisorPrimaryPreflight: async () => undefined,
         gitRunner: clone,
       })).rejects.toThrow('/dev/kvm unavailable');
       expect(preflight).toHaveBeenCalledWith(

@@ -11,6 +11,7 @@ import {
 } from './server-lifecycle';
 import { normalizeEnclavesConfig } from '../parsers/enclave-parser';
 import * as serverVm from './server-cloud-hypervisor';
+import { assertCloudHypervisorEnclaveLifecycleReady } from './cloud-hypervisor-lifecycle';
 
 const containerId = 'a'.repeat(64);
 const requestBroker = jest.fn();
@@ -207,10 +208,13 @@ describe('server enclave lifecycle', () => {
     it('shares readiness and broker handling but uses only the VM transport', async () => {
       const vm = { connect: jest.fn(), stop: jest.fn(async () => undefined) };
       jest.spyOn(serverVm, 'startServerVm').mockResolvedValue(vm);
+      await expect(assertCloudHypervisorEnclaveLifecycleReady(config)).rejects.toThrow(/not ready/);
       await startServerEnclave(config, paths);
+      await expect(assertCloudHypervisorEnclaveLifecycleReady(config)).resolves.toBeUndefined();
       expect(jest.requireMock('./server-http').ServerHttpBroker).toHaveBeenCalledWith(config.enclaves!.server, vm.connect);
       expect(execa.mock.calls.some(([, args]) => args.includes('create') || args.includes('start'))).toBe(false);
       await stopServerEnclave(config);
+      await expect(assertCloudHypervisorEnclaveLifecycleReady(config)).rejects.toThrow(/not ready/);
       expect(vm.stop).toHaveBeenCalledTimes(1);
       expect(fs.existsSync(path.join(paths.hostExecutorDir, 'http.sock'))).toBe(false);
     });

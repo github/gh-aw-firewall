@@ -15,7 +15,7 @@ import {
   isCloudHypervisorConformanceAcceptanceWorkflow,
   isCloudHypervisorDailyRegressionWorkflow,
 } from './cloud-hypervisor-conformance-acceptance';
-import { validateRunSandboxBackend } from './run-backend';
+import { isStandaloneCloudHypervisorServer, validateRunSandboxBackend } from './run-backend';
 import { validateEnclaveExecutors, type ValidateEnclavesOptions } from './preflight-executors';
 import { validateEnclaveServer } from './preflight-server';
 
@@ -59,6 +59,7 @@ export function validateEnclavesConfig(
   if (
     config.enclaves?.enabled
     && config.containerRuntime === 'cloud-hypervisor'
+    && !isStandaloneCloudHypervisorServer(config.enclaves)
     && !isCloudHypervisorScriptAcceptanceWorkflow(config)
     && !isCloudHypervisorAgentAcceptanceWorkflow(config)
     && !isCloudHypervisorConformanceAcceptanceWorkflow(config)
