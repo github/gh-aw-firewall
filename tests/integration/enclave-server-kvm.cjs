@@ -117,6 +117,19 @@ test('CLI runs primary and HTTP server in separate VMs behind the gateway', { sk
   const identity = `gh-aw-server-${randomBytes(16).toString('hex')}`;
   const gatewayKey = randomBytes(36).toString('base64url');
   const capability = randomBytes(32).toString('hex');
+  const guestRequest = [
+    'import http.client,json,os',
+    `conn=http.client.HTTPConnection("${live.GATEWAY_CONTAINER}",8080,timeout=15)`,
+    'payload=json.dumps({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"enclave_http_request","arguments":{"path":"/isolation"}}})',
+    'conn.request("POST","/mcp/awf-enclave",payload,{"content-type":"application/json"})',
+    'response=conn.getresponse(); assert response.status == 404; response.read(); conn.close()',
+    `conn=http.client.HTTPConnection("${live.GATEWAY_CONTAINER}",8080,timeout=15)`,
+    'conn.request("POST","/mcp/awf-enclave",payload,{"content-type":"application/json","authorization":os.environ["MCP_GATEWAY_API_KEY"]})',
+    'response=conn.getresponse(); assert response.status == 200',
+    'result=json.loads(response.read()); assert result["jsonrpc"] == "2.0" and result["id"] == 1',
+    'content=result["result"]["structuredContent"]; assert content["body"] == "ok"',
+    `assert content["receipt"]["image"] == ${JSON.stringify(image)}`,
+  ].join('; ');
   const sockets = () => fs.globSync(join(CLOUD_HYPERVISOR_RUN_ROOT, '**/api.socket'));
   let gatewayStarted = false;
   let awf;
@@ -135,9 +148,9 @@ test('CLI runs primary and HTTP server in separate VMs behind the gateway', { sk
     }));
     awf = live.spawnAwf([
       require.resolve('../../dist/cli.js'), '--config', configPath, '--skip-pull', '--image-tag', 'latest',
-      '--work-dir', join(root, 'work'), '--agent-timeout', '6', '--',
+      '--work-dir', join(root, 'work'), '--agent-timeout', '6', '--env', `MCP_GATEWAY_API_KEY=${gatewayKey}`, '--',
       'set -eu; test ! -S /run/awf-server/http.sock; test ! -e /state; '
-        + 'test -z "${AWF_ENCLAVE_MCP_CAPABILITY:-}"; echo primary-ready; '
+        + `test -z "\${AWF_ENCLAVE_MCP_CAPABILITY:-}"; python3 -c '${guestRequest}'; echo primary-ready; `
         + 'while [ ! -f /workspace/stop ]; do sleep 1; done',
     ], {
       ...process.env, GITHUB_WORKSPACE: workspace,
@@ -175,11 +188,6 @@ test('CLI runs primary and HTTP server in separate VMs behind the gateway', { sk
     assert.deepEqual(isolated.config.net ?? [], []);
     assert.deepEqual(isolated.config.fs ?? [], []);
     assert.notEqual(isolated.config.vsock.socket, primary.config.vsock.socket);
-    const result = await live.requestMcp(endpoint, gatewayKey, 1, 'tools/call', {
-      name: 'enclave_http_request', arguments: { path: '/isolation' },
-    }, undefined, 15_000);
-    assert.equal(result.result.structuredContent.body, 'ok');
-    assert.equal(result.result.structuredContent.receipt.image, image);
     fs.writeFileSync(join(workspace, 'stop'), '');
     await live.stopAwf(awf);
     assert.equal(awf.exitCode, 0);

@@ -218,6 +218,22 @@ describe('server enclave lifecycle', () => {
       expect(vm.stop).toHaveBeenCalledTimes(1);
       expect(fs.existsSync(path.join(paths.hostExecutorDir, 'http.sock'))).toBe(false);
     });
+
+    it('rejects readiness when the VM service stops responding or stops during the probe', async () => {
+      const vm = { connect: jest.fn(), stop: jest.fn(async () => undefined) };
+      jest.spyOn(serverVm, 'startServerVm').mockResolvedValue(vm);
+      await startServerEnclave(config, paths);
+      const Broker = jest.requireMock('./server-http').ServerHttpBroker as jest.Mock;
+      const healthy = Broker.mock.results[Broker.mock.results.length - 1].value.healthy as jest.Mock;
+      healthy.mockResolvedValueOnce(false);
+      await expect(assertCloudHypervisorEnclaveLifecycleReady(config)).rejects.toThrow(/not ready/);
+      const probe = deferred<boolean>();
+      healthy.mockReturnValueOnce(probe.promise);
+      const ready = assertCloudHypervisorEnclaveLifecycleReady(config);
+      await stopServerEnclave(config);
+      probe.resolve(true);
+      await expect(ready).rejects.toThrow();
+    });
   });
 
   it('persists expiry metadata, pins the selected local endpoint, and runs a watchdog before create', async () => {
