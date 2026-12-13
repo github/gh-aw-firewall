@@ -49,6 +49,8 @@ describe('adaptive selection oracle vectors', () => {
       summary: vector.summary, rank: vector.rank, job: vector.job, price: priceFrom(vectors.tariffs),
     });
     expectSame(receipt, vector.receipt);
+    // The persisted JSONL also preserves field and candidate cost order.
+    expect(JSON.stringify(receipt)).toBe(JSON.stringify(vector.receipt));
   });
 
   it('uses only the documented reasons, and the vectors use each one', () => {
