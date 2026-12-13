@@ -83,7 +83,8 @@ jobs:
           docker save "${images[@]}" | gzip -1 > "$output/images.tar.gz"
           tar -czf "$output/awf.tar.gz" dist node_modules \
             tests/fixtures/enclave-server tests/integration/enclave-server-kvm.{sh,cjs} \
-            containers/enclave/mcp-server/server-http.js
+            containers/enclave/mcp-server/server-http.js \
+            containers/enclave/mcp-server/tool-call-budget.js
           printf '%s\n' "$sha" > "$output/source-sha.txt"
           (cd "$output" && sha256sum awf.tar.gz images.tar.gz source-sha.txt > SHA256SUMS)
       - name: Upload shared AWF build
