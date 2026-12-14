@@ -1,5 +1,6 @@
 import { logger } from '../logger';
 import { loadAwfConfig } from '../config-file';
+import { applyActionsDefaults } from './actions-defaults';
 import { mapAwfFileConfigToCliOptions } from '../config-mapper';
 import { applyConfigOptionsInPlaceWithCliPrecedence } from '../config-precedence';
 import { validateDomainOrPattern } from '../domain-validation';
@@ -64,6 +65,7 @@ export function applyConfigFilePrecedence(
         [optionName, ...(CLI_OPTION_ALIASES[optionName] ?? [])]
           .some(name => getOptionValueSource(name) === 'cli')
     );
+    if (fileConfig.runner?.actions) applyActionsDefaults(options, fileConfig.runner.actions);
   } catch (error) {
     const source = options.config ? '--config' : 'AWF_CONFIG';
     logger.error(`Error loading ${source}: ${error instanceof Error ? error.message : String(error)}`);

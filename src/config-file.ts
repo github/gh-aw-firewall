@@ -281,6 +281,12 @@ export interface AwfFileConfig {
     type?: 'github.com' | 'ghes' | 'ghec' | 'ghec-self-hosted';
   };
   runner?: {
+    actions?: {
+      workspaceAsWorkdir?: boolean;
+      runtimeDirectory?: string;
+      arcDindChroot?: boolean;
+      requireToolCache?: boolean;
+    };
     topology?: 'standard' | 'arc-dind';
     sysrootImage?: string;
   };
