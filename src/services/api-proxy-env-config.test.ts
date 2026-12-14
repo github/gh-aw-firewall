@@ -10,6 +10,9 @@ import { buildAgentCredentialEnv } from './api-proxy-credential-env';
 import { buildOpenAiCredentialEnv } from './credentials/openai-credential-env';
 import { buildAnthropicCredentialEnv } from './credentials/anthropic-credential-env';
 import { OIDC_AUTH_ENV_VARS } from '../api-proxy-env-constants';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock('execa', () => require('../test-helpers/mock-execa.test-utils').execaMockFactory());
@@ -722,6 +725,27 @@ describe('buildRateLimitEnv', () => {
 });
 
 describe('buildModelPolicyEnv', () => {
+  it('trims the host cyber program and honors empty explicit overrides', () => {
+    const key = 'AWF_OPENAI_CYBER_ACCESS_PROGRAM';
+    const previous = process.env[key];
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-cyber-env-'));
+    try {
+      process.env[key] = '  daybreak_blue  ';
+      const config = { ...baseConfig, workDir: '/tmp/awf-test' };
+      expect(buildModelPolicyEnv(config)[key]).toBe('daybreak_blue');
+      expect(buildModelPolicyEnv({ ...config, additionalEnv: { [key]: '' } })[key]).toBeUndefined();
+      const envFile = path.join(dir, 'env');
+      fs.writeFileSync(envFile, `${key}=\n`);
+      expect(buildModelPolicyEnv({ ...config, envFile })[key]).toBeUndefined();
+      expect(buildModelPolicyEnv({ ...config, envFile, additionalEnv: { [key]: 'daybreak_blue' } })[key])
+        .toBe('daybreak_blue');
+    } finally {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it.each(['daybreak_blue', 'unknown', ''])('forwards only the supported OpenAI cyber program (%s)', value => {
     const env = buildModelPolicyEnv({
       ...baseConfig, workDir: '/tmp/awf-test', additionalEnv: { AWF_OPENAI_CYBER_ACCESS_PROGRAM: value },

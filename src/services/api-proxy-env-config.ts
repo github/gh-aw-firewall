@@ -241,8 +241,7 @@ function buildModelPolicyEnv(config: WrapperConfig): Record<string, string> {
   const claudeHostedWebPolicy = normalizeClaudeHostedWebPolicy(config.claudeHostedWeb);
   const codexHostedWebPolicy = normalizeCodexHostedWebPolicy(config.codexHostedWeb);
   const geminiHostedWebPolicy = normalizeGeminiHostedWebPolicy(config.geminiHostedWeb);
-  const cyberProgram = getConfigEnvValue(config, 'AWF_OPENAI_CYBER_ACCESS_PROGRAM')
-    ?? process.env.AWF_OPENAI_CYBER_ACCESS_PROGRAM;
+  const cyberProgram = getConfigEnvValue({ ...config, envAll: true }, 'AWF_OPENAI_CYBER_ACCESS_PROGRAM');
 
   return {
     // Model alias configuration

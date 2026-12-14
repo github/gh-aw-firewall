@@ -27,12 +27,13 @@ const { bearerAuthHeaders } = require('./auth-headers');
 const { matchesTargetOrigin } = require('./cloud-oidc-init');
 
 function addDaybreakBlue(body, req) {
-  const path = req?.awfUpstreamPath || req?.url || '';
-  if (req?.method !== 'POST' || !/^\/v1\/responses\/?(?:\?|$)/.test(path)) return null;
+  const path = req?.url || '';
+  if (req?.method !== 'POST' || !/^\/(?:v1\/)?responses\/?(?:\?|$)/.test(path)) return null;
 
   let payload;
+  const text = body.toString('utf8');
   try {
-    payload = JSON.parse(body.toString('utf8'));
+    payload = JSON.parse(text);
   } catch {
     return null;
   }
@@ -41,8 +42,47 @@ function addDaybreakBlue(body, req) {
   if (programs !== undefined && (!programs || typeof programs !== 'object' ||
       Array.isArray(programs) || Object.hasOwn(programs, 'cyber'))) return null;
 
-  payload.access_programs = { ...programs, cyber: 'daybreak_blue' };
-  return Buffer.from(JSON.stringify(payload));
+  if (programs === undefined) {
+    const end = text.lastIndexOf('}');
+    return Buffer.from(`${text.slice(0, end)}${Object.keys(payload).length ? ',' : ''}"access_programs":{"cyber":"daybreak_blue"}${text.slice(end)}`);
+  }
+
+  // Find the final top-level access_programs value, respecting JSON strings
+  // and nested structures, without reserializing the client's numeric values.
+  let depth = 0;
+  let property = null;
+  let valueStart = -1;
+  let valueEnd = -1;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      const start = i++;
+      while (i < text.length) {
+        if (text[i] === '\\') i += 2;
+        else if (text[i] === '"') break;
+        else i++;
+      }
+      let next = i + 1;
+      while (next < text.length && /\s/.test(text[next])) next++;
+      if (depth === 1 && text[next] === ':') {
+        property = JSON.parse(text.slice(start, i + 1));
+      }
+    } else if (ch === '{' || ch === '[') {
+      if (depth === 1 && ch === '{' && property === 'access_programs') valueStart = i;
+      depth++;
+    } else if (ch === '}' || ch === ']') {
+      depth--;
+      if (depth === 1 && valueStart !== -1) {
+        valueEnd = i;
+        valueStart = -1;
+      }
+    } else if (ch === ',' && depth === 1) {
+      property = null;
+    }
+  }
+  if (valueEnd === -1) return null;
+  const prefix = Object.keys(programs).length ? ',' : '';
+  return Buffer.from(`${text.slice(0, valueEnd)}${prefix}"cyber":"daybreak_blue"${text.slice(valueEnd)}`);
 }
 
 /**
@@ -105,13 +145,18 @@ function createOpenAIAdapter(env, deps = {}) {
         apiKey,
         rawTarget,
         basePath,
-        bodyTransform: composeBodyTransforms(
-          bodyTransform,
-          composeBodyTransforms(
-            makeCodexHostedWebTransform(hostedWebPolicy),
-            env.AWF_OPENAI_CYBER_ACCESS_PROGRAM === 'daybreak_blue' ? addDaybreakBlue : null,
-          ),
-        ),
+        bodyTransform: composeBodyTransforms(bodyTransform, composeBodyTransforms(
+          makeCodexHostedWebTransform(hostedWebPolicy),
+          env.AWF_OPENAI_CYBER_ACCESS_PROGRAM === 'daybreak_blue'
+            ? (body, req) => {
+              if (req) {
+                req.awfOpenAIDaybreakBlue = true;
+                req.awfOpenAIDaybreakBasePath = basePath;
+              }
+              return null;
+            }
+            : null,
+        )),
       };
     },
     createHeaderBuilders: ({ apiKey }) => {
@@ -165,9 +210,10 @@ function createOpenAIAdapter(env, deps = {}) {
         /** Port 10000 always counts toward the startup validation latch. */
         participatesInValidation: true,
         _hostedWebPolicy: hostedWebPolicy,
+        _daybreakBlue: env.AWF_OPENAI_CYBER_ACCESS_PROGRAM === 'daybreak_blue',
       },
     }),
   });
 }
 
-module.exports = { createOpenAIAdapter };
+module.exports = { createOpenAIAdapter, addDaybreakBlue };
