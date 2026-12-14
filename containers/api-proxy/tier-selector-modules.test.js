@@ -3,6 +3,8 @@
 const validation = require('./tier-selector-validation');
 const ranking = require('./tier-selector-ranking');
 const proxyAuto = require('./tier-selector-proxy-auto');
+const { discoverSelectorCatalogue } = require('./tier-selector-discovery');
+const { selectWithRouterFallback } = require('./tier-selector-router');
 const { createRoutingError } = require('./routing-errors');
 const { hasActiveAiCreditsBudget, hasVerifiedFallbackPricing } = require('./model-admission');
 
@@ -31,6 +33,41 @@ test('the selector facade preserves its public API and re-exports the extracted 
     selectTierFallbackCandidates: ranking.selectTierFallbackCandidates,
     validateSelectModelRequest: validation.validateSelectModelRequest,
   });
+});
+
+test('discovery reuses the normalized snapshot until runtime metadata changes', async () => {
+  const adapter = { getReflectionInfo: () => ({ models_cache_key: 'custom' }) };
+  const cached = { custom: ['gpt-5'] };
+  const metadata = { openai: [] };
+  const discover = () => discoverSelectorCatalogue('openai', adapter, {
+    getProviderDiscoveryState: () => 'ready',
+    getCachedModels: () => cached,
+    getRoutingModelMetadata: () => metadata,
+  });
+  const first = await discover();
+  expect(first.status).toBe('ready');
+  expect((await discover()).catalogue).toBe(first.catalogue);
+  metadata.openai = [{ id: 'gpt-5' }];
+  expect((await discover()).catalogue).not.toBe(first.catalogue);
+});
+
+test('cancellation during routing releases the slot without returning a fallback', async () => {
+  const controller = new AbortController();
+  const release = jest.fn();
+  const choice = { id: 'one', model: 'openai/gpt-5', effort: 'medium' };
+  const result = await selectWithRouterFallback({
+    provider: 'openai',
+    pool: {
+      choices: [choice],
+      byId: { one: { choice, provider: 'openai', wireModel: 'gpt-5', protocol: 'responses' } },
+    },
+    objective: 'balanced',
+    signal: controller.signal,
+    tryAcquireRouterSlot: () => release,
+    routerClient: { route: async () => controller.abort() },
+  });
+  expect(result).toBeNull();
+  expect(release).toHaveBeenCalledTimes(1);
 });
 
 test('standalone validation wraps routing errors but preserves unrelated errors', () => {

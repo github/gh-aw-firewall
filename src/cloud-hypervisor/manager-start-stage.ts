@@ -20,7 +20,7 @@ export async function stageCloudHypervisorStart(
   network: CloudHypervisorStartNetwork,
   check: CloudHypervisorStartCheck,
 ): Promise<CloudHypervisorCgroup> {
-  const { config, workDir, dependencies, paths, workloadProfile } = context;
+  const { config, workDir, dependencies, paths, workloadProfile, state } = context;
   const { artifacts, cleanupRecord, identity, vmmIdentityManager } = resources;
   const { networkConfig, networkPlan } = network;
   const guestConfig = workloadProfile.guest;
@@ -49,12 +49,20 @@ export async function stageCloudHypervisorStart(
       },
     }, artifacts.tools, (source, destination) =>
       dependencies.copySparseFile(artifacts.tools.rsync, source, destination));
-    context.setRootfsPreparer(rootfsPreparer);
+    state.rootfsPreparer = rootfsPreparer;
     rootfsSource = await check('rootfs', () => rootfsPreparer.prepare());
   }
 
   await check('run-directory', () => prepareRunDirectory(dependencies, paths, identity));
   await cleanupRecord.captureRunDirectory();
+  if (workloadProfile.kind === 'server-enclave') {
+    if (!dependencies.stageServerDisk) throw new Error('Missing Cloud Hypervisor server disk provider');
+    const disk = path.join(paths.runDirectory, 'server.raw');
+    await dependencies.stageServerDisk(disk);
+    await dependencies.chmod(disk, 0o400);
+    await dependencies.chown(disk, identity.uid, identity.gid);
+    await vmmIdentityManager.validateOwnedPaths([disk]);
+  }
   const cgroup = dependencies.createCgroup(
     paths.cgroupPath,
     guestConfig?.enclaveResources
@@ -64,9 +72,12 @@ export async function stageCloudHypervisorStart(
           cpuQuotaMilli: guestConfig.enclaveResources.cpuQuotaMilli,
           writableStorageBytes: guestConfig.enclaveResources.writableStorageBytes,
         }
-      : { memoryMib: config.memoryMib, vcpuCount: config.vcpuCount },
+      : {
+          memoryMib: config.memoryMib, vcpuCount: config.vcpuCount,
+          ...(workloadProfile.kind === 'server-enclave' ? { cpuQuotaMilli: workloadProfile.cpuQuotaMilli } : {}),
+        },
   );
-  context.setCgroup(cgroup);
+  state.cgroup = cgroup;
   await check('cgroup', () => cgroup.setup());
   await cleanupRecord.captureCgroup();
   await check('kernel-stage', () => stageArtifact(dependencies, artifacts.kernelPath, paths.kernelPath, 0o400, identity));

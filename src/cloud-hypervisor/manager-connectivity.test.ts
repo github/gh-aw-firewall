@@ -1,7 +1,6 @@
 import { Writable } from 'stream';
 import type { MicrovmVsockClient } from '../microvm/vsock-client';
 import { CloudHypervisorManager } from './manager';
-import { CloudHypervisorGuestChannel } from './guest-execution';
 import { createScriptEnclaveCloudHypervisorProfile } from './workload-profile';
 
 import {
@@ -170,7 +169,9 @@ import {
     const manager = new CloudHypervisorManager(
       config(),
       '/tmp/awf',
-      dependencies(),
+      dependencies({
+        createVsockClient: jest.fn().mockReturnValue({ connect: jest.fn(), execute, shutdown: jest.fn() }),
+      }),
       'discard-output',
       createScriptEnclaveCloudHypervisorProfile({
         enclaveId: 'script-entry',
@@ -181,11 +182,10 @@ import {
         },
         exportPlan: enclaveExportPlan('script'),
       }),
+      undefined, undefined, true,
     );
-    const guest = new CloudHypervisorGuestChannel({
-      execute,
-    } as unknown as MicrovmVsockClient);
-    Object.assign(manager, { guest });
+    await manager.start();
+    await manager.startInstance();
 
     await manager.execute({
       requestId: 'request',
@@ -198,9 +198,9 @@ import {
       rawStderr: new Writable({ write: (_chunk, _encoding, done) => done() }),
     });
 
-    expect(execute).toHaveBeenCalledWith(expect.not.objectContaining({
-      rawStdout: expect.anything(),
-      rawStderr: expect.anything(),
-    }));
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute.mock.calls[0][0]).not.toHaveProperty('rawStdout');
+    expect(execute.mock.calls[0][0]).not.toHaveProperty('rawStderr');
+    await manager.stop();
   });
   });

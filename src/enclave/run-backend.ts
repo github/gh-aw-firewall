@@ -2,6 +2,11 @@ import type { EnclaveRuntime, EnclavesConfig } from '../types/enclave-options';
 
 type RunSandboxBackend = EnclaveRuntime | 'nvx';
 
+export function isStandaloneCloudHypervisorServer(enclaves: EnclavesConfig): boolean {
+  return enclaves.server?.enabled === true && enclaves.server.runtime === 'cloud-hypervisor'
+    && !enclaves.executors.script.enabled && !enclaves.executors.agent.enabled;
+}
+
 /** Default Docker execution is represented by an absent primary runtime. */
 export function resolveRunSandboxBackend(primaryRuntime?: string): RunSandboxBackend {
   if (primaryRuntime === undefined || primaryRuntime === 'docker' || primaryRuntime === 'runc') {
@@ -26,15 +31,10 @@ export function validateRunSandboxBackend(
   } catch (error) {
     return [error instanceof Error ? error.message : String(error)];
   }
-  const enabled = Object.values(enclaves.executors).filter((executor) => executor.enabled);
-  if (backend === 'docker'
-    && enclaves.executors.agent.enabled
-    && enclaves.executors.agent.runtime === 'cloud-hypervisor'
-    && enclaves.executors.agent.dynamic === undefined
-    && enabled.every((executor) => executor.runtime === 'cloud-hypervisor')) {
-    return [];
-  }
-  return Object.entries(enclaves.executors)
+  return Object.entries({
+    ...enclaves.executors,
+    ...(enclaves.server && { server: enclaves.server }),
+  })
     .filter(([, executor]) => executor.enabled && executor.runtime !== backend)
     .map(([kind, executor]) =>
       `Enclave ${kind} backend "${executor.runtime}" differs from primary backend "${backend}"; `

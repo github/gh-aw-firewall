@@ -69,6 +69,11 @@ export {
 export interface CloudHypervisorPreflightDependencies extends CloudHypervisorArtifactTrustDependencies {
   hostPreflightReporter?: HostPreflightReporter;
   onHostPreflight?: (progress: HostPreflightProgress) => void;
+  onArtifactSnapshotDirectoryCreated?: (
+    directory: string,
+    cloudHypervisorBinary: string,
+    tools: CloudHypervisorNonDockerHostToolPaths,
+  ) => Promise<void>;
   platform: NodeJS.Platform;
   arch: string;
   runVersion(binaryPath: string): Promise<string>;
@@ -76,10 +81,12 @@ export interface CloudHypervisorPreflightDependencies extends CloudHypervisorArt
   createArtifactSnapshot(
     sources: CloudHypervisorArtifactSnapshotSources,
     copySparseFile: (source: string, destination: string) => Promise<void>,
+    onDirectoryCreated?: (directory: string) => Promise<void>,
   ): Promise<CloudHypervisorArtifactSnapshot>;
   createCommonArtifactSnapshot(
     sources: CloudHypervisorCommonArtifactSnapshotSources,
     copySparseFile: (source: string, destination: string) => Promise<void>,
+    onDirectoryCreated?: (directory: string) => Promise<void>,
   ): Promise<CloudHypervisorCommonArtifactSnapshot>;
   copySparseFile(rsyncBinaryPath: string, source: string, destination: string): Promise<void>;
   removeArtifactSnapshot(directory: string): Promise<void>;
@@ -126,6 +133,8 @@ export type CloudHypervisorHostToolPaths = Readonly<{
   useradd: string;
   userdel: string;
 }>;
+
+export type CloudHypervisorNonDockerHostToolPaths = Omit<CloudHypervisorHostToolPaths, 'docker'>;
 
 const defaultDependencies: CloudHypervisorPreflightDependencies = {
   ...defaultHostPolicyDependencies,
@@ -295,6 +304,10 @@ async function runPreflight(
   const artifactConfig = { ...config, commonOnly };
   const virtiofsdBinary = await checkArtifactBinaryTrust(report, dependencies, artifactConfig);
   const hostTools = await resolvePreflightHostTools(report, dependencies);
+  if (overrides.onArtifactSnapshotDirectoryCreated) {
+    dependencies.onArtifactSnapshotDirectoryCreated = (directory, cloudHypervisorBinary) =>
+      overrides.onArtifactSnapshotDirectoryCreated!(directory, cloudHypervisorBinary, hostTools);
+  }
   const snapshot = await createPreflightArtifactSnapshot(
     report, dependencies, { ...artifactConfig, virtiofsdBinary, tools: hostTools },
   );

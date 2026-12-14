@@ -10,6 +10,7 @@
 
 const { parseBodyAsObject } = require('./body-utils');
 const { resolveModel } = require('./model-resolver');
+const { createCopilotRequestCompatibilityContext } = require('./model-candidate-selection');
 const { stripRedundantProviderPrefix } = require('./model-utils');
 const { splitModelParameters } = require('./model-parameters');
 const { rewriteProxyAutoBody } = require('./tier-model-selector');
@@ -47,10 +48,18 @@ function rewriteModelInBody(
   // Determine the requested model. If absent, try the default alias ("").
   const originalModel = typeof parsed.model === 'string' ? parsed.model : '';
 
-  const resolutionState = {
-    blocked: false,
-    ...(options.allowCopilotAutoAlias === true ? { allowCopilotAutoAlias: true } : {}),
-  };
+  const requestCompatibility = options.requestCompatibility ?? (provider === 'copilot'
+    ? createCopilotRequestCompatibilityContext({
+      body,
+      url: eligibilityRequest?.url,
+      method: eligibilityRequest?.method,
+      eligibilityRequest,
+      runtimeModels: options.runtimeModels,
+    })
+    : null);
+  const resolutionState = options.resolutionState || { blocked: false };
+  if (options.allowCopilotAutoAlias === true) resolutionState.allowCopilotAutoAlias = true;
+  if (requestCompatibility) resolutionState.requestCompatibility = requestCompatibility;
   const preferDirectRequest = options.allowCopilotAutoAlias !== true;
   const resolution = resolveModel(originalModel, aliases, availableModels, provider, [], modelFallbackConfig, modelPolicyConfig,
     preferDirectRequest, resolutionState, eligibilityRequest);

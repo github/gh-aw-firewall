@@ -845,6 +845,14 @@
         "rawId": "gpt-6.2-sol",
         "lookupId": "gpt-6-2-sol"
       }
+    },
+    {
+      "identity": {
+        "key": "openai/gpt-6.3-astra",
+        "provider": "openai",
+        "rawId": "gpt-6.3-astra",
+        "lookupId": "gpt-6-3-astra"
+      }
     }
   ],
   "rules": []

@@ -15,6 +15,7 @@ import {
 
 jest.mock('execa');
 jest.mock('./docker-host', () => ({
+  getAwfDockerBinary: () => 'docker',
   getLocalDockerEnv: () => ({ ...process.env }),
 }));
 jest.mock('./logger', () => ({

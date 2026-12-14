@@ -12,6 +12,23 @@ function networkPlan(): MicrovmNetworkPlan {
 describe('buildCloudHypervisorVmConfig', () => {
   const paths = createCloudHypervisorRunPaths('/opt/cloud-hypervisor', 'awf-run');
 
+  it('boots a server with two read-only disks and only vsock for communication', () => {
+    const input = { config: config({ vcpuCount: 2, memoryMib: 512 }), paths, server: true };
+    const vm = buildCloudHypervisorVmConfig(input);
+    expect(vm.disks).toEqual([
+      { id: 'rootfs', path: paths.rootfsPath, readonly: true, image_type: 'Raw' },
+      { id: 'server', path: `${paths.runDirectory}/server.raw`, readonly: true, image_type: 'Raw' },
+    ]);
+    expect(vm.cpus).toEqual({ boot_vcpus: 2, max_vcpus: 2 });
+    expect(vm.memory).toEqual({ size: 512 * 1024 * 1024 });
+    expect(vm.payload.cmdline).toContain(' ro init=/usr/sbin/awf-supervisor awf.server=1');
+    expect(vm.vsock?.socket).toBe(paths.vsockSocketPath);
+    expect(vm).not.toHaveProperty('net');
+    expect(vm).not.toHaveProperty('fs');
+    expect(() => buildCloudHypervisorVmConfig({ ...input, networkPlan: networkPlan() })).toThrow(/cannot attach/);
+    expect(() => buildCloudHypervisorVmConfig({ ...input, fsDevices: [{} as never] })).toThrow(/cannot attach/);
+  });
+
   it('omits virtio-fs, vsock and cmdline without a guest config', () => {
     const vmConfig = buildCloudHypervisorVmConfig({
       config: config(),

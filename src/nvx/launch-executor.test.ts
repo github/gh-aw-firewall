@@ -7,7 +7,7 @@ import * as path from 'path';
 import { spawnSync } from 'child_process';
 import { buildNvxConstrainedLaunchCommand } from './confinement';
 import {
-  DirectOpenvmmLaunchExecutor,
+  SupervisedNvxLaunchExecutor,
   testHelpers,
   type NvxLaunchExecutorDependencies,
 } from './launch-executor';
@@ -30,6 +30,10 @@ function createChild() {
       PassThrough,
       PassThrough,
       PassThrough,
+      PassThrough,
+      PassThrough,
+      PassThrough,
+      PassThrough,
     ];
   };
   child.pid = 4100;
@@ -40,6 +44,10 @@ function createChild() {
     child.stdin,
     child.stdout,
     child.stderr,
+    new PassThrough(),
+    new PassThrough(),
+    new PassThrough(),
+    new PassThrough(),
     new PassThrough(),
     new PassThrough(),
     new PassThrough(),
@@ -97,6 +105,8 @@ function harness(options: {
   readyError?: Error;
   timeoutMs?: number;
   exitAfterStatus?: boolean;
+  startTime?: number;
+  terminal?: string;
 } = {}) {
   const order: string[] = [];
   const child = createChild();
@@ -116,6 +126,7 @@ function harness(options: {
     order.push(`kill:${pid}:${signal}`);
     if (signal === 'SIGKILL') {
       child.stdio[4].end();
+      child.stdio[8].end();
       child.stdout.end();
       child.stderr.end();
       child.emit('exit', null, 'SIGKILL');
@@ -139,20 +150,19 @@ function harness(options: {
       close: jest.fn(async () => undefined),
     }) as unknown as FileHandle),
     readFile: jest.fn(async (filePath) => {
-      if (filePath === `${CGROUP}/cgroup.procs`) return '4100\n4200\n';
+      if (filePath === `${CGROUP}/cgroup.procs`) return '4100\n4200\n4300\n';
+      if (filePath === '/proc/4300/status') return 'NSpid:\t4300\t2\nPPid:\t4200\n';
+      if (filePath === '/proc/4300/stat') return `4300 (openvmm) S ${'0 '.repeat(18)}123`;
       throw new Error(`unexpected read: ${filePath}`);
     }),
     writeFile: jest.fn(async () => undefined),
     readlink: jest.fn(async (filePath) => {
-      if (filePath === '/proc/4200/exe') {
-        order.push(`gate-closed:${child.stdio[3].writableEnded}`);
-        return `/var/lib/awf-nvx/trusted-artifacts/run-${RUN_ID}/openvmm`;
-      }
-      if (filePath === '/proc/4200/ns/mnt') return 'mnt:[4026533001]';
+      if (filePath === '/proc/4300/ns/mnt') return 'mnt:[4026533001]';
       throw Object.assign(new Error(`missing: ${filePath}`), { code: 'ENOENT' });
     }),
     stat: jest.fn(async (filePath) => {
-      if (filePath === '/proc/4200/exe') {
+      if (filePath === '/proc/4200/exe' || filePath.endsWith('/nvx')) return { dev: 10n, ino: 21n };
+      if (filePath === '/proc/4300/exe') {
         order.push(`gate-closed:${child.stdio[3].writableEnded}`);
         return { dev: 10n, ino: 20n };
       }
@@ -189,17 +199,12 @@ function harness(options: {
       if (options.readyError) throw options.readyError;
     }),
   };
-  child.stdin.on('data', (chunk) => {
-    if (chunk.equals(Buffer.from([0x11]))) {
-      order.push('stdin:ctrl-q');
-      child.stdout.write('open');
-      child.stdout.write('vmm> ');
-      return;
-    }
-    order.push(`stdin:${chunk.toString()}`);
-    if (chunk.toString() === 'resume\n') {
+  child.stdio[9].on('data', (chunk) => {
+    order.push(`release:${chunk.toString('hex')}`);
+    if (chunk.length === 1) {
+      child.stdio[8].end(options.terminal ?? '{"event":"exited","category":"exit","status_code":0}\n');
       child.stdio[4].end('{"exit-code":0}\n');
-      child.stdout.end();
+      child.stdout.end('openvmm> guest output');
       child.stderr.end();
       child.emit('exit', 0, null);
     }
@@ -215,6 +220,8 @@ function harness(options: {
             child.stdio[4].end();
             child.emit('exit', 1, null);
           });
+        } else {
+          child.stdio[8].write(`{"event":"ready","openvmm":{"pid":2,"start_time":${options.startTime ?? 123}}}\n`);
         }
       } else {
         child.stdio[4].end(options.status);
@@ -227,14 +234,14 @@ function harness(options: {
     hooks,
     finish,
     order,
-    executor: new DirectOpenvmmLaunchExecutor(dependencies),
+    executor: new SupervisedNvxLaunchExecutor(dependencies),
     executionRequest: request(
       options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs },
     ),
   };
 }
 
-describe('direct OpenVMM launch executor', () => {
+describe('supervised NVX launch executor', () => {
   it('closes parent image handles immediately after spawn and on synchronous spawn failure', async () => {
     for (const fail of [false, true]) {
       const value = harness({ status: fail ? undefined : '{"child-pid":4200}\n' });
@@ -413,7 +420,7 @@ describe('direct OpenVMM launch executor', () => {
       );
     });
 
-    it('preserves checked images through the actual Python seccomp exec trampoline', async () => {
+    it('checks image bindings and preserves supervision descriptors through the Python trampoline', async () => {
       const images = await testHelpers.openCheckedImages(executionRequest, dependencies);
       const command = buildNvxConstrainedLaunchCommand({
         tools: { ip: '/usr/sbin/ip', bwrap: '/usr/bin/bwrap', setpriv: '/usr/bin/setpriv' },
@@ -422,7 +429,7 @@ describe('direct OpenVMM launch executor', () => {
         nvxRoot: `/var/lib/awf-nvx/trusted-artifacts/run-${RUN_ID}`,
         runDirectory: `/var/lib/awf-nvx/runs/${RUN_ID}`,
         systemReadOnlyPaths: ['/usr'],
-        openvmmArguments: [],
+        nvxArguments: [],
       });
       const trampoline = command.args.find((argument) => argument.startsWith('import ctypes'));
       expect(trampoline).toBeDefined();
@@ -430,19 +437,19 @@ describe('direct OpenVMM launch executor', () => {
       await fs.writeFile(filterPath, testHelpers.buildOpenvmmSeccompFilter());
       const child = spawnSync('/usr/bin/python3', [
         '-c',
-        `import ctypes; ctypes.CDLL(None).prctl(38,1,0,0,0); ${trampoline}`,
+        `import ctypes; ctypes.CDLL(None).prctl(38,1,0,0,0); ${trampoline!
+          .replace('/run/awf-images/distro.erofs', executionRequest.filesystem.layers[0].path)
+          .replace('/run/awf-images/scratch.ext4', executionRequest.filesystem.scratch.path)}`,
         filterPath,
         '/usr/bin/python3',
         '-c',
-        'import os; assert open("/proc/self/fd/6", "rb").read() == b"distro"; ' +
-        'os.write(7, b"updated"); print("checked images inherited")',
+        'import os; os.fstat(8); os.fstat(9); print("supervision inherited")',
       ], {
-        stdio: ['ignore', 'pipe', 'pipe', 'ignore', 'ignore', 'ignore', images[0].fd, images[1].fd],
+        stdio: ['ignore', 'pipe', 'pipe', 'ignore', 'ignore', 'ignore', images[0].fd, images[1].fd, 'pipe', 'pipe'],
       });
       expect(child.stderr.toString()).toBe('');
       expect(child.status).toBe(0);
-      expect(child.stdout.toString()).toBe('checked images inherited\n');
-      expect(await fs.readFile(executionRequest.filesystem.scratch.path, 'utf8')).toBe('updated');
+      expect(child.stdout.toString()).toBe('supervision inherited\n');
     });
   });
 
@@ -460,7 +467,7 @@ describe('direct OpenVMM launch executor', () => {
     );
   });
 
-  it('gates Bubblewrap, verifies OpenVMM, and resumes only after readiness', async () => {
+  it('gates Bubblewrap, verifies OpenVMM, and releases one byte only after readiness', async () => {
     const value = harness({ status: '{"child-pid":4200}\n' });
     await expect(value.executor.execute({
       plan: plan(),
@@ -473,21 +480,20 @@ describe('direct OpenVMM launch executor', () => {
       'sandbox:4200',
       'status-open:true',
       'gate-closed:true',
-      'ready:4200',
-      'stdin:ctrl-q',
-      'stdin:resume\n',
+      'ready:4300',
+      'release:01',
     ]);
-    expect(value.hooks.openvmmReady).toHaveBeenCalledWith(4200, '4026533001');
+    expect(value.hooks.openvmmReady).toHaveBeenCalledWith(4300, '4026533001');
     expect(value.child.stdio[4].destroyed).toBe(true);
     expect(value.child.stdio[5].writableEnded).toBe(true);
     expect(value.child.stdio[5].readableLength).toBeGreaterThan(0);
-    expect(value.dependencies.stat).toHaveBeenCalledWith('/proc/4100/exe');
+    expect(value.dependencies.stat).toHaveBeenCalledWith('/proc/4300/exe');
     expect(value.dependencies.stat).toHaveBeenCalledWith('/proc/4200/exe');
     expect(value.dependencies.spawn).toHaveBeenCalledWith(
       '/usr/sbin/ip',
       expect.any(Array),
       expect.objectContaining({
-        stdio: ['pipe', 'pipe', 'pipe', 'pipe', 'pipe', 'pipe', 60, 70],
+        stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe', 'pipe', 60, 70, 'pipe', 'pipe'],
         env: {
           PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
           LANG: 'C.UTF-8',
@@ -502,10 +508,10 @@ describe('direct OpenVMM launch executor', () => {
       signal: null,
       timedOut: false,
       cancelled: false,
-    });
+    }, { category: 'success', exitCode: 0 });
   });
 
-  it('never resumes when confinement verification fails', async () => {
+  it('withholds the workload when confinement verification fails', async () => {
     const value = harness({
       status: '{"child-pid":4200}\n',
       readyError: new Error('confinement mismatch'),
@@ -515,8 +521,8 @@ describe('direct OpenVMM launch executor', () => {
       request: value.executionRequest,
       hooks: value.hooks,
     })).rejects.toThrow('confinement mismatch');
-    expect(value.order).not.toContain('stdin:resume\n');
-    expect(value.order).not.toContain('stdin:ctrl-q');
+    expect(value.order).not.toContain('release:01');
+    expect(value.child.stdio[9].writableEnded).toBe(true);
     expect(value.dependencies.kill).toHaveBeenCalledWith(-4100, 'SIGKILL');
   });
 
@@ -542,8 +548,7 @@ describe('direct OpenVMM launch executor', () => {
       plan: plan(), request: value.executionRequest, hooks: value.hooks,
     })).rejects.toThrow(/Malformed NVX mount namespace identity/);
     expect(value.hooks.openvmmReady).not.toHaveBeenCalled();
-    expect(value.order).not.toContain('stdin:ctrl-q');
-    expect(value.order).not.toContain('stdin:resume\n');
+    expect(value.order).not.toContain('release:01');
     expect(value.dependencies.kill).toHaveBeenCalledWith(-4100, 'SIGKILL');
   });
 
@@ -572,7 +577,7 @@ describe('direct OpenVMM launch executor', () => {
       hooks: value.hooks,
     })).rejects.toThrow(/Bubblewrap/);
     expect(value.hooks.sandboxStarted).not.toHaveBeenCalled();
-    expect(value.order).not.toContain('stdin:resume\n');
+    expect(value.order).not.toContain('release:01');
   });
 
   it('reports an early launcher exit instead of timing out OpenVMM discovery', async () => {
@@ -592,7 +597,7 @@ describe('direct OpenVMM launch executor', () => {
       request: value.executionRequest,
       hooks: value.hooks,
     })).rejects.toThrow(
-      'NVX launcher exited before AWF discovered the OpenVMM process: code=1 signal=null',
+      'NVX launcher exited before NVX reported readiness: code=1 signal=null',
     );
   });
 
@@ -635,10 +640,38 @@ describe('direct OpenVMM launch executor', () => {
       category: 'timeout',
       timedOut: true,
     });
-    expect(value.dependencies.kill).toHaveBeenCalledWith(4200, 'SIGTERM');
+    expect(value.dependencies.kill).not.toHaveBeenCalledWith(4200, 'SIGTERM');
     expect(value.dependencies.kill).toHaveBeenCalledWith(-4100, 'SIGKILL');
     expect(value.dependencies.writeFile).toHaveBeenCalledWith(`${CGROUP}/cgroup.kill`, '1');
-    expect(value.order).not.toContain('stdin:resume\n');
+    expect(value.order).not.toContain('release:01');
+  });
+
+  it('withholds the workload and tears down a stalled admission without an agent timeout', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    try {
+      const value = harness({ status: '{"child-pid":4200}\n' });
+      let resume = () => {};
+      let entered = () => {};
+      const waiting = new Promise<void>((resolve) => { entered = resolve; });
+      value.hooks.openvmmReady.mockImplementation(async () => {
+        entered();
+        await new Promise<void>((resolve) => { resume = resolve; });
+      });
+      const execution = value.executor.execute({
+        plan: plan(), request: value.executionRequest, hooks: value.hooks,
+      });
+      const result = expect(execution).rejects.toThrow('NVX readiness timed out');
+      await waiting;
+      await jest.advanceTimersByTimeAsync(120_000);
+      await result;
+      resume();
+      await Promise.resolve();
+      expect(value.order).not.toContain('release:01');
+      expect(value.dependencies.writeFile).toHaveBeenCalledWith(`${CGROUP}/cgroup.kill`, '1');
+      expect(value.child.stdio[9].writableEnded).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('terminates the process group and cgroup on cancellation before readiness', async () => {
@@ -655,27 +688,44 @@ describe('direct OpenVMM launch executor', () => {
       category: 'cancelled',
       timedOut: false,
     });
-    expect(value.dependencies.kill).toHaveBeenCalledWith(4200, 'SIGTERM');
+    expect(value.dependencies.kill).not.toHaveBeenCalledWith(4200, 'SIGTERM');
     expect(value.dependencies.kill).toHaveBeenCalledWith(-4100, 'SIGKILL');
     expect(value.dependencies.writeFile).toHaveBeenCalledWith(`${CGROUP}/cgroup.kill`, '1');
-    expect(value.order).not.toContain('stdin:resume\n');
+    expect(value.order).not.toContain('release:01');
   });
 
-  it('fails closed when OpenVMM never acknowledges the REPL transition', async () => {
+  it('rejects a stale PID before admission', async () => {
+    const value = harness({ status: '{"child-pid":4200}\n', startTime: 124 });
+    await expect(value.executor.execute({
+      plan: plan(), request: value.executionRequest, hooks: value.hooks,
+    })).rejects.toThrow(/start time mismatch/);
+    expect(value.hooks.openvmmReady).not.toHaveBeenCalled();
+    expect(value.order).not.toContain('release:01');
+  });
+
+  it.each(['SIGTERM', 'SIGKILL'])('tears down the cgroup on %s before draining orphaned pipes', async signal => {
     const value = harness({ status: '{"child-pid":4200}\n' });
-    value.child.stdin.removeAllListeners('data');
-    value.child.stdin.on('data', (chunk) => {
-      if (chunk.equals(Buffer.from([0x11]))) {
-        value.order.push('stdin:ctrl-q');
-        value.child.stdout.end();
-      }
-    });
+    value.child.stdio[9].removeAllListeners('data');
+    value.child.stdio[9].once('data', () => value.child.emit('exit', null, signal));
+    await expect(value.executor.execute({
+      plan: plan(), request: value.executionRequest, hooks: value.hooks,
+    })).rejects.toThrow(/Missing or incomplete NVX terminal record/);
+    expect(value.dependencies.writeFile).toHaveBeenCalledWith(`${CGROUP}/cgroup.kill`, '1');
+    expect(value.dependencies.kill).not.toHaveBeenCalledWith(4200, 'SIGINT');
+  });
+
+  it('interrupts NVX on cancellation during admission without releasing the workload', async () => {
+    const value = harness({ status: '{"child-pid":4200}\n' });
+    const controller = new AbortController();
+    value.hooks.openvmmReady.mockImplementation(async () => controller.abort());
     await expect(value.executor.execute({
       plan: plan(),
-      request: value.executionRequest,
+      request: { ...value.executionRequest, abortSignal: controller.signal },
       hooks: value.hooks,
-    })).rejects.toThrow(/REPL prompt/);
-    expect(value.order).not.toContain('stdin:resume\n');
+    })).resolves.toMatchObject({ category: 'cancelled' });
+    expect(value.order).not.toContain('release:01');
+    expect(value.dependencies.kill).toHaveBeenCalledWith(4200, 'SIGINT');
+    expect(value.dependencies.kill).not.toHaveBeenCalledWith(4300, 'SIGINT');
     expect(value.dependencies.kill).toHaveBeenCalledWith(-4100, 'SIGKILL');
   });
 });

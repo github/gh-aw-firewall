@@ -1,8 +1,8 @@
 import { version as AWF_VERSION } from '../../package.json';
 
-export const NVX_RELEASE_TAG = 'v0.1.0-dev.8fb0f1d64f2f';
-export const NVX_COMMIT = '8fb0f1d64f2f67e0017a4f94693244297852ed1f';
-export const NVX_OPENVMM_COMMIT = '0ac254109ed32fc5fa2b1a6fc526a10593b1f986';
+export const NVX_RELEASE_TAG = 'v0.1.0-dev.5597d33c7432';
+export const NVX_COMMIT = '5597d33c7432ab29ddd89d2ac2d07301dc568a7c';
+export const NVX_OPENVMM_COMMIT = 'a3e4afb6dec1c655b39c510dd3211fa64044f09c';
 export const NVX_ARTIFACT_RELEASE_TAG = `v${AWF_VERSION}`;
 export const NVX_ARTIFACT_REPOSITORY = 'github/gh-aw-firewall';
 export const NVX_ARTIFACT_SIGNER_WORKFLOW =
@@ -21,15 +21,16 @@ export const NVX_AGENT_REGRESSION_SIGNER_WORKFLOW =
   'github/gh-aw-firewall/.github/workflows/daily-agent-runtime-regression.yml';
 
 const ARTIFACT_FILES = {
+  nvx: 'nvx',
   openvmm: 'openvmm',
   kernel: 'vmlinux',
   initramfs: 'initramfs.cpio.gz',
 } as const;
 // Conservative per-role ceilings bound pre-copy disk exposure while leaving
-// headroom for expected OpenVMM, kernel, and initramfs artifact growth. The
-// OpenVMM binary is approaching 512 MiB, so allow bounded growth without
-// accepting an unbounded artifact.
+// headroom for growth. The NVX launcher is under 4 MiB, while OpenVMM
+// already exceeds 512 MiB.
 const ARTIFACT_SIZE_LIMITS_BYTES = {
+  nvx: 64 * 1024 * 1024,
   openvmm: 1024 * 1024 * 1024,
   kernel: 512 * 1024 * 1024,
   initramfs: 1024 * 1024 * 1024,

@@ -6,9 +6,48 @@ import {
   type RawEnclaveAgentEntry,
   type RawEnclaveEntry,
   type RawEnclaveScriptEntry,
+  type RawEnclaveServerEntry,
   type RawEnclavesConfig,
 } from '../types/enclave-options';
+import { validateServerWritablePaths } from '../enclave/preflight-server';
 import { resolveRunSandboxBackend, validateRunSandboxBackend } from '../enclave/run-backend';
+import { validateWithSchema } from '../schema-validator';
+
+function normalizeServer({ server, timeout }: RawEnclaveServerEntry): EnclavesConfig {
+  const limits = server.limits ?? {};
+  const writablePaths = [...(server.writable_paths ?? [])];
+  const pathErrors: string[] = [];
+  validateServerWritablePaths(writablePaths, pathErrors);
+  if (pathErrors.length) throw new Error(pathErrors.join('; '));
+  return {
+    enabled: true,
+    privateRepos: [],
+    executors: {
+      script: { ...ENCLAVE_SCRIPT_EXECUTOR_DEFAULTS },
+      agent: { ...ENCLAVE_AGENT_EXECUTOR_DEFAULTS, repos: [] },
+    },
+    server: {
+      enabled: true,
+      image: server.image,
+      port: server.port,
+      healthcheck: server.healthcheck,
+      readinessTimeout: server.readiness_timeout ?? 30,
+      writablePaths,
+      runtime: server.runtime ?? 'cloud-hypervisor',
+      timeout: timeout ?? 600,
+      receipts: server.receipts ?? false,
+      memoryLimit: limits.memory_limit ?? '512m',
+      cpuLimit: limits.cpu_limit ?? '1',
+      pidsLimit: limits.pids_limit ?? 128,
+      tmpfsLimit: limits.tmpfs_limit ?? '64m',
+      maxRequests: limits.max_requests ?? 500,
+      maxRequestBytes: limits.max_request_bytes ?? 65536,
+      maxResponseBytes: limits.max_response_bytes ?? 65536,
+      requestsPerSecond: limits.requests_per_second ?? 10,
+      requestTimeoutMs: limits.request_timeout_ms ?? 10000,
+    },
+  };
+}
 
 function isScriptEntry(entry: RawEnclaveEntry): entry is RawEnclaveScriptEntry {
   return Object.prototype.hasOwnProperty.call(entry, 'script');
@@ -40,7 +79,7 @@ function mergeRepositories(entries: RawEnclaveEntry[]): EnclaveRepository[] {
   return merged;
 }
 
-function entryCommon(entry: RawEnclaveEntry | undefined): object {
+function entryCommon(entry: RawEnclaveScriptEntry | RawEnclaveAgentEntry | undefined): object {
   if (!entry) return {};
   return {
     ...(entry.runtime !== undefined && { runtime: entry.runtime }),
@@ -58,13 +97,20 @@ function entryCommon(entry: RawEnclaveEntry | undefined): object {
  * Normalizes the gh-aw keyed-array enclave frontmatter into AWF's trusted
  * runtime configuration.
  *
- * Structural violations fail closed at parse time: an entry must carry exactly
- * one `script` or `agent` key, and at most one entry may exist per executor
- * kind.
+ * A standalone server defaults to Cloud Hypervisor. Repository entries must
+ * carry exactly one `script` or `agent` key, with at most one of each.
  * Production assembly supplies the primary selection to inherit omitted
  * runtimes and reject conflicts. Without it this is a structural normalizer
  * for trusted executor-level tooling; run validation still checks consistency.
  */
+export function normalizeEnclavesConfig(
+  raw: (RawEnclaveScriptEntry | RawEnclaveAgentEntry)[] | undefined,
+  selection?: { primaryRuntime?: string },
+): EnclavesConfig | undefined;
+export function normalizeEnclavesConfig(
+  raw: RawEnclavesConfig | undefined,
+  selection?: { primaryRuntime?: string },
+): EnclavesConfig | undefined;
 export function normalizeEnclavesConfig(
   raw: RawEnclavesConfig | undefined,
   selection?: { primaryRuntime?: string },
@@ -72,6 +118,13 @@ export function normalizeEnclavesConfig(
   if (!raw) return undefined;
   if (!Array.isArray(raw)) {
     throw new Error('enclaves must be an array of executor entries');
+  }
+  const server = raw.find((entry): entry is RawEnclaveServerEntry => 'server' in entry);
+  if (server) {
+    if (raw.length !== 1) throw new Error('enclaves[].server must be the only enclave entry');
+    const errors = validateWithSchema({ enclaves: raw });
+    if (errors.length) throw new Error(errors.join('; '));
+    return validateSelection(normalizeServer(server), selection);
   }
 
   let script: RawEnclaveScriptEntry | undefined;
@@ -128,6 +181,10 @@ export function normalizeEnclavesConfig(
       },
     },
   };
+  return validateSelection(normalized, selection);
+}
+
+function validateSelection(normalized: EnclavesConfig, selection?: { primaryRuntime?: string }): EnclavesConfig {
   if (selection) {
     const errors = validateRunSandboxBackend(selection.primaryRuntime, normalized);
     if (errors.length) throw new Error(errors.join('; '));

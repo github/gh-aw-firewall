@@ -11,6 +11,7 @@ import { applySecurityMode } from './security-mode';
 import { validateHostAccessConfig } from './network-access-validator';
 import { validateApiProxyOptions, validateCopilotModelOption } from './api-proxy-validator';
 import {
+  applyDetectedSelfHostedCloudHypervisorProfile,
   assertCloudHypervisorPreSecurityCompatibility,
   assertCloudHypervisorRuntimeCompatibility,
   assertCloudHypervisorSelection,
@@ -110,6 +111,9 @@ export function assembleAndValidateConfig(
       assertCloudHypervisorSelection(config);
       assertNvxSelection(config);
     });
+    if (applyDetectedSelfHostedCloudHypervisorProfile(config)) {
+      logger.info('Self-hosted GitHub Actions runner detected; using the self-hosted Cloud Hypervisor profile without Docker fallback');
+    }
   } catch (error) {
     logger.error(`❌ ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);

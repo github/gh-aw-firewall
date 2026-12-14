@@ -1,4 +1,5 @@
 import { promises as fs } from 'fs';
+import { formatError } from '../microvm/identity-utils';
 import {
   LinuxNetworkCommands,
   MicrovmNetworkManager,
@@ -39,7 +40,7 @@ import {
   type NvxRuntimeToolPaths,
   type NvxVmmIdentity,
 } from './runtime-lifecycle';
-import { DirectOpenvmmLaunchExecutor } from './launch-executor';
+import { SupervisedNvxLaunchExecutor } from './launch-executor';
 import { prepareNvxRun } from './manager-setup';
 import { launchNvxRun } from './manager-launch';
 
@@ -140,7 +141,7 @@ export function createDefaultNvxManagerDependencies(): NvxManagerDependencies {
       observer,
     ),
     createCgroup: (cgroupPath, limits) => new NvxCgroupManager(cgroupPath, limits),
-    launchExecutor: new DirectOpenvmmLaunchExecutor(),
+    launchExecutor: new SupervisedNvxLaunchExecutor(),
     verifyConfinement: verifyNvxConfinement,
     copyFile: fs.copyFile,
     chmod: fs.chmod,
@@ -239,8 +240,4 @@ export class NvxManager {
   getConfinementEvidence(): NvxConfinementEvidence | undefined {
     return this.state.confinementEvidence;
   }
-}
-
-function formatError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

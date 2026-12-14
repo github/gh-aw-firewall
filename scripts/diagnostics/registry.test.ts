@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 import { validateDomainOrPattern } from '../../src/domain-validation';
 
 import {
@@ -269,6 +269,42 @@ describe('diagnosis registry', () => {
     expect(finding.probe.command).not.toContain('enclave-session.log');
   });
 
+  it('routes RT-011 for gVisor and probes the initialized command environment', () => {
+    const finding = loaded.find((entry) => entry.finding.id === 'RT-011')!.finding;
+    expect(searchFindings(loaded, {
+      text: finding.symptoms[0], boundary: 'runtime', runtime: 'gvisor',
+    }).map(({ id }) => id)).toContain('RT-011');
+
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-011-probe-'));
+    try {
+      fs.chmodSync(root, 0o755);
+      const writable = path.join(root, 'writable');
+      const readonly = path.join(root, 'readonly');
+      const file = path.join(root, 'file');
+      fs.mkdirSync(writable, { mode: 0o777 });
+      fs.chmodSync(writable, 0o777);
+      fs.mkdirSync(readonly, { mode: 0o555 });
+      fs.writeFileSync(file, '');
+      const identity = process.getuid?.() === 0 ? { uid: 65534, gid: 65534 } : {};
+      for (const [value, status, message] of [
+        ['', 1, 'chrome-config-home-missing'],
+        ['relative/path', 1, 'chrome-config-home-not-absolute'],
+        [path.join(root, 'missing'), 1, 'chrome-config-home-not-writable-directory'],
+        [file, 1, 'chrome-config-home-not-writable-directory'],
+        [readonly, 1, 'chrome-config-home-not-writable-directory'],
+        [writable, 0, 'chrome-config-home-ready'],
+      ] as const) {
+        const result = spawnSync('sh', ['-c', finding.probe.command], {
+          ...identity, env: { CHROME_CONFIG_HOME: value }, encoding: 'utf8',
+        });
+        expect(result.status).toBe(status);
+        expect(result.stdout.trim()).toBe(message);
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('limits CI-004 to validated invocation results and non-result finalization failures', () => {
     const finding = loaded.find((entry) => entry.finding.id === 'CI-004')!.finding;
     expect(finding.conditions.join(' ')).toContain('resultValidated: true');
@@ -517,6 +553,42 @@ describe('diagnosis routing fixtures', () => {
       name: 'uv Python-install permission failure',
       query: { text: 'uv Permission denied under UV_PYTHON_INSTALL_DIR' },
       expected: 'B36',
+    },
+    {
+      name: 'Claude apiKeyHelper missing in chroot',
+      query: { text: 'apiKeyHelper failed: exited 127: /usr/local/bin/get-claude-key.sh: No such file or directory' },
+      expected: 'B38',
+    },
+    {
+      name: 'rootless Docker agent cannot read MCP inputs',
+      query: { text: 'Invalid MCP configuration: EACCES reading /tmp/gh-aw/mcp-config/mcp-servers.json' },
+      expected: 'B39',
+    },
+    {
+      name: 'rootless Docker audit file unreadable during redaction',
+      query: { text: 'token-tracker-audit.jsonl redaction EACCES' },
+      expected: 'B39',
+    },
+    {
+      name: 'ARC rootless Docker audit file unreadable during redaction',
+      query: {
+        text: 'token-tracker-audit.jsonl redaction EACCES',
+        runner: 'arc-dind', runtime: 'docker-rootless',
+      },
+      expected: 'B39',
+    },
+    {
+      name: 'self-hosted rootless Docker audit file unreadable during redaction',
+      query: {
+        text: 'token-tracker-audit.jsonl redaction EACCES',
+        runner: 'self-hosted', runtime: 'docker-rootless',
+      },
+      expected: 'B39',
+    },
+    {
+      name: 'rootless Docker safeoutputs ownership warning',
+      query: { text: 'Failed to transfer /gh-aw/safeoutputs ownership to chroot user' },
+      expected: 'B39',
     },
     {
       name: 'no-sudo self-hosted setup cleanup',

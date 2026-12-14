@@ -76,6 +76,13 @@ export interface CloudHypervisorCleanupRegistry {
     umountPath: string,
     vmmTools?: CloudHypervisorVmmIdentityToolPaths,
   ): Promise<void>;
+  reapExpiredServerRun?(
+    runId: string,
+    expiresAt: number,
+    ipPath: string,
+    umountPath: string,
+    vmmTools?: CloudHypervisorVmmIdentityToolPaths,
+  ): Promise<boolean>;
   createPending(
     paths: CloudHypervisorRunPaths,
     cloudHypervisorBinary: string,
@@ -141,6 +148,34 @@ export class DurableCloudHypervisorCleanupRegistry implements CloudHypervisorCle
       throw new Error(
         `Cloud Hypervisor stale cleanup is incomplete; retained recovery records: ${errors.join('; ')}`,
       );
+    }
+  }
+
+  async reapExpiredServerRun(
+    runId: string,
+    expiresAt: number,
+    ipPath: string,
+    umountPath: string,
+    vmmTools?: CloudHypervisorVmmIdentityToolPaths,
+  ): Promise<boolean> {
+    if (!/^[A-Za-z0-9_.-]+$/.test(runId)) throw new Error('Invalid Cloud Hypervisor run ID');
+    if (!Number.isSafeInteger(expiresAt) || Date.now() < expiresAt) {
+      throw new Error('Cloud Hypervisor server run has not expired');
+    }
+    const recordPath = path.join(this.dependencies.rootDirectory, `${runId}.json`);
+    if (!(await pathExists(recordPath, this.dependencies.lstat))) return false;
+    const record = await readRecord(this.dependencies, recordPath);
+    if (record.runId !== runId || record.workload?.kind !== 'server-enclave'
+      || record.workload.ownerId !== 'server' || record.workload.invocationId !== runId) {
+      throw new Error('Cloud Hypervisor server cleanup identity mismatch');
+    }
+    const release = await claimRecord(this.dependencies, recordPath);
+    if (!release) return true;
+    try {
+      await this.reapRecord(recordPath, record, ipPath, umountPath, vmmTools);
+      return true;
+    } finally {
+      await release();
     }
   }
 

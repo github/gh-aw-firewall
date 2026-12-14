@@ -1,6 +1,6 @@
 import execa from 'execa';
 import { logger } from './logger';
-import { getLocalDockerEnv } from './docker-host';
+import { getAwfDockerBinary, getLocalDockerEnv } from './docker-host';
 import {
   NETWORK_NAME,
   NETWORK_SUBNET,
@@ -52,7 +52,7 @@ export const iptablesSharedTestHelpers = { resetIpv6State };
  */
 export async function getNetworkBridgeName(): Promise<string | null> {
   try {
-    const { stdout } = await execa('docker', [
+    const { stdout } = await execa(getAwfDockerBinary(), [
       'network',
       'inspect',
       NETWORK_NAME,
@@ -73,7 +73,7 @@ export async function getNetworkBridgeName(): Promise<string | null> {
  */
 export async function getDockerBridgeGateway(): Promise<string | null> {
   try {
-    const { stdout } = await execa('docker', [
+    const { stdout } = await execa(getAwfDockerBinary(), [
       'network', 'inspect', 'bridge',
       '-f', '{{(index .IPAM.Config 0).Gateway}}',
     ], { env: getLocalDockerEnv() });

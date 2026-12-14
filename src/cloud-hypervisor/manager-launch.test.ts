@@ -15,6 +15,41 @@ import {
 } from './manager.test-utils';
 
   describe('launch and boot', () => {
+  it.each([true, false])('registers server storage before staging and cleans up (stage success: %s)', async success => {
+    const stageServerDisk = jest.fn(async () => {
+      if (!success) throw new Error('export failed');
+    });
+    const deps = dependencies({ stageServerDisk });
+    const manager = new CloudHypervisorManager(
+      config({ memoryMib: 512, vcpuCount: 1 }), '/tmp/awf', deps, 'server-test', {
+        kind: 'server-enclave', artifact: 'primary', rawOutput: 'discard',
+        identity: { kind: 'server-enclave', ownerId: 'server', invocationId: 'test' },
+        network: { mode: 'none' }, cpuQuotaMilli: 500,
+      }, undefined, undefined, true,
+    );
+    if (success) {
+      const client = await manager.start();
+      await manager.startInstance();
+      expect(client.vmBoot).toHaveBeenCalledTimes(1);
+      expect(deps.createCgroup).toHaveBeenCalledWith(manager.paths.cgroupPath, {
+        memoryMib: 512, vcpuCount: 1, cpuQuotaMilli: 500,
+      });
+      expect(deps.createVsockClient).not.toHaveBeenCalled();
+      await manager.stop();
+    } else {
+      await expect(manager.start()).rejects.toThrow('export failed');
+      expect(deps.launch).not.toHaveBeenCalled();
+    }
+    const record = await (deps.cleanupRegistry.createPending as jest.Mock).mock.results[0].value;
+    expect(record.captureRunDirectory.mock.invocationCallOrder[0]).toBeLessThan(stageServerDisk.mock.invocationCallOrder[0]);
+    expect(stageServerDisk).toHaveBeenCalledWith(`${manager.paths.runDirectory}/server.raw`);
+    expect(deps.createEmptyNetworkNamespace).toHaveBeenCalledTimes(1);
+    expect(deps.reserveNetwork).not.toHaveBeenCalled();
+    expect(deps.createVirtiofsdManager).not.toHaveBeenCalled();
+    expect(deps.rm).toHaveBeenCalledWith(manager.paths.runDirectory, { recursive: true, force: true });
+    expect(record.complete).toHaveBeenCalledTimes(1);
+  });
+
   it('orders durable network setup, staging, and confined launch before VM creation', async () => {
     const deps = dependencies();
     const manager = new CloudHypervisorManager(

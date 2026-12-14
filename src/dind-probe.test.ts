@@ -6,6 +6,7 @@ import { probeSplitFilesystem } from './dind-probe';
 
 jest.mock('execa');
 jest.mock('./docker-host', () => ({
+  getAwfDockerBinary: () => '/usr/bin/docker',
   getLocalDockerEnv: () => ({ ...process.env }),
 }));
 
@@ -300,6 +301,22 @@ describe('probeSplitFilesystem', () => {
     // Second call is the actual probe (first is docker info)
     const callArgs = mockedExeca.mock.calls[1][1] as string[];
     expect(callArgs).toContain('busybox:latest');
+    expect(mockedExeca.mock.calls.map(call => call[0])).toEqual(['/usr/bin/docker', '/usr/bin/docker']);
+  });
+
+  it('does not pull the pre-provisioned probe image when skip-pull is set', async () => {
+    mockDockerReachable();
+    mockedExeca.mockResolvedValueOnce({ exitCode: 0 } as any);
+    expect((await probeSplitFilesystem(probeDir, { skipPull: true })).inconclusive).toBe(false);
+    expect(mockedExeca.mock.calls[1][1]).toContain('--pull=never');
+  });
+
+  it('fails inconclusively when the no-pull probe image is unavailable', async () => {
+    mockDockerReachable();
+    mockedExeca.mockResolvedValueOnce({ exitCode: 125, stderr: 'image not found' } as any);
+    expect(await probeSplitFilesystem(probeDir, { skipPull: true })).toEqual({
+      prefix: undefined, splitDetected: false, inconclusive: true,
+    });
   });
 
   it('uses 10s timeout for probe and 5s for connectivity check', async () => {

@@ -2,9 +2,9 @@
 set -euo pipefail
 
 : "${RUNNER_TEMP:?}" "${GITHUB_SHA:?}" "${GITHUB_ENV:?}" "${GH_TOKEN:?}"
-NVX_RELEASE=v0.1.0-dev.8fb0f1d64f2f
+NVX_RELEASE=v0.1.0-dev.5597d33c7432
 NVX_ARCHIVE=nvx-0.1.0-linux-kvm.tar.gz
-NVX_ARCHIVE_SHA256=0a4bb74e76e80a524c3dccd9336b77705ef91d6a908d6979403c59151a5883da
+NVX_ARCHIVE_SHA256=751d8bcc9de0ffbe85e6cd737f6de395f5214b47671fe52618b3f158d5df25b1
 package="$RUNNER_TEMP/nvx-package"
 artifacts="$RUNNER_TEMP/nvx-artifacts"
 layer="$RUNNER_TEMP/nvx-layer"
@@ -33,26 +33,30 @@ printf '%s  %s\n' "$NVX_ARCHIVE_SHA256" "$package/$NVX_ARCHIVE" |
 tar -xzf "$package/$NVX_ARCHIVE" -C "$package"
 extracted="$package/nvx-0.1.0-linux-kvm"
 (cd "$extracted" && sha256sum --check SHA256SUMS)
+sudo install -o root -g root -m 0555 "$extracted/bin/nvx" "$artifacts/nvx"
 sudo install -o root -g root -m 0555 "$extracted/bin/openvmm" "$artifacts/openvmm"
 sudo install -o root -g root -m 0444 "$extracted/guest/vmlinux" "$artifacts/vmlinux"
 sudo install -o root -g root -m 0444 \
   "$extracted/guest/initramfs.cpio.gz" "$artifacts/initramfs.cpio.gz"
 jq -n \
   --arg source "$GITHUB_SHA" \
+  --arg nvx "$(sha256sum "$artifacts/nvx" | cut -d' ' -f1)" \
   --arg openvmm "$(sha256sum "$artifacts/openvmm" | cut -d' ' -f1)" \
   --arg kernel "$(sha256sum "$artifacts/vmlinux" | cut -d' ' -f1)" \
   --arg initramfs "$(sha256sum "$artifacts/initramfs.cpio.gz" | cut -d' ' -f1)" \
+  --argjson nvx_size "$(stat -c %s "$artifacts/nvx")" \
   --argjson openvmm_size "$(stat -c %s "$artifacts/openvmm")" \
   --argjson kernel_size "$(stat -c %s "$artifacts/vmlinux")" \
   --argjson initramfs_size "$(stat -c %s "$artifacts/initramfs.cpio.gz")" \
   '{schemaVersion:2,release:{repository:"github/gh-aw-firewall",
     workflow:"github/gh-aw-firewall/.github/workflows/nvx-phase-4-benchmark.yml",
     tag:"v0.28.54",sourceCommit:$source},
-    upstream:{releaseTag:"v0.1.0-dev.8fb0f1d64f2f",
-      nvxCommit:"8fb0f1d64f2f67e0017a4f94693244297852ed1f",
-      openvmmCommit:"0ac254109ed32fc5fa2b1a6fc526a10593b1f986"},
+    upstream:{releaseTag:"v0.1.0-dev.5597d33c7432",
+      nvxCommit:"5597d33c7432ab29ddd89d2ac2d07301dc568a7c",
+      openvmmCommit:"a3e4afb6dec1c655b39c510dd3211fa64044f09c"},
     architecture:"x86_64",
-    artifacts:{openvmm:{file:"openvmm",sizeBytes:$openvmm_size,sha256:$openvmm},
+    artifacts:{nvx:{file:"nvx",sizeBytes:$nvx_size,sha256:$nvx},
+      openvmm:{file:"openvmm",sizeBytes:$openvmm_size,sha256:$openvmm},
       kernel:{file:"vmlinux",sizeBytes:$kernel_size,sha256:$kernel},
       initramfs:{file:"initramfs.cpio.gz",sizeBytes:$initramfs_size,sha256:$initramfs}}}' \
   > "$artifacts/manifest.json"
@@ -110,6 +114,7 @@ jq -n \
 run_mount_options=$(findmnt -no OPTIONS /run)
 sudo mount -o remount,size=8G /run
 {
+  echo "NVX_LAUNCHER=$artifacts/nvx"
   echo "NVX_OPENVMM=$artifacts/openvmm"
   echo "NVX_KERNEL=$artifacts/vmlinux"
   echo "NVX_INITRAMFS=$artifacts/initramfs.cpio.gz"

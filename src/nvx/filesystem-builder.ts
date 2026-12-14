@@ -5,6 +5,7 @@ import execa from 'execa';
 import { CREDENTIAL_ENTRIES, HOME_FORBIDDEN_SUBDIRS } from '../config/mount-policy';
 import { createNvxRunLayout } from './run-layout';
 import { copyDeterministicTree, sha256File } from './fs-tree-copy';
+import { stageWorkloadAccount } from './workload-account';
 import {
   assertLayerSources,
   assertNonRootIdentity,
@@ -189,6 +190,13 @@ export class NvxFilesystemBuilder {
       for (const source of orderedLayerSources(this.config.layers)) {
         sources.push(await this.stageLayer(source, stagingPath));
       }
+      // Even runs without a guest script need an account before nvx-init can
+      // start the workload. Its IDs must match the private scratch owner.
+      const account = path.join(this.stagingDirectory, 'account');
+      await stageWorkloadAccount(stagingPath, account, scratchUid, scratchGid);
+      sources.push(await this.stageLayer({
+        role: 'custom', sourcePath: account, preserveOwnership: true,
+      }, stagingPath));
       const layers = [await this.buildLayer({
         role: 'distro',
         stagingPath,

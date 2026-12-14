@@ -35,6 +35,8 @@ import {
   ENCLAVE_DEBUG_ARTIFACT_ROOT,
 } from './public-debug';
 import { logger } from '../logger';
+import { isStandaloneCloudHypervisorServer } from './run-backend';
+import { assertServerEnclaveReady } from './server-lifecycle';
 import { getOrCreateEnclaveModelBudgetSecret } from './model-budget-capability';
 import {
   getStaticGithubExecutorCapability,
@@ -180,7 +182,10 @@ export function closeCloudHypervisorEnclaveAdmissions(config: WrapperConfig): vo
   lifecycle.closeAdmissions(resolveEnclavePaths(config.workDir).root, config);
 }
 
-export function assertCloudHypervisorEnclaveLifecycleReady(config: WrapperConfig): Promise<void> {
+export async function assertCloudHypervisorEnclaveLifecycleReady(config: WrapperConfig): Promise<void> {
+  if (config.enclaves?.enabled && isStandaloneCloudHypervisorServer(config.enclaves)) {
+    return assertServerEnclaveReady(config);
+  }
   return lifecycle.ready(resolveEnclavePaths(config.workDir).root, config);
 }
 

@@ -106,7 +106,7 @@ describe('smoke copilot workflow output requirements', () => {
 
     expect(frontmatter['timeout-minutes']).toBe(25);
     expect(compiled.jobs.agent['timeout-minutes']).toBeGreaterThan(25);
-    expect(execution['timeout-minutes']).toBe(25);
+    expect(execution['timeout-minutes']).toBe(27);
     expect(timeoutValues('GH_AW_TIMEOUT_MINUTES')).toEqual([25, 25]);
     expect(timeoutValues('GH_AW_ENGINE_STEP_TIMEOUT_MINUTES')).toEqual([25]);
     expect(budget).toContain('Spend at most 15 minutes on discovery and analysis');

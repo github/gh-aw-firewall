@@ -16,6 +16,7 @@ import {
   ENCLAVE_AGENT_GITHUB_MCP_IP,
   ENCLAVE_AGENT_SUBNET,
 } from '../enclave/network';
+import { formatError } from './identity-utils';
 import { createMicrovmNetworkPlan } from './network-plan';
 import type {
   MicrovmNetworkHostTools,
@@ -541,8 +542,4 @@ function integerToIpv4(value: number): string {
     (normalized >>> 8) & 0xff,
     normalized & 0xff,
   ].join('.');
-}
-
-function formatError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

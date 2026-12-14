@@ -28,12 +28,14 @@ describe('NVX artifact manifest', () => {
   it('overrides artifact digests without changing other fixture defaults', () => {
     const expected = manifest();
     const digests = {
+      nvx: 'c'.repeat(64),
       openvmm: 'f'.repeat(64),
       kernel: 'e'.repeat(64),
       initramfs: 'd'.repeat(64),
     };
     expected.artifacts.openvmm.sha256 = digests.openvmm;
     expect(manifest({ openvmm: digests.openvmm })).toEqual(expected);
+    expected.artifacts.nvx.sha256 = digests.nvx;
     expected.artifacts.kernel.sha256 = digests.kernel;
     expected.artifacts.initramfs.sha256 = digests.initramfs;
     expect(manifest(digests)).toEqual(expected);
@@ -45,9 +47,9 @@ describe('NVX artifact manifest', () => {
       nvxCommit: NVX_COMMIT,
       openvmmCommit: NVX_OPENVMM_COMMIT,
     }).toEqual({
-      releaseTag: 'v0.1.0-dev.8fb0f1d64f2f',
-      nvxCommit: '8fb0f1d64f2f67e0017a4f94693244297852ed1f',
-      openvmmCommit: '0ac254109ed32fc5fa2b1a6fc526a10593b1f986',
+      releaseTag: 'v0.1.0-dev.5597d33c7432',
+      nvxCommit: '5597d33c7432ab29ddd89d2ac2d07301dc568a7c',
+      openvmmCommit: 'a3e4afb6dec1c655b39c510dd3211fa64044f09c',
     });
   });
 
@@ -99,7 +101,7 @@ describe('NVX artifact manifest', () => {
     expect(source).toContain(NVX_OPENVMM_COMMIT);
     if (!file.includes('smoke-verify-release')) {
       expect(source).toContain(
-        '0a4bb74e76e80a524c3dccd9336b77705ef91d6a908d6979403c59151a5883da',
+        '751d8bcc9de0ffbe85e6cd737f6de395f5214b47671fe52618b3f158d5df25b1',
       );
     }
     expect(source).not.toContain('be859aa77ffa');
@@ -120,21 +122,22 @@ describe('NVX artifact manifest', () => {
     expect(source).not.toContain('be859aa77ffa');
   });
 
-  it('uses the packaged Rust launcher and source contract in feasibility workflows', () => {
+  it('uses the packaged launcher and verifies supervised run support in feasibility workflows', () => {
     const phase0 = readFileSync(path.resolve(
       __dirname, '../../.github/workflows/nvx-phase-0-feasibility.md',
     ), 'utf8');
-    expect(phase0.match(/bin\/nvx-rs" \\\n\s+sandbox run/g)).toHaveLength(2);
+    expect(phase0.match(/bin\/nvx" \\\n\s+sandbox run/g)).toHaveLength(2);
     expect(phase0).not.toMatch(/nvx\.py\s+\\?\s*sandbox/);
     const phase3b = readFileSync(path.resolve(
       __dirname, '../../.github/workflows/nvx-phase-3b-live-kvm.yml',
     ), 'utf8');
-    expect(phase3b).toContain('nvx-rs/src/host/sandbox/plan.rs');
+    expect(phase3b).toContain('"$package_dir/nvx" sandbox --help');
+    expect(phase3b).toContain('--json-status-fd --block-fd');
     expect(phase3b).not.toContain('nvx_tools/sandbox.py');
     expect(phase3b).toContain('AWF_NVX_PACKAGE_ROOT: ${{ runner.temp }}/nvx-package/nvx-0.1.0-linux-kvm');
     expect(phase3b).toContain('Download and verify full pinned NVX package');
     expect(phase3b).toContain('test -s "$extracted/SOURCE-MANIFEST.json"');
-    expect(phase3b).toContain('test -x "$extracted/bin/nvx-rs"');
+    expect(phase3b).toContain('test -x "$extracted/bin/nvx"');
     expect(phase3b).toContain('scripts/ci/nvx-release-contract.test.ts');
   });
 
@@ -186,6 +189,20 @@ describe('NVX artifact manifest', () => {
       value.artifacts.kernel.file = 'openvmm';
       return value;
     }, /kernel\.file/],
+    ['missing launcher', () => {
+      const value = manifest();
+      return { ...value, artifacts: { ...value.artifacts, nvx: undefined } };
+    }, /manifest\.artifacts must contain exactly/],
+    ['launcher filename', () => {
+      const value = manifest();
+      value.artifacts.nvx.file = 'bin/nvx';
+      return value;
+    }, /nvx\.file/],
+    ['launcher size', () => {
+      const value = manifest();
+      value.artifacts.nvx.sizeBytes = (64 * 1024 * 1024) + 1;
+      return value;
+    }, /nvx\.sizeBytes/],
     ['artifact size', () => {
       const value = manifest();
       value.artifacts.openvmm.sizeBytes = (1024 * 1024 * 1024) + 1;
@@ -224,6 +241,7 @@ describe('NVX artifact manifest', () => {
       NVX_ARTIFACT_RELEASE_TAG,
     );
     expect(() => assertNvxArtifactBasenames(parsed, {
+      nvx: '/trusted/nvx',
       openvmm: '/trusted/openvmm',
       kernel: '/trusted/vmlinux',
       initramfs: '/trusted/not-initramfs',

@@ -54,16 +54,17 @@ describe('run sandbox backend', () => {
   });
 
   it.each([undefined, 'docker', 'runc'])(
-    'allows a static VM agent enclave under Docker primary %s without runtime substitution', (primary) => {
+    'rejects a static VM agent enclave under Docker primary %s without runtime substitution', (primary) => {
       const enclaves = normalizeEnclavesConfig([{
         agent: { model: 'trusted-model' }, runtime: 'cloud-hypervisor',
         repos: [{ repo: 'octo/private', sensitivity: 'confidential' }],
       }])!;
-      expect(validateRunSandboxBackend(primary, enclaves)).toEqual([]);
+      expect(validateRunSandboxBackend(primary, enclaves)).toEqual([expect.stringContaining('agent backend')]);
       expect(enclaves.executors.agent.runtime).toBe('cloud-hypervisor');
       expect(validateRunSandboxBackend('gvisor', enclaves)).toHaveLength(1);
       enclaves.executors.script.enabled = true;
-      expect(validateRunSandboxBackend(primary, enclaves)).toHaveLength(1);
+      enclaves.executors.script.runtime = 'cloud-hypervisor';
+      expect(validateRunSandboxBackend(primary, enclaves)).toHaveLength(2);
     },
   );
 

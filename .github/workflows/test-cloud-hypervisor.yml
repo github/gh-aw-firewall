@@ -35,6 +35,9 @@ on:
       - 'containers/enclave/**'
       - 'guest/microvm-supervisor/**'
       - 'src/cloud-hypervisor/**'
+      - 'src/enclave/server-*.ts'
+      - 'tests/fixtures/enclave-server/**'
+      - 'tests/integration/enclave-server-kvm.*'
       - 'src/cloud-hypervisor-runtime-backend.ts'
       - 'src/cloud-hypervisor-runtime-backend.test.ts'
       - 'src/harness-observation*'
@@ -47,6 +50,9 @@ on:
       - 'src/filesystem-policy.ts'
       - 'src/types/runtime-options.ts'
       - 'scripts/ci/cloud-hypervisor-*.sh'
+      - 'scripts/ci/cloud-hypervisor-enclave-gateway*'
+      - 'scripts/ci/cloud-hypervisor-enclave-live-smoke.js'
+      - 'scripts/ci/enclave-smoke/**'
       - 'scripts/ci/cloud-hypervisor-harness-observation*'
       - 'shared/model-information/harness-observation*'
       - 'scripts/ci/cloud-hypervisor-harness-*'
@@ -331,6 +337,15 @@ jobs:
           docker build -t ghcr.io/github/gh-aw-firewall/squid:latest containers/squid
           docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
             -t ghcr.io/github/gh-aw-firewall/api-proxy:latest containers/api-proxy
+          docker build -f containers/enclave/Dockerfile --target enclave-mcp-server \
+            --build-arg "AWF_SOURCE_REVISION=$(git rev-parse HEAD)" \
+            -t ghcr.io/github/gh-aw-firewall/enclave-mcp-server:latest containers
+          docker build -f scripts/ci/cloud-hypervisor-enclave-gateway.Dockerfile \
+            -t awf-cloud-hypervisor-enclave-live-gateway:test .
+
+      - name: Exercise primary and OCI server enclave isolation, HTTP and expiry on KVM
+        timeout-minutes: 14
+        run: bash tests/integration/enclave-server-kvm.sh "$RUNNER_TEMP/cloud-hypervisor-test-x86_64" --unified
 
       - name: Run live fail-closed smoke/security coverage
         run: |

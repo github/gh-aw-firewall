@@ -5,6 +5,7 @@ import {
 import { copilotCliDaemonCopyStepSentinel } from './workflow-patch-patterns';
 import * as fs from 'fs';
 import * as path from 'path';
+import { load } from 'js-yaml';
 
 // The gh-aw compiler emits this step for every firewall + arc-dind workflow
 // regardless of engine.id (github/gh-aw-firewall#7505), so for non-Copilot
@@ -434,6 +435,7 @@ describe('applyGeneralWorkflowPatches published AWF maintenance workflows', () =
     'test-quality-improver.lock.yml',
     'update-release-notes.lock.yml',
     'daily-agent-runtime-triage.lock.yml',
+    'weekly-package-boundaries.lock.yml',
   ])('preserves the published release for %s', workflowFile => {
     const workflowPath = `/tmp/workflows/${workflowFile}`;
     const { content, log } = applyGeneralWorkflowPatches(compilerOutput, workflowPath);
@@ -445,9 +447,15 @@ describe('applyGeneralWorkflowPatches published AWF maintenance workflows', () =
     expect(log).toContain('  Preserved published AWF binary and images for maintenance workflow');
   });
 
-  it('keeps the dispatcher lock compatible with its compiler-pinned image manifest', () => {
+  it.each([
+    'firewall-issue-dispatcher',
+    'weekly-package-boundaries',
+    'weekly-proxy-typecheck',
+    'weekly-registry-refactorer',
+    'weekly-utility-consolidator',
+  ])('keeps the %s lock compatible with its compiler-pinned image manifest', workflow => {
     const lock = fs.readFileSync(
-      path.join(__dirname, '../../.github/workflows/firewall-issue-dispatcher.lock.yml'),
+      path.join(__dirname, `../../.github/workflows/${workflow}.lock.yml`),
       'utf8',
     );
 
@@ -455,6 +463,48 @@ describe('applyGeneralWorkflowPatches published AWF maintenance workflows', () =
     expect(lock).toContain('install_awf_binary.sh" v');
     expect(lock).not.toContain('--build-local');
     expect(lock).not.toContain('Install awf binary (local)');
+    expect(applyGeneralWorkflowPatches(lock, `${workflow}.lock.yml`).content).toBe(lock);
+  });
+
+  it('keeps the issue scan outside the agent and gates package PR publication on a fresh snapshot', () => {
+    const lock = fs.readFileSync(
+      path.join(__dirname, '../../.github/workflows/weekly-package-boundaries.lock.yml'),
+      'utf8',
+    );
+    const prefix = '# gh-aw-manifest: ';
+    const manifest = JSON.parse(lock.split('\n').find(line => line.startsWith(prefix))!.slice(prefix.length));
+    expect(manifest.mcp_servers).toContainEqual({
+      name: 'github', tools: ['pull_request_read', 'search_pull_requests'],
+      tools_source: 'allowed',
+    });
+    expect(lock).toContain('"GITHUB_TOOLSETS": "",\n                  "GITHUB_TOOLS": "pull_request_read,search_pull_requests"');
+    const { jobs } = load(lock) as { jobs: Record<string, {
+      needs: string | string[];
+      if: string;
+      permissions: Record<string, string>;
+      steps: Array<{ name?: string; uses?: string; with?: { ref?: string }; run?: string }>;
+    }> };
+    expect(jobs.scan_open_issues.needs).toBe('activation');
+    expect(jobs.agent.needs).toContain('scan_open_issues');
+    expect(jobs.agent.if).toContain("needs.scan_open_issues.result == 'success'");
+    const checkout = jobs.agent.steps.find(step => step.uses?.startsWith('actions/checkout@'));
+    expect(checkout?.with?.ref).toBe('${{ needs.scan_open_issues.outputs.revision }}');
+    expect(jobs.agent.steps.find(step => step.name === 'Provide sanitized issue overlap results')?.run)
+      .toContain('$(git rev-parse HEAD)" != "$ISSUE_OVERLAP_REVISION"');
+    expect(jobs.verify_issue_snapshot.needs).toEqual(expect.arrayContaining(['scan_open_issues', 'agent', 'detection']));
+    expect(jobs.verify_issue_snapshot.if).toContain("needs.detection.outputs.detection_success == 'true'");
+    expect(jobs.scan_open_issues.permissions).toEqual({ contents: 'read', issues: 'read' });
+    expect(jobs.verify_issue_snapshot.permissions).toEqual(jobs.scan_open_issues.permissions);
+    expect(jobs.safe_outputs.needs).toContain('verify_issue_snapshot');
+    expect(jobs.safe_outputs.needs).toContain('scan_open_issues');
+    const outputCheckout = jobs.safe_outputs.steps.find(step => step.uses?.startsWith('actions/checkout@'));
+    expect(outputCheckout?.with?.ref).toBe('${{ needs.scan_open_issues.outputs.revision }}');
+    expect(jobs.safe_outputs.if).toContain("!contains(needs.agent.outputs.output_types, 'create_pull_request') ||");
+    expect(jobs.safe_outputs.if).toContain("needs.verify_issue_snapshot.result == 'success' &&");
+    expect(jobs.safe_outputs.if).toContain("needs.verify_issue_snapshot.outputs.verified_attempt == format('{0}', github.run_attempt)");
+    expect(lock).toContain('"min-integrity": "unapproved"');
+    expect(manifest.threat_detection.mode).toBe('enabled');
+    expect(lock).not.toContain('--build-local');
   });
 
   it('continues using local builds for validation workflows', () => {

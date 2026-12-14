@@ -55,9 +55,10 @@ function finiteString(value: unknown, allowed: Set<string>): string {
   return typeof value === 'string' && allowed.has(value) ? value : 'unknown';
 }
 
+const executorKinds = new Set(['script', 'agent', 'both', 'server', 'none']);
 const probeIds = new Set([
   'capability', 'audit-directory', 'control-directory', 'ready-file-parent',
-  'seed-map', 'seed-directory', 'agent-id', 'host-executor-socket',
+  'seed-map', 'seed-directory', 'agent-id', 'host-executor-socket', 'server-socket',
   'host-executor-capability', 'delegation-channel', 'docker-socket',
   'script-seccomp', 'agent-seccomp', 'node-executable', 'docker-executable',
 ]);
@@ -99,8 +100,7 @@ function classifyLogs(text: string) {
     if (parsed.kind === 'startup-progress') {
       const eventStage = finiteString(parsed.stage, stages);
       const status = ['started', 'passed', 'failed'].includes(String(parsed.status)) ? parsed.status : 'unknown';
-      const executorKind = ['script', 'agent', 'both', 'none'].includes(String(parsed.executorKind))
-        ? parsed.executorKind : 'unknown';
+      const executorKind = finiteString(parsed.executorKind, executorKinds);
       const primaryBackend = ['docker', 'gvisor', 'sbx', 'cloud-hypervisor', 'mixed']
         .includes(String(parsed.primaryBackend)) ? parsed.primaryBackend : 'unknown';
       const executorBackend = ['docker', 'gvisor', 'sbx', 'cloud-hypervisor', 'mixed']
@@ -149,8 +149,7 @@ function classifyLogs(text: string) {
         .includes(String(parsed.primaryBackend)) ? parsed.primaryBackend : 'unknown',
       executorBackend: ['docker', 'gvisor', 'sbx', 'cloud-hypervisor', 'mixed']
         .includes(String(parsed.executorBackend)) ? parsed.executorBackend : 'unknown',
-      executorKind: ['script', 'agent', 'both', 'none'].includes(String(parsed.executorKind))
-        ? parsed.executorKind : 'unknown',
+      executorKind: finiteString(parsed.executorKind, executorKinds),
       reasonId: reasons.has(String(parsed.reasonId)) ? parsed.reasonId : 'startup-operation-failed',
       errorType: finiteString(parsed.errorType, errorTypes),
       code: finiteString(parsed.code, errorCodes),

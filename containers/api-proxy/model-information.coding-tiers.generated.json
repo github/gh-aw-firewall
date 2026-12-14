@@ -180,6 +180,10 @@
     "releaseDate": "2026-11-17",
     "vendor": "openai"
   },
+  "gpt-6-3-astra": {
+    "tier": "premium",
+    "vendor": "openai"
+  },
   "gpt-6-astra": {
     "tier": "premium",
     "releaseDate": "2026-09-03",

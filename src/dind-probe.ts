@@ -19,7 +19,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import execa from 'execa';
-import { getLocalDockerEnv } from './docker-host';
+import { getAwfDockerBinary, getLocalDockerEnv } from './docker-host';
 import { logger } from './logger';
 
 /** Candidate prefixes to try when split filesystem is detected */
@@ -54,7 +54,7 @@ interface ProbeResult {
  * @param probeDir - Directory to probe (should be the AWF workDir or a subdir)
  * @returns The discovered prefix, or undefined if same-fs or undetectable
  */
-export async function probeSplitFilesystem(probeDir: string): Promise<ProbeResult> {
+export async function probeSplitFilesystem(probeDir: string, options: { skipPull?: boolean } = {}): Promise<ProbeResult> {
   const sentinelName = `.awf-fs-probe-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const sentinelPath = path.join(probeDir, sentinelName);
 
@@ -71,7 +71,7 @@ export async function probeSplitFilesystem(probeDir: string): Promise<ProbeResul
     }
 
     // Step 1: Check if daemon can see the file directly (no prefix)
-    const directResult = await runProbe(probeDir, sentinelName);
+    const directResult = await runProbe(probeDir, sentinelName, options.skipPull);
     if (directResult === 'visible') {
       logger.debug('DinD probe: daemon can see runner filesystem directly (no prefix needed)');
       return { prefix: undefined, splitDetected: false, inconclusive: false };
@@ -88,7 +88,7 @@ export async function probeSplitFilesystem(probeDir: string): Promise<ProbeResul
     // Step 2: Try candidate prefixes
     for (const candidate of CANDIDATE_PREFIXES) {
       const prefixedDir = `${candidate}${probeDir}`;
-      const prefixResult = await runProbe(prefixedDir, sentinelName);
+      const prefixResult = await runProbe(prefixedDir, sentinelName, options.skipPull);
       if (prefixResult === 'visible') {
         return { prefix: candidate, splitDetected: true, inconclusive: false };
       }
@@ -119,7 +119,7 @@ type ProbeOutcome = 'visible' | 'not-visible' | 'error';
 async function checkDockerReachable(): Promise<boolean> {
   try {
     const result = await execa(
-      'docker',
+      getAwfDockerBinary(),
       ['info', '--format', '{{.ID}}'],
       {
         env: getLocalDockerEnv(),
@@ -141,15 +141,15 @@ async function checkDockerReachable(): Promise<boolean> {
  *  - 'not-visible' if the container ran but file was absent (exit code 1)
  *  - 'error' if the container failed to start (exit code 125/126/127, timeout, etc.)
  */
-async function runProbe(mountSource: string, sentinelName: string): Promise<ProbeOutcome> {
+async function runProbe(mountSource: string, sentinelName: string, skipPull?: boolean): Promise<ProbeOutcome> {
   try {
     const sourceField = `source=${mountSource}`;
     const escapedSource = /[",\r\n]/.test(sourceField) ? `"${sourceField.replace(/"/g, '""')}"` : sourceField;
     const volumeMount = `type=bind,${escapedSource},target=/probe,readonly`;
     const targetPath = ['/probe', sentinelName].join('/');
     const result = await execa(
-      'docker',
-      ['run', '--rm', '--mount', volumeMount, PROBE_IMAGE, 'test', '-f', targetPath],
+      getAwfDockerBinary(),
+      ['run', '--rm', ...(skipPull ? ['--pull=never'] : []), '--mount', volumeMount, PROBE_IMAGE, 'test', '-f', targetPath],
       {
         env: getLocalDockerEnv(),
         timeout: PROBE_TIMEOUT_MS,

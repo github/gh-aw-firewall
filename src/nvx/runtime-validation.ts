@@ -3,6 +3,7 @@ import * as path from 'path';
 import type { NvxOptions, WrapperConfig } from '../types';
 import { NVX_MOUNT_POLICIES, type NvxMountPolicy } from '../types/runtime-options';
 import { NVX_GUEST_WORKSPACE } from './workspace-export';
+import { isSelfHostedActionsRunner, resolveSelfHostedLocalDockerHost } from '../microvm/self-hosted-runner';
 
 /**
  * Explicit, fail-closed compatibility guards for the NVX preview one-shot
@@ -115,6 +116,7 @@ export function assertNvxRuntimeCompatibility(
     );
   }
   assertNvxHostEligibility();
+  if (isSelfHostedActionsRunner()) resolveSelfHostedLocalDockerHost(config.awfDockerHost, 'NVX');
 }
 
 /**

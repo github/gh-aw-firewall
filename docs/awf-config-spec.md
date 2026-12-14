@@ -94,7 +94,7 @@ following top-level properties. All are OPTIONAL:
 | `logging` | object | Logging and diagnostics |
 | `rateLimiting` | object | Egress rate limiting |
 | `platform` | object | GitHub platform deployment type declaration |
-| `enclaves` | object | Unified private-repository enclave subsystem (see §14) |
+| `enclaves` | array | Repository executors or a standalone HTTP server (see §14) |
 | `enclaveDebugPublic` | boolean | Runtime-neutral public-only enclave diagnostic retention; defaults on only for eligible, positively verified scopes (see [public enclave debugging](cloud-hypervisor-foundation.md#public-fixture-enclave-debugging)) |
 
 Property-level constraints, types, and descriptions are defined
@@ -148,11 +148,12 @@ release-pinned GitHub-attested manifest. It requires explicit
 GitHub-hosted Ubuntu `x86_64` runners with KVM. Runner eligibility, missing KVM
 access, and unsupported host-policy failures warn and fall back to the standard
 Docker backend; invalid configuration and artifact trust, integrity, digest, or
-version failures remain fatal. Direct AWF invocations can opt into the
-[self-hosted primary-agent profile](cloud-hypervisor-runner-guide.md) with
-`cloudHypervisor.selfHosted: true`. It requires self-hosted Ubuntu 24.04
-x86_64 Actions runners with KVM and attested release artifacts, excludes
-enclaves, and never falls back to Docker. Host eligibility is enforced by
+version failures remain fatal. On self-hosted Actions runners, direct AWF
+invocations automatically use the
+[self-hosted primary-agent profile](cloud-hypervisor-runner-guide.md), which is
+shared with NVX; `cloudHypervisor.selfHosted: true` additionally requires a
+self-hosted runner. The profile requires Ubuntu 24.04 x86_64 with KVM and
+attested release artifacts, excludes enclaves, and never falls back to Docker. Host eligibility is enforced by
 [`src/cloud-hypervisor/host-eligibility.ts`](../src/cloud-hypervisor/host-eligibility.ts).
 See
 [`src/cloud-hypervisor/preflight.ts`](../src/cloud-hypervisor/preflight.ts)
@@ -335,7 +336,7 @@ for shell and GitHub Actions examples.
 - `security.difcProxy.caCert` → `--difc-proxy-ca-cert`
 - `container.memoryLimit` → `--memory-limit`
 - `container.pidsLimit` → `--pids-limit`
-- `container.agentTimeout` → `--agent-timeout`
+- `container.agentTimeout` → `--agent-timeout` *(no limit by default except NVX preview, whose current launcher imposes a 24-hour limit when omitted)*
 - `container.enableDind` → `--enable-dind`
 - `container.workDir` → `--work-dir`
 - `container.containerWorkDir` → `--container-workdir`
@@ -353,8 +354,8 @@ for shell and GitHub Actions examples.
 - `container.containerRuntime` → `--container-runtime` *(user-facing runtime name: `"gvisor"` for an OCI runtime in Compose, `"sbx"` for a Docker sbx microVM, `"cloud-hypervisor"` for the explicit Cloud Hypervisor v53.0 workload preview (Ubuntu x86_64 KVM; see §4.2), or `"nvx"` for the explicit NVX/OpenVMM one-shot workload preview (Linux x86_64 KVM-only; see [docs/nvx-security-design.md](./nvx-security-design.md#runtime-registration-opt-in-preview)). gVisor translates to `"runsc"` and injects `extra_hosts` for its DNS workaround. For sbx, Cloud Hypervisor, and NVX, infrastructure stays in Compose while the primary agent runs in a microVM.)*
 - `filesystem.allowWrite[]` → *(config-only; no CLI equivalent; narrows existing writable host binds to the listed guest-visible absolute paths, see §4.1)*
 - `filesystem.privateHostSocketDirs[]` → `--private-host-socket-dir` *(repeatable; each entry is an existing absolute trusted host socket directory that must not overlap any final agent mount, including read-only binds and aliases. Supported only by local Linux Docker/runc without Docker-in-Docker or host-path translation; other topologies fail closed. Protects the AWF agent boundary, not other same-UID host processes. See [docs/mount-policy.md](./mount-policy.md).)*
-- `cloudHypervisor.previewEnabled` → `--cloud-hypervisor-preview` *(requires `container.containerRuntime: "cloud-hypervisor"` or at least one `enclaves[].runtime: "cloud-hypervisor"` entry; defaults to the GitHub-hosted runner profile)*
-- `cloudHypervisor.selfHosted` → `--cloud-hypervisor-self-hosted` *(requires a self-hosted Ubuntu 24.04 x86_64 KVM Actions runner, primary Cloud Hypervisor, `previewEnabled`, and attested artifacts; no enclaves or Docker fallback)*
+- `cloudHypervisor.previewEnabled` → `--cloud-hypervisor-preview` *(requires `container.containerRuntime: "cloud-hypervisor"` or at least one `enclaves[].runtime: "cloud-hypervisor"` entry; uses the GitHub-hosted runner profile, or the self-hosted profile automatically on self-hosted runners)*
+- `cloudHypervisor.selfHosted` → `--cloud-hypervisor-self-hosted` *(optional; the profile is auto-selected on self-hosted runners, and this field makes a self-hosted runner mandatory. Requires a self-hosted Ubuntu 24.04 x86_64 KVM Actions runner, primary Cloud Hypervisor, `previewEnabled`, and attested artifacts; no enclaves or Docker fallback)*
 - `cloudHypervisor.mountPolicy` → `--cloud-hypervisor-mount-policy` *(`workspace-only` by default; use `workspace-and-tool-cache` only when the workload needs the runner tool cache)*
 - `cloudHypervisor.cloudHypervisorBinary` → `--cloud-hypervisor-binary`
 - `cloudHypervisor.kernelPath` → `--cloud-hypervisor-kernel`
@@ -380,7 +381,7 @@ for shell and GitHub Actions examples.
 - `nvx.artifactManifestPath` → `--nvx-artifact-manifest` *(required)*
 - `nvx.artifactManifestBundlePath` → `--nvx-artifact-manifest-bundle` *(required)*
 - `nvx.signerWorkflow` → `--nvx-signer-workflow`
-- `nvx.openvmmPath` → `--nvx-openvmm` *(required)*
+- `nvx.openvmmPath` → `--nvx-openvmm` *(required; the trusted, attested `nvx` executable must be in the same directory as `openvmm`)*
 - `nvx.kernelPath` → `--nvx-kernel` *(required)*
 - `nvx.initramfsPath` → `--nvx-initramfs` *(required)*
 - `nvx.memoryMib` → `--nvx-memory-mib` *(default 512)*
@@ -460,6 +461,15 @@ points, configured limit, and remaining budget.
 - `enclaves[].agent.github.cli` → *(config-only; deprecated closed legacy profile, see §14.3)*
 - `enclaves[].agent.tools.github` → *(config-only; closed GitHub MCP tool contract, see §14.3)*
 - `enclaves[].dynamic` → *(config-only; no CLI equivalent; requires compiler handoff; see §14.1a)*
+- `enclaves[].server` → *(config-only; no CLI equivalent; standalone job-scoped HTTP server, see §14.1b)*
+- `enclaves[].server.image` → *(config-only; no CLI equivalent, see §14.1b)*
+- `enclaves[].server.port` → *(config-only; no CLI equivalent, see §14.1b)*
+- `enclaves[].server.healthcheck` → *(config-only; no CLI equivalent, see §14.1b)*
+- `enclaves[].server.readiness_timeout` → *(config-only; no CLI equivalent, see §14.1b)*
+- `enclaves[].server.writable_paths` → *(config-only; no CLI equivalent, see §14.1b)*
+- `enclaves[].server.runtime` → *(config-only; no CLI equivalent; must match the primary sandbox backend, see §14.1b)*
+- `enclaves[].server.receipts` → *(config-only; no CLI equivalent, see §14.1b)*
+- `enclaves[].server.limits` → *(config-only; no CLI equivalent; keys `memory_limit`, `cpu_limit`, `pids_limit`, `tmpfs_limit`, `max_requests`, `max_request_bytes`, `max_response_bytes`, `requests_per_second`, `request_timeout_ms`, see §14.1b)*
 
 When `container.dockerHostPathPrefix` points at a daemon-visible shared `/tmp` path, the implementation stages the invoking CLI binary together with `/etc/passwd`, `/etc/group`, and the generated chroot `/etc/hosts` under that shared path so chroot mode can bootstrap on split-filesystem ARC/DinD hosts.
 
@@ -2444,7 +2454,13 @@ catalog. Ambiguous or unknown display/qualified selectors fail with an actionabl
 `unsupported_model_selector` error, including when discovery is unavailable;
 they never trigger automatic fallback synthesis. Explicit `apiProxy.models`
 aliases take precedence over advertised display names, but canonical catalog IDs
-remain authoritative. No spaces-to-hyphens rewriting is performed, and catalog
+remain authoritative. On Copilot `/responses` and `/chat/completions` requests,
+request-time alias expansion (including qualified/spaced selector aliases and
+custom `apiProxy.models.auto` overrides) excludes candidates whose advertised
+endpoints neither match the requested endpoint nor allow compatible wire-API
+translation of the normalized request body, and fails terminally when
+compatibility filtering exhausts all candidates instead of falling through to
+automatic model recovery. No spaces-to-hyphens rewriting is performed, and catalog
 deployment IDs (including IDs with spaces or parentheses) take precedence over
 selector syntax. Unknown ordinary API IDs retain existing provider behavior.
 
@@ -3576,7 +3592,7 @@ Each record follows the `blocked-request-diag/v<version>` schema:
 
 ## 14. Unified Enclaves
 
-The optional top-level `enclaves` array defines AWF's sole supported private-repository execution surface. It is structurally identical to the gh-aw compiler's enclave frontmatter: every entry declares exactly one `script` or `agent` executor, its own non-empty `repos` list, and entry-level shared controls including `timeout`, `runtime`, `image`, resource limits, and disclosure limits. AWF stages immutable repository seeds on the host, starts one AWF-owned `enclave-mcp-server`, maintains one shared per-repository ledger for the run, and exposes configured executors only through compiler-launched `gh-aw-mcpg`.
+The optional top-level `enclaves` array selects either repository execution or a standalone HTTP server (§14.1b). Both use one AWF-owned `enclave-mcp-server` behind compiler-launched `gh-aw-mcpg`. Static repository entries declare a `script` or `agent` executor, a non-empty `repos` list, and entry-level controls including `timeout`, `runtime`, `image`, resource limits, and disclosure limits. AWF stages immutable repository seeds on the host and maintains one shared per-repository ledger for the run.
 
 Dynamic repository-policy entries (`dynamic` in place of `repos` on an `agent`
 entry, per `docs/adr/0001-agent-enclaves.md`) select one canonical repository at
@@ -3649,15 +3665,15 @@ These guarantees require the AWF-owned enclave server and dedicated API proxy im
 
 `gvisor` requires an exactly registered `runsc` runtime and never falls back. `sbx` remains fail-closed for both executors until the audited capability proof lands.
 
-**One workload backend per run:** omitted enclave `runtime` values inherit the
+**One workload backend per run:** omitted repository executor `runtime` values inherit the
 primary selection in `container.containerRuntime`. An omitted primary selection
 means Docker/runc. Explicit enclave selections must match that backend; gVisor
 is distinct from Docker even though both use Docker orchestration. A mismatch
 fails before seed staging or infrastructure startup, rather than changing either
 selection or falling back. Each workload still uses its own isolated instance.
 Supporting Squid, proxy, and MCP infrastructure may remain in Docker.
-Cloud Hypervisor inheritance is implemented, but primary-with-enclave execution
-remains gated until lifecycle integration lands. NVX enclaves remain unsupported.
+Cloud Hypervisor supports a standalone HTTP server (§14.1b). Repository
+executors retain their acceptance gates. NVX enclaves remain unsupported.
 
 `cloud-hypervisor` selects the trusted host enclave executor governed by
 [ADR 0002](adr/0002-cloud-hypervisor-enclave-executor.md), not the primary-agent
@@ -3673,15 +3689,12 @@ hosts fail explicitly before staging/listener/VM creation; there is no bypass
 flag.
 The initial scope is static script and static agent entries only. Dynamic
 entries, custom `image` overrides, mixed container/VM enclave runtimes,
-Docker host path prefixes, primary sbx/NVX/Cloud Hypervisor combinations, and static
+Docker host path prefixes, primary sbx/NVX combinations, and static
 GitHub tools lacking a scoped executor bearer handoff are rejected.
 No unavailable configuration falls back to another runtime.
 
-An enclave-only `cloud-hypervisor` selection does not implicitly switch the
-primary agent. A static Cloud Hypervisor agent enclave may run under a Docker
-primary, provided every enabled enclave executor uses Cloud Hypervisor.
-Other backend mismatches still fail closed, and general all-VM primary-agent
-execution with enclaves retains its separate acceptance gates.
+Selecting `cloud-hypervisor` on an enclave does not switch the primary agent.
+Even a static VM agent enclave requires a Cloud Hypervisor primary.
 
 Static GitHub tools on VM agents require the trusted compiler's
 `AWF_ENCLAVE_GITHUB_EXECUTOR_CAPABILITY` handoff and a gateway enforcing that
@@ -3864,6 +3877,136 @@ default-branch SHA before the delegated identity exists, and
 afterwards. AWF therefore omits the field, never widens a token or tool to
 obtain one, and audits every repository read as a **live** read. A read is
 marked `pinned` only when the control binding actually carries a resolved SHA.
+
+### 14.1b Job-scoped HTTP server
+
+Use one `server` entry, without `repos`, `script`, or `agent`. Supply a registry-qualified
+OCI digest and an image whose default command starts the service. Replace the
+example digest with the one produced by your build.
+
+```yaml
+container:
+  containerRuntime: cloud-hypervisor
+cloudHypervisor:
+  previewEnabled: true
+  # Supply the release artifact settings described below.
+enclaves:
+  - server:
+      image: ghcr.io/example/services/content-api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      port: 3000
+      healthcheck: /healthz
+      readiness_timeout: 30
+      writable_paths: []
+      runtime: cloud-hypervisor
+      receipts: true
+      limits:
+        max_requests: 500
+        requests_per_second: 10
+        request_timeout_ms: 10000
+        max_request_bytes: 65536
+        max_response_bytes: 65536
+        memory_limit: 512m
+        cpu_limit: "1"
+        pids_limit: 128
+        tmpfs_limit: 64m
+    timeout: 600
+```
+
+The example shows the default limits and lifetime in seconds. For the default
+`cloud-hypervisor` runtime, configure the top-level `cloudHypervisor` preview
+with the attested primary kernel, rootfs, server-capable `awf-supervisor`, VMM
+and manifest from the same release. The primary and server run in separate
+microVMs. Use a GitHub-hosted Ubuntu x86-64 KVM runner with a local Docker daemon. AWF verifies
+the boot artifacts and fails closed; it never switches to Docker execution.
+
+Docker pulls and exports the pinned Linux/amd64 image **without starting it**.
+AWF streams the export and execution metadata into a second read-only disk.
+Guest init unpacks the filesystem into a RAM-backed `tmpfs`, remounts it
+read-only, brings up only loopback, and runs `Entrypoint` followed by `Cmd` with the image's
+`Env`, `WorkingDir` and `User`. Omitted or root identities use 65534; use an
+explicit nonzero `UID:GID` to control both. The workload runs without Linux
+capabilities, with no new privileges and an `RLIMIT_NPROC` process limit.
+The VM has no NIC or host filesystem shares. The broker connects over vsock
+to a guest relay fixed to `127.0.0.1:<port>`.
+
+Set `memory_limit` to 256–8192 whole MiB. The uncompressed image filesystem
+resides in guest RAM and must fit within half this limit; the remaining budget
+is shared by the guest OS, service, and writable mounts. Each `tmpfs_limit`
+must also individually fit within half the limit. Allow extra room for
+filesystem metadata and peak service use; larger images require a proportionally
+larger `memory_limit`. A block-backed guest root filesystem is a future
+optimization; until then, image size and service memory compete for VM RAM.
+`cpu_limit` accepts 0.01–8 CPUs; AWF rounds up to whole
+vCPUs and enforces the fractional quota on the VMM cgroup.
+
+For shared-kernel execution, set `server.runtime: docker` and use the default
+Docker primary (omit `containerRuntime` and the `cloudHypervisor` section). Only this
+backend requires static BusyBox at `/usr/bin/busybox` on the daemon host.
+Docker contexts must select a Unix socket. A direct `DOCKER_HOST` may instead
+select a loopback TCP endpoint without TLS for Docker execution; TLS-dependent TCP endpoints are
+not supported.
+
+Both backends provide a read-only root with no external network, published port,
+workspace, repository, Docker socket or runner credentials. Images declaring
+`VOLUME` are rejected; use memory, the private `/tmp` tmpfs, or optional
+`writable_paths` (up to 8 absolute non-system paths mounted as private,
+ephemeral, `noexec,nosuid,nodev` tmpfs volumes, each sized by `limits.tmpfs_limit`, default
+`64m`) for state. Only Docker execution mounts the read-only BusyBox relay
+and uses `docker exec` standard I/O instead of vsock. Both transports use
+the same private broker socket, request limits and receipts. The service
+must answer a GET to `healthcheck` with 2xx within `readiness_timeout` seconds
+(default 30, maximum 300, capped by `timeout`). Readiness probes do not count
+against the request quota. The lifetime includes startup. AWF removes the
+instance at expiry or job cleanup; start a new run for clean state. A separate
+watchdog retries expiry cleanup if AWF exits unexpectedly. If the watchdog is
+itself terminated (for example by a host reboot), a later server-enclave startup
+reconciles expired containers using Docker labels. Cloud Hypervisor also
+records the VMM identity, disks and sockets in its durable cleanup registry
+for recovery by the watchdog or the next VM startup.
+
+Configure the trusted gateway (§14.3) to expose only `enclave_http_request`.
+For example, call it with:
+
+```json
+{"method":"POST","path":"/items","query":{"validate":"true"},"headers":{"Content-Type":"application/json"},"body":"{\"name\":\"sample\"}","redirect":"manual","timeoutMs":2000}
+```
+
+Only `path` is required. Use an origin-relative path, string maps for query
+parameters and headers, and an optional string `body`. Methods are GET (default), HEAD,
+POST, PUT, PATCH, DELETE and OPTIONS. GET and HEAD cannot carry a body.
+`bodyEncoding` requires `body` and accepts `"utf8"` (default) or `"base64"`.
+For binary uploads, use canonical standard base64 with required padding and
+no whitespace. For example, `{"method":"POST","path":"/upload","body":"/wCA","bodyEncoding":"base64"}`
+sends three bytes. `limits.max_request_bytes` and `Content-Length` apply to
+the decoded bytes. Response limits likewise apply before base64 encoding.
+
+By default AWF normalizes dot segments in the path. Set `rawPath: true` to
+forward the original printable ASCII target (for example, `/a/../b?x=1`)
+before appending encoded `query` parameters. Percent-encode non-ASCII text.
+The target must start with a single `/`, contain no whitespace, controls,
+backslashes or fragments, and fit in 8192 bytes including the query.
+Origin checks still apply, and redirects use normal URL resolution.
+
+AWF controls the destination, framing, hop-by-hop, and `Proxy-*` headers;
+`Host` (non-empty, without whitespace), `Forwarded`, and `X-Forwarded-*`
+headers may be supplied for virtual-host and reverse-proxy header testing while
+the transport remains pinned to the guest loopback port. `redirect` accepts `manual`
+(default), `error`, or `follow` (up to five same-origin redirects). Each hop
+counts toward the request and rate limits and shares the call deadline.
+`timeoutMs` can shorten but not extend the configured timeout.
+
+Responses include `status`, `headers` and `body`. Non-UTF-8 bodies use
+`bodyEncoding: "base64"`. Oversized bodies fail rather than being truncated.
+Tool errors include `status: "error"` and a safe `reason`: `invalid_request`,
+`rate_limited`, `quota_exhausted`, `timeout`, `cancelled`,
+`response_too_large`, or `request_failed`. A rate-limited call may be retried;
+an exhausted quota cannot be reset within the run.
+Treat all responses as untrusted test data. With `receipts: true` (off by
+default), each completed call also returns a `receipt` with the image,
+method, status and SHA-256 hashes of the initial request and final response.
+The request hash includes the forwarded target and any explicit `bodyEncoding`.
+The MCP server records these receipts as `server-http-receipt` events in
+`enclave-host-executor.jsonl`, without the bodies or headers.
 
 ### 14.2 MCP-only tool surface
 

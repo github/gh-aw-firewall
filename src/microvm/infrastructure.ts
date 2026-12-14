@@ -11,7 +11,7 @@ import {
   API_PROXY_CONTAINER_NAME,
   SQUID_CONTAINER_NAME,
 } from '../constants';
-import { getLocalDockerEnv } from '../docker-host';
+import { getAwfDockerBinary, getLocalDockerEnv } from '../docker-host';
 
 interface DockerNetworkContainer {
   readonly Name?: string;
@@ -59,7 +59,7 @@ export interface MicrovmInfrastructureDependencies {
 
 const defaultDependencies: MicrovmInfrastructureDependencies = {
   inspectNetwork: async () => {
-    const result = await execa('docker', ['network', 'inspect', NETWORK_NAME], {
+    const result = await execa(getAwfDockerBinary(), ['network', 'inspect', NETWORK_NAME], {
       env: getLocalDockerEnv(),
       reject: false,
       timeout: 10_000,

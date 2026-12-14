@@ -144,6 +144,19 @@ export function validateCloudHypervisorWorkloadProfile(
   if (!profile || typeof profile !== 'object') {
     throw new Error('Cloud Hypervisor workload profile is required');
   }
+  if (profile.kind === 'server-enclave') {
+    assertClosedObject(profile, ['kind', 'identity', 'artifact', 'network', 'rawOutput', 'cpuQuotaMilli'], 'server profile');
+    assertClosedObject(profile.identity, ['kind', 'ownerId', 'invocationId'], 'server identity');
+    assertClosedObject(profile.network, ['mode'], 'server network');
+    assertSafeIdentity(profile.identity.invocationId, 'invocation');
+    if (profile.identity.kind !== profile.kind || profile.identity.ownerId !== 'server'
+      || profile.artifact !== 'primary' || profile.network.mode !== 'none'
+      || profile.rawOutput !== 'discard' || !Number.isSafeInteger(profile.cpuQuotaMilli)
+      || profile.cpuQuotaMilli < 1) {
+      throw new Error('Invalid Cloud Hypervisor server profile');
+    }
+    return profile;
+  }
   if (
     profile.kind !== profile.identity?.kind ||
     profile.artifact !== (profile.kind === 'primary-agent' ? 'primary' : 'enclave')

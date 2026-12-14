@@ -2,6 +2,11 @@ import { TIMING_BUCKETS_MS } from '../bounded-execution';
 import type { WrapperConfig } from '../types';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
+const { serverTool } = require('../../containers/enclave/mcp-server/server-http.js') as {
+  serverTool: Record<string, unknown>;
+};
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { toolCallCapAdvisory } = require('../../containers/enclave/mcp-server/tool-call-budget.js') as {
   toolCallCapAdvisory: (maxToolCalls: number) => string;
 };
@@ -106,6 +111,7 @@ export const agentTool = {
 
 export function expectedTools(config: WrapperConfig): ReadonlyArray<Record<string, unknown>> {
   const tools: Record<string, unknown>[] = [];
+  if (config.enclaves?.server?.enabled) tools.push(serverTool);
   if (config.enclaves?.executors.script.enabled) tools.push(scriptTool);
   if (config.enclaves?.executors.agent.enabled) tools.push(agentTool);
   const limit = config.maxNumToolCalls;

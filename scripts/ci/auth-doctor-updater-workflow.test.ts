@@ -72,17 +72,25 @@ describe('auth doctor updater workflow config', () => {
       for (const [firstTimeCount, deferredCount] of [[50, 10], [4, 10], [0, 10], [0, 0]]) {
         const firstTime = Array.from({ length: firstTimeCount }, (_, i) => ({ number: i + 1 }));
         const deferred = Array.from({ length: deferredCount }, (_, i) => ({ number: i + 101 }));
+        const runtimeMergeMetadata = [...firstTime, ...deferred].map(({ number }) => ({
+          number, updated_at: '2026-12-01T00:00:00Z', merge_commit_sha: 'a'.repeat(40),
+        }));
         const intake = {
           repository: 'github/gh-aw-firewall', since: '2026-12-01', updatedSince: '2026-12-02',
           historyBefore: '2026-11-01', historyFloor: '2025-01-01',
           pending: [...firstTime, ...deferred],
           reviewQueue: { firstTime, deferred, deferredCount },
+          runtimeMergeMetadata,
         };
         fs.writeFileSync(path.join(directory, 'candidates.json'), JSON.stringify(intake));
         execFileSync('bash', ['-e', '-c', step.run.replace(/\/tmp\/gh-aw\/agent/g, directory)], { cwd: directory });
         const batch = JSON.parse(fs.readFileSync(path.join(directory, 'auth-review.json'), 'utf8'));
-        expect(batch.reviewQueue.firstTime).toEqual(firstTime.slice(0, 10));
-        expect(batch.reviewQueue.deferred).toEqual(deferred.slice(0, Math.max(10 - firstTimeCount, 0)));
+        const expectedFirstTime = firstTime.slice(0, 10);
+        const expectedDeferred = deferred.slice(0, Math.max(10 - firstTimeCount, 0));
+        expect(batch.reviewQueue.firstTime).toEqual(expectedFirstTime);
+        expect(batch.reviewQueue.deferred).toEqual(expectedDeferred);
+        const selected = new Set([...expectedFirstTime, ...expectedDeferred].map(({ number }) => number));
+        expect(batch.runtimeMergeMetadata).toEqual(runtimeMergeMetadata.filter(({ number }) => selected.has(number)));
         expect(batch.pendingCount).toBe(firstTimeCount + deferredCount);
         expect(batch.deferredCount).toBe(deferredCount);
         expect(batch.historyBefore).toBe(intake.historyBefore);
@@ -142,6 +150,57 @@ describe('auth doctor updater workflow config', () => {
     expect(toolsets[0][1]).toBe('');
     expect(tools).toHaveLength(1);
     expect(tools[0][1].split(',').sort()).toEqual([...allowed].sort());
+  });
+
+  it('reads integrated deltas from a bounded default-branch checkout instead of filtered PR patches', () => {
+    const source = fs.readFileSync(sourcePath, 'utf8');
+    const config = yaml.load(source.split('---')[1]) as {
+      env: Record<string, string>;
+      checkout: Record<string, unknown>;
+    };
+    expect(config.env.DIAGNOSIS_INTAKE_RUNTIME_MERGE_METADATA).toBe('true');
+    expect(config.env.DIAGNOSIS_INTAKE_RUNTIME_METADATA_BATCH_LIMIT).toBe('10');
+    expect(config.checkout).toEqual({
+      ref: 'refs/heads/main',
+      'fetch-depth': 1000,
+      'pull-request': false,
+      submodules: 'false',
+      lfs: false,
+    });
+    const lock = yaml.load(fs.readFileSync(lockPath, 'utf8')) as {
+      env?: Record<string, string>;
+      jobs: { agent: { steps: Array<{ uses?: string; with?: Record<string, unknown> }> } };
+    };
+    const checkouts = lock.jobs.agent.steps.filter(step => step.uses?.startsWith('actions/checkout@'));
+    expect(checkouts).toHaveLength(1);
+    expect(checkouts[0].with).toMatchObject({
+      ref: 'refs/heads/main',
+      'fetch-depth': 1000,
+      'persist-credentials': false,
+    });
+    expect(lock.env?.DIAGNOSIS_INTAKE_RUNTIME_MERGE_METADATA).toBe('true');
+    expect(lock.env?.DIAGNOSIS_INTAKE_RUNTIME_METADATA_BATCH_LIMIT).toBe('10');
+    for (const fragment of [
+      'Auth-only evidence-source override',
+      'never a fallback after an integrity denial',
+      'use `pull_request_read` only with `method: get`',
+      'do not request `get_files`, `get_diff`, `get_commit` or base/head source reads',
+      'Never fetch additional history, PR heads, branches or missing objects',
+      '`runtimeMergeMetadata` for the selected batch',
+      '`git merge-base --is-ancestor`',
+      'merge commit\'s first parent',
+      'including the checkout',
+      'Before any candidate metadata or delta checks',
+      'Otherwise preserve `publication-pending` and its existing evidence',
+      'Do not review the delta again or require merge metadata',
+      'If the merge commit is absent, not an ancestor, or its first parent is missing for an unexplained reason',
+      'write `needs-evidence` and keep it eligible for automatic retries',
+      'the commit appears as an exact line in the file from `git rev-parse --git-path shallow`',
+    ]) {
+      expect(source).toContain(fragment);
+    }
+    expect(source).not.toContain('Fetch changed files, body, and relevant tests');
+    expect(source).not.toContain('method: get_files');
   });
 
   it('allows scoped candidate evidence reads without trusting content or exposing credentials', () => {

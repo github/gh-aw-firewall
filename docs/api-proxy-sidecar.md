@@ -536,6 +536,7 @@ The API proxy sidecar receives **real credentials** and routing configuration:
 | `NODE_EXTRA_CA_CERTS` | `/usr/local/share/ca-certificates/awf-upstream-ca.crt` | `apiProxy.caCert` / `--api-proxy-ca-cert` set | Extends Node's trusted roots for private or corporate upstream gateways. |
 | `AWF_CLAUDE_HOSTED_WEB_POLICY` | Normalized policy JSON | Always | AWF-owned domain policy for Anthropic-hosted `web_search_*`/`web_fetch_*` tools. Generated only from validated AWF config — never accepted from the agent. When absent, the adapter defaults to disabled. See [Claude hosted web search and fetch policy](#claude-hosted-web-search-and-fetch-policy). |
 | `AWF_CODEX_HOSTED_WEB_POLICY` | Normalized policy JSON | Always | AWF-owned domain policy for OpenAI Responses `web_search` tools and Codex `/v1/alpha/search`. Generated only from validated AWF config — never accepted from the agent. When absent, the adapter defaults to disabled. See [Codex hosted web policy](#codex-hosted-web-policy). |
+| `AWF_OPENAI_CYBER_ACCESS_PROGRAM` | `daybreak_blue` | Optional | Set on the AWF host to add `access_programs.cyber` to `POST /v1/responses` on port 10000. Off by default. Client-supplied fields take precedence. Requires [OpenAI Daybreak access](https://help.openai.com/en/articles/20001531-using-daybreak-in-the-openai-api). With Codex, omit `-c daybreak=true` so the CLI does not require local credentials. |
 | `AWF_GEMINI_HOSTED_WEB_POLICY` | Normalized policy JSON | Always | AWF-owned hosted-retrieval policy enforced on Gemini and Vertex routes. Generated only from validated AWF config — never accepted from the agent. When absent, the adapter defaults to disabled. See [Gemini hosted web policy](#gemini-hosted-web-policy). |
 | `HTTP_PROXY` | `http://172.30.0.10:3128` | Always | Routes through Squid; sidecar traffic is exempt from domain ACLs |
 | `HTTPS_PROXY` | `http://172.30.0.10:3128` | Always | Routes through Squid; sidecar traffic is exempt from domain ACLs |
@@ -1184,7 +1185,19 @@ Automatic runtime recovery is enabled by default when no explicit
    through unchanged.
 2. **Explicit aliases** in `apiProxy.models` (including explicit `gpt-5` and
    `apiProxy.models[""]` for model-less custom gateway requests) expand their
-   configured patterns and pick the highest-version eligible match.
+   configured patterns and pick the highest-version eligible match. On GitHub
+   Copilot `/responses` and `/chat/completions` requests, request-time alias
+   expansion (direct alias names, provider-qualified or spaced selector aliases,
+   and custom `apiProxy.models.auto` overrides) also filters candidates by
+   request endpoint and wire-API compatibility against the normalized request
+   body (such as after Codex `apply_patch` custom-tool normalization), retaining
+   candidates that advertise the requested endpoint, candidates without
+   advertised endpoint metadata, and opposite-endpoint candidates whose request
+   can be translated without dropping features. When compatibility filtering
+   excludes every live eligible candidate in a recognized alias, resolution
+   fails terminally instead of falling through to automatic model recovery
+   (keeping HTTP 503 for custom Copilot Responses `auto` overrides). Explicit
+   model IDs and display-name matches are never silently rewritten.
 3. **Unavailable concrete models** (including unavailable `gpt-5.<minor>` IDs)
    are not rewritten in `model-resolver.js`. Instead, if `apiProxy.fallbackModels`
    is configured that chain owns recovery; otherwise, when

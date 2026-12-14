@@ -9,6 +9,7 @@ import {
 import { validateCopilotModel } from '../../copilot-model';
 import { getLowerCaseProcessEnvValue } from '../../env-utils';
 import { readEnvVarFromEnvFiles } from '../../parsers/env-parsers';
+import * as githubEnv from '../../github-env';
 import { NetworkOptionsResult } from './network-options';
 import { AgentOptionsResult } from './agent-options';
 import { resolveCopilotBrokerRuntime } from '../../copilot-token-broker';
@@ -16,6 +17,48 @@ import { selectHarness } from '../../model-information-contract/harness-observat
 import type { EligibilityInput } from '../../model-information-contract/eligibility';
 import { supportsDockerHarnessObservation } from '../../docker-harness-observation';
 import { resolveDatabricksOidcHost } from '../../api-proxy-config-validation';
+import { isAnthropicAzureOidcConfigured } from '../../services/credentials/anthropic-credential-env';
+
+// Pre-flight warnings must not fail on env files that agent-option validation
+// reports separately (missing/unreadable paths or non-string entries). Only
+// expected filesystem read failures are skipped; anything else propagates.
+function resolvePreflightEnvFileConfig(config: WrapperConfig): WrapperConfig {
+  const envFile: unknown = config.envFile;
+  if (envFile === undefined || envFile === null || envFile === '') return config;
+  const candidates = Array.isArray(envFile) ? envFile : [envFile];
+  if (typeof envFile === 'string' && candidates.length === 1) {
+    try {
+      githubEnv.readEnvFile(envFile);
+      return config;
+    } catch (error) {
+      if (!isEnvFileReadError(error)) throw error;
+      logger.debug(`Skipping unreadable env file during API proxy pre-flight: ${envFile} (${error.code})`);
+      return { ...config, envFile: undefined };
+    }
+  }
+
+  const fileEnv: Record<string, string> = {};
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string' || candidate.trim() === '') {
+      logger.debug('Skipping non-string env file entry during API proxy pre-flight');
+      continue;
+    }
+    try {
+      Object.assign(fileEnv, githubEnv.readEnvFile(candidate));
+    } catch (error) {
+      if (!isEnvFileReadError(error)) throw error;
+      logger.debug(`Skipping unreadable env file during API proxy pre-flight: ${candidate} (${error.code})`);
+    }
+  }
+  return { ...config, envFile: undefined, additionalEnv: { ...fileEnv, ...config.additionalEnv } };
+}
+
+function isEnvFileReadError(error: unknown): error is NodeJS.ErrnoException & { code: string } {
+  // Duck-typed: fs errors may originate from another realm (e.g. under Jest).
+  return typeof error === 'object' && error !== null
+    && typeof (error as NodeJS.ErrnoException).code === 'string'
+    && typeof (error as NodeJS.ErrnoException).syscall === 'string';
+}
 
 /**
  * Validates and logs the API proxy configuration.  Emits warnings for missing
@@ -39,6 +82,8 @@ export function validateApiProxyOptions(
     getLowerCaseProcessEnvValue('AWF_AUTH_TYPE') === 'github-oidc' &&
     getLowerCaseProcessEnvValue('AWF_AUTH_PROVIDER') === 'anthropic';
   const hasDatabricksOidc = !!resolveDatabricksOidcHost(config);
+  const hasAnthropicAzureOidc = !!config.enableApiProxy
+    && isAnthropicAzureOidcConfigured(resolvePreflightEnvFileConfig(config));
   const apiProxyValidation = validateApiProxyConfig(
     config.enableApiProxy || false,
     !!config.openaiApiKey,
@@ -48,6 +93,7 @@ export function validateApiProxyOptions(
     hasAnthropicWif,
     !!config.googleApiKey,
     hasDatabricksOidc,
+    hasAnthropicAzureOidc,
   );
 
   // Log API proxy status at info level for visibility
@@ -61,7 +107,9 @@ export function validateApiProxyOptions(
       ? 'true'
       : hasAnthropicWif
         ? 'true (wif)'
-        : 'false';
+        : hasAnthropicAzureOidc
+          ? 'true (azure-oidc)'
+          : 'false';
     logger.info(
       `API proxy enabled: OpenAI=${!!config.openaiApiKey}, Anthropic=${anthropicStatus}, Copilot=${copilotStatus}, Gemini=${!!config.geminiApiKey}, Vertex=${!!config.googleApiKey}`,
     );

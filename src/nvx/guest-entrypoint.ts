@@ -1,16 +1,9 @@
 /**
- * Generates the per-run guest entrypoint script AWF stages into the NVX
- * `custom` layer.
+ * Generates the per-run guest entrypoint script AWF merges into the NVX
+ * distro image.
  *
- * The NVX guest contract is kernel-command-line only: `nvx_entrypoint=` takes a
- * single absolute path and each `nvx_arg=` token must be whitespace-free, and
- * there is no mechanism for passing environment variables. Writing the per-run
- * environment, working directory, and agent command into a script inside the
- * AWF-owned guest layer is therefore what makes `--env`/`--env-all`/
- * `--env-file` passthrough (and any agent command containing whitespace)
- * possible without changing the attested guest artifacts, and it keeps the
- * values off the kernel command line, which is visible in the host process
- * table.
+ * Passing only the script path to `nvx sandbox run` keeps the environment,
+ * working directory, and agent command out of the host process arguments.
  */
 import { NVX_GUEST_HOME, NVX_GUEST_HOME_SEED } from './workspace-export';
 

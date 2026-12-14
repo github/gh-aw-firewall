@@ -16,6 +16,7 @@ const {
   setupServerTestEnv,
   flushPromises,
 } = require('./test-helpers/server-mock-factories');
+const { createOpenAIAdapter } = require('./providers/openai');
 
 const bearer = token => ['Bearer', token].join(' ');
 
@@ -126,9 +127,9 @@ describe('proxyRequest cross-provider fallback chain', () => {
     return key === undefined ? undefined : headers[key];
   }
 
-  async function startRequest({ path = '/chat/completions', body = CHAT_TOOLS_BODY, res = makeRes(), origin = COPILOT, reqHeaders = {} } = {}) {
+  async function startRequest({ path = '/chat/completions', body = CHAT_TOOLS_BODY, res = makeRes(), origin = COPILOT, reqHeaders = {}, adapter = null } = {}) {
     const req = makeReqFactory(path, reqHeaders);
-    proxyRequest(req, res, origin.host, origin.headers, origin.provider);
+    proxyRequest(req, res, origin.host, origin.headers, origin.provider, adapter?.getBasePath(), adapter?.getBodyTransform());
     req.emit('data', Buffer.from(JSON.stringify(body)));
     req.emit('end');
     await flushPromises();
@@ -282,6 +283,25 @@ describe('proxyRequest cross-provider fallback chain', () => {
       status: 'completed',
       output: [{ type: 'message', content: [{ type: 'output_text', text: 'hi' }] }],
     });
+  });
+
+  it.each([
+    ['anthropic/claude-sonnet-4.6', 'api.anthropic.com'],
+    ['copilot/gpt-5.4', 'api.githubcopilot.com'],
+  ])('does not forward the OpenAI opt-in to %s fallback', async (fallback, host) => {
+    process.env.AWF_FALLBACK_MODELS = fallback;
+    const adapter = createOpenAIAdapter({ AWF_OPENAI_CYBER_ACCESS_PROGRAM: 'daybreak_blue' });
+    await startRequest({
+      path: '/v1/responses',
+      body: { model: 'gpt-5.4', input: 'hello' },
+      origin: { provider: 'openai', host: 'api.openai.com', headers: { Authorization: bearer('openai-test') } },
+      adapter,
+    });
+    expect(sentBody(0).access_programs).toEqual({ cyber: 'daybreak_blue' });
+    respond(0, 500, '{"error":"boom"}');
+    await flushPromises();
+    expect(capturedOptions[1].hostname).toBe(host);
+    expect(sentBody(1).access_programs).toBeUndefined();
   });
 
   it('surfaces the last upstream failure when the cross-provider chain is exhausted', async () => {

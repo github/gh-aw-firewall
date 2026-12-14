@@ -7,6 +7,7 @@ import {
   assertCloudHypervisorRuntimeCompatibility,
 } from '../cloud-hypervisor/runtime-validation';
 import * as hostEligibility from '../cloud-hypervisor/host-eligibility';
+import { makeCloudHypervisorPreviewConfig } from '../cloud-hypervisor/test-fixtures.test-utils';
 
 const workflow =
   'github/gh-aw-firewall/.github/workflows/smoke-enclave-cloud-hypervisor-copilot.lock.yml';
@@ -19,17 +20,10 @@ function config(): WrapperConfig {
     networkIsolation: true,
     enableApiProxy: true,
     copilotGithubToken: 'test-host-only-token',
-    cloudHypervisor: {
-      previewEnabled: true,
+    cloudHypervisor: makeCloudHypervisorPreviewConfig({
       artifactReleaseTag: 'v0.28.62',
       mountPolicy: 'workspace-and-tool-cache',
-      cloudHypervisorBinary: '/opt/cloud-hypervisor',
-      kernelPath: '/opt/kernel',
-      rootfsPath: '/opt/rootfs',
-      supervisorPath: '/opt/supervisor',
-      artifactManifestPath: '/opt/manifest.json',
-      artifactManifestBundlePath: '/opt/manifest.sigstore.jsonl',
-    },
+    }),
     enclaves: normalizeEnclavesConfig([{
       runtime: 'cloud-hypervisor',
       agent: {

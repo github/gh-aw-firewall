@@ -169,7 +169,7 @@ function isDynamicAdmissionEnabled() {
  * it explicitly to `false`.
  */
 function isSeedMapEnabled() {
-  return process.env.AWF_ENCLAVE_SEED_MAP_ENABLED !== 'false';
+  return !process.env.AWF_ENCLAVE_SERVER_SOCKET && process.env.AWF_ENCLAVE_SEED_MAP_ENABLED !== 'false';
 }
 
 /**
@@ -179,6 +179,13 @@ function isSeedMapEnabled() {
  * environment is present at all.
  */
 function loadServerConfig(files = fs) {
+  const serverSocket = process.env.AWF_ENCLAVE_SERVER_SOCKET;
+  const serverRuntime = serverSocket ? requireEnv('AWF_ENCLAVE_SERVER_RUNTIME') : undefined;
+  if (serverSocket !== undefined && (serverSocket !== '/run/awf-server/http.sock'
+      || !['docker', 'cloud-hypervisor'].includes(serverRuntime)
+      || isScriptExecutorEnabled() || isAgentExecutorEnabled() || isDynamicAdmissionEnabled())) {
+    throw new Error('Invalid server-only enclave configuration');
+  }
   const primaryBackend = requireEnv('AWF_ENCLAVE_PRIMARY_BACKEND');
   if (!['docker', 'gvisor', 'sbx', 'cloud-hypervisor'].includes(primaryBackend)) {
     throw new Error('AWF_ENCLAVE_PRIMARY_BACKEND is unsupported');
@@ -190,6 +197,8 @@ function loadServerConfig(files = fs) {
   return {
     seedMapPath: SEED_MAP_PATH,
     seedMapEnabled: isSeedMapEnabled(),
+    serverSocket,
+    serverRuntime,
     runId: resolveRunId(),
     listenHost: process.env.AWF_ENCLAVE_LISTEN_HOST || '0.0.0.0',
     listenPort: MCP_PORT,

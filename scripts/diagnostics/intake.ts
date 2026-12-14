@@ -349,9 +349,17 @@ export function fetchRuntimeMergeMetadata(
   return metadata;
 }
 
-export function selectRuntimeMetadataCandidates(queue: ReviewQueue, receipts: Receipt[]): Candidate[] {
+export function selectRuntimeMetadataCandidates(queue: ReviewQueue, receipts: Receipt[], batchLimit?: number): Candidate[] {
+  if (batchLimit !== undefined && (!Number.isInteger(batchLimit) || batchLimit < 1 || batchLimit > 50)) {
+    throw new Error('Runtime metadata batch limit must be an integer from 1 to 50');
+  }
   const publicationPending = new Set(receipts.filter(receipt => receipt.disposition === 'publication-pending')
     .map(receipt => `${receipt.number}:${receipt.updatedAt}`));
+  if (batchLimit !== undefined) {
+    const firstTime = queue.firstTime.slice(0, batchLimit);
+    return [...firstTime, ...queue.deferred.slice(0, batchLimit - firstTime.length)]
+      .filter(candidate => !publicationPending.has(`${candidate.number}:${candidate.updated_at}`));
+  }
   return [
     ...queue.firstTime.filter(candidate =>
       !publicationPending.has(`${candidate.number}:${candidate.updated_at}`)).slice(0, 50),
@@ -494,8 +502,10 @@ async function main(): Promise<void> {
   const collected = await collectIntake(state, receipts,
     (since, until) => fetchMergedWindow(repository, since, until), now,
     (since, until) => fetchUpdatedWindow(repository, since, until), seedCandidates);
+  const metadataBatchLimit = process.env.DIAGNOSIS_INTAKE_RUNTIME_METADATA_BATCH_LIMIT;
   const runtimeMergeMetadata = process.env.DIAGNOSIS_INTAKE_RUNTIME_MERGE_METADATA === 'true'
-    ? fetchRuntimeMergeMetadata(repository, selectRuntimeMetadataCandidates(collected.reviewQueue, receipts)) : undefined;
+    ? fetchRuntimeMergeMetadata(repository, selectRuntimeMetadataCandidates(collected.reviewQueue, receipts,
+      metadataBatchLimit === undefined ? undefined : Number(metadataBatchLimit))) : undefined;
   fs.writeFileSync(path.join(outputDir, 'scan-since.txt'), `${state.since}\n`);
   const { reviewQueue, ...checkpointState } = collected;
   const safeForAgents = {

@@ -3,7 +3,7 @@ import * as path from 'path';
 import type { Readable } from 'stream';
 import execa from 'execa';
 import { logger } from '../logger';
-import { getLocalDockerEnv } from '../docker-host';
+import { getAwfDockerBinary, getLocalDockerEnv } from '../docker-host';
 import { preservedArtifactDirectory, resolveLogPaths } from '../log-paths';
 import { openArtifactDirectory, resolveArtifactOwner } from '../resolved-config-artifact';
 import { ROUTER_SERVICE_NAME } from '../services/router-service';
@@ -180,7 +180,7 @@ async function stopAndSave(workDir: string, routerLogsDir: string): Promise<Rout
 
   // Compose resolves the project the same way `docker compose down` does, so only
   // this run's router is found, never another container with the same name.
-  const lookup = await execa('docker', ['compose', 'ps', '--all', '--quiet', ROUTER_SERVICE_NAME], {
+  const lookup = await execa(getAwfDockerBinary(), ['compose', 'ps', '--all', '--quiet', ROUTER_SERVICE_NAME], {
     cwd: workDir,
     ...limits(),
   });
@@ -202,7 +202,7 @@ async function stopAndSave(workDir: string, routerLogsDir: string): Promise<Rout
 
   // The api-proxy keeps running, so it's still there for the router's final telemetry flush.
   let complete = true;
-  const stop = await execa('docker', ['stop', '-t', '1', containerId], limits());
+  const stop = await execa(getAwfDockerBinary(), ['stop', '-t', '1', containerId], limits());
   if (stop.failed) {
     complete = false;
     logger.debug(`docker stop stderr: ${stop.stderr || '(none)'}`);
@@ -218,7 +218,7 @@ async function stopAndSave(workDir: string, routerLogsDir: string): Promise<Rout
   try {
     // `docker logs` works on a stopped container. Its output goes through pipes, so
     // it never holds the file and can't write to it after the capture ends.
-    const { result: logs, oversized, drained, writeError } = await copyLogs(execa('docker', ['logs', containerId], {
+    const { result: logs, oversized, drained, writeError } = await copyLogs(execa(getAwfDockerBinary(), ['logs', containerId], {
       ...limits(),
       stdin: 'ignore',
       stdout: 'pipe',

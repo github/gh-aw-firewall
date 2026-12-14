@@ -105,6 +105,7 @@ runtime_storage_before=$(runtime_storage_bytes)
 
 runtime_args=()
 if [ "$runtime" = nvx ]; then
+  : "${NVX_LAUNCHER:?NVX_LAUNCHER is required}"
   : "${NVX_OPENVMM:?NVX_OPENVMM is required}"
   : "${NVX_KERNEL:?NVX_KERNEL is required}"
   : "${NVX_INITRAMFS:?NVX_INITRAMFS is required}"
@@ -112,7 +113,7 @@ if [ "$runtime" = nvx ]; then
   : "${NVX_MANIFEST:?NVX_MANIFEST is required}"
   : "${NVX_MANIFEST_BUNDLE:?NVX_MANIFEST_BUNDLE is required}"
   for artifact in \
-    "$NVX_OPENVMM" "$NVX_KERNEL" "$NVX_INITRAMFS" \
+    "$NVX_LAUNCHER" "$NVX_OPENVMM" "$NVX_KERNEL" "$NVX_INITRAMFS" \
     "$NVX_MANIFEST" "$NVX_MANIFEST_BUNDLE"; do
     test -f "$artifact"
     test "$(stat -c %u "$artifact")" = 0
@@ -568,7 +569,7 @@ immutable_artifacts=false
 if [ "$runtime" = nvx ]; then
   immutable_artifacts=true
   for artifact in \
-    "$NVX_OPENVMM" "$NVX_KERNEL" "$NVX_INITRAMFS" \
+    "$NVX_LAUNCHER" "$NVX_OPENVMM" "$NVX_KERNEL" "$NVX_INITRAMFS" \
     "$NVX_MANIFEST" "$NVX_MANIFEST_BUNDLE"; do
     if [ "$(stat -c %u "$artifact")" != 0 ] ||
        [ "$((8#$(stat -c %a "$artifact") & 8#022))" != 0 ]; then

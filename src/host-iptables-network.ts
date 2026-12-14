@@ -1,6 +1,7 @@
 import execa from 'execa';
 import { logger } from './logger';
 import { getLocalDockerEnv } from './docker-manager';
+import { getAwfDockerBinary } from './docker-host';
 import { NETWORK_NAME } from './host-iptables-shared';
 import { resolveNetworkAddressing } from './network-subnet';
 
@@ -24,7 +25,7 @@ export async function ensureFirewallNetwork(subnetOverride?: string): Promise<{
   let existingSubnet: string | undefined;
   try {
     const { stdout } = await execa(
-      'docker',
+      getAwfDockerBinary(),
       [
         'network',
         'inspect',
@@ -53,7 +54,7 @@ export async function ensureFirewallNetwork(subnetOverride?: string): Promise<{
   }
 
   if (networkExists) {
-    const { stdout } = await execa('docker', [
+    const { stdout } = await execa(getAwfDockerBinary(), [
       'network', 'inspect', NETWORK_NAME, '--format', '{{json .Options}}',
     ], { env: getLocalDockerEnv() });
     let options: Record<string, string> | null;
@@ -63,7 +64,7 @@ export async function ensureFirewallNetwork(subnetOverride?: string): Promise<{
       throw new Error(`Could not read bridge options for Docker network '${NETWORK_NAME}'; inspect the network before reusing it.`);
     }
     if (!options?.['com.docker.network.bridge.name']) {
-      const { stdout: containerCount } = await execa('docker', [
+      const { stdout: containerCount } = await execa(getAwfDockerBinary(), [
         'network', 'inspect', NETWORK_NAME, '--format', '{{len .Containers}}',
       ], { env: getLocalDockerEnv() });
       if (containerCount.trim() !== '0') {
@@ -73,7 +74,7 @@ export async function ensureFirewallNetwork(subnetOverride?: string): Promise<{
         );
       }
       try {
-        await execa('docker', ['network', 'rm', NETWORK_NAME], { env: getLocalDockerEnv() });
+        await execa(getAwfDockerBinary(), ['network', 'rm', NETWORK_NAME], { env: getLocalDockerEnv() });
       } catch {
         throw new Error(
           `Could not remove stale Docker network '${NETWORK_NAME}'. ` +
@@ -87,7 +88,7 @@ export async function ensureFirewallNetwork(subnetOverride?: string): Promise<{
   if (!networkExists) {
     // Network doesn't exist, create it with explicit bridge name
     logger.debug(`Creating network '${NETWORK_NAME}' with subnet ${addressing.subnet}...`);
-    await execa('docker', [
+    await execa(getAwfDockerBinary(), [
       'network',
       'create',
       NETWORK_NAME,

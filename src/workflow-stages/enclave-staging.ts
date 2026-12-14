@@ -62,7 +62,7 @@ export async function stageEnclaves(context: WorkflowContext): Promise<void> {
     if (!dependencies.prepareEnclaves) {
       throw new Error('Enclaves are enabled but no staging implementation was provided to runMainWorkflow');
     }
-    logger.info('Staging enclave repository seeds...');
+    logger.info(config.enclaves.server ? 'Starting HTTP server enclave...' : 'Staging enclave repository seeds...');
     updateEnclaveStartupProgress(config, { stage: 'enclave-preflight' });
     await checks.check('enclave-preparation', () => dependencies.prepareEnclaves!(config));
   }

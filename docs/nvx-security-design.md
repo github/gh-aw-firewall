@@ -1,24 +1,22 @@
 ---
 title: NVX one-shot security design
-description: Phase 1 security contract for a future opt-in NVX primary-agent backend.
+description: Security contract for the opt-in NVX primary-agent preview.
 ---
 
 # NVX one-shot security design
 
-This document defines the Phase 1 security contract for evaluating NVX as an
-AWF primary-agent microVM backend. It is a design contract, not an implemented
-runtime.
+This document describes AWF's one-shot NVX primary-agent microVM backend and
+the security contract for its opt-in preview.
 
-The design is pinned to NVX release `v0.1.0-dev.8fb0f1d64f2f`, commit
-`8fb0f1d64f2f67e0017a4f94693244297852ed1f`, and OpenVMM commit
-`0ac254109ed32fc5fa2b1a6fc526a10593b1f986`. The Linux KVM archive is
+The design is pinned to NVX release `v0.1.0-dev.5597d33c7432`, commit
+`5597d33c7432ab29ddd89d2ac2d07301dc568a7c`, and OpenVMM commit
+`a3e4afb6dec1c655b39c510dd3211fa64044f09c`. The Linux KVM archive is
 `nvx-0.1.0-linux-kvm.tar.gz` with SHA-256
-`0a4bb74e76e80a524c3dccd9336b77705ef91d6a908d6979403c59151a5883da`.
+`751d8bcc9de0ffbe85e6cd737f6de395f5214b47671fe52618b3f158d5df25b1`.
 
-The public release feed was checked on 2026-11-02. This pin supersedes the
-issue's proposed 2026-10-30 release after rechecking the one-shot root, share,
-limit, and outcome contracts. One-shot runs still use `nvx_share` boot tokens;
-the `nvx_maps` mapping-table protocol belongs to managed sessions.
+AWF launches the attested `bin/nvx` supervisor with `sandbox run`. NVX owns
+the OpenVMM command line and guest boot protocol. AWF does not launch OpenVMM
+directly or drive its interactive console.
 
 ## Decision: one-shot execution
 
@@ -26,7 +24,7 @@ AWF needs one long-lived agent command per sandbox invocation. The agent owns
 its internal turns and child processes; AWF does not submit each tool call as a
 separate guest execution.
 
-The NVX backend will therefore use one-shot execution:
+The NVX backend uses one-shot execution:
 
 1. validate the host, policy, and trusted artifacts;
 2. start AWF's host-side Squid and API proxy;
@@ -67,7 +65,7 @@ is also outside the runtime boundary, which is why provenance is mandatory.
 The initial trusted computing base contains:
 
 - the AWF CLI and its privileged host launcher;
-- the pinned OpenVMM binary;
+- the pinned NVX supervisor and OpenVMM binaries;
 - the NVX guest kernel and initramfs;
 - the AWF-produced EROFS distro image and its source inputs;
 - the host kernel's KVM, namespace, cgroup v2, Landlock, seccomp, and firewall
@@ -112,12 +110,13 @@ Production or preview integration must use one of these fail-closed models:
 2. AWF reproducibly builds and publishes an AWF-owned NVX artifact bundle with
    an AWF release attestation.
 
-The manifest must bind NVX, OpenVMM, kernel, initramfs, base layer, agent layer,
-and any host helper. Validly attested artifacts from an unexpected release,
+The release manifest binds NVX, OpenVMM, kernel and initramfs. The per-run
+filesystem manifest records the distro and scratch images separately.
+Validly attested artifacts from an unexpected release,
 commit, architecture, role, or filename are rejected to prevent rollback and
 role substitution. Per-role size ceilings also bound pre-copy disk exposure.
-The pinned 481,508,816-byte OpenVMM binary is limited to 512 MiB, while the
-kernel and initramfs retain their separately bounded role limits.
+The size limits are 64 MiB for NVX, 1 GiB for OpenVMM, 512 MiB for the kernel
+and 1 GiB for the initramfs.
 
 Development-only artifacts may use a conspicuous dual opt-in plus complete
 digests. They must never be accepted by default or silently replace failed
@@ -125,11 +124,9 @@ provenance verification.
 
 ## Phase 3d implementation status
 
-Phase 3d provides an internal direct-OpenVMM launch executor; it still does not
-register `nvx` as a selectable AWF runtime. The runtime name
-`nvx` is reserved and rejected by the CLI/runtime resolution path so it cannot
-silently fall through as a raw Docker runtime while live evidence is under
-review.
+The launch executor runs the NVX supervisor inside AWF's confinement boundary.
+The runtime is selectable only with the explicit preview acknowledgement
+described below.
 
 Implemented boundary:
 
@@ -156,10 +153,9 @@ Implemented boundary:
   add a catch-all deny rule that would override those allows or misuse
   `--network-proxy`, whose pinned ABI is only for guest-gateway-to-host-loopback
   translation;
-- exact direct OpenVMM argv equivalent to the pinned `bin/nvx-rs sandbox run`
-  implementation, including ordered sandbox blocks, workload identity,
-  one-shot lifecycle, KVM, memory, kernel/initramfs, NVX-owned kernel command
-  line, portable network policy, outcome report, and an initial paused state;
+- a shell-free `nvx sandbox run` argument vector specifying the distro,
+  scratch, workload identity, resource limits, shares, network policy and
+  supervised status channels;
 - an explicit `host` CPU profile for one-shot preview VMs. The pinned NVX
   release does not automatically select this profile on CPUs outside its
   built-in catalog. AWF does because these VMs are never resumed or migrated
@@ -167,21 +163,18 @@ Implemented boundary:
   before boot instead of silently accepting an incompatible CPU;
 - a Bubblewrap `--block-fd` / `--json-status-fd` readiness gate. AWF records
   and cgroups the launcher and sandbox child before releasing Bubblewrap,
-  discovers the exact OpenVMM executable from cgroup and procfs state, captures
-  its mount namespace, and completes live confinement verification. Because
-  the pinned OpenVMM initially routes stdin to the guest console, AWF clears
-  the inherited environment, sets `TERM=dumb`, places OpenVMM's REPL state
-  under the per-run writable directory with `XDG_STATE_HOME`, writes Ctrl-Q,
-  waits for the exact flushed `openvmm> ` prompt, and only then writes `resume`
-  to the REPL. The bounded Bubblewrap JSON status channel remains drained
-  through EOF so final sandbox status cannot terminate Bubblewrap with
-  `SIGPIPE`;
-  and
+  then uses **separate** NVX channels (`--json-status-fd 8 --block-fd 9`).
+  The `ready` event reports OpenVMM's namespace PID and start time. AWF maps
+  that PID to a host PID in the run cgroup using `/proc`'s `NSpid`, checks
+  the start time and executable device/inode, and verifies live confinement.
+  Only then does AWF write the release byte to FD 9. A failed check aborts
+  the run without authorizing guest execution;
 - an explicit x86_64 cBPF seccomp denylist passed on inherited FD 5.
   Bubblewrap materializes the filter read-only inside the jail, `setpriv`
   performs the one permitted identity transition and establishes the exact
   capability sets, and a fixed Python loader installs the filter immediately
-  before executing OpenVMM. The filter rejects broader identity changes,
+  before executing NVX. OpenVMM inherits the filter, which rejects broader
+  identity changes,
   host-management, kernel-module, namespace-changing, cross-process-memory,
   keyring, BPF, performance, and privileged mount syscalls while leaving
   `setfsuid`/`setfsgid`, KVM, and the Consomme syscall surface available;
@@ -193,7 +186,7 @@ Implemented boundary:
 The live KVM validation workflow,
 `.github/workflows/nvx-phase-3b-live-kvm.yml`, is deliberately opt-in for pull
 requests via the `nvx-live-kvm` label (and always available through
-`workflow_dispatch`). Phase 3d added probes for the direct constrained argv,
+`workflow_dispatch`). Phase 3d added probes for the constrained launch argv,
 the Bubblewrap readiness FD contract, KVM-only device access, and no-TAP
 namespace policy. Phase 3e adds workflow-attested artifacts and end-to-end
 manager guest-boot and timeout-cleanup evidence. Phase 3f extends that same
@@ -208,8 +201,7 @@ recovery, and concurrent-run isolation.
 
 ## Phase 3d internal manager boundary
 
-The `NvxManager` orchestration boundary remains internal without adding an
-`nvx` CLI option or runtime registration. The manager owns stale-record
+The preview adapter delegates to `NvxManager`. The manager owns stale-record
 reaping, creation of a pending cleanup record, artifact snapshot journaling,
 dedicated-account and device-ACL observers, host network and cgroup setup,
 construction of the constrained launch plan, launch-process hooks, live
@@ -217,16 +209,14 @@ confinement verification, and reverse-order cleanup. Cleanup records are
 removed only after every cleanup stage succeeds; ambiguous identities and
 cleanup failures retain the record for recovery.
 
-The default dependency now uses the production direct executor. The broken flat
-`nvx.py` launcher is no longer attested, copied, mounted, or invoked; the
-artifact set is OpenVMM, kernel, and initramfs only. Injection remains available
-for deterministic tests.
+The production executor uses the attested `nvx`, `openvmm`, `vmlinux`, and
+`initramfs.cpio.gz` snapshot. Injection remains available for deterministic
+tests.
 
 Promotion beyond this boundary still requires reviewed live KVM evidence for a
 complete guest boot and exit, Copilot inference through the credential-holding
 API proxy, adversarial network and filesystem probes, timeout/cancellation
-cleanup, stale recovery, and concurrent-run isolation. Until that evidence is
-accepted, `NvxManager` remains internal infrastructure only.
+cleanup, stale recovery, and concurrent-run isolation.
 
 ## Phase 3e live manager evidence
 
@@ -234,7 +224,7 @@ Phase 3e adds the first end-to-end live evidence lane for the production
 `NvxManager` path without registering an external runtime:
 
 - the release workflow downloads the pinned upstream NVX package, verifies its
-  archive and internal checksums, stages only OpenVMM, the kernel, and the
+  archive and internal checksums, stages NVX, OpenVMM, the kernel, and the
   initramfs, generates the schema-v2 AWF manifest, and attests that manifest
   from the protected AWF release workflow;
 - the opt-in live-KVM workflow creates an equivalent workflow-attested bundle
@@ -313,7 +303,8 @@ does not weaken any Phase 3f invariant above.
 - **Artifact configuration**: `--nvx-layer`, `--nvx-artifact-manifest`,
   `--nvx-artifact-manifest-bundle`, `--nvx-openvmm`, `--nvx-kernel`, and
   `--nvx-initramfs` (and their `nvx.*` config-file equivalents) supply the
-  guest distro layer and the attested OpenVMM/kernel/initramfs artifacts
+  guest distro layer and the attested runtime bundle (including `nvx`
+  alongside `openvmm`, `vmlinux` and `initramfs.cpio.gz`)
   validated by the existing artifact-verification path
   (`src/nvx/artifact-manifest.ts`, `src/nvx/preflight.ts`). All of these are
   required; any missing value fails validation before launch.
@@ -344,10 +335,19 @@ does not weaken any Phase 3f invariant above.
   mounts, `--network-subnet` (see below), DIFC proxies, DNS-over-HTTPS, and
   primary-agent execution with enclaves enabled. `--network-isolation` (strict mode) and
   `--enable-api-proxy` are required.
+- **Self-hosted runners**: NVX attempts execution on self-hosted GitHub
+  Actions runners. When `RUNNER_ENVIRONMENT=self-hosted`, it runs the
+  self-hosted profile shared with Cloud Hypervisor
+  (`src/microvm/self-hosted-runner.ts`) before infrastructure starts: Ubuntu
+  24.04, writable cgroup v2 CPU/memory/PID controllers, read/write opens of
+  `/dev/kvm` and `/dev/net/tun`, a local Unix Docker socket without
+  `DOCKER_CONTEXT`, rootful Docker without userns-remap, and a confirmed
+  shared runner/daemon filesystem. Any failure aborts the run. See the
+  [self-hosted runner checklist](cloud-hypervisor-runner-guide.md).
 - **Live host workspace export**: `$GITHUB_WORKSPACE` (falling back to the
   current working directory) is exported into the guest at the fixed guest path
-  `/workspace` as an OpenVMM-enforced live virtio-fs share. OpenVMM receives
-  `--mount /workspace,<canonical-host-root>,rw --mount-owner caller`, so changes
+  `/workspace` as an OpenVMM-enforced live virtio-fs share. NVX receives
+  `--mount /workspace,<jailed-root>,rw --mount-owner caller`, so changes
   are visible immediately in both directions, host operations run as the guest
   caller's uid/gid, and guest root is squashed to the share owner. Workspace
   content is never copied into EROFS and there is no post-run extraction or
@@ -360,25 +360,26 @@ does not weaken any Phase 3f invariant above.
   from the AWF-owned guest configuration tree. That tree, including the guest
   `$HOME` seed, is merged with the toolchain into one immutable distro EROFS
   image. Toolchain files are root-owned; the guest configuration retains
-  explicit owners, including the workload-owned home seed. No `runtime` or
-  `custom` block layer is attached. The only root token is
-  `nvx_layer=distro,0xd0003000,erofs:<UUID>`.
+  explicit owners, including the workload-owned home seed. AWF supplies
+  exactly one `--layer distro,<path>,<UUID>` and a separate `--scratch`.
   The optional runner tool cache is a separate `ro` virtio-fs share and
   never inherits workspace write policy.
 - **`filesystem.allowWrite`**: narrows the workspace export to specific
   writable host subpaths (`src/nvx/filesystem-write-policy.ts`,
-  `src/nvx/live-mount-policy.ts`). AWF passes each canonical path as
+  `src/nvx/live-mount-policy.ts`). AWF translates each canonical path into
+  the jail and passes it as
   `--mount-write`; OpenVMM returns
   `EROFS` for writes elsewhere. Sensitive read masks are translated to
   `--mount-deny`, with readable exemptions translated to `--mount-allow` when
   they lie inside a denied tree.
-- **Aggregate shares**: a single directory uses OpenVMM's `--mount`. Multiple
-  shares or a shared file use one `--mount-aggregate /run/nvx/shares` and a
-  `--mount-child NAME,HOST_PATH,MODE[,file]` per share. Names combine the
-  zero-based index and the first 16 bytes of the target's SHA-256. Every child
-  has an `nvx_share=NAME,TARGET,MODE[,file]` boot token; these count toward the
-  1024-byte kernel command-line budget, including the trailing NUL. Deny,
-  allow, and write policy paths are absolute paths within their owning share.
+- **Multiple shares**: AWF passes one `--mount` per share with its own
+  deny, allow and write policy paths. NVX handles the guest mapping.
+- **Workload account**: `nvx-init` requires `--workload-user UID:GID` to
+  resolve inside the distro before the entrypoint runs. AWF prepares
+  `/etc/passwd` and `/etc/group` in the merged image, preserving matching
+  account names and setting the primary GID and home directory (`/.awf-home`).
+  The generated entrypoint creates a writable home at `/tmp/awf-home` from
+  that seed. No host account lookup is needed to populate the guest files.
 - **Alias safety**: policy paths must be canonical and contain no symlink
   components. Share roots must be disjoint lexically and by directory identity.
   AWF rejects nested mounts inside a share and scans policy-bearing trees for
@@ -411,19 +412,16 @@ does not weaken any Phase 3f invariant above.
   `exec()`. `stop()` aborts any in-flight execution and awaits its cleanup.
 - **Per-run environment passthrough**: `--env`/`--env-all`/`--env-file` values,
   proxy settings, and the rest of the per-run guest environment are delivered
-  to the guest workload. The guest contract carries no environment mechanism —
-  `nvx_entrypoint=` takes a single absolute path and each `nvx_arg=` token must
-  be whitespace-free — so AWF generates a per-run `/bin/sh` script into the
+  to the guest workload. AWF generates a per-run `/bin/sh` script into the
   AWF-owned guest configuration tree merged into the distro image
   (`src/nvx/guest-entrypoint.ts`,
-  `src/nvx/guest-environment-builder.ts`) and points `nvx_entrypoint=` at it.
+  `src/nvx/guest-environment-builder.ts`) and points `--entrypoint` at it.
   The script exports the environment, changes to the configured working
   directory, and execs the agent command. It is staged root-owned and mode
   `0555` inside a root-owned `0555` directory, so the workload cannot rewrite
   the script that established its own environment. Keeping the values in the
-  layer rather than on the kernel command line also keeps them out of the host
-  process table, and lets agent commands contain whitespace, which a
-  whitespace-free `nvx_arg=` token cannot express.
+  layer rather than in host arguments keeps them out of the host process
+  table and lets agent commands contain whitespace.
 
 ### Harness execution tests without invocation changes
 
@@ -527,8 +525,9 @@ host with `/dev/kvm` access instead.
 OpenVMM, kernel, and initramfs artifact paths / requires an artifact manifest
 and attestation bundle**
 Supply `--nvx-layer`, `--nvx-openvmm`, `--nvx-kernel`, `--nvx-initramfs`,
-`--nvx-artifact-manifest`, and `--nvx-artifact-manifest-bundle`; all are
-required and validated against the workflow-attested manifest before launch.
+`--nvx-artifact-manifest`, and `--nvx-artifact-manifest-bundle`. Keep the
+attested `nvx` executable alongside `openvmm` when extracting the bundle.
+Preflight rejects missing or mismatched runtime artifacts before launch.
 
 **NVX preview does not support `--tty` / Docker-in-Docker or split
 filesystems / host access / additional host volume mounts / DIFC proxies /
@@ -593,9 +592,10 @@ model:
    without retaining the host KVM group or any supplementary group;
 5. enter the run's private mount and network namespaces and bounded cgroup;
 6. construct a private host-filesystem view containing only the staged run
-   directory and required device nodes, then apply `no_new_privs`, empty
-   capabilities, and the supported OpenVMM seccomp policy;
-7. launch NVX/OpenVMM without a shell; and
+   directory, declared shares, required system files and device nodes, then
+   apply `no_new_privs`, the exact caller-ownership capabilities and the
+   supported seccomp policy;
+7. launch `nvx sandbox run` without a shell; and
 8. verify the resulting process and every relevant thread through `/proc` and
    cgroup files before accepting readiness.
 
@@ -683,11 +683,17 @@ non-persistent delivery design is reviewed.
 The backend sends exactly one complete agent command to NVX. The guest may run
 arbitrary child processes beneath that command, subject to its limits.
 
+The production executor reads bounded newline-delimited JSON on FD 8, not
+guest console text or an outcome file. It requires a single `ready` event
+followed by a terminal event. Missing, malformed, duplicate or incomplete
+records fail closed. The terminal status must agree with the launcher exit
+code. A supervisor failure is not a successful guest exit.
+
 Required behavior:
 
 - preserve exit codes from `0` through `255`;
 - return `124` for an AWF wall-clock timeout;
-- terminate OpenVMM's process group on cancellation or timeout;
+- terminate the supervisor and its OpenVMM child on cancellation or timeout;
 - reject a missing, malformed, duplicated, or mismatched structured outcome;
 - collect bounded serial output without using marker text alone as proof of
   success;
@@ -792,22 +798,22 @@ runtime:
   ext4 scratch image per invocation.
   Staging requires Linux `/proc/self/fd` and no-follow directory descriptors to
   prevent source-tree path races;
-- `src/nvx/one-shot-adapter.ts` constructs `bin/nvx-rs sandbox run`, launches
+- `src/nvx/one-shot-adapter.ts` constructs `bin/nvx sandbox run`, launches
   without a shell or inherited credential environment, applies a host
   wall-clock timeout or cancellation to the full process group, filters
   workflow-command syntax as a byte stream, and retains bounded raw output
   tails; and
-- `src/nvx/outcome.ts` requires the exact one-shot outcome and teardown schema,
+- for the standalone adapter's outcome file (not the supervised production
+  path), `src/nvx/outcome.ts` requires the exact one-shot outcome and teardown schema,
   preserves guest status codes including `125`, and verifies that NVX reports
   the requested fail-closed network policy.
 
 The adapter intentionally requires a prebuilt absolute entrypoint and
-whitespace-free NVX arguments. Complex agent commands must be placed in an
-immutable layer as an entrypoint script because the pinned NVX kernel-command
-line ABI rejects whitespace-bearing `--arg` values.
+whitespace-free NVX arguments. AWF places complex agent commands in an
+entrypoint script in the immutable distro layer.
 
-`scripts/ci/nvx-release-contract.test.ts` compares AWF's direct launch with the
-pinned package's `bin/nvx-rs sandbox run --dry-run` for no shares, a single
+`scripts/ci/nvx-release-contract.test.ts` checks AWF's launch arguments against
+the pinned package's `bin/nvx sandbox run --dry-run` for no shares, a single
 directory, aggregate directories with policies, and a single file. It runs in
 Phase 3b against the checksum-verified package. To run it locally, set
 `AWF_NVX_PACKAGE_ROOT` to the extracted `nvx-0.1.0-linux-kvm` directory; normal
@@ -817,7 +823,7 @@ Local repin validation also built and extracted an actual EROFS image:
 toolchain entries remained root-owned with setuid stripped, the generated
 entrypoint remained root-owned `0555`, and the home/cache seed retained the
 workload UID/GID. Reversing the source list produced byte-identical images.
-The pinned release also completed real KVM `/bin/true` runs with one directory
+An earlier pin also completed real KVM `/bin/true` runs with one directory
 share and two aggregate shares, reporting applied deny-default networking and
 complete teardown, with no residual VMM process. These upstream-launch checks
 do not replace attested AWF confinement/proxy checks, authenticated
@@ -862,8 +868,8 @@ continuing to keep `nvx` absent from the runtime registry and CLI:
   rejects artifact and writable directories from different runs.
 
 These modules remain internal foundations, not a selectable backend. Phase 3d
-supersedes the earlier TAP design with KVM-only device access, direct OpenVMM
-launch, portable Consomme networking, and a pre-resume verification gate. A
+supersedes the earlier TAP design with KVM-only device access, supervised
+OpenVMM launch, portable Consomme networking, and a pre-start verification gate. A
 GitHub-hosted x86_64 KVM workflow must still demonstrate complete guest launch,
 enforcement, adversarial probes, teardown, and recovery evidence before `nvx`
 can be registered as an opt-in runtime.

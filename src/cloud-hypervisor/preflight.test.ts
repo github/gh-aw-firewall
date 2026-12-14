@@ -17,6 +17,7 @@ import {
   HostPreflightReporter, type HostPreflightProgress, type HostPreflightCheck,
 } from './host-preflight-progress';
 import { schema } from './host-preflight-schema';
+import { makeCloudHypervisorPreviewConfig } from './test-fixtures.test-utils';
 import {
   calculateSha256,
   cloudHypervisorPreflightTestHelpers,
@@ -54,21 +55,12 @@ function manifest(): string {
 }
 
 function config(overrides: Partial<CloudHypervisorOptions> = {}): CloudHypervisorOptions {
-  return {
-    previewEnabled: true,
-    mountPolicy: 'workspace-only',
-    cloudHypervisorBinary: '/opt/cloud-hypervisor',
+  return makeCloudHypervisorPreviewConfig({
     kernelPath: '/opt/vmlinux.bin',
     rootfsPath: '/opt/rootfs.ext4',
     supervisorPath: '/opt/awf-supervisor',
-    artifactManifestPath: '/opt/manifest.json',
-    artifactManifestBundlePath: '/opt/manifest.sigstore.jsonl',
-    artifactReleaseTag: CLOUD_HYPERVISOR_ARTIFACT_RELEASE_TAG,
-    vcpuCount: 2,
-    memoryMib: 512,
-    apiTimeoutMs: 5000,
     ...overrides,
-  };
+  });
 }
 
 function dependencies(

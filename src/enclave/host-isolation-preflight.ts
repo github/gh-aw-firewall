@@ -67,7 +67,7 @@ export async function preflightEnclaveRuntimes(
     updateEnclaveStartupProgress(config, { hostPreflight }));
   if (!enclaves.executors.script.enabled) runtimeChecks.notRequired('script-runtime');
   if (!enclaves.executors.agent.enabled) runtimeChecks.notRequired('agent-runtime');
-  if (!hostExecutorSelected) runtimeChecks.notRequired('host-service');
+  if (!hostExecutorSelected && !enclaves.server?.enabled) runtimeChecks.notRequired('host-service');
   if (config.containerRuntime === 'cloud-hypervisor') {
     await runtimeChecks.check('primary-runtime', () => {
       if (!deps.assertCloudHypervisorPrimaryPreflight) {

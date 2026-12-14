@@ -9,7 +9,7 @@ export function validateEnclaveMcpExecutors(config: WrapperConfig): EnclavesConf
   const enclaves = config.enclaves;
   const script = enclaves?.executors.script;
   const agent = enclaves?.executors.agent;
-  if (!enclaves?.enabled || (!script?.enabled && !agent?.enabled)) {
+  if (!enclaves?.enabled || (!script?.enabled && !agent?.enabled && !enclaves.server?.enabled)) {
     throw new Error('buildEnclaveMcpService: at least one enclave executor must be enabled');
   }
   if (script?.enabled && script.runtime === 'sbx') {

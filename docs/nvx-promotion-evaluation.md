@@ -11,7 +11,7 @@ NVX stays an opt-in preview, and Cloud Hypervisor stays the reference runtime,
 until a report produced from this process is reviewed and accepted. This work
 does not remove the mandatory preview gate or change the default runtime.
 
-## Validated baseline
+## Promotion baseline
 
 | Item                                 | Value                                                                                |
 | ------------------------------------ | ------------------------------------------------------------------------------------ |
@@ -19,12 +19,15 @@ does not remove the mandatory preview gate or change the default runtime.
 | AWF                                  | v0.28.54                                                                             |
 | NVX workflow upgrade                 | github/gh-aw-firewall#9886                                                           |
 | Automatic musl guest asset selection | github/gh-aw#67915                                                                   |
-| NVX artifact                         | microsoft/nvx@v0.1.0-dev.8fb0f1d64f2f                                                |
+| NVX artifact                         | microsoft/nvx@v0.1.0-dev.5597d33c7432                                                |
 | Cloud Hypervisor artifact            | Cloud Hypervisor v53.0                                                               |
 | NVX build smoke                      | [run 38320706390](https://github.com/github/gh-aw-firewall/actions/runs/38320706390) |
 | Official-release build confirmation  | [run 38272330203](https://github.com/github/gh-aw-firewall/actions/runs/38272330203) |
 | NVX Copilot confirmation             | [run 38295300049](https://github.com/github/gh-aw-firewall/actions/runs/38295300049) |
 | Four-sample matched-runtime canary   | [run 38418583514](https://github.com/github/gh-aw-firewall/actions/runs/38418583514) |
+
+The linked runs are historical evidence. They do not validate the new
+`nvx sandbox run` supervisor or count as samples for the updated pin.
 
 Every result record must also capture the compiler, AWF, runtime, upstream
 artifact (NVX/OpenVMM or Cloud Hypervisor), guest image, runner image and
@@ -134,8 +137,8 @@ None of these may be weakened to improve success rates.
 
 | Topic                                 | Assessment                                                                                                                                                 |
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Artifact stability and cadence        | NVX is pinned to `microsoft/nvx` release `v0.1.0-dev.8fb0f1d64f2f`, a development pre-release. No stable release cadence exists yet.                       |
-| Supported runners                     | GitHub-hosted Ubuntu x86_64 runners with `/dev/kvm`; no ARM, self-hosted or nested-virtualization guarantees.                                              |
+| Artifact stability and cadence        | NVX is pinned to `microsoft/nvx` release `v0.1.0-dev.5597d33c7432`, a development pre-release. No stable release cadence exists yet.                       |
+| Supported runners                     | GitHub-hosted Ubuntu x86_64 runners with `/dev/kvm`. Self-hosted Ubuntu 24.04 runners are attempted with strict checks but unqualified; no ARM or nested-virtualization guarantees. |
 | Diagnostics and retention             | Guest output, manager evidence and cleanup records are collected as workflow artifacts; retention quality is to be reviewed with the first benchmark data. |
 | Upgrade                               | Update the pinned release tag and SHA-256, rebuild the attested artifacts, and rerun the live-KVM and smoke workflows.                                     |
 | Rollback                              | Revert the pin; no data migration is involved because runs are one-shot.                                                                                   |

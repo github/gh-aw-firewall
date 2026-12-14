@@ -11,7 +11,7 @@ import {
   ENCLAVE_AGENT_API_PROXY_CONTAINER_NAME,
   ENCLAVE_MCP_SERVER_CONTAINER_NAME,
 } from './constants';
-import { getLocalDockerEnv } from './docker-host';
+import { getAwfDockerBinary, getLocalDockerEnv } from './docker-host';
 import {
   didContainerFailStartup,
   handleHealthcheckError,
@@ -53,7 +53,7 @@ async function runDockerComposeUp(workDir: string, composeArgs: string[]): Promi
   // All AWF informational output goes to stderr (via logger), so this
   // keeps the output consistent. Users still see progress in their terminal.
   // Keep progress visible while retaining stderr on execa failures for diagnosis.
-  const subprocess = execa('docker', composeArgs, {
+  const subprocess = execa(getAwfDockerBinary(), composeArgs, {
     cwd: workDir,
     stdout: process.stderr,
     stderr: 'pipe',
@@ -84,7 +84,7 @@ async function attemptContainerStartup(
       squidOnlyArgs.push('--pull', 'never');
     }
     squidOnlyArgs.push('squid-proxy');
-    await execa('docker', squidOnlyArgs, {
+    await execa(getAwfDockerBinary(), squidOnlyArgs, {
       cwd: workDir,
       stdout: process.stderr,
       stderr: 'inherit',
@@ -98,7 +98,7 @@ async function attemptContainerStartup(
   let enclaveServerStarted = false;
   try {
     if (onInfrastructureReady) {
-      const listed = await execa('docker', ['compose', 'config', '--services'], {
+      const listed = await execa(getAwfDockerBinary(), ['compose', 'config', '--services'], {
         cwd: workDir,
         env: getLocalDockerEnv(),
       });
@@ -317,7 +317,7 @@ export async function startContainers(
   // This handles orphaned containers from failed/interrupted previous runs
   logger.debug('Removing any existing containers with conflicting names...');
   try {
-    await execa('docker', [
+    await execa(getAwfDockerBinary(), [
       'rm',
       '-f',
       SQUID_CONTAINER_NAME,

@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "provenance": {
     "authority": "maintained",
-    "source": "https://ai.google.dev/gemini-api/docs/models?hl=en",
-    "revision": "4383dbcef15ffa7c1179acbc9d20a486854bc10e0ab073d84997e096450bc48c",
-    "at": "2026-11-29T00:49:01.566Z",
+    "source": "https://developers.openai.com/api/docs/models",
+    "revision": "694490ba61dffd681dd860ed6c9ace2314e7f49d4301ed344009c3964904c60a",
+    "at": "2026-12-12T00:52:13.650Z",
     "confidence": "verified"
   },
   "entries": [
@@ -553,6 +553,17 @@
         {
           "url": "https://github.blog/changelog/2026-09-22-openais-gpt-6-sol-and-gpt-6-luna-now-available/",
           "quote": "A balanced model for interactive and agentic coding."
+        }
+      ]
+    },
+    {
+      "lookupId": "gpt-6-3-astra",
+      "codingTier": "premium",
+      "vendor": "openai",
+      "evidence": [
+        {
+          "url": "https://developers.openai.com/api/docs/models",
+          "quote": "Astra GPT-6.3 Astra Our flagship model for your hardest projects Model ID gpt-6.3-astra"
         }
       ]
     },

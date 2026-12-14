@@ -161,6 +161,10 @@ AWF follows Anthropic's SDK behavior: JWT-bearer `POST /v1/oauth/token` exchange
 
 **Official references:** [Anthropic WIF documentation](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation) · [Anthropic TypeScript SDK federation exchange](https://raw.githubusercontent.com/anthropics/anthropic-sdk-typescript/3b45cd3b69c956ac63384fdb09ce1d8109f3fa80/src/lib/credentials/oidc-federation.ts)
 
+### Azure GitHub OIDC
+
+With `AWF_AUTH_TYPE=github-oidc`, `AWF_AUTH_PROVIDER=azure`, and both `AWF_AUTH_AZURE_TENANT_ID` and `AWF_AUTH_AZURE_CLIENT_ID` set, configure `apiProxy.targets.anthropic.host` to point to your Entra-protected Anthropic Messages gateway. Claude receives the sidecar URL and a placeholder; the Entra access token stays in the sidecar. No `ANTHROPIC_API_KEY` is needed. Without an explicit target, Azure OIDC does not enable the Anthropic route.
+
 ### Custom Auth Header
 
 `AWF_ANTHROPIC_AUTH_HEADER` overrides the header name (default: `x-api-key`). Useful for enterprise gateways that expect a different header. The reserved trace headers `traceparent`, `tracestate` and `baggage` are rejected at startup (`Invalid AWF_ANTHROPIC_AUTH_HEADER value: trace context headers are reserved`).

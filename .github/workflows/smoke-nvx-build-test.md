@@ -85,9 +85,9 @@ jobs:
       - name: Fetch and verify pinned NVX release artifacts
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NVX_RELEASE: v0.1.0-dev.8fb0f1d64f2f
+          NVX_RELEASE: v0.1.0-dev.5597d33c7432
           NVX_ARCHIVE: nvx-0.1.0-linux-kvm.tar.gz
-          NVX_ARCHIVE_SHA256: 0a4bb74e76e80a524c3dccd9336b77705ef91d6a908d6979403c59151a5883da
+          NVX_ARCHIVE_SHA256: 751d8bcc9de0ffbe85e6cd737f6de395f5214b47671fe52618b3f158d5df25b1
           SIGNER_WORKFLOW: github/gh-aw-firewall/.github/workflows/smoke-nvx-build-test.lock.yml
         run: |
           set -euo pipefail
@@ -103,6 +103,7 @@ jobs:
           tar -xzf "$package_dir/$NVX_ARCHIVE" -C "$package_dir"
           extracted="$package_dir/nvx-0.1.0-linux-kvm"
           (cd "$extracted" && sha256sum --check SHA256SUMS)
+          install -m 0555 "$extracted/bin/nvx" "$artifact_dir/nvx"
           install -m 0555 "$extracted/bin/openvmm" "$artifact_dir/openvmm"
           install -m 0444 "$extracted/guest/vmlinux" "$artifact_dir/vmlinux"
           install -m 0444 "$extracted/guest/initramfs.cpio.gz" \
@@ -111,9 +112,11 @@ jobs:
             --arg release_tag "$AWF_RELEASE_TAG" \
             --arg source_commit "$GITHUB_SHA" \
             --arg signer_workflow "$SIGNER_WORKFLOW" \
+            --arg nvx_sha "$(sha256sum "$artifact_dir/nvx" | cut -d' ' -f1)" \
             --arg openvmm_sha "$(sha256sum "$artifact_dir/openvmm" | cut -d' ' -f1)" \
             --arg kernel_sha "$(sha256sum "$artifact_dir/vmlinux" | cut -d' ' -f1)" \
             --arg initramfs_sha "$(sha256sum "$artifact_dir/initramfs.cpio.gz" | cut -d' ' -f1)" \
+            --argjson nvx_size "$(stat -c %s "$artifact_dir/nvx")" \
             --argjson openvmm_size "$(stat -c %s "$artifact_dir/openvmm")" \
             --argjson kernel_size "$(stat -c %s "$artifact_dir/vmlinux")" \
             --argjson initramfs_size "$(stat -c %s "$artifact_dir/initramfs.cpio.gz")" \
@@ -126,12 +129,13 @@ jobs:
                 sourceCommit:$source_commit
               },
               upstream:{
-                releaseTag:"v0.1.0-dev.8fb0f1d64f2f",
-                nvxCommit:"8fb0f1d64f2f67e0017a4f94693244297852ed1f",
-                openvmmCommit:"0ac254109ed32fc5fa2b1a6fc526a10593b1f986"
+                releaseTag:"v0.1.0-dev.5597d33c7432",
+                nvxCommit:"5597d33c7432ab29ddd89d2ac2d07301dc568a7c",
+                openvmmCommit:"a3e4afb6dec1c655b39c510dd3211fa64044f09c"
               },
               architecture:"x86_64",
               artifacts:{
+                nvx:{file:"nvx",sizeBytes:$nvx_size,sha256:$nvx_sha},
                 openvmm:{file:"openvmm",sizeBytes:$openvmm_size,sha256:$openvmm_sha},
                 kernel:{file:"vmlinux",sizeBytes:$kernel_size,sha256:$kernel_sha},
                 initramfs:{
@@ -212,11 +216,11 @@ steps:
       # NVX's preflight (assertTrustedFile in src/nvx/preflight.ts) requires
       # every trusted artifact to be root-owned, so re-root them here. Once
       # chowned to root, only sudo can chmod them.
-      sudo chown root:root "$artifact_dir"/openvmm "$artifact_dir"/vmlinux \
+      sudo chown root:root "$artifact_dir"/nvx "$artifact_dir"/openvmm "$artifact_dir"/vmlinux \
         "$artifact_dir"/initramfs.cpio.gz \
         "$artifact_dir"/nvx-test-x86_64.manifest.json \
         "$artifact_dir"/nvx-test-x86_64.manifest.sigstore.jsonl
-      sudo chmod 0555 "$artifact_dir/openvmm"
+      sudo chmod 0555 "$artifact_dir/nvx" "$artifact_dir/openvmm"
       sudo chmod 0444 "$artifact_dir/vmlinux" "$artifact_dir/initramfs.cpio.gz" \
         "$artifact_dir/nvx-test-x86_64.manifest.json" \
         "$artifact_dir/nvx-test-x86_64.manifest.sigstore.jsonl"
@@ -238,7 +242,7 @@ steps:
       sudo docker start --attach "$container"
       sudo docker export "$container" | tar -xf - -C "$layer_root"
       sudo docker rm "$container"
-      mkdir -p "$layer_root/etc" "$layer_root/usr/local/bin" "$layer_root/var/tmp"
+      mkdir -p "$layer_root/etc" "$layer_root/home/awf" "$layer_root/usr/local/bin" "$layer_root/var/tmp"
       {
         echo 'root:x:0:0:root:/root:/bin/sh'
         printf 'runner:x:%s:%s:runner:/home/awf:/bin/sh\n' "$(id -u)" "$(id -g)"

@@ -199,6 +199,25 @@ manual invocation. Overdue records fail with a JSON artifact/step summary naming
 their owner; dates are never automatically extended. `reviewBy` is inclusive in
 UTC, and superseded records are excluded from deadline alerts.
 
+### Review snapshot: 2026-12-12 (ci)
+
+Reviewed against default-branch source revision `3cc5d21`. CI-002, CI-003,
+CI-004, CI-005 and CI-006 were overdue (`reviewBy` 2026-12-09); their cited
+code, tests and probe fields were re-confirmed (for example the
+`enclaveStartup` diagnostic, regional OIDC endpoint validation, the
+`AWF-REGRESSION-COMPLETE` marker, and `claudeStartupFailure` classification),
+so only `reviewBy` moved to 2027-06-12. Status, version scope (`unknown`) and
+probes are unchanged. Backing tests: `src/enclave/gateway.test.ts`,
+`src/enclave/github-gateway.test.ts`, `src/cloud-hypervisor/runtime-validation.test.ts`,
+`src/enclave/claude-unattended.test.ts`,
+`src/enclave/agent-entrypoint-diagnostics.test.ts`,
+`scripts/ci/enclave-agent-regression.test.ts`,
+`scripts/ci/collect-enclave-smoke-debug.test.ts`,
+`scripts/ci/collect-agent-regression-evidence.test.ts` and
+`scripts/ci/agent-runtime-regression.test.ts`. The CI intake batch of merged
+PRs was not reviewed in this run because PR-content reads were
+integrity-filtered; it remains pending in the `diagnosis-intake` artifact.
+
 ### Review snapshot: 2026-12-10 (network)
 
 Reviewed against default-branch source revision
@@ -268,6 +287,8 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | A4 | runner | capsh, /bin/bash, or node missing inside the DinD chroot | workaround | [`findings/runner/A4.json`](./findings/runner/A4.json) |
 | B36 | runner | setup-uv paths under RUNNER_TEMP are unwritable with --env-all | fixed | [`findings/runner/B36.json`](./findings/runner/B36.json) |
 | B37 | runner | No-sudo self-hosted VM blocked by gh-aw compiler and setup commands | unresolved | [`findings/runner/B37.json`](./findings/runner/B37.json) |
+| B38 | runner | Claude Code apiKeyHelper exits 127 in chroot because config references the host path | fixed | [`findings/runner/B38.json`](./findings/runner/B38.json) |
+| B39 | runner | Rootless Docker sub-UID mapping may block agent input access and audit redaction | needs-evidence | [`findings/runner/B39.json`](./findings/runner/B39.json) |
 | C11 | runner | GHE.com installs fail with 401 when public github.com release and attestation lookups carry an enterprise token | fixed | [`findings/runner/C11.json`](./findings/runner/C11.json) |
 | RT-001 | runtime | Alternative container runtime rejects the AWF agent container configuration | needs-evidence | [`findings/runtime/RT-001.json`](./findings/runtime/RT-001.json) |
 | RT-002 | runtime | Cloud Hypervisor enclave storage inherits shared mount propagation | fixed | [`findings/runtime/RT-002.json`](./findings/runtime/RT-002.json) |
@@ -279,6 +300,8 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | RT-008 | runtime | Private host socket isolation fails closed on unsupported runtime topology | unresolved | [`findings/runtime/RT-008.json`](./findings/runtime/RT-008.json) |
 | RT-009 | runtime | Root-owned ~/.gradle blocks the Gradle wrapper lock on fresh agent homes | fixed | [`findings/runtime/RT-009.json`](./findings/runtime/RT-009.json) |
 | RT-010 | runtime | pnpm from pnpm/action-setup is not visible inside the Compose agent sandbox | workaround | [`findings/runtime/RT-010.json`](./findings/runtime/RT-010.json) |
+| RT-011 | runtime | Chromium Crashpad fails when the agent config home is read-only | fixed | [`findings/runtime/RT-011.json`](./findings/runtime/RT-011.json) |
+| RT-012 | runtime | Claude apiKeyHelper exits 127 in chroot when the config keeps a host-only helper path | needs-evidence | [`findings/runtime/RT-012.json`](./findings/runtime/RT-012.json) |
 | NET-001 | network | Squid denies a request because the domain is not in the allowlist | workaround | [`findings/network/NET-001.json`](./findings/network/NET-001.json) |
 | NET-002 | network | DNS resolution fails because the resolver is not in the trusted DNS server list | workaround | [`findings/network/NET-002.json`](./findings/network/NET-002.json) |
 | NET-003 | network | Custom provider upstream port is lost or rejected by Squid | fixed | [`findings/network/NET-003.json`](./findings/network/NET-003.json) |
@@ -339,6 +362,13 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | sudo -n fails removing root-owned /tmp/gh-aw during setup or cleanup | B37 | runner | unresolved |
 | Copilot or threat-detect installer calls sudo because the compiled command lacks --rootless | B37 | runner | unresolved |
 | MCP gateway or safeoutputs container cannot read runner-owned mode 0600 config | B37 | runner | unresolved |
+| apiKeyHelper failed: exited 127: /bin/sh: line 1: /usr/local/bin/get-claude-key.sh: No such file or directory | B38 | runner | fixed |
+| apiKeyHelper failed: exited 127 | B38 | runner | fixed |
+| Claude config files retain the host-only apiKeyHelper path even though the helper was copied to /run/awf-lib | B38 | runner | fixed |
+| Claude authentication fails in chroot on a self-hosted runner whose UID is already used by a container user | B38 | runner | fixed |
+| EACCES reading mcp-config/mcp-servers.json | B39 | runner | needs-evidence |
+| EACCES during redaction of token-tracker-audit.jsonl | B39 | runner | needs-evidence |
+| Failed to transfer safeoutputs ownership to chroot user | B39 | runner | needs-evidence |
 | 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
 | Release provenance lookup failed | C11 | runner | fixed |
 | OCI runtime create failed | RT-001 | runtime | needs-evidence |
@@ -367,6 +397,10 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | ./gradlew --version fails before downloading the Gradle distribution | RT-009 | runtime | fixed |
 | pnpm: command not found inside the agent after pnpm/action-setup ran in pre-agent steps | RT-010 | runtime | workaround |
 | corepack pnpm fails to download pnpm through the sandbox proxy | RT-010 | runtime | workaround |
+| Playwright or Chromium exits during startup before a page loads, with a Crashpad or database initialization error | RT-011 | runtime | fixed |
+| Chromium cannot create its default config database even though a temporary --user-data-dir was supplied | RT-011 | runtime | fixed |
+| Claude Code fails with 'apiKeyHelper failed: exited 127' and '/bin/sh: ... get-claude-key.sh: No such file or directory' inside chroot mode | RT-012 | runtime | needs-evidence |
+| The entrypoint reports the helper copied to /run/awf-lib, yet Claude's config still references /usr/local/bin/get-claude-key.sh | RT-012 | runtime | needs-evidence |
 | TCP_DENIED | NET-001 | network | workaround |
 | 403 Forbidden returned by the proxy for an outbound request | NET-001 | network | workaround |
 | curl: (56) Received HTTP code 403 from proxy after CONNECT | NET-001 | network | workaround |

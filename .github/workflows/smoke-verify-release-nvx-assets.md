@@ -81,23 +81,23 @@ steps:
         exit 0
       fi
 
-      for f in openvmm vmlinux initramfs.cpio.gz; do
+      for f in nvx openvmm vmlinux initramfs.cpio.gz; do
         if [ ! -s "$DL_DIR/extracted/$f" ]; then
           record false "Tarball for $TAG is missing expected non-empty file: $f"
           exit 0
         fi
       done
 
-      if ! jq -e '.artifacts.openvmm.sha256 and .artifacts.kernel.sha256 and .artifacts.initramfs.sha256' \
+      if ! jq -e '.artifacts.nvx.sha256 and .artifacts.openvmm.sha256 and .artifacts.kernel.sha256 and .artifacts.initramfs.sha256' \
         "$DL_DIR/nvx-test-x86_64.manifest.json" > /dev/null 2>&1; then
         record false "manifest.json for $TAG is not valid JSON or is missing required artifacts entries"
         exit 0
       fi
 
       if ! jq -e \
-        --arg release_tag "v0.1.0-dev.8fb0f1d64f2f" \
-        --arg nvx_commit "8fb0f1d64f2f67e0017a4f94693244297852ed1f" \
-        --arg openvmm_commit "0ac254109ed32fc5fa2b1a6fc526a10593b1f986" \
+        --arg release_tag "v0.1.0-dev.5597d33c7432" \
+        --arg nvx_commit "5597d33c7432ab29ddd89d2ac2d07301dc568a7c" \
+        --arg openvmm_commit "a3e4afb6dec1c655b39c510dd3211fa64044f09c" \
         '.upstream.releaseTag == $release_tag and
          .upstream.nvxCommit == $nvx_commit and
          .upstream.openvmmCommit == $openvmm_commit' \
@@ -106,8 +106,15 @@ steps:
         exit 0
       fi
 
-      declare -A manifest_key=( [openvmm]=openvmm [vmlinux]=kernel [initramfs.cpio.gz]=initramfs )
+      declare -A manifest_key=( [nvx]=nvx [openvmm]=openvmm [vmlinux]=kernel [initramfs.cpio.gz]=initramfs )
       for f in "${!manifest_key[@]}"; do
+        if ! jq -e --arg key "${manifest_key[$f]}" --arg file "$f" \
+          --argjson size "$(stat -c %s "$DL_DIR/extracted/$f")" \
+          '.artifacts[$key] | .file == $file and .sizeBytes == $size' \
+          "$DL_DIR/nvx-test-x86_64.manifest.json" > /dev/null; then
+          record false "File name or size mismatch for $f in $TAG"
+          exit 0
+        fi
         expected=$(jq -r ".artifacts.${manifest_key[$f]}.sha256" "$DL_DIR/nvx-test-x86_64.manifest.json")
         actual=$(sha256sum "$DL_DIR/extracted/$f" | awk '{print $1}')
         if [ "$expected" != "$actual" ]; then

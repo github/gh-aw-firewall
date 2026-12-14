@@ -3,6 +3,7 @@ import {
   type MicrovmInfrastructureDependencies,
 } from './infrastructure';
 import execa from 'execa';
+import { setAwfDockerBinary } from '../docker-host';
 
 jest.mock('execa');
 
@@ -78,6 +79,29 @@ describe('microVM infrastructure discovery', () => {
       ['-json', '-details', 'link', 'show', 'dev', `br-${'a'.repeat(12)}`],
       { reject: false, timeout: 5_000 },
     );
+  });
+
+  it('uses the selected Docker client for discovery and revalidation', async () => {
+    setAwfDockerBinary('/usr/bin/docker');
+    for (let i = 0; i < 2; i++) {
+      mockedExeca
+        .mockResolvedValueOnce({ exitCode: 0, stdout: JSON.stringify(networkInspection()), stderr: '' } as never)
+        .mockResolvedValueOnce({
+          exitCode: 0,
+          stdout: JSON.stringify([{ ifname: `br-${'a'.repeat(12)}`, linkinfo: { info_kind: 'bridge' } }]),
+          stderr: '',
+        } as never);
+    }
+    try {
+      const snapshot = await resolveMicrovmInfrastructure(true);
+      await snapshot.revalidate();
+      const networkCalls = mockedExeca.mock.calls.filter(([, args]) =>
+        Array.isArray(args) && args[0] === 'network');
+      expect(networkCalls.map(([command]) => command))
+        .toEqual(['/usr/bin/docker', '/usr/bin/docker']);
+    } finally {
+      setAwfDockerBinary(undefined);
+    }
   });
 
   it('surfaces default Docker and link probe failures', async () => {

@@ -2,14 +2,15 @@ import type { WrapperConfig } from '../types';
 import { normalizeEnclavesConfig } from '../parsers/enclave-parser';
 import { validateEnclavesConfig } from '../enclave/preflight';
 import * as hostEligibility from './host-eligibility';
+import { makeCloudHypervisorPreviewConfig } from './test-fixtures.test-utils';
 import {
+  applyDetectedSelfHostedCloudHypervisorProfile,
   assertCloudHypervisorPreSecurityCompatibility,
   assertCloudHypervisorRuntimeCompatibility,
   assertCloudHypervisorSelection,
   isPrimaryCloudHypervisorRuntime,
   requiresCloudHypervisorInfrastructure,
   requireCloudHypervisorConfig,
-  resolveSelfHostedCloudHypervisorDockerHost,
   usesCloudHypervisorEnclaveRuntime,
 } from './runtime-validation';
 
@@ -25,30 +26,14 @@ function config(overrides: Partial<WrapperConfig> = {}): WrapperConfig {
     enableDind: false,
     enableHostAccess: false,
     tty: false,
-    cloudHypervisor: {
-      previewEnabled: true,
-      mountPolicy: 'workspace-only',
-      cloudHypervisorBinary: '/opt/cloud-hypervisor',
-      kernelPath: '/opt/kernel',
-      rootfsPath: '/opt/rootfs',
-      supervisorPath: '/opt/supervisor',
-      artifactManifestPath: '/opt/manifest.json',
-      artifactManifestBundlePath: '/opt/manifest.sigstore.jsonl',
-      artifactReleaseTag: 'v0.23.1',
-      vcpuCount: 2,
-      memoryMib: 512,
-      apiTimeoutMs: 5000,
-    },
+    cloudHypervisor: makeCloudHypervisorPreviewConfig({ artifactReleaseTag: 'v0.23.1' }),
     ...overrides,
   } as WrapperConfig;
 }
 
 function acceptanceConfig(artifactReleaseTag: string): WrapperConfig {
   return config({
-    cloudHypervisor: {
-      ...config().cloudHypervisor!,
-      artifactReleaseTag,
-    },
+    cloudHypervisor: makeCloudHypervisorPreviewConfig({ artifactReleaseTag }),
     enclaves: normalizeEnclavesConfig([{
       script: {},
       runtime: 'cloud-hypervisor',
@@ -68,6 +53,30 @@ describe('Cloud Hypervisor runtime validation', () => {
 
   afterEach(() => {
     eligibilitySpy.mockRestore();
+  });
+
+  it('admits standalone VM servers outside acceptance workflows and requires a boot rootfs', () => {
+    const server = config({
+      enclaves: normalizeEnclavesConfig([{ server: {
+        image: `ghcr.io/example/server@sha256:${digest}`, port: 8080, healthcheck: '/', runtime: 'cloud-hypervisor',
+      } }]),
+    });
+    expect(usesCloudHypervisorEnclaveRuntime(server)).toBe(true);
+    expect(validateEnclavesConfig(server)).toEqual([]);
+    expect(() => assertCloudHypervisorSelection(server)).not.toThrow();
+    expect(() => assertCloudHypervisorRuntimeCompatibility(server)).not.toThrow();
+    expect(() => assertCloudHypervisorRuntimeCompatibility(server, {
+      ...server.cloudHypervisor!, rootfsPath: undefined,
+    })).toThrow(/rootfs/);
+    expect(() => assertCloudHypervisorSelection({ ...server, cloudHypervisor: undefined })).toThrow(/configuration/);
+    const mixed = { ...server, containerRuntime: 'docker' };
+    expect(() => assertCloudHypervisorSelection(mixed)).toThrow(/server backend/);
+    expect(() => assertCloudHypervisorPreSecurityCompatibility(mixed)).toThrow(/server backend/);
+    expect(() => assertCloudHypervisorRuntimeCompatibility({ ...server, enableApiProxy: false }))
+      .toThrow(/credential isolation/);
+    server.enclaves!.executors.script.enabled = true;
+    server.enclaves!.executors.script.runtime = 'cloud-hypervisor';
+    expect(() => assertCloudHypervisorPreSecurityCompatibility(server)).toThrow(/reserved/);
   });
 
   it('accepts only a complete explicitly selected preview on an eligible host', () => {
@@ -135,7 +144,7 @@ describe('Cloud Hypervisor runtime validation', () => {
     })).toThrow(/one sandbox backend/);
   });
 
-  it('accepts static VM agents under Docker without requiring a primary VM rootfs', () => {
+  it('rejects static VM agents under Docker before checking artifacts', () => {
     const enclaveOnly = config({
       containerRuntime: 'docker',
       enclaves: normalizeEnclavesConfig([{
@@ -144,15 +153,15 @@ describe('Cloud Hypervisor runtime validation', () => {
       }]),
       cloudHypervisor: { ...config().cloudHypervisor!, rootfsPath: undefined },
     });
-    expect(() => assertCloudHypervisorRuntimeCompatibility(enclaveOnly)).not.toThrow();
+    expect(() => assertCloudHypervisorRuntimeCompatibility(enclaveOnly)).toThrow(/one sandbox backend/);
     expect(() => assertCloudHypervisorRuntimeCompatibility({
       ...enclaveOnly,
       cloudHypervisor: { ...enclaveOnly.cloudHypervisor!, developmentAllowUnattestedArtifacts: true },
-    })).toThrow(/require attested common artifacts/);
+    })).toThrow(/one sandbox backend/);
     expect(() => assertCloudHypervisorRuntimeCompatibility({
       ...enclaveOnly,
       cloudHypervisor: { ...enclaveOnly.cloudHypervisor!, kernelPath: undefined },
-    })).toThrow(/explicit kernel and guest supervisor/);
+    })).toThrow(/one sandbox backend/);
   });
 
   it('still requires a primary rootfs when the primary Cloud Hypervisor runtime is selected', () => {
@@ -240,21 +249,19 @@ describe('Cloud Hypervisor runtime validation', () => {
     }))).toThrow(/requires attested release artifacts/);
   });
 
-  it('pins the self-hosted Docker socket rather than inheriting a remote context', () => {
-    const flags = config({ cloudHypervisor: { ...config().cloudHypervisor!, selfHosted: true } });
-    const environment = jest.replaceProperty(process, 'env', { ...process.env });
-    try {
-      delete process.env.DOCKER_CONTEXT;
-      delete process.env.DOCKER_HOST;
-      expect(resolveSelfHostedCloudHypervisorDockerHost(flags)).toBe('unix:///var/run/docker.sock');
-      process.env.DOCKER_HOST = 'tcp://remote.example:2375';
-      expect(() => resolveSelfHostedCloudHypervisorDockerHost(flags)).toThrow(/requires a local Docker Unix socket/);
-      flags.awfDockerHost = 'unix:///run/docker.sock';
-      expect(resolveSelfHostedCloudHypervisorDockerHost(flags)).toBe(flags.awfDockerHost);
-      process.env.DOCKER_CONTEXT = 'remote';
-      expect(() => resolveSelfHostedCloudHypervisorDockerHost(flags)).toThrow(/without DOCKER_CONTEXT/);
-    } finally {
-      environment.restore();
+  it('selects the self-hosted profile automatically only for a primary agent on a self-hosted runner', () => {
+    const selfHosted = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'self-hosted' };
+    const primary = config();
+    expect(applyDetectedSelfHostedCloudHypervisorProfile(primary, selfHosted)).toBe(true);
+    expect(primary.cloudHypervisor?.selfHosted).toBe(true);
+    for (const [candidate, env] of [
+      [config(), { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted' }],
+      [config(), { RUNNER_ENVIRONMENT: 'self-hosted' }],
+      [acceptanceConfig('v0.23.1'), selfHosted],
+      [config({ containerRuntime: undefined }), selfHosted],
+    ] as const) {
+      expect(applyDetectedSelfHostedCloudHypervisorProfile(candidate, env)).toBe(false);
+      expect(candidate.cloudHypervisor?.selfHosted).toBeUndefined();
     }
   });
 

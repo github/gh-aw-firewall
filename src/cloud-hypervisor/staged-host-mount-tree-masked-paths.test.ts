@@ -116,6 +116,21 @@ describe('StagedHostMountTree', () => {
       expect(fake.commands).toEqual([]);
     });
 
+    it('rejects a masked overlay source before staging a remapped destination', async () => {
+      const fake = mountTable();
+      const staged = tree(
+        fake,
+        plan(
+          [{ source: '/host/workspace/private', destination: '/host/workspace/out', kind: 'directory' }],
+          'workspace',
+          [{ destination: '/host/workspace/private' }],
+        ),
+      );
+      await expect(staged.stage()).rejects.toThrow(/overlaps a writable overlay/);
+      expect(fake.commands).toEqual([]);
+      expect(staged.hasResidue).toBe(false);
+    });
+
     it('rejects duplicate and overlapping masked path destinations', async () => {
       const fake = mountTable();
       const duplicate = tree(

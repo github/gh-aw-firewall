@@ -218,9 +218,34 @@ export interface EnclaveDynamicPolicy {
   expiresAt: string;
 }
 
+export interface EnclaveServerExecutorConfig {
+  enabled: true;
+  runtime: 'cloud-hypervisor' | 'docker';
+  image: string;
+  port: number;
+  healthcheck: string;
+  /** Maximum seconds to wait for the healthcheck to succeed during startup. */
+  readinessTimeout: number;
+  /** Additional container paths mounted as private ephemeral noexec tmpfs volumes. */
+  writablePaths: string[];
+  /** Job-scoped service lifetime in seconds. */
+  timeout: number;
+  memoryLimit: string;
+  cpuLimit: string;
+  pidsLimit: number;
+  tmpfsLimit: string;
+  maxRequests: number;
+  maxRequestBytes: number;
+  maxResponseBytes: number;
+  requestsPerSecond: number;
+  requestTimeoutMs: number;
+  receipts: boolean;
+}
+
 export interface EnclavesConfig {
   enabled: boolean;
   privateRepos: EnclaveRepository[];
+  server?: EnclaveServerExecutorConfig;
   executors: {
     script: EnclaveScriptExecutorConfig;
     agent: EnclaveAgentExecutorConfig;
@@ -239,8 +264,7 @@ export interface EnclaveOptions {
 
 /**
  * Raw configuration mirrors the gh-aw compiler frontmatter exactly: `enclaves`
- * is a keyed array where every entry carries exactly one `script` or `agent`
- * key, its own `repos` list, and an optional entry-level `timeout`.
+ * is a keyed array of repository executors or a single standalone server.
  */
 type RawEnclaveCommonConfig = Pick<
   Partial<EnclaveScriptExecutorConfig>,
@@ -278,7 +302,32 @@ export interface RawEnclaveAgentEntry extends RawEnclaveEntryBase {
   script?: never;
 }
 
-export type RawEnclaveEntry = RawEnclaveScriptEntry | RawEnclaveAgentEntry;
+export interface RawEnclaveServerEntry {
+  server: Pick<EnclaveServerExecutorConfig, 'image' | 'port' | 'healthcheck'> & {
+    readiness_timeout?: number;
+    writable_paths?: string[];
+    runtime?: EnclaveServerExecutorConfig['runtime'];
+    receipts?: boolean;
+    limits?: {
+      memory_limit?: string;
+      cpu_limit?: string;
+      pids_limit?: number;
+      tmpfs_limit?: string;
+      max_requests?: number;
+      max_request_bytes?: number;
+      max_response_bytes?: number;
+      requests_per_second?: number;
+      request_timeout_ms?: number;
+    };
+  };
+  timeout?: number;
+  repos?: never;
+  dynamic?: never;
+  script?: never;
+  agent?: never;
+}
+
+export type RawEnclaveEntry = RawEnclaveScriptEntry | RawEnclaveAgentEntry | RawEnclaveServerEntry;
 
 export type RawEnclavesConfig = RawEnclaveEntry[];
 

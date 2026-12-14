@@ -3,6 +3,10 @@
 const { filterAvailableModelsToConfiguredProviders } = require('./model-resolver');
 const { hasCustomCopilotAutoAliasOverride } = require('./model-alias-config');
 const {
+  createCopilotRequestCompatibilityContext,
+  buildAliasEndpointCompatibilityError,
+} = require('./model-candidate-selection');
+const {
   rewriteModelInBody,
   isCopilotAutoResponsesRequest,
   rewriteCopilotAutoResponsesModelInBody,
@@ -46,6 +50,15 @@ function createResolutionContext(state, body, req, eligibilityRequest, parsedReq
     req?.awfFallbackTarget?.targetScheme,
     eligibilityRequest,
   );
+  const requestCompatibility = provider === 'copilot'
+    ? createCopilotRequestCompatibilityContext({
+      body,
+      url: eligibilityRequest?.url,
+      method: eligibilityRequest?.method,
+      eligibilityRequest,
+      runtimeModels: () => getRuntimeModels(provider),
+    })
+    : null;
   const getSelectorOptions = () => ({
     scope: requestScope,
     eligibilityRequest,
@@ -54,7 +67,7 @@ function createResolutionContext(state, body, req, eligibilityRequest, parsedReq
   return {
     state, body, req, eligibilityRequest, parsedRequestBody,
     updateResolutionMetadata, refreshModels, eligibleIds, eligibleRecords,
-    requestScope, getSelectorOptions,
+    requestScope, requestCompatibility, getSelectorOptions,
   };
 }
 
@@ -123,12 +136,12 @@ function resolveCopilotAutoResponsesBody(context) {
 }
 
 function resolveSelectorBody(context) {
-  const { body, req, eligibilityRequest, refreshModels } = context;
+  const { body, req, eligibilityRequest, requestCompatibility, refreshModels } = context;
   const { provider, resolvableModels, getRuntimeModels, modelAliases, modelPolicyConfig } = context.state;
   const parsed = parseBodyAsObject(body);
   const selectModel = () => resolveModelSelector(
     parsed?.model, provider, resolvableModels()[provider], getRuntimeModels(provider),
-    modelAliases?.models, modelPolicyConfig, eligibilityRequest,
+    modelAliases?.models, modelPolicyConfig, eligibilityRequest, { requestBody: body, requestCompatibility },
   );
   const finishResolution = selectedModel => {
     if (!selectedModel) return null;
@@ -155,7 +168,7 @@ function resolveSelectorBody(context) {
 }
 
 function resolveAliasBody(context, aliasOptions = {}) {
-  const { body, eligibilityRequest, requestScope, refreshModels, state } = context;
+  const { body, eligibilityRequest, parsedRequestBody, requestScope, requestCompatibility, refreshModels, state } = context;
   const { provider, modelAliases, modelPolicyConfig, resolvableModels } = state;
   if (!modelAliases) return null;
   const aliasModels = () => {
@@ -167,23 +180,37 @@ function resolveAliasBody(context, aliasOptions = {}) {
         !isDecisionOnlyModel(id, 'copilot', requestScope, eligibilityRequest.awfRuntimePricing)),
     };
   };
-  const result = rewriteModelInBody(
-    body, provider, modelAliases.models, aliasModels(),
-    null, modelPolicyConfig, eligibilityRequest, aliasOptions,
-  );
-  if (!result) {
+  const runRewrite = () => {
+    const resolutionState = {
+      blocked: false,
+      ...(aliasOptions.allowCopilotAutoAlias === true ? { allowCopilotAutoAlias: true } : {}),
+    };
+    const rewritten = rewriteModelInBody(
+      body, provider, modelAliases.models, aliasModels(),
+      null, modelPolicyConfig, eligibilityRequest,
+      { ...aliasOptions, requestCompatibility, resolutionState },
+    );
+    return { rewritten, rejection: resolutionState.endpointCompatibilityRejection || null };
+  };
+  const requestedModel = typeof parsedRequestBody?.model === 'string' ? parsedRequestBody.model : '';
+  const finalize = ({ rewritten, rejection }) => {
+    if (rewritten) return rewritten;
+    if (rejection && !aliasOptions.allowCopilotAutoAlias) {
+      throw buildAliasEndpointCompatibilityError(rejection, requestedModel);
+    }
+    return null;
+  };
+  const initial = runRewrite();
+  if (!initial.rewritten) {
     const now = Date.now();
     if (state.lastAliasRefreshAt === null || now - state.lastAliasRefreshAt >= RESOLUTION_REFRESH_COOLDOWN_MS) {
       return refreshModels().then(() => {
         state.lastAliasRefreshAt = Date.now();
-        return rewriteModelInBody(
-          body, provider, modelAliases.models, aliasModels(),
-          null, modelPolicyConfig, eligibilityRequest, aliasOptions,
-        );
+        return finalize(runRewrite());
       });
     }
   }
-  return Promise.resolve(result);
+  return Promise.resolve().then(() => finalize(initial));
 }
 
 function hasStrictFallbackOptOutAlias(aliasModels, requestedModel, provider) {

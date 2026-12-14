@@ -81,7 +81,10 @@ jobs:
             --tag awf-cloud-hypervisor-enclave-live-gateway:test .
           images+=(awf-cloud-hypervisor-enclave-live-gateway:test)
           docker save "${images[@]}" | gzip -1 > "$output/images.tar.gz"
-          tar -czf "$output/awf.tar.gz" dist node_modules
+          tar -czf "$output/awf.tar.gz" dist node_modules \
+            tests/fixtures/enclave-server tests/integration/enclave-server-kvm.{sh,cjs} \
+            containers/enclave/mcp-server/server-http.js \
+            containers/enclave/mcp-server/tool-call-budget.js
           printf '%s\n' "$sha" > "$output/source-sha.txt"
           (cd "$output" && sha256sum awf.tar.gz images.tar.gz source-sha.txt > SHA256SUMS)
       - name: Upload shared AWF build
@@ -253,6 +256,8 @@ jobs:
               "@github/copilot@$1" "@openai/codex@$2" "@anthropic-ai/claude-code@$3"
             printf "runner:x:%s:%s:runner:/home/awf:/bin/bash\n" "$4" "$5" >> /etc/passwd
             printf "runner:x:%s:\n" "$5" >> /etc/group
+            mkdir -p /home/awf
+            chown "$4:$5" /home/awf
           ' -- "$COPILOT_VERSION" "$CODEX_VERSION" "$CLAUDE_VERSION" "$(id -u)" "$(id -g)")
           trap 'docker rm -f "$container"' EXIT
           docker start --attach "$container"
@@ -604,6 +609,131 @@ jobs:
         runtime: [docker, cloud-hypervisor]
     steps: *enclave-regression-steps
 
+  enclave-server-regression:
+    name: server / enclave-docker
+    needs: [build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Pin build source commit
+        env:
+          SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --no-tags origin "$SOURCE_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Download shared AWF build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-runtime-awf-build
+          path: ${{ runner.temp }}/awf-regression-build
+      - name: Load the shared CLI and images
+        env:
+          SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/awf-regression-build"
+          (cd "$output" && sha256sum --check SHA256SUMS)
+          test "$(cat "$output/source-sha.txt")" = "$SOURCE_SHA"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          tar -xzf "$output/awf.tar.gz"
+          gunzip -c "$output/images.tar.gz" | docker load
+          for image in squid agent api-proxy enclave-mcp-server; do
+            docker image inspect "awf-regression/$image:$SOURCE_SHA" > /dev/null
+            docker tag "awf-regression/$image:$SOURCE_SHA" "ghcr.io/github/gh-aw-firewall/$image:$SOURCE_SHA"
+          done
+      - name: Ensure static BusyBox for server enclave relay
+        run: |
+          set -euo pipefail
+          if [ ! -x /usr/bin/busybox ] || ldd /usr/bin/busybox >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install --yes --no-install-recommends busybox-static
+          fi
+          test -x /usr/bin/busybox
+          ! ldd /usr/bin/busybox >/dev/null 2>&1
+      - name: Prepare protected public enclave diagnostics
+        env:
+          RUNTIME: docker
+        run: |
+          sudo install -d -m 0711 -o root -g root /var/lib/awf-enclave-smoke-export
+          sudo install -m 0600 -o root -g root scripts/ci/collect-enclave-smoke-debug.cjs /var/lib/awf-enclave-smoke-export/collector.cjs
+          sudo install -d -m 0700 -o root -g root /var/lib/awf-enclave-smoke-export/collect-enclave-smoke-debug
+          sudo install -m 0600 -o root -g root scripts/ci/collect-enclave-smoke-debug/*.cjs /var/lib/awf-enclave-smoke-export/collect-enclave-smoke-debug/
+          sudo install -m 0600 -o root -g root dist/cloud-hypervisor/host-preflight-schema.js /var/lib/awf-enclave-smoke-export/host-preflight-schema.cjs
+          sudo node /var/lib/awf-enclave-smoke-export/collector.cjs prepare "$RUNTIME" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$(id -u)" "$(id -g)"
+      - name: Run server enclave regression
+        env:
+          RUNTIME: docker
+          SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
+        run: |
+          sudo --preserve-env=RUNTIME,SOURCE_SHA,GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_WORKSPACE,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT,GITHUB_EVENT_NAME,GITHUB_REF,GITHUB_SHA,GITHUB_WORKFLOW_REF,GITHUB_WORKFLOW_SHA,RUNNER_ENVIRONMENT,ImageOS,RUNNER_TEMP,RUNNER_TOOL_CACHE,AGENT_TOOLSDIRECTORY \
+            "$(command -v node)" scripts/ci/run-enclave-server-regression.js
+      - name: Collect protected public enclave diagnostics
+        if: always()
+        env:
+          RUNTIME: docker
+        run: |
+          sudo node /var/lib/awf-enclave-smoke-export/collector.cjs collect "$RUNTIME" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$(id -u)" "$(id -g)"
+      - name: Upload enclave regression evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent-enclave-server-docker
+          path: /var/lib/awf-enclave-smoke-export/${{ github.run_id }}-${{ github.run_attempt }}/upload/
+          if-no-files-found: warn
+          retention-days: 1
+
+  enclave-server-kvm-regression:
+    name: server / enclave-cloud-hypervisor
+    needs: [build, build-cloud-hypervisor]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Download shared AWF build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-runtime-awf-build
+          path: ${{ runner.temp }}/awf-regression-build
+      - name: Download Cloud Hypervisor artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-runtime-cloud-hypervisor
+          path: ${{ runner.temp }}/agent-runtime-cloud-hypervisor
+      - name: Restore the same-commit CLI and host tools
+        env:
+          SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
+        run: |
+          output="$RUNNER_TEMP/awf-regression-build"
+          (cd "$output" && sha256sum --check SHA256SUMS)
+          test "$(cat "$output/source-sha.txt")" = "$SOURCE_SHA"
+          tar -xzf "$output/awf.tar.gz"
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends acl e2fsprogs nftables rsync
+      - name: Exercise OCI server enclave isolation, HTTP and expiry on KVM
+        run: bash tests/integration/enclave-server-kvm.sh "$RUNNER_TEMP/agent-runtime-cloud-hypervisor"
+
   report-failures:
     name: Report regression failures
     needs:
@@ -614,6 +744,8 @@ jobs:
       - regression-non-copilot
       - enclave-regression-copilot
       - enclave-regression-non-copilot
+      - enclave-server-regression
+      - enclave-server-kvm-regression
     if: ${{ always() && contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10

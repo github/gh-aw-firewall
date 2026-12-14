@@ -15,6 +15,7 @@ import {
 import { buildNvxArtifactManifest } from './test-fixtures.test-utils';
 
 const DIGESTS = {
+  nvx: '1'.repeat(64),
   openvmm: '2'.repeat(64),
   kernel: '3'.repeat(64),
   initramfs: '4'.repeat(64),
@@ -30,6 +31,7 @@ const options = {
   manifestPath: '/trusted/manifest.json',
   artifactManifestBundlePath: '/trusted/manifest.sigstore.json',
   artifacts: {
+    nvx: '/trusted/nvx',
     openvmm: '/trusted/openvmm',
     kernel: '/trusted/vmlinux',
     initramfs: '/trusted/initramfs.cpio.gz',
@@ -39,6 +41,7 @@ const options = {
 function snapshot(): NvxArtifactSnapshot {
   return {
     directory: `/var/lib/awf-nvx/trusted-artifacts/run-${options.runId}`,
+    nvx: `/var/lib/awf-nvx/trusted-artifacts/run-${options.runId}/nvx`,
     openvmm: `/var/lib/awf-nvx/trusted-artifacts/run-${options.runId}/openvmm`,
     kernel: `/var/lib/awf-nvx/trusted-artifacts/run-${options.runId}/vmlinux`,
     initramfs: `/var/lib/awf-nvx/trusted-artifacts/run-${options.runId}/initramfs.cpio.gz`,
@@ -82,12 +85,13 @@ NvxPreflightDependencies {
       isFile: () => true,
       isSymbolicLink: () => false,
       uid: 0,
-      mode: filePath.endsWith('openvmm')
+      mode: filePath.endsWith('/nvx') || filePath.endsWith('/openvmm')
         ? 0o100500
         : 0o100400,
       size: 100,
     })),
     sha256: jest.fn(async (filePath) => {
+      if (filePath.endsWith('/nvx')) return DIGESTS.nvx;
       if (filePath.endsWith('openvmm')) return DIGESTS.openvmm;
       if (filePath.endsWith('vmlinux')) return DIGESTS.kernel;
       if (filePath.endsWith('initramfs.cpio.gz')) return DIGESTS.initramfs;
@@ -122,7 +126,8 @@ describe('NVX preflight', () => {
         artifactSnapshotDirectory: snapshot().directory,
       }),
     );
-    expect(deps.sha256).toHaveBeenCalledTimes(3);
+    expect(deps.sha256).toHaveBeenCalledTimes(4);
+    expect(deps.sha256).toHaveBeenCalledWith(snapshot().nvx);
   });
 
   describe('trusted NVX host tool resolution', () => {
@@ -184,17 +189,35 @@ describe('NVX preflight', () => {
     }, dependencies())).rejects.toThrow(/Untrusted NVX artifact signer workflow/);
   });
 
-  it('rejects source artifacts whose sizes do not match the manifest before copying', async () => {
+  it.each([options.artifacts.nvx, snapshot().nvx])('requires an executable launcher at %s', async (launcher) => {
+    const { lstat } = dependencies();
     const deps = dependencies({
-      lstat: jest.fn(async (filePath) => ({
-        isFile: () => true,
-        isSymbolicLink: () => false,
-        uid: 0,
-        mode: filePath.endsWith('openvmm')
-          ? 0o100500
-          : 0o100400,
-        size: filePath === options.artifacts.kernel ? 101 : 100,
-      })),
+      lstat: async filePath => filePath === launcher
+        ? { ...await lstat(filePath), mode: 0o100400 }
+        : lstat(filePath),
+    });
+    await expect(runNvxPreflight(options, deps)).rejects.toThrow(/nvx artifact must be executable/);
+  });
+
+  it('explains where to stage a missing launcher', async () => {
+    const { lstat } = dependencies();
+    const deps = dependencies({
+      lstat: async filePath => {
+        if (filePath === options.artifacts.nvx) {
+          throw Object.assign(new Error('not found'), { code: 'ENOENT' });
+        }
+        return lstat(filePath);
+      },
+    });
+    await expect(runNvxPreflight(options, deps)).rejects.toThrow(/stage the attested nvx executable beside openvmm/);
+  });
+
+  it('rejects source artifacts whose sizes do not match the manifest before copying', async () => {
+    const { lstat } = dependencies();
+    const deps = dependencies({
+      lstat: async filePath => filePath === options.artifacts.kernel
+        ? { ...await lstat(filePath), size: 101 }
+        : lstat(filePath),
     });
 
     await expect(runNvxPreflight(options, deps)).rejects.toThrow(/source NVX kernel/);
@@ -223,16 +246,10 @@ describe('NVX preflight', () => {
     )).rejects.toThrow(error);
   });
 
-  it('removes a snapshot whose copied digest does not match', async () => {
+  it.each([snapshot().nvx, snapshot().openvmm])('removes a snapshot if %s has a bad digest', async (artifact) => {
+    const { sha256 } = dependencies();
     const deps = dependencies({
-      sha256: jest.fn(async (filePath) =>
-        filePath.startsWith('/var/lib/awf-nvx/') && filePath.endsWith('openvmm')
-          ? 'f'.repeat(64)
-          : filePath.endsWith('openvmm')
-              ? DIGESTS.openvmm
-              : filePath.endsWith('vmlinux')
-                ? DIGESTS.kernel
-                : DIGESTS.initramfs),
+      sha256: async filePath => filePath === artifact ? 'f'.repeat(64) : sha256(filePath),
     });
 
     await expect(runNvxPreflight(options, deps)).rejects.toThrow(/digest changed/);

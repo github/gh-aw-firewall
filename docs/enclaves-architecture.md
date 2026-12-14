@@ -9,12 +9,12 @@ enclave backends.
 Layer 5 establishes one `enclaves` subsystem, one AWF-owned MCP server, and mcpg-only access through the compiler handoff contract.
 
 Run configuration now requires one workload sandbox backend for the primary and
-all enabled enclave executors. Omitted enclave runtimes inherit the primary
+all enabled enclave executors. Omitted repository executor runtimes inherit the primary
 selection (Docker/runc by default); explicit conflicts fail before staging or
 startup. Each workload remains a separate isolated instance, and supporting
 Docker infrastructure is not part of this constraint. Cloud Hypervisor
-primary-with-enclave execution is still gated pending lifecycle integration;
-NVX enclaves remain unsupported. The host-executor machinery described below is
+supports a standalone HTTP server in a separate microVM. Repository executors
+remain gated; NVX enclaves remain unsupported. The host-executor machinery described below is
 preserved, but Docker-primary/Cloud-Hypervisor-enclave runs are no longer accepted.
 
 Dynamic repository admission described below is implemented and version-gated.
@@ -121,11 +121,9 @@ and release conformance exception have different predicates; neither grants
 private-repository acceptance. `assertCloudHypervisorWorkloadLaunchable` also
 requires trusted enclave-executor authorization. Its boolean is not a user flag.
 
-By default, **one workload backend per run** covers the primary and every enabled
-executor. The explicit exception is a Docker primary with a static Cloud
-Hypervisor agent enclave, optionally accompanied by a Cloud Hypervisor script
-enclave. Omitted runtimes still inherit the primary; all enabled enclave
-executors in that exception must explicitly select Cloud Hypervisor.
+**One workload backend per run** covers the primary and every enabled
+executor. The [HTTP server](awf-config-spec.md#141b-job-scoped-http-server)
+defaults to Cloud Hypervisor, so a Docker primary requires `server.runtime: docker`.
 Docker/runc and gVisor/runsc are aliases within their respective backends,
 not equivalent to each other.
 Supporting Docker proxy/broker infrastructure does not make a VM workload a
@@ -879,10 +877,8 @@ timing controls.
 ### Cloud Hypervisor scoped executor capability
 
 Static Cloud Hypervisor agent enclaves use a separate **executor bearer**, not
-Docker's identity-only authentication. A Docker primary with a static VM agent
-enclave is supported by AWF's topology validation; enabled enclave executors
-must all use Cloud Hypervisor. This does not open the general Cloud Hypervisor
-primary-with-enclaves topology, which retains its existing acceptance gates.
+Docker's identity-only authentication. They require a matching Cloud Hypervisor
+primary and remain subject to the repository executor acceptance gates.
 Dynamic VM enclaves, custom images, split-filesystem DinD and runtime fallback
 remain unsupported.
 
@@ -965,11 +961,9 @@ compiler/gateway releases and controlled issue fixtures.
 
 The existing live acceptance harness,
 `scripts/ci/cloud-hypervisor-enclave-live-smoke.js`, has an opt-in
-`AWF_ENCLAVE_LIVE_SCOPED_GITHUB=1` mode. It uses a Docker primary with static
-VM agent enclaves and a controlled gateway fixture, reads staged source and a
-fixture issue, tests denied tools/repositories/identities, returns a finite
-structured result and checks VM cleanup. It retains the harness's supported-runner,
-release-attestation and host credential prerequisites. Its gateway is a test
+`AWF_ENCLAVE_LIVE_SCOPED_GITHUB=1` mode. This legacy mode is blocked by the
+single-backend rule because it selects a Docker primary with static
+VM agent enclaves. Its gateway is a test
 double, not evidence that an unmodified production compiler/gateway supports
 the new contract. Gateway fixture tests separately exercise expiration.
 

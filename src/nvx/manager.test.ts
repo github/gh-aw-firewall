@@ -15,7 +15,7 @@ import {
 } from './manager';
 import { launchNvxRun } from './manager-launch';
 import type { NvxPreparedRun } from './manager-setup';
-import { DirectOpenvmmLaunchExecutor } from './launch-executor';
+import { SupervisedNvxLaunchExecutor } from './launch-executor';
 import type { NvxPreflightResult } from './preflight';
 
 const RUN_ID = 'a'.repeat(32);
@@ -60,6 +60,7 @@ function harness(
     manifest: {} as never,
     snapshot: {
       directory: snapshotDirectory,
+      nvx: `${snapshotDirectory}/nvx`,
       openvmm: `${snapshotDirectory}/openvmm`,
       kernel: `${snapshotDirectory}/vmlinux`,
       initramfs: `${snapshotDirectory}/initramfs.cpio.gz`,
@@ -145,7 +146,7 @@ function harness(
       order.push('launch');
       await hooks.launcherStarted(4100);
       await hooks.sandboxStarted(4200);
-      await hooks.openvmmReady(4200, '4026533001');
+      await hooks.openvmmReady(4300, '4026533001');
       return {
         exitCode: 0,
         category: 'success' as const,
@@ -189,6 +190,7 @@ function harness(
       manifestPath: '/artifacts/manifest.json',
       artifactManifestBundlePath: '/artifacts/manifest.sigstore.json',
       artifacts: {
+        nvx: '/artifacts/nvx',
         openvmm: '/artifacts/openvmm',
         kernel: '/artifacts/vmlinux',
         initramfs: '/artifacts/initramfs.cpio.gz',
@@ -238,7 +240,9 @@ describe('NvxManager', () => {
       ],
     }));
     const launch = jest.mocked(value.launchExecutor.execute).mock.calls[0][0];
-    expect(JSON.stringify(launch.plan.launchCommand)).toContain('distro:file:/proc/self/fd/6,ro');
+    expect(launch.plan.launchCommand.args).toContain(
+      `distro,/run/awf-images/distro.erofs,${launch.request.filesystem.layers[0].uuid}`,
+    );
     expect(JSON.stringify(launch.plan.launchCommand)).not.toContain('custom.erofs');
     expect(launch.request.filesystem.layers).toEqual([
       expect.objectContaining({
@@ -249,9 +253,9 @@ describe('NvxManager', () => {
     expect(guestConfig.cleanup).toHaveBeenCalledTimes(1);
   });
 
-  it('wires the production direct OpenVMM executor by default', () => {
+  it('wires the production supervised NVX executor by default', () => {
     expect(createDefaultNvxManagerDependencies().launchExecutor)
-      .toBeInstanceOf(DirectOpenvmmLaunchExecutor);
+      .toBeInstanceOf(SupervisedNvxLaunchExecutor);
   });
 
   it('orders durable setup, launch hooks, verification, and reverse cleanup', async () => {
@@ -358,10 +362,10 @@ describe('NvxManager', () => {
   it('fails closed when launch fails and cleans the prepared run', async () => {
     const value = harness({
       launchExecutor: {
-        execute: jest.fn(async () => { throw new Error('direct launch failed'); }),
+        execute: jest.fn(async () => { throw new Error('supervised launch failed'); }),
       },
     });
-    await expect(value.manager.execute()).rejects.toThrow('direct launch failed');
+    await expect(value.manager.execute()).rejects.toThrow('supervised launch failed');
     expect(value.cleanupHandle.complete).toHaveBeenCalledTimes(1);
   });
 
@@ -413,11 +417,11 @@ describe('launchNvxRun', () => {
       'record-openvmm', 'record-mount-namespace', 'verify', 'acl-exit',
     ]);
     expect(value.cgroup.assignProcessTree).toHaveBeenNthCalledWith(1, [4100, 4200]);
-    expect(value.cgroup.assignProcessTree).toHaveBeenNthCalledWith(2, [4100, 4200, 4200]);
+    expect(value.cgroup.assignProcessTree).toHaveBeenNthCalledWith(2, [4100, 4200, 4300]);
     expect(value.dependencies.verifyConfinement).toHaveBeenCalledWith({
-      openvmmPid: 4200,
+      openvmmPid: 4300,
       expectedOpenvmmExecutable: prepared.preflight.snapshot.openvmm,
-      expectedCgroupPids: [4100, 4200, 4200],
+      expectedCgroupPids: [4100, 4200, 4300],
       identity: prepared.identity,
       launchPolicy: prepared.plan.launchCommand.confinementPolicy,
       networkNamespace: prepared.plan.networkPlan.namespaceName,
@@ -453,7 +457,7 @@ describe('launchNvxRun', () => {
     jest.mocked(value.launchExecutor.execute).mockImplementation(async ({ hooks }) => {
       if (sequence === 'sandbox-first') await hooks.sandboxStarted(4200);
       if (sequence === 'openvmm-before-sandbox') await hooks.launcherStarted(4100);
-      await hooks.openvmmReady(4200, '4026533001');
+      await hooks.openvmmReady(4300, '4026533001');
       throw new Error('out-of-order hooks were accepted');
     });
     await expect(launchNvxRun(

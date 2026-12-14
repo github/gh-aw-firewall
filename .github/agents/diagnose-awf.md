@@ -101,6 +101,13 @@ Reuse these instead of duplicating their commands:
 | sudo -n fails removing root-owned /tmp/gh-aw during setup or cleanup | B37 | runner | unresolved |
 | Copilot or threat-detect installer calls sudo because the compiled command lacks --rootless | B37 | runner | unresolved |
 | MCP gateway or safeoutputs container cannot read runner-owned mode 0600 config | B37 | runner | unresolved |
+| apiKeyHelper failed: exited 127: /bin/sh: line 1: /usr/local/bin/get-claude-key.sh: No such file or directory | B38 | runner | fixed |
+| apiKeyHelper failed: exited 127 | B38 | runner | fixed |
+| Claude config files retain the host-only apiKeyHelper path even though the helper was copied to /run/awf-lib | B38 | runner | fixed |
+| Claude authentication fails in chroot on a self-hosted runner whose UID is already used by a container user | B38 | runner | fixed |
+| EACCES reading mcp-config/mcp-servers.json | B39 | runner | needs-evidence |
+| EACCES during redaction of token-tracker-audit.jsonl | B39 | runner | needs-evidence |
+| Failed to transfer safeoutputs ownership to chroot user | B39 | runner | needs-evidence |
 | 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
 | Release provenance lookup failed | C11 | runner | fixed |
 | OCI runtime create failed | RT-001 | runtime | needs-evidence |
@@ -129,6 +136,10 @@ Reuse these instead of duplicating their commands:
 | ./gradlew --version fails before downloading the Gradle distribution | RT-009 | runtime | fixed |
 | pnpm: command not found inside the agent after pnpm/action-setup ran in pre-agent steps | RT-010 | runtime | workaround |
 | corepack pnpm fails to download pnpm through the sandbox proxy | RT-010 | runtime | workaround |
+| Playwright or Chromium exits during startup before a page loads, with a Crashpad or database initialization error | RT-011 | runtime | fixed |
+| Chromium cannot create its default config database even though a temporary --user-data-dir was supplied | RT-011 | runtime | fixed |
+| Claude Code fails with 'apiKeyHelper failed: exited 127' and '/bin/sh: ... get-claude-key.sh: No such file or directory' inside chroot mode | RT-012 | runtime | needs-evidence |
+| The entrypoint reports the helper copied to /run/awf-lib, yet Claude's config still references /usr/local/bin/get-claude-key.sh | RT-012 | runtime | needs-evidence |
 | TCP_DENIED | NET-001 | network | workaround |
 | 403 Forbidden returned by the proxy for an outbound request | NET-001 | network | workaround |
 | curl: (56) Received HTTP code 403 from proxy after CONNECT | NET-001 | network | workaround |
@@ -324,6 +335,33 @@ Reuse these instead of duplicating their commands:
 - **Provenance:** issue: Self-hosted VM without sudo still needs four post-compile workarounds (https://github.com/github/gh-aw-firewall/issues/11130) · issue: MCP container identity and owner-only config access (https://github.com/github/gh-aw/issues/75439) · issue: Rootless threat-detect installation on native self-hosted runners (https://github.com/github/gh-aw/issues/75440) · issue: Private runtime root and run-scoped cleanup without sudo (https://github.com/github/gh-aw/issues/75441) · issue: No-sudo Copilot installation in agent and detection jobs (https://github.com/github/gh-aw/issues/75442) · pull-request: Use effective runner identity for safeoutputs child containers (https://github.com/github/gh-aw/pull/75443) · pull-request: Improve unprivileged cleanup; full runtime isolation remains incomplete (https://github.com/github/gh-aw/pull/75444) · pull-request: Add runner.installation rootless option (https://github.com/github/gh-aw/pull/75445) · pull-request: Automatically fall back to rootless installation without sudo (https://github.com/github/gh-aw/pull/75446) · doc: ARC/DinD topology differs from native self-hosted runners (docs/arc-dind.md)
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
 
+### B38 — Claude Code apiKeyHelper exits 127 in chroot because config references the host path
+
+- **Boundary:** runner · **Status:** fixed
+- **Affects:** runner=self-hosted, runtime=chroot, provider=anthropic, auth=api-key-helper
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** apiKeyHelper failed: exited 127: /bin/sh: line 1: /usr/local/bin/get-claude-key.sh: No such file or directory · apiKeyHelper failed: exited 127 · Claude config files retain the host-only apiKeyHelper path even though the helper was copied to /run/awf-lib · Claude authentication fails in chroot on a self-hosted runner whose UID is already used by a container user
+- **Discriminating conditions:** Claude Code runs in chroot mode with CLAUDE_CODE_API_KEY_HELPER set to a host path · On the affected self-hosted runner, the entrypoint skips UID/GID remapping because another container user owns the target UID · AWF builds predating github/gh-aw-firewall#12879 write Claude config before staging the helper
+- **Root cause:** The entrypoint wrote ~/.claude.json and ~/.claude/settings.json before copy_claude_key_helper() staged the helper. A later rewrite after privilege drop could fail silently because stderr was discarded. Claude then looked for /usr/local/bin/get-claude-key.sh under the host-mounted /usr instead of /run/awf-lib, and the shell exited 127.
+- **Safe probe:** `docker logs awf-agent 2>&1 | grep -oE 'apiKeyHelper failed: exited 127|Claude key helper copied to chroot at /run/awf-lib/|Could not copy Claude Code API key helper'` → Requires a retained awf-agent container (for example, --keep-containers). With the helper configured in chroot mode, expect the copy confirmation and no exit 127. A copy warning indicates staging failed. Exit 127 despite a copy confirmation can indicate a stale config path on an older build.
+- **Action:** Upgrade to AWF containing github/gh-aw-firewall#12879, which stages the helper in /run/awf-lib before configure_claude_api_key writes the config. Remove any host placeholder created solely as a workaround at /usr/local/bin/get-claude-key.sh. If staging warns, verify the helper exists and the entrypoint can read it. Do not widen mounts or add passwordless sudo.
+- **Related:** RT-005
+- **Provenance:** issue: apiKeyHelper path not rewritten when the host runner UID is 1000 (https://github.com/github/gh-aw-firewall/issues/12654) · pull-request: Fix Claude API key helper path in chroot (https://github.com/github/gh-aw-firewall/pull/12879) · code: Stage the helper before configuring Claude (containers/agent/entrypoint.sh) · code: copy_claude_key_helper() (containers/agent/lib/chroot-staging.sh) · code: configure_claude_api_key() (containers/agent/lib/agent-config.sh) · test: Claude helper staging with fresh and existing configs and on copy failure (tests/entrypoint-phase-functions.test.sh)
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-12
+
+### B39 — Rootless Docker sub-UID mapping may block agent input access and audit redaction
+
+- **Boundary:** runner · **Status:** needs-evidence
+- **Affects:** runner=self-hosted|arc-dind, runtime=docker-rootless, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** EACCES reading mcp-config/mcp-servers.json · EACCES during redaction of token-tracker-audit.jsonl · Failed to transfer safeoutputs ownership to chroot user
+- **Discriminating conditions:** A self-hosted or ARC runner runs a rootless Docker daemon as the runner user · AWF runs api-proxy, cli-proxy and the agent with the runner's nonzero UID inside the containers · Runner inputs under ${RUNNER_TEMP}/gh-aw or sidecar outputs are mode 0600 or otherwise private to their owner
+- **Root cause:** Suspected, not reproduced by maintainers: rootless Docker maps container root to the runner but maps the nonzero UID returned by getSafeHostUid() to a subordinate host UID. The agent may then be unable to read runner-owned inputs, and the runner may be unable to read sidecar-owned audit files. The reporter in github/gh-aw-firewall#13075 measured container UID 1001 mapping to host UID 101000 on rootless Docker 29.
+- **Safe probe:** `docker info --format '{{json .SecurityOptions}}'` → Look for name=rootless on the daemon AWF uses. A successful list without it points away from B39; check B24 for native root without SUDO_UID. A failed probe is inconclusive.
+- **Action:** No upstream fix has shipped. Use an approved rootful Docker daemon if available. Track github/gh-aw-firewall#13075 rather than relying on the fork. After upgrading, repeat the probe and record the released version and whether input access and redaction succeed.
+- **Provenance:** issue: Run the sidecars and the agent as container root under a rootless Docker daemon (https://github.com/github/gh-aw-firewall/issues/13075) · code: getSafeHostUid() resolves the runner UID without checking the daemon's UID mapping (src/host-identity.ts)
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
+
 ### C11 — GHE.com installs fail with 401 when public github.com release and attestation lookups carry an enterprise token
 
 - **Boundary:** runner · **Status:** fixed
@@ -477,6 +515,34 @@ Reuse these instead of duplicating their commands:
 - **Related:** RT-007
 - **Provenance:** pull-request: Document pnpm tool-cache setup and cover sandbox visibility (https://github.com/github/gh-aw-firewall/pull/12463) · issue: [awf] agent sandbox: pnpm from pnpm/action-setup not visible to agent (https://github.com/github/gh-aw-firewall/issues/12441) · doc: pnpm / Corepack issues: pnpm/action-setup tool-cache workaround (docs/troubleshooting.md) · test: pnpm in the tool cache is exposed without exposing ~/setup-pnpm (src/services/agent-volumes-toolchain.test.ts)
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+
+### RT-011 — Chromium Crashpad fails when the agent config home is read-only
+
+- **Boundary:** runtime · **Status:** fixed
+- **Affects:** runner=github-hosted, runtime=chroot|docker|gvisor, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** Playwright or Chromium exits during startup before a page loads, with a Crashpad or database initialization error · Chromium cannot create its default config database even though a temporary --user-data-dir was supplied
+- **Discriminating conditions:** The agent runs a Chromium-based browser (for example Playwright) inside the Compose Docker, chroot or gVisor runtime · Host-executable protection makes the covering home .config bind read-only, so the default Chromium config root under it is not writable · Chromium's Crashpad uses the default config root even when a temporary user-data-dir is passed, so the per-run profile does not avoid the failure
+- **Root cause:** Chromium resolves its config root from the home-relative default, which sits under a home .config bind that executable protection can make read-only. The fix initializes CHROME_CONFIG_HOME after privilege drop in the command's filesystem view: it uses a unique mode-0700 directory under sandbox-private /tmp unless an explicit absolute override is supplied, and rejects an unusable override with an actionable diagnostic. XDG_CONFIG_HOME and executable protection are left unchanged. The fix is on the default branch via #12717; release scope and hosted browser acceptance are not verified here.
+- **Safe probe:** `sh -c 'case "${CHROME_CONFIG_HOME:-}" in "") echo chrome-config-home-missing; exit 1 ;; /*) ;; *) echo chrome-config-home-not-absolute; exit 1 ;; esac; if [ ! -d "$CHROME_CONFIG_HOME" ] || [ ! -w "$CHROME_CONFIG_HOME" ] || [ ! -x "$CHROME_CONFIG_HOME" ]; then echo chrome-config-home-not-writable-directory; exit 1; fi; echo chrome-config-home-ready'` → Run this as the agent command or within its shell, after entrypoint initialization and privilege drop; a fresh docker exec does not inherit the command's initialized environment or necessarily its filesystem and identity. On fixed source the entrypoint supplies an absolute, writable directory when unset. Missing, relative, non-directory or inaccessible paths return nonzero. If startup fails before the probe runs, inspect the entrypoint diagnostic. This read-only permissions check cannot guarantee a write will succeed (for example, on a full filesystem) or prove Crashpad succeeds; confirm browser startup separately. It does not print credentials or inspect host Chrome state.
+- **Action:** Use source containing configure_chromium_config() in containers/agent/lib/agent-config.sh, invoked after privilege drop in chroot-env.sh and execution.sh. Set CHROME_CONFIG_HOME to an absolute, sandbox-writable directory (for example --env CHROME_CONFIG_HOME=/tmp/browser-config) when browser state must persist for a run, or leave it unset to use the private default. Do not chmod or chown the host .config tree, do not widen executable protection to make .config writable, and do not map the host /tmp into the sandbox. If the failure persists on fixed source, collect the Chromium startup error and the CHROME_CONFIG_HOME value before asserting a cause.
+- **Related:** RT-007, RT-009
+- **Provenance:** pull-request: Give Chromium private writable config without weakening executable protection (https://github.com/github/gh-aw-firewall/pull/12717) · code: configure_chromium_config() post-privilege-drop initialization (containers/agent/lib/agent-config.sh) · code: Emits configure_chromium_config after chroot identity overrides (containers/agent/lib/chroot-env.sh) · code: Runs configure_chromium_config before the non-chroot user command (containers/agent/lib/execution.sh) · test: Private default, override preservation, relative and file rejection, write check and ordering (src/agent-chromium-config.test.ts) · test: Chromium against a read-only narrowed .config bind (integration; needs Docker) (tests/integration/chroot-browser.test.ts) · doc: CHROME_CONFIG_HOME precedence, storage lifetime and override failures (docs/environment.md)
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-11
+
+### RT-012 — Claude apiKeyHelper exits 127 in chroot when the config keeps a host-only helper path
+
+- **Boundary:** runtime · **Status:** needs-evidence
+- **Affects:** runner=self-hosted, runtime=chroot, provider=anthropic, auth=api-key-helper
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** Claude Code fails with 'apiKeyHelper failed: exited 127' and '/bin/sh: ... get-claude-key.sh: No such file or directory' inside chroot mode · The entrypoint reports the helper copied to /run/awf-lib, yet Claude's config still references /usr/local/bin/get-claude-key.sh
+- **Discriminating conditions:** The agent runs Claude Code (--engine claude or an equivalent Claude API key helper) with chroot mode enabled · CLAUDE_CODE_API_KEY_HELPER names a host-only path that is shadowed by the chroot's host /usr bind · The host runner UID differs from the container user, so the config is written before the privilege drop and the old post-copy rewrite could fail silently
+- **Root cause:** The helper was copied to /run/awf-lib and config files were written before the privilege drop, but the path rewrite that pointed Claude's config at the chroot-visible copy ran after the drop and discarded its errors, so the config kept the host-only path that the chroot cannot resolve. The fix on the default branch (#12879) stages the helper before configure_claude_api_key writes either config file and keeps the rewritten path, with a warning when staging fails. The source is verified in copy_claude_key_helper() in containers/agent/lib/chroot-staging.sh and in its regression cases in tests/entrypoint-phase-functions.test.sh. Hosted or self-hosted acceptance and release scope are not verified here, so the status stays needs-evidence until a run confirms the helper resolves inside the chroot.
+- **Safe probe:** `sh -c 'test -x /run/awf-lib/get-claude-key.sh && echo helper-staged-in-chroot || echo helper-not-staged'` → Run as the agent command after entrypoint initialization and privilege drop, inside the chroot. helper-staged-in-chroot means the staged helper is executable at its chroot-visible path. helper-not-staged means the entrypoint did not stage it, so check the entrypoint warning from copy_claude_key_helper(). The probe reads only file metadata: it never opens ~/.claude.json or any credential file, prints no helper output, and exchanges no token.
+- **Action:** Use AWF source that includes copy_claude_key_helper() in containers/agent/lib/chroot-staging.sh (#12879), invoked before configure_claude_api_key in containers/agent/entrypoint.sh. If the failure persists on fixed source, collect the entrypoint line that reports whether the helper was staged and the exit message, and confirm the helper path in the Claude config is the /run/awf-lib path. Do not widen mounts, expose the host /usr to the agent, or hard-code a credential into a config file to work around the path.
+- **Related:** RT-006
+- **Provenance:** pull-request: Fix Claude API key helper path in chroot (https://github.com/github/gh-aw-firewall/pull/12879) · issue: apiKeyHelper path not rewritten to /run/awf-lib/get-claude-key.sh on UID 1000 self-hosted runners (closed by #12879) (https://github.com/github/gh-aw-firewall/issues/12654) · code: copy_claude_key_helper() stages the helper before Claude config is written (containers/agent/lib/chroot-staging.sh) · code: Calls copy_claude_key_helper before configure_claude_api_key in chroot mode (containers/agent/entrypoint.sh) · code: configure_claude_api_key() writes apiKeyHelper into ~/.claude.json and settings.json (containers/agent/lib/agent-config.sh) · test: Fresh and existing config cases, staging failure warning, and call ordering for copy_claude_key_helper (tests/entrypoint-phase-functions.test.sh)
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-12
 
 ## Boundary: network
 
@@ -775,7 +841,7 @@ Reuse these instead of duplicating their commands:
 - **Action:** Match compiler, AWF and mcpg contracts using checked-in lock metadata and current integration docs. Static entries require the documented gateway spec floor; dynamic repository admission requires mcpg v0.4.18 or newer because earlier duration decoding used nanoseconds. Preserve the bounded retry deadline and terminal failures; do not bypass the gateway or infer that a larger timeout fixes a contract mismatch.
 - **Related:** AUTH-003
 - **Provenance:** pull-request: https://github.com/github/gh-aw-firewall/pull/9488 · code: src/enclave/gateway.ts · test: src/enclave/gateway.test.ts · test: src/enclave/github-gateway.test.ts · doc: docs/enclaves-architecture.md#topology-and-readiness
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-06-12
 
 ### CI-003 — Cloud Hypervisor regression admission rejects a regional Actions OIDC endpoint
 
@@ -789,7 +855,7 @@ Reuse these instead of duplicating their commands:
 - **Action:** Use source containing regional endpoint validation and finite admission subreasons with the exact signed ordinary-workflow profile. Keep HTTPS namespace, signature, claims, source pins, runtime, artifact and storage requirements. Let AWF create its work directory so a harness-owned directory does not create secondary cleanup rejection. Hosted acceptance remains separate.
 - **Related:** AUTH-002, RT-004
 - **Provenance:** pull-request: https://github.com/github/gh-aw-firewall/pull/11192 · pull-request: https://github.com/github/gh-aw-firewall/pull/11223 · code: src/enclave/cloud-hypervisor-conformance-acceptance.ts · test: src/cloud-hypervisor/runtime-validation.test.ts · test: scripts/ci/enclave-agent-regression.test.ts · doc: docs/cloud-hypervisor-foundation.md
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-06-12
 
 ### CI-004 — Enclave regression fails after a successful invocation at a finalization gate
 
@@ -803,7 +869,7 @@ Reuse these instead of duplicating their commands:
 - **Action:** Use source that retains audit outside the AWF work directory and emits the bounded finalization record. Fix the gate named by primaryFailure; treat secondary failures (for example cleanup) as separate causes. Do not relax audit, ownership or cleanup checks, and do not retain raw exception text or audit payloads. Hosted acceptance remains separate.
 - **Related:** CI-002, CI-003
 - **Provenance:** pull-request: https://github.com/github/gh-aw-firewall/pull/11194 · code: scripts/ci/run-enclave-agent-regression.js · code: scripts/ci/collect-enclave-smoke-debug.cjs · test: scripts/ci/collect-enclave-smoke-debug.test.ts · test: scripts/ci/enclave-agent-regression.test.ts · doc: docs/cloud-hypervisor-foundation.md
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-06-12
 
 ### CI-005 — Daily agent regression rejects an exit-0 run at a completion or routing evidence gate
 
@@ -817,7 +883,7 @@ Reuse these instead of duplicating their commands:
 - **Action:** Use source that emits the marker on its own line and collects marker-check.json and the routing audit projection. Fix the classified gate; do not loosen exact marker, proof/response or nonzero-exit checks, and do not accept start/close events as routing success. Hosted acceptance remains separate.
 - **Related:** CI-004
 - **Provenance:** pull-request: https://github.com/github/gh-aw-firewall/pull/11158 · pull-request: https://github.com/github/gh-aw-firewall/pull/11191 · code: scripts/ci/collect-agent-regression-evidence.cjs · code: scripts/ci/run-agent-regression-guest.sh · test: scripts/ci/collect-agent-regression-evidence.test.ts · test: scripts/ci/agent-runtime-regression.test.ts
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-06-12
 
 ### CI-006 — Claude enclave agent exits 1 before initialization with an invalid launch option
 
@@ -831,7 +897,7 @@ Reuse these instead of duplicating their commands:
 - **Action:** Use source whose trusted child-environment builder fixes the policy (host default; none with a closed Read/Write/Edit/Bash/Glob/Grep allowlist for unattended runs). Do not allow request-controlled policy or broad environment passthrough. Hosted acceptance remains separate.
 - **Related:** CI-004
 - **Provenance:** pull-request: https://github.com/github/gh-aw-firewall/pull/11222 · code: containers/enclave/agent-entrypoint.py · test: src/enclave/claude-unattended.test.ts · test: src/enclave/agent-entrypoint-diagnostics.test.ts
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-06-12
 
 ### CI-007 — Prestarted enclave gateway cannot resolve the private enclave service after network attachment
 

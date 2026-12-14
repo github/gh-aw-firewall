@@ -363,6 +363,38 @@ describe('diagnosis merged intake', () => {
     expect(selected).toEqual([...firstTime.slice(1, 51), ...deferred.slice(0, 10)]);
   });
 
+  it('selects the capped batch before excluding publication-only attempts', () => {
+    const firstTime = Array.from({ length: 12 }, (_, i) => candidate(i + 1));
+    const deferred = Array.from({ length: 10 }, (_, i) => candidate(i + 100));
+    const receipts: Receipt[] = [{
+      number: 1, updatedAt: firstTime[0].updated_at, disposition: 'publication-pending',
+      evidence: `https://github.com/${repository}/pull/1`,
+    }];
+    const queue = { firstTime, deferred, deferredCount: deferred.length, humanReview: [] };
+    expect(selectRuntimeMetadataCandidates(queue, receipts, 10)).toEqual(firstTime.slice(1, 10));
+    expect(selectRuntimeMetadataCandidates({ ...queue, firstTime: firstTime.slice(0, 4) }, receipts, 10))
+      .toEqual([...firstTime.slice(1, 4), ...deferred.slice(0, 6)]);
+    expect(selectRuntimeMetadataCandidates({ ...queue, firstTime: [] }, receipts, 10)).toEqual(deferred);
+    expect(selectRuntimeMetadataCandidates(queue, [{ ...receipts[0], updatedAt: now }], 10))
+      .toEqual(firstTime.slice(0, 10));
+    for (const limit of [0, 51, NaN, 1.5]) {
+      expect(() => selectRuntimeMetadataCandidates(queue, receipts, limit)).toThrow('batch limit');
+    }
+
+    exec.mockImplementation((_command, args) => {
+      const apiPath = (args as string[])[(args as string[]).length - 1];
+      const number = Number(apiPath.split('/').pop());
+      if (number > 10) throw new Error('unselected PR should not be fetched');
+      return JSON.stringify({
+        ...candidate(number), merged_at: now, merge_commit_sha: 'a'.repeat(40),
+        base: { ref: 'main', repo: { full_name: repository } },
+      });
+    });
+    expect(fetchRuntimeMergeMetadata(repository, selectRuntimeMetadataCandidates(queue, receipts, 10)))
+      .toHaveLength(9);
+    expect(exec).toHaveBeenCalledTimes(9);
+  });
+
   it('parses only unique positive safe seed PR numbers', () => {
     expect(parseSeedPullRequestNumbers('11676,42')).toEqual([11676, 42]);
     expect(parseSeedPullRequestNumbers(undefined)).toEqual([]);
