@@ -714,7 +714,7 @@ describe('experimental Cloud Hypervisor enclave smoke workflow', () => {
     const download = compiled.jobs.agent.steps.find(step =>
       step.name === 'Download container images');
     expect(awfImages.map(container => container.image.split('/').pop()).sort()).toEqual([
-      'agent:0.28.66', 'api-proxy:0.28.66', 'enclave-mcp-server:0.28.66',
+      'api-proxy:0.28.66', 'enclave-mcp-server:0.28.66',
       'enclave-script:0.28.66', 'squid:0.28.66',
     ]);
     for (const container of awfImages) {
