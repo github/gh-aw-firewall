@@ -1,3 +1,4 @@
+import { formatError } from '../microvm/identity-utils';
 import type {
   VirtiofsdProcessIdentity, VirtiofsdSandboxDependencies, VirtiofsdSandboxVerificationOptions,
 } from './virtiofsd-sandbox';
@@ -57,8 +58,4 @@ export async function reportSandboxVerification(
   }
   if (!result.ok || !result.worker) throw new Error('virtiofsd sandbox verification produced no worker identity');
   return result.worker;
-}
-
-function formatError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

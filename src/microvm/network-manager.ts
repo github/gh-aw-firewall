@@ -1,3 +1,4 @@
+import { formatError } from './identity-utils';
 import { LinuxNetworkCommands } from './network-commands';
 import {
   generateMicrovmNftRuleset,
@@ -195,8 +196,4 @@ export class MicrovmNetworkManager implements MicrovmNetworkLifecycle {
       );
     }
   }
-}
-
-function formatError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

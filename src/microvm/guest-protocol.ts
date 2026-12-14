@@ -3,6 +3,8 @@
  * length-prefixed JSON framing is used regardless of which VMM backend
  * carries the bytes over vsock/UDS.
  */
+import { formatError } from './identity-utils';
+
 export const GUEST_PROTOCOL_VERSION = 1 as const;
 export const GUEST_MAX_FRAME_BYTES = 1024 * 1024;
 export const GUEST_MAX_STREAM_CHUNK_BYTES = 64 * 1024;
@@ -365,8 +367,4 @@ function boundedInteger(value: unknown, label: string, minimum: number, maximum:
 
 function invalid(message: string): never {
   throw new GuestProtocolError('invalid_request', message);
-}
-
-function formatError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
