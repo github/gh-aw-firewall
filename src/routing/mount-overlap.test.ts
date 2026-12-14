@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { baseConfig } from '../test-helpers/docker-test-fixtures.test-utils';
 import type { WrapperConfig } from '../types';
 import { assertRoutingPathsPrivate, assertRoutingStateNotExportedToGuest, normalizeForOverlap, pathsOverlap } from './mount-overlap';
 
@@ -22,22 +23,22 @@ it('resolves a symlinked ancestor before comparing paths that do not exist yet',
 
 describe('routing mount aliases', () => {
   let base: string;
-  let home: string;
+  let privateParent: string;
   let alias: string;
   let config: WrapperConfig;
 
   beforeEach(() => {
-    base = fs.mkdtempSync('/var/tmp/awf-mount-alias-');
-    home = path.join(base, 'private home');
+    base = fs.mkdtempSync(path.join(fs.realpathSync('/var/tmp'), 'awf-mount-alias-'));
+    privateParent = path.join(base, 'private parent');
     alias = path.join(base, 'alias');
-    fs.mkdirSync(home);
+    fs.mkdirSync(privateParent);
     fs.mkdirSync(alias);
     config = {
+      ...baseConfig,
       workDir: path.join(base, 'work'),
-      homeDir: home,
       containerRuntime: 'cloud-hypervisor',
       volumeMounts: [`${alias}:/visible:ro`],
-    } as WrapperConfig;
+    };
   });
 
   afterEach(() => {
@@ -58,8 +59,8 @@ describe('routing mount aliases', () => {
   }
 
   it('rejects a bind alias of the parent of an as-yet nonexistent routing root', () => {
-    mountTable(home);
-    const root = path.join(home, 'pending', 'routing');
+    mountTable(privateParent);
+    const root = path.join(privateParent, 'pending', 'routing');
     expect(() => assertRoutingPathsPrivate(config, root))
       .toThrow('overlaps an agent-visible path');
     config.modelRoutingBootstrap = { root } as WrapperConfig['modelRoutingBootstrap'];
@@ -70,8 +71,8 @@ describe('routing mount aliases', () => {
   it('rejects bind aliases nested inside an agent-visible source or guest export', () => {
     const nestedAlias = path.join(alias, 'nested');
     fs.mkdirSync(nestedAlias);
-    mountTable(home, '8:1', nestedAlias);
-    const root = path.join(home, 'routing');
+    mountTable(privateParent, '8:1', nestedAlias);
+    const root = path.join(privateParent, 'routing');
     expect(() => assertRoutingPathsPrivate(config, root)).toThrow('overlaps an agent-visible path');
     config.modelRoutingBootstrap = { root } as WrapperConfig['modelRoutingBootstrap'];
     expect(() => assertRoutingStateNotExportedToGuest(config, [{ tag: 'workspace', source: alias }]))
@@ -79,9 +80,9 @@ describe('routing mount aliases', () => {
   });
 
   it('rejects an alias of a private input file', () => {
-    mountTable(home);
+    mountTable(privateParent);
     for (const field of ['adaptiveSummaryFile', 'subagentsFile'] as const) {
-      config.modelRouting = { [field]: path.join(home, 'input.json') } as WrapperConfig['modelRouting'];
+      config.modelRouting = { [field]: path.join(privateParent, 'input.json') } as WrapperConfig['modelRouting'];
       expect(() => assertRoutingPathsPrivate(config, path.join(base, 'other', 'routing')))
         .toThrow(`${field} must not be in an agent-visible path`);
     }
@@ -89,10 +90,10 @@ describe('routing mount aliases', () => {
 
   it.each([
     ['different roots', '/unrelated', '8:1'],
-    ['different devices', 'HOME', '8:2'],
+    ['different devices', 'PRIVATE_PARENT', '8:2'],
   ])('allows non-overlapping mount coordinates on %s', (_label, aliasRoot, device) => {
-    mountTable(aliasRoot === 'HOME' ? home : aliasRoot, device);
-    expect(() => assertRoutingPathsPrivate(config, path.join(home, 'routing'))).not.toThrow();
+    mountTable(aliasRoot === 'PRIVATE_PARENT' ? privateParent : aliasRoot, device);
+    expect(() => assertRoutingPathsPrivate(config, path.join(privateParent, 'routing'))).not.toThrow();
   });
 
   it('rejects an uninspectable mount table', () => {
@@ -100,12 +101,12 @@ describe('routing mount aliases', () => {
     const readFile = actualFs.readFileSync;
     jest.spyOn(actualFs, 'readFileSync').mockImplementation(((file: fs.PathOrFileDescriptor, ...args: unknown[]) =>
       file === '/proc/self/mountinfo' ? 'invalid' : (readFile as (...args: unknown[]) => unknown)(file, ...args)) as typeof fs.readFileSync);
-    expect(() => assertRoutingPathsPrivate(config, path.join(home, 'routing')))
+    expect(() => assertRoutingPathsPrivate(config, path.join(privateParent, 'routing')))
       .toThrow('cannot inspect host mount table');
   });
 
   it('rejects an existing symlink root before staging', () => {
-    const root = path.join(home, 'routing');
+    const root = path.join(privateParent, 'routing');
     fs.symlinkSync(alias, root);
     expect(() => assertRoutingPathsPrivate(config, root)).toThrow('must not be a symlink');
   });
