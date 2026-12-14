@@ -9,6 +9,7 @@ import { buildContainerWorkDirMounts } from '../services/agent-volumes/workspace
 import { etcAllowlist, HOME_TOOL_SUBDIRS } from '../config/mount-policy';
 import { resolveCloudHypervisorToolCacheSource } from '../cloud-hypervisor/exports';
 import { resolveRunnerToolCachePath } from '../runner-tool-cache';
+import { parseSocketMountInfo, type MountIdentity } from '../private-host-socket-mount-info';
 
 function parseMountSource(volume: string): string | undefined {
   const source = volume.split(':', 1)[0];
@@ -35,7 +36,48 @@ export function pathsOverlap(left: string, right: string): boolean {
   return inside(path.relative(left, right)) || inside(path.relative(right, left));
 }
 
-function overlapsAgentVisiblePath(config: WrapperConfig, root: string): boolean {
+function mountCoordinates(candidate: string, mounts: readonly MountIdentity[]): { device: string; root: string }[] {
+  const covering = mounts.filter(mount => pathsOverlapAncestor(mount.mountPoint, candidate));
+  const longest = Math.max(...covering.map(mount => mount.mountPoint.length));
+  if (covering.length === 0) throw new Error('Model routing cannot inspect host mount table');
+  return [
+    ...covering.filter(mount => mount.mountPoint.length === longest).map(mount => ({
+      device: mount.device,
+      root: path.join(mount.root, path.relative(mount.mountPoint, candidate)),
+    })),
+    ...mounts.filter(mount => pathsOverlapAncestor(candidate, mount.mountPoint)).map(mount => ({
+      device: mount.device,
+      root: mount.root,
+    })),
+  ];
+}
+
+function pathsOverlapAncestor(parent: string, child: string): boolean {
+  const relative = path.relative(parent, child);
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+function routingOverlapChecker(): (left: string, right: string) => boolean {
+  let mounts: MountIdentity[];
+  try {
+    mounts = parseSocketMountInfo(fs.readFileSync('/proc/self/mountinfo', 'utf8'));
+  } catch {
+    throw new Error('Model routing cannot inspect host mount table');
+  }
+  return (left, right) => {
+    if (pathsOverlap(left, right)) return true;
+    const leftCoordinates = mountCoordinates(left, mounts);
+    const rightCoordinates = mountCoordinates(right, mounts);
+    return leftCoordinates.some(a => rightCoordinates.some(b =>
+      a.device === b.device && pathsOverlap(a.root, b.root)));
+  };
+}
+
+function overlapsAgentVisiblePath(
+  config: WrapperConfig,
+  root: string,
+  overlaps: (left: string, right: string) => boolean,
+): boolean {
   const resolvedRoot = normalizeForOverlap(root);
   const translatedRootMount = applyHostPathPrefixToVolumes(
     [`${root}:/awf-routing-private:ro`],
@@ -79,7 +121,7 @@ function overlapsAgentVisiblePath(config: WrapperConfig, root: string): boolean 
       config.dockerHostPathPrefix,
     )[0];
     const daemonVisible = normalizeForOverlap(parseMountSource(translatedVisibleMount) ?? visible);
-    if (pathsOverlap(resolvedRoot, resolvedVisible) || pathsOverlap(daemonRoot, daemonVisible)) return true;
+    if (overlaps(resolvedRoot, resolvedVisible) || overlaps(daemonRoot, daemonVisible)) return true;
   }
   return false;
 }
@@ -92,15 +134,16 @@ export function assertRoutingPathsPrivate(config: WrapperConfig, root: string): 
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
-  if (overlapsAgentVisiblePath(config, root)) {
+  const overlaps = routingOverlapChecker();
+  if (overlapsAgentVisiblePath(config, root, overlaps)) {
     throw new Error('Model routing private state overlaps an agent-visible path');
   }
   const adaptiveSummaryFile = config.modelRouting?.adaptiveSummaryFile;
-  if (adaptiveSummaryFile !== undefined && overlapsAgentVisiblePath(config, adaptiveSummaryFile)) {
+  if (adaptiveSummaryFile !== undefined && overlapsAgentVisiblePath(config, adaptiveSummaryFile, overlaps)) {
     throw new Error('apiProxy.routing.adaptiveSummaryFile must not be in an agent-visible path');
   }
   const subagentsFile = config.modelRouting?.subagentsFile;
-  if (subagentsFile !== undefined && overlapsAgentVisiblePath(config, subagentsFile)) {
+  if (subagentsFile !== undefined && overlapsAgentVisiblePath(config, subagentsFile, overlaps)) {
     throw new Error('apiProxy.routing.subagentsFile must not be in an agent-visible path');
   }
 }
@@ -116,9 +159,10 @@ export function assertRoutingStateNotExportedToGuest(
 ): void {
   const state = config.modelRoutingBootstrap;
   if (!state) return;
+  const overlaps = routingOverlapChecker();
   const resolvedRoot = normalizeForOverlap(state.root);
   for (const entry of directoryExports) {
-    if (pathsOverlap(resolvedRoot, normalizeForOverlap(entry.source))) {
+    if (overlaps(resolvedRoot, normalizeForOverlap(entry.source))) {
       throw new Error(`Model routing private state overlaps guest export "${entry.tag}"`);
     }
   }
