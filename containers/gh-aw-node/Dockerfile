@@ -20,7 +20,7 @@
 #   curl >= 8.23.0-r0: Alpine 3.24's stable repository still ships curl
 #     8.22.0-r0, affected by CVE-2026-92392, so the fixed package is installed
 #     from edge.
-FROM node:26.14.0-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f
+FROM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392
 
 # Install curl for healthchecks.
 # Also run apk upgrade to pull in latest libcrypto3 >= 3.5.7 and libssl3 patches.
