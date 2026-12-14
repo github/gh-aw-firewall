@@ -298,14 +298,10 @@ testDefaultCaInspection('Node defaults no longer contain emergency-distrusted ro
 });
 
 test('all gh builds use the fixed Go toolchain and assert compiled metadata', () => {
-  const imagePins = {
-    'agent': 'golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280',
-    'cli-proxy': 'golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280',
-    'build-tools': 'golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1',
-  };
-  for (const [component, imagePin] of Object.entries(imagePins)) {
+  const imagePin = 'golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1';
+  for (const component of ['agent', 'cli-proxy', 'build-tools']) {
     const dockerfile = fs.readFileSync(path.join(root, 'containers', component, 'Dockerfile'), 'utf8');
-    expect(dockerfile).toContain(imagePin);
+    expect(dockerfile).toContain(`FROM ${imagePin} AS gh-build`);
     expect(dockerfile).toContain("go version -m bin/gh | head -n 1 | grep -Eq ': go1\\.27\\.3$'");
   }
 });
