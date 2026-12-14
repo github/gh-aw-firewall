@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "compilerVersion": 8,
   "schemaHash": "df9780a1fd9a1418ec8d99cb4aaf27d49bda9c8a08d157036c6893798c64f479",
-  "catalogRevision": "433065bae8df5d27074a42ea3711977a9898338d9d61a9da89dff7ad91d7ede1",
-  "generatedAt": "2026-12-14T00:56:13.559Z",
+  "catalogRevision": "38ac3b9a080676aad9b195317075938fdd3972611496b394dcdd0fdf1e489aa3",
+  "generatedAt": "2026-12-14T12:38:52.673Z",
   "sourceFiles": [
     "shared/model-information/sources/coding-tiers.json",
     "shared/model-information/sources/copilot-claude.json",
@@ -21,9 +21,9 @@
   ],
   "import": {
     "importerVersion": "3",
-    "sha256": "efdbb841b60849b5251168bb034b321bbbba5b567b7528df490bb8fdf1f97999",
-    "accepted": 432,
-    "rejected": 34,
+    "sha256": "ea916d4e739eb883d8eac1204ea2027e99fb91ee26f70a588dccaeef7da92531",
+    "accepted": 434,
+    "rejected": 35,
     "collisions": []
   }
 }

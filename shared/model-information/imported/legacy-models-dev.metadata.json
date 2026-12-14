@@ -1,7 +1,7 @@
 {
   "source": "https://openrouter.ai/api/v1/models",
-  "revision": "efdbb841b60849b5251168bb034b321bbbba5b567b7528df490bb8fdf1f97999",
-  "retrievedAt": "2026-12-14T00:56:13.559Z",
-  "sha256": "efdbb841b60849b5251168bb034b321bbbba5b567b7528df490bb8fdf1f97999",
+  "revision": "ea916d4e739eb883d8eac1204ea2027e99fb91ee26f70a588dccaeef7da92531",
+  "retrievedAt": "2026-12-14T12:38:52.673Z",
+  "sha256": "ea916d4e739eb883d8eac1204ea2027e99fb91ee26f70a588dccaeef7da92531",
   "license": "Model API does not declare a catalogue/model license; no license rights inferred."
 }
