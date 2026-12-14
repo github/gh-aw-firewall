@@ -7,6 +7,7 @@ import {
   parseCloudHypervisorEnclaveArtifactManifest,
   parseEnclaveArtifactManifestBytes,
 } from './enclave-artifact-manifest';
+import { buildEnclaveRootfsManifest, compatibilityFor, releaseIdentity } from './enclave-manifest.test-utils';
 import { hostPreflightReason } from './host-preflight-progress';
 
 const digest = 'a'.repeat(64);
@@ -32,21 +33,7 @@ function role(role: 'script' | 'agent'): Record<string, unknown> {
 }
 
 function manifest(overrides: Record<string, unknown> = {}): string {
-  return JSON.stringify({
-    schemaVersion: 1,
-    artifactType: 'awf-cloud-hypervisor-enclave-rootfs-set',
-    architecture: 'x86_64',
-    release: {
-      repository: 'github/gh-aw-firewall',
-      workflow: 'github/gh-aw-firewall/.github/workflows/release.yml',
-      tag: releaseTag,
-      sourceCommit: 'b'.repeat(40),
-    },
-    compatibility: {
-      cloudHypervisorVersion: '53.0',
-      kernelVersion: '6.1.141',
-      supervisorVersion: releaseTag,
-    },
+  return JSON.stringify(buildEnclaveRootfsManifest(releaseTag, {
     guestBase: {
       image: `ghcr.io/github/gh-aw-firewall/cloud-hypervisor-guest-base@sha256:${digest}`,
       imageId: `sha256:${digest}`,
@@ -56,7 +43,7 @@ function manifest(overrides: Record<string, unknown> = {}): string {
       agent: role('agent'),
     },
     ...overrides,
-  });
+  }));
 }
 
 function legacyManifest(): string {
@@ -312,22 +299,13 @@ describe('Cloud Hypervisor enclave artifact manifest', () => {
     expect(() => parseCloudHypervisorEnclaveArtifactManifest(manifest(), 'v0.0.0'))
       .toThrow(/must match this AWF release/);
     expect(() => parseCloudHypervisorEnclaveArtifactManifest(manifest({
-      release: {
-        repository: 'attacker/repo',
-        workflow: 'github/gh-aw-firewall/.github/workflows/release.yml',
-        tag: releaseTag,
-        sourceCommit: 'b'.repeat(40),
-      },
+      release: { ...releaseIdentity(releaseTag), repository: 'attacker/repo' },
     }), releaseTag)).toThrow(/release.repository/);
     expect(() => parseCloudHypervisorEnclaveArtifactManifest(manifest({
       unexpected: true,
     }), releaseTag)).toThrow(/must contain exactly/);
     expect(() => parseCloudHypervisorEnclaveArtifactManifest(manifest({
-      compatibility: {
-        cloudHypervisorVersion: '53.0',
-        kernelVersion: '6.1.142',
-        supervisorVersion: releaseTag,
-      },
+      compatibility: { ...compatibilityFor(releaseTag), kernelVersion: '6.1.142' },
     }), releaseTag)).toThrow(/requires kernel 6\.1\.141/);
   });
 
@@ -339,60 +317,27 @@ describe('Cloud Hypervisor enclave artifact manifest', () => {
     ['wrong architecture', manifest({ architecture: 'aarch64' }), /architecture/],
     ['non-object release', manifest({ release: null }), /release must be a JSON object/],
     ['unknown release field', manifest({
-      release: {
-        repository: 'github/gh-aw-firewall',
-        workflow: 'github/gh-aw-firewall/.github/workflows/release.yml',
-        tag: releaseTag,
-        sourceCommit: 'b'.repeat(40),
-        unexpected: true,
-      },
+      release: { ...releaseIdentity(releaseTag), unexpected: true },
     }), /release must contain exactly/],
     ['wrong workflow', manifest({
-      release: {
-        repository: 'github/gh-aw-firewall',
-        workflow: 'attacker/release.yml',
-        tag: releaseTag,
-        sourceCommit: 'b'.repeat(40),
-      },
+      release: { ...releaseIdentity(releaseTag), workflow: 'attacker/release.yml' },
     }), /release.workflow/],
     ['wrong manifest release', manifest({
-      release: {
-        repository: 'github/gh-aw-firewall',
-        workflow: 'github/gh-aw-firewall/.github/workflows/release.yml',
-        tag: 'v0.0.0',
-        sourceCommit: 'b'.repeat(40),
-      },
+      release: releaseIdentity('v0.0.0'),
     }), /release mismatch/],
     ['invalid source commit', manifest({
-      release: {
-        repository: 'github/gh-aw-firewall',
-        workflow: 'github/gh-aw-firewall/.github/workflows/release.yml',
-        tag: releaseTag,
-        sourceCommit: 'not-a-commit',
-      },
+      release: { ...releaseIdentity(releaseTag), sourceCommit: 'not-a-commit' },
     }), /40-character Git SHA/],
     ['non-object compatibility', manifest({ compatibility: [] }), /compatibility must be a JSON object/],
+    ['empty compatibility', manifest({ compatibility: {} }), /compatibility must contain exactly/],
     ['unknown compatibility field', manifest({
-      compatibility: {
-        cloudHypervisorVersion: '53.0',
-        kernelVersion: '6.1.141',
-        supervisorVersion: releaseTag,
-        unexpected: true,
-      },
+      compatibility: { ...compatibilityFor(releaseTag), unexpected: true },
     }), /compatibility must contain exactly/],
     ['wrong Cloud Hypervisor version', manifest({
-      compatibility: {
-        cloudHypervisorVersion: '52.0',
-        kernelVersion: '6.1.141',
-        supervisorVersion: releaseTag,
-      },
+      compatibility: { ...compatibilityFor(releaseTag), cloudHypervisorVersion: '52.0' },
     }), /requires Cloud Hypervisor 53\.0/],
     ['wrong supervisor version', manifest({
-      compatibility: {
-        cloudHypervisorVersion: '53.0',
-        kernelVersion: '6.1.141',
-        supervisorVersion: 'v0.0.0',
-      },
+      compatibility: compatibilityFor('v0.0.0'),
     }), /supervisorVersion/],
     ['non-object rootfs', manifest({ rootfs: null }), /rootfs must be a JSON object/],
     ['missing rootfs role', manifest({ rootfs: { script: role('script') } }), /rootfs must contain exactly/],
