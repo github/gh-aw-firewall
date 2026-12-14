@@ -5,10 +5,10 @@ output="${RUNNER_TEMP:?}/agent-runtime-nvx"
 package_dir="$RUNNER_TEMP/agent-runtime-nvx-package"
 archive=nvx-0.1.0-linux-kvm.tar.gz
 mkdir -p "$output" "$package_dir"
-gh release download v0.1.0-dev.33efcb4536c6 --repo microsoft/nvx \
+gh release download v0.1.0-dev.5597d33c7432 --repo microsoft/nvx \
   --pattern "$archive" --dir "$package_dir"
 printf '%s  %s\n' \
-  ec76923416a361b65f91dd461ff7fef2084b4bbbc9ba866dadd1ff4eb683e3c2 \
+  751d8bcc9de0ffbe85e6cd737f6de395f5214b47671fe52618b3f158d5df25b1 \
   "$package_dir/$archive" | sha256sum --check --status
 tar -xzf "$package_dir/$archive" -C "$package_dir"
 extracted="$package_dir/nvx-0.1.0-linux-kvm"
@@ -38,9 +38,9 @@ jq -n \
       sourceCommit: $commit
     },
     upstream: {
-      releaseTag: "v0.1.0-dev.33efcb4536c6",
-      nvxCommit: "33efcb4536c653a861330412507d3dc2926947b1",
-      openvmmCommit: "ebcca3a633e641d82df546d3a10a2378c3a6b869"
+      releaseTag: "v0.1.0-dev.5597d33c7432",
+      nvxCommit: "5597d33c7432ab29ddd89d2ac2d07301dc568a7c",
+      openvmmCommit: "a3e4afb6dec1c655b39c510dd3211fa64044f09c"
     },
     architecture: "x86_64",
     artifacts: {
