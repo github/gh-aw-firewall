@@ -76,7 +76,7 @@ describe('copilot token optimizer inputs', () => {
 
     expect(frontmatter['timeout-minutes']).toBe(25);
     expect(compiled.jobs.agent['timeout-minutes']).toBeGreaterThan(frontmatter['timeout-minutes']);
-    expect(execution['timeout-minutes']).toBe(frontmatter['timeout-minutes']);
+    expect(execution['timeout-minutes']).toBe(frontmatter['timeout-minutes'] + 2);
     expect(execution.run).toContain(String.raw`\"agentTimeout\":25`);
     expect(timeoutValues('GH_AW_TIMEOUT_MINUTES')).toEqual([25, 25]);
     expect(timeoutValues('GH_AW_ENGINE_STEP_TIMEOUT_MINUTES')).toEqual([25]);

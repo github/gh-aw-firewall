@@ -145,7 +145,7 @@ describe('runtime audit/optimizer workflow configuration', () => {
       jobs: { agent: { 'timeout-minutes': number; steps: { name: string; 'timeout-minutes'?: number }[] } };
     };
     expect(compiled.jobs.agent.steps.find(step => step.name === 'Execute GitHub Copilot CLI'))
-      .toMatchObject({ 'timeout-minutes': 30 });
+      .toMatchObject({ 'timeout-minutes': 32 });
     expect(compiled.jobs.agent['timeout-minutes']).toBeGreaterThan(30);
   });
 
