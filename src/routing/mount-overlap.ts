@@ -85,6 +85,13 @@ function overlapsAgentVisiblePath(config: WrapperConfig, root: string): boolean 
 }
 
 export function assertRoutingPathsPrivate(config: WrapperConfig, root: string): void {
+  try {
+    if (fs.lstatSync(root).isSymbolicLink()) {
+      throw new Error('Model routing private state must not be a symlink');
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
   if (overlapsAgentVisiblePath(config, root)) {
     throw new Error('Model routing private state overlaps an agent-visible path');
   }
