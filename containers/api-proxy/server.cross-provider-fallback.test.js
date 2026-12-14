@@ -267,25 +267,6 @@ describe('proxyRequest cross-provider fallback chain', () => {
       body: { model: 'gpt-5.4', input: 'hello', instructions: 'Be terse.' },
     });
 
-    it.each([
-      ['anthropic/claude-sonnet-4.6', 'api.anthropic.com'],
-      ['copilot/gpt-5.4', 'api.githubcopilot.com'],
-    ])('does not forward the OpenAI opt-in to %s fallback', async (fallback, host) => {
-      process.env.AWF_FALLBACK_MODELS = fallback;
-      const adapter = createOpenAIAdapter({ AWF_OPENAI_CYBER_ACCESS_PROGRAM: 'daybreak_blue' });
-      await startRequest({
-        path: '/v1/responses',
-        body: { model: 'gpt-5.4', input: 'hello' },
-        origin: { provider: 'openai', host: 'api.openai.com', headers: { Authorization: bearer('openai-test') } },
-        adapter,
-      });
-      expect(sentBody(0).access_programs).toEqual({ cyber: 'daybreak_blue' });
-      respond(0, 500, '{"error":"boom"}');
-      await flushPromises();
-      expect(capturedOptions[1].hostname).toBe(host);
-      expect(sentBody(1).access_programs).toBeUndefined();
-    });
-
     respond(0, 500, '{"error":"boom"}');
     await flushPromises();
     expect(capturedOptions[1].path).toBe('/v1/messages');
@@ -302,6 +283,25 @@ describe('proxyRequest cross-provider fallback chain', () => {
       status: 'completed',
       output: [{ type: 'message', content: [{ type: 'output_text', text: 'hi' }] }],
     });
+  });
+
+  it.each([
+    ['anthropic/claude-sonnet-4.6', 'api.anthropic.com'],
+    ['copilot/gpt-5.4', 'api.githubcopilot.com'],
+  ])('does not forward the OpenAI opt-in to %s fallback', async (fallback, host) => {
+    process.env.AWF_FALLBACK_MODELS = fallback;
+    const adapter = createOpenAIAdapter({ AWF_OPENAI_CYBER_ACCESS_PROGRAM: 'daybreak_blue' });
+    await startRequest({
+      path: '/v1/responses',
+      body: { model: 'gpt-5.4', input: 'hello' },
+      origin: { provider: 'openai', host: 'api.openai.com', headers: { Authorization: bearer('openai-test') } },
+      adapter,
+    });
+    expect(sentBody(0).access_programs).toEqual({ cyber: 'daybreak_blue' });
+    respond(0, 500, '{"error":"boom"}');
+    await flushPromises();
+    expect(capturedOptions[1].hostname).toBe(host);
+    expect(sentBody(1).access_programs).toBeUndefined();
   });
 
   it('surfaces the last upstream failure when the cross-provider chain is exhausted', async () => {
