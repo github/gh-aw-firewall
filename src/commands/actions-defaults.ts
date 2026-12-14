@@ -11,7 +11,8 @@ type ActionsDefaults = NonNullable<NonNullable<AwfFileConfig['runner']>['actions
 function directory(name: string, value: string | undefined): string {
   if (value && value.trim() === value && path.isAbsolute(value) && !/[:$\p{Cc}]/u.test(value)) {
     const dir = value.replace(/\/+$/, '');
-    if (dir && path.resolve(dir) === dir && fs.realpathSync(dir) === dir && fs.statSync(dir).isDirectory()) {
+    if (dir && path.resolve(dir) === dir && fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() &&
+        fs.realpathSync(dir) === dir) {
       return dir;
     }
   }
@@ -59,7 +60,12 @@ export function applyActionsDefaults(options: Record<string, unknown>, actions: 
 
   if (actions.arcDindChroot && options.runnerTopology === 'arc-dind') {
     options.chrootBinariesSourcePath ??= runtime;
-    options.chrootIdentityHome ??= path.join(runtime, 'home');
+    if (options.chrootIdentityHome === undefined) {
+      const home = path.join(runtime, 'home');
+      const entry = fs.lstatSync(home, { throwIfNoEntry: false });
+      if (entry && !entry.isDirectory()) throw new Error('Actions runtime home must be a directory, not a file or symlink');
+      options.chrootIdentityHome = home;
+    }
     applyIdentity(options);
   }
 }
