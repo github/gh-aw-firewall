@@ -95,9 +95,9 @@ steps:
       fi
 
       if ! jq -e \
-        --arg release_tag "v0.1.0-dev.33efcb4536c6" \
-        --arg nvx_commit "33efcb4536c653a861330412507d3dc2926947b1" \
-        --arg openvmm_commit "ebcca3a633e641d82df546d3a10a2378c3a6b869" \
+        --arg release_tag "v0.1.0-dev.5597d33c7432" \
+        --arg nvx_commit "5597d33c7432ab29ddd89d2ac2d07301dc568a7c" \
+        --arg openvmm_commit "a3e4afb6dec1c655b39c510dd3211fa64044f09c" \
         '.upstream.releaseTag == $release_tag and
          .upstream.nvxCommit == $nvx_commit and
          .upstream.openvmmCommit == $openvmm_commit' \

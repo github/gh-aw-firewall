@@ -1,8 +1,8 @@
 import { version as AWF_VERSION } from '../../package.json';
 
-export const NVX_RELEASE_TAG = 'v0.1.0-dev.33efcb4536c6';
-export const NVX_COMMIT = '33efcb4536c653a861330412507d3dc2926947b1';
-export const NVX_OPENVMM_COMMIT = 'ebcca3a633e641d82df546d3a10a2378c3a6b869';
+export const NVX_RELEASE_TAG = 'v0.1.0-dev.5597d33c7432';
+export const NVX_COMMIT = '5597d33c7432ab29ddd89d2ac2d07301dc568a7c';
+export const NVX_OPENVMM_COMMIT = 'a3e4afb6dec1c655b39c510dd3211fa64044f09c';
 export const NVX_ARTIFACT_RELEASE_TAG = `v${AWF_VERSION}`;
 export const NVX_ARTIFACT_REPOSITORY = 'github/gh-aw-firewall';
 export const NVX_ARTIFACT_SIGNER_WORKFLOW =
