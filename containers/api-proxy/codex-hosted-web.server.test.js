@@ -48,6 +48,41 @@ async function dispatch(adapter, path, body) {
   };
 }
 
+describe('OpenAI Responses access programs', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  const optIn = { AWF_OPENAI_CYBER_ACCESS_PROGRAM: 'daybreak_blue' };
+  const body = { model: 'gpt-6-sol', input: 'hello' };
+
+  it.each(['/v1/responses', '/responses?stream=true'])('opts in at %s', async path => {
+    const adapter = createOpenAIAdapter(optIn);
+    expect((await dispatch(adapter, path, body)).upstreamBody)
+      .toEqual({ ...body, access_programs: { cyber: 'daybreak_blue' } });
+  });
+
+  it('adds only the missing cyber field alongside hosted-web policy', async () => {
+    const adapter = createOpenAIAdapter({ ...optIn, AWF_CODEX_HOSTED_WEB_POLICY: POLICY });
+    const request = { ...body, access_programs: { other: true }, tools: [{ type: 'web_search' }] };
+    const { upstreamBody } = await dispatch(adapter, '/v1/responses', request);
+    expect(upstreamBody.access_programs).toEqual({ other: true, cyber: 'daybreak_blue' });
+    expect(upstreamBody.tools[0].filters.allowed_domains).toEqual(['docs.github.com']);
+  });
+
+  it.each([{}, optIn])('preserves client access programs with %j', async env => {
+    const request = { ...body, access_programs: { cyber: 'client-choice', other: true } };
+    expect((await dispatch(createOpenAIAdapter(env), '/v1/responses', request)).upstreamBody).toEqual(request);
+  });
+
+  it.each([
+    [{}, '/v1/responses'],
+    [{ AWF_OPENAI_CYBER_ACCESS_PROGRAM: 'unknown' }, '/v1/responses'],
+    [optIn, '/v1/chat/completions'],
+    [optIn, '/v1/responses/compact'],
+  ])('leaves requests unchanged with %j at %s', async (env, path) => {
+    expect((await dispatch(createOpenAIAdapter(env), path, body)).upstreamBody).toEqual(body);
+  });
+});
+
 describe('Codex hosted-web policy through the OpenAI adapter', () => {
   afterEach(() => jest.restoreAllMocks());
 

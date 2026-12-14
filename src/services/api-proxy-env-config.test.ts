@@ -722,6 +722,13 @@ describe('buildRateLimitEnv', () => {
 });
 
 describe('buildModelPolicyEnv', () => {
+  it.each(['daybreak_blue', 'unknown', ''])('forwards only the supported OpenAI cyber program (%s)', value => {
+    const env = buildModelPolicyEnv({
+      ...baseConfig, workDir: '/tmp/awf-test', additionalEnv: { AWF_OPENAI_CYBER_ACCESS_PROGRAM: value },
+    });
+    expect(env.AWF_OPENAI_CYBER_ACCESS_PROGRAM).toBe(value === 'daybreak_blue' ? value : undefined);
+  });
+
   it('sets AWF_MODEL_ALIASES when modelAliases is configured', () => {
     const env = buildModelPolicyEnv({ ...baseConfig, workDir: '/tmp/awf-test', modelAliases: { 'fast': ['gpt-4o-mini'] } });
     expect(env.AWF_MODEL_ALIASES).toBe('{"models":{"fast":["gpt-4o-mini"]}}');
