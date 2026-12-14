@@ -20,6 +20,7 @@ jest.mock('execa', () => require('../../src/test-helpers/mock-execa.test-utils')
 interface Step {
   name: string;
   run?: string;
+  env?: Record<string, string | number>;
   'timeout-minutes'?: number;
 }
 
@@ -357,7 +358,7 @@ ${command}
     )).toThrow('Smoke image preparation requires the local AWF install step');
   });
 
-  it('gives preparation its own bounded budget before the unchanged timed execution', () => {
+  it('gives preparation its own bounded budget before the unchanged runtime budget and compiler step allowance', () => {
     const lock = yaml.load(fs.readFileSync(workflowPath, 'utf8')) as {
       jobs: { agent: { steps: Step[]; 'timeout-minutes': number } };
     };
@@ -379,7 +380,8 @@ ${command}
     expect(prepareIndex).toBeLessThan(executeIndex);
     expect(steps[prepareIndex].run).toBe(preparation.run);
     expect(steps[prepareIndex]['timeout-minutes']).toBe(35);
-    expect(steps[executeIndex]['timeout-minutes']).toBe(frontmatter['timeout-minutes']);
+    expect(steps[executeIndex]['timeout-minutes']).toBe(frontmatter['timeout-minutes'] + 2);
+    expect(steps[executeIndex].env?.GH_AW_TIMEOUT_MINUTES).toBe(frontmatter['timeout-minutes']);
     expect(frontmatter['timeout-minutes']).toBe(executionTimeout);
     expect(lock.jobs.agent['timeout-minutes']).toBeGreaterThanOrEqual(35 + Number(executionTimeout));
     expect(steps[executeIndex].run).toContain(
