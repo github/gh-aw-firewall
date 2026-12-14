@@ -53,6 +53,9 @@ function snapshotDigest(issues) {
 function findOverlaps(issues, candidates) {
   return candidates.map(({ key, files, symbols }) => {
     const fileTerms = [...new Set(files.flatMap(file => [file, path.posix.basename(file)]))];
+    if (key.startsWith('extract:') && key.length > 'extract:'.length) {
+      fileTerms.push(key.slice('extract:'.length));
+    }
     const identifiers = new Set(symbols);
     const overlaps = issues.filter(([, title, body]) => [title, body].some(text =>
       fileTerms.some(term => text.includes(term)) ||

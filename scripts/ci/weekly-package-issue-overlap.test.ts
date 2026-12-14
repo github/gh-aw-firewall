@@ -25,6 +25,17 @@ it('matches paths and whole symbols across all pages without returning issue tex
   ])).toEqual([{ key: 'extract:src/pkg', issues: [10, 20] }]);
 });
 
+it('matches extraction boundary paths without treating coalesce keys as prefixes', () => {
+  const issues = [[10, 'Extract src/group into a package', ''], [20, 'Refactor', 'Move src/group']];
+  expect(findOverlaps(issues, [
+    { key: 'extract:src/group', files: ['src/group-a.ts'], symbols: [] },
+    { key: 'coalesce:src/group-a.ts', files: ['src/group-a.ts'], symbols: [] },
+  ])).toEqual([
+    { key: 'extract:src/group', issues: [10, 20] },
+    { key: 'coalesce:src/group-a.ts', issues: [] },
+  ]);
+});
+
 it.each([
   [page(2, [issue(10, 'First')]), 'did not cover all'],
   [page(501, []), 'exceeds the 500-issue limit'],

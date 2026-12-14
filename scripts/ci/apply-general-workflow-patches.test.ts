@@ -482,15 +482,23 @@ describe('applyGeneralWorkflowPatches published AWF maintenance workflows', () =
       needs: string | string[];
       if: string;
       permissions: Record<string, string>;
+      steps: Array<{ name?: string; uses?: string; with?: { ref?: string }; run?: string }>;
     }> };
     expect(jobs.scan_open_issues.needs).toBe('activation');
     expect(jobs.agent.needs).toContain('scan_open_issues');
     expect(jobs.agent.if).toContain("needs.scan_open_issues.result == 'success'");
+    const checkout = jobs.agent.steps.find(step => step.uses?.startsWith('actions/checkout@'));
+    expect(checkout?.with?.ref).toBe('${{ needs.scan_open_issues.outputs.revision }}');
+    expect(jobs.agent.steps.find(step => step.name === 'Provide sanitized issue overlap results')?.run)
+      .toContain('$(git rev-parse HEAD)" != "$ISSUE_OVERLAP_REVISION"');
     expect(jobs.verify_issue_snapshot.needs).toEqual(expect.arrayContaining(['scan_open_issues', 'agent', 'detection']));
     expect(jobs.verify_issue_snapshot.if).toContain("needs.detection.outputs.detection_success == 'true'");
     expect(jobs.scan_open_issues.permissions).toEqual({ contents: 'read', issues: 'read' });
     expect(jobs.verify_issue_snapshot.permissions).toEqual(jobs.scan_open_issues.permissions);
     expect(jobs.safe_outputs.needs).toContain('verify_issue_snapshot');
+    expect(jobs.safe_outputs.needs).toContain('scan_open_issues');
+    const outputCheckout = jobs.safe_outputs.steps.find(step => step.uses?.startsWith('actions/checkout@'));
+    expect(outputCheckout?.with?.ref).toBe('${{ needs.scan_open_issues.outputs.revision }}');
     expect(jobs.safe_outputs.if).toContain("!contains(needs.agent.outputs.output_types, 'create_pull_request') ||");
     expect(jobs.safe_outputs.if).toContain("needs.verify_issue_snapshot.result == 'success' &&");
     expect(jobs.safe_outputs.if).toContain("needs.verify_issue_snapshot.outputs.verified_attempt == format('{0}', github.run_attempt)");

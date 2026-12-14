@@ -18,7 +18,7 @@ model: router
 strict: true
 timeout-minutes: 40
 checkout:
-  ref: ${{ github.event.repository.default_branch }}
+  ref: ${{ needs.scan_open_issues.outputs.revision }}
 concurrency:
   group: weekly-architecture-${{ github.repository }}
   cancel-in-progress: false
@@ -120,7 +120,7 @@ tools:
     allowed-repos: [github/gh-aw-firewall]
     min-integrity: unapproved
 safe-outputs:
-  needs: [verify_issue_snapshot]
+  needs: [scan_open_issues, verify_issue_snapshot]
   report-incomplete:
     create-issue: false
   create-pull-request:
