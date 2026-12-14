@@ -1,5 +1,4 @@
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import { isAgentRuntimeOutcomeProtected } from '../agent-runtime-start';
 
@@ -18,7 +17,7 @@ describe('isAgentRuntimeOutcomeProtected', () => {
   });
 
   it('resolves symlinked ancestors of missing logs without matching sibling prefixes', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-protection-'));
+    const root = fs.mkdtempSync(path.join(process.cwd(), '.awf-protection-'));
     try {
       const workspace = path.join(root, 'workspace');
       fs.mkdirSync(workspace);
