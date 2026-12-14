@@ -275,9 +275,33 @@ export function collectCandidates(inputs: SourceInput[]) {
   };
 }
 
-if (require.main === module) {
+export function readArchitectureCandidates() {
   const files = execFileSync('git', ['ls-files', '-z', '--', 'src', 'containers', 'scripts/ci'], { encoding: 'utf8' })
     .split('\0').filter(isProductionSource);
-  const report = collectCandidates(files.map(file => ({ path: file, text: readFileSync(file, 'utf8') })));
-  process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  return collectCandidates(files.map(file => ({ path: file, text: readFileSync(file, 'utf8') })));
+}
+
+export function readBoundaryOverlapCandidates() {
+  return readArchitectureCandidates().boundaries.slice(0, 3).map(({ key, files }) => {
+    const symbols = new Set<string>();
+    for (const file of files) {
+      const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest);
+      for (const statement of source.statements) {
+        if (ts.isVariableStatement(statement)) {
+          for (const declaration of statement.declarationList.declarations) {
+            if (ts.isIdentifier(declaration.name)) symbols.add(declaration.name.text);
+          }
+        } else if (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) ||
+                   ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement) ||
+                   ts.isEnumDeclaration(statement)) {
+          if (statement.name) symbols.add(statement.name.text);
+        }
+      }
+    }
+    return { key, files, symbols: [...symbols] };
+  });
+}
+
+if (require.main === module) {
+  process.stdout.write(`${JSON.stringify(readArchitectureCandidates(), null, 2)}\n`);
 }

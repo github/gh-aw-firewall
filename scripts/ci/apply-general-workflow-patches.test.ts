@@ -5,6 +5,7 @@ import {
 import { copilotCliDaemonCopyStepSentinel } from './workflow-patch-patterns';
 import * as fs from 'fs';
 import * as path from 'path';
+import { load } from 'js-yaml';
 
 // The gh-aw compiler emits this step for every firewall + arc-dind workflow
 // regardless of engine.id (github/gh-aw-firewall#7505), so for non-Copilot
@@ -465,7 +466,7 @@ describe('applyGeneralWorkflowPatches published AWF maintenance workflows', () =
     expect(applyGeneralWorkflowPatches(lock, `${workflow}.lock.yml`).content).toBe(lock);
   });
 
-  it('keeps the package overlap searches and release-mode detector in the compiled workflow', () => {
+  it('keeps the issue scan outside the agent and gates package PR publication on a fresh snapshot', () => {
     const lock = fs.readFileSync(
       path.join(__dirname, '../../.github/workflows/weekly-package-boundaries.lock.yml'),
       'utf8',
@@ -473,9 +474,26 @@ describe('applyGeneralWorkflowPatches published AWF maintenance workflows', () =
     const prefix = '# gh-aw-manifest: ';
     const manifest = JSON.parse(lock.split('\n').find(line => line.startsWith(prefix))!.slice(prefix.length));
     expect(manifest.mcp_servers).toContainEqual({
-      name: 'github', tools: ['list_issues', 'pull_request_read', 'search_pull_requests'],
+      name: 'github', tools: ['pull_request_read', 'search_pull_requests'],
     });
-    expect(lock).toContain('"GITHUB_TOOLSETS": "",\n                  "GITHUB_TOOLS": "list_issues,pull_request_read,search_pull_requests"');
+    expect(lock).toContain('"GITHUB_TOOLSETS": "",\n                  "GITHUB_TOOLS": "pull_request_read,search_pull_requests"');
+    const { jobs } = load(lock) as { jobs: Record<string, {
+      needs: string | string[];
+      if: string;
+      permissions: Record<string, string>;
+    }> };
+    expect(jobs.scan_open_issues.needs).toBe('activation');
+    expect(jobs.agent.needs).toContain('scan_open_issues');
+    expect(jobs.agent.if).toContain("needs.scan_open_issues.result == 'success'");
+    expect(jobs.verify_issue_snapshot.needs).toEqual(expect.arrayContaining(['scan_open_issues', 'agent', 'detection']));
+    expect(jobs.verify_issue_snapshot.if).toContain("needs.detection.outputs.detection_success == 'true'");
+    expect(jobs.scan_open_issues.permissions).toEqual({ contents: 'read', issues: 'read' });
+    expect(jobs.verify_issue_snapshot.permissions).toEqual(jobs.scan_open_issues.permissions);
+    expect(jobs.safe_outputs.needs).toContain('verify_issue_snapshot');
+    expect(jobs.safe_outputs.if).toContain("!contains(needs.agent.outputs.output_types, 'create_pull_request') ||");
+    expect(jobs.safe_outputs.if).toContain("needs.verify_issue_snapshot.result == 'success' &&");
+    expect(jobs.safe_outputs.if).toContain("needs.verify_issue_snapshot.outputs.verified_attempt == format('{0}', github.run_attempt)");
+    expect(lock).toContain('"min-integrity": "unapproved"');
     expect(manifest.threat_detection.mode).toBe('enabled');
     expect(lock).not.toContain('--build-local');
   });
