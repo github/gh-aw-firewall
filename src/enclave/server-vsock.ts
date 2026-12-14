@@ -35,6 +35,8 @@ export function connectServerVsock(
       callback(error);
     },
   });
+  // Shutdown awaits only settled; destroy(error) also emits on the Duplex.
+  stream.on('error', () => undefined);
   const settled = new Promise<void>((resolve, reject) => {
     socket.once('close', () => {
       clearTimeout(timer);
