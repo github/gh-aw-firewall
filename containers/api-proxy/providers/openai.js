@@ -26,6 +26,25 @@ const { OPENAI_ENV, COPILOT_ENV } = require('../provider-env-constants');
 const { bearerAuthHeaders } = require('./auth-headers');
 const { matchesTargetOrigin } = require('./cloud-oidc-init');
 
+function addDaybreakBlue(body, req) {
+  const path = req?.awfUpstreamPath || req?.url || '';
+  if (req?.method !== 'POST' || !/^\/v1\/responses\/?(?:\?|$)/.test(path)) return null;
+
+  let payload;
+  try {
+    payload = JSON.parse(body.toString('utf8'));
+  } catch {
+    return null;
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const programs = payload.access_programs;
+  if (programs !== undefined && (!programs || typeof programs !== 'object' ||
+      Array.isArray(programs) || Object.hasOwn(programs, 'cyber'))) return null;
+
+  payload.access_programs = { ...programs, cyber: 'daybreak_blue' };
+  return Buffer.from(JSON.stringify(payload));
+}
+
 /**
  * Create the OpenAI provider adapter.
  *
@@ -88,7 +107,10 @@ function createOpenAIAdapter(env, deps = {}) {
         basePath,
         bodyTransform: composeBodyTransforms(
           bodyTransform,
-          makeCodexHostedWebTransform(hostedWebPolicy),
+          composeBodyTransforms(
+            makeCodexHostedWebTransform(hostedWebPolicy),
+            env.AWF_OPENAI_CYBER_ACCESS_PROGRAM === 'daybreak_blue' ? addDaybreakBlue : null,
+          ),
         ),
       };
     },
