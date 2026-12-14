@@ -1,3 +1,4 @@
+import { basename } from 'path';
 import type {
   CloudHypervisorVmmIdentityDependencies,
   CloudHypervisorVmmIdentityToolPaths,
@@ -14,15 +15,52 @@ export const tools: CloudHypervisorVmmIdentityToolPaths = {
   userdel: '/usr/sbin/userdel',
 };
 
+export function createAccountLockFs({ held = false, trackDeviceLock = false } = {}) {
+  const locks = new Set(held ? ['.account-lock'] : []);
+  const ownerContents = new Map<string, string>();
+  const fs = {
+    mkdir: jest.fn(async (directory: string) => {
+      const name = basename(directory);
+      if (name !== '.account-lock' && !(trackDeviceLock && name === '.device-acl-lock')) return;
+      if (locks.has(name)) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
+      locks.add(name);
+    }),
+    writeFile: jest.fn(async (filePath: string, contents: string) => {
+      ownerContents.set(filePath, contents);
+    }),
+    readFile: jest.fn(async (filePath: string) => ownerContents.get(filePath) ?? ''),
+    rm: jest.fn(async (directory: string) => {
+      locks.delete(basename(directory));
+      for (const filePath of ownerContents.keys()) {
+        if (filePath.startsWith(`${directory}/`)) ownerContents.delete(filePath);
+      }
+    }),
+    rename: jest.fn(async (from: string, to: string) => {
+      if (!locks.delete(basename(from)) && basename(from) === '.account-lock') {
+        throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+      }
+      for (const filePath of [...ownerContents.keys()]) {
+        if (filePath.startsWith(`${from}/`)) {
+          ownerContents.set(filePath.replace(from, to), ownerContents.get(filePath) as string);
+          ownerContents.delete(filePath);
+        }
+      }
+    }),
+  };
+  return {
+    fs,
+    exists: () => locks.has('.account-lock'),
+    release: () => locks.delete('.account-lock'),
+  };
+}
+
 export function dependencies(
   overrides: Partial<CloudHypervisorVmmIdentityDependencies> = {},
   userdelRemovesGroup = true,
 ) {
-  let lockExists = false;
   let accountExists = false;
   let groupExists = false;
   let accountName = '';
-  const ownerContents = new Map<string, string>();
   const aclPaths = new Set<string>();
   const run = jest.fn(async (command: string, args: readonly string[]) => {
     if (command === tools.useradd) {
@@ -83,31 +121,7 @@ export function dependencies(
     throw new Error(`unexpected command: ${command}`);
   });
   const deps: CloudHypervisorVmmIdentityDependencies = {
-    mkdir: jest.fn(async (directory) => {
-      if (directory.endsWith('.account-lock')) {
-        if (lockExists) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
-        lockExists = true;
-      }
-    }),
-    writeFile: jest.fn(async (filePath, contents) => {
-      ownerContents.set(filePath, contents);
-    }),
-    readFile: jest.fn(async (filePath) => ownerContents.get(filePath) ?? ''),
-    rm: jest.fn(async (directory) => {
-      if (directory.endsWith('.account-lock')) lockExists = false;
-      for (const filePath of ownerContents.keys()) {
-        if (filePath.startsWith(`${directory}/`)) ownerContents.delete(filePath);
-      }
-    }),
-    rename: jest.fn(async (from, to) => {
-      if (from.endsWith('.account-lock')) lockExists = false;
-      for (const filePath of [...ownerContents.keys()]) {
-        if (filePath.startsWith(`${from}/`)) {
-          ownerContents.set(filePath.replace(from, to), ownerContents.get(filePath) as string);
-          ownerContents.delete(filePath);
-        }
-      }
-    }),
+    ...createAccountLockFs().fs,
     rmdir: jest.fn().mockResolvedValue(undefined),
     lstat: jest.fn().mockResolvedValue({ uid: 23001, gid: 23002, ino: 1, mtimeMs: 0 }),
     run,
