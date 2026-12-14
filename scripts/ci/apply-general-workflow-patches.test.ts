@@ -475,6 +475,7 @@ describe('applyGeneralWorkflowPatches published AWF maintenance workflows', () =
     const manifest = JSON.parse(lock.split('\n').find(line => line.startsWith(prefix))!.slice(prefix.length));
     expect(manifest.mcp_servers).toContainEqual({
       name: 'github', tools: ['pull_request_read', 'search_pull_requests'],
+      tools_source: 'allowed',
     });
     expect(lock).toContain('"GITHUB_TOOLSETS": "",\n                  "GITHUB_TOOLS": "pull_request_read,search_pull_requests"');
     const { jobs } = load(lock) as { jobs: Record<string, {
