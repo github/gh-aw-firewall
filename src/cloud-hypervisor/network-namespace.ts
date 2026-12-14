@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { formatError } from '../microvm/identity-utils';
 import { LinuxNetworkCommands } from '../microvm/network';
 import { assertSafeMicrovmRunId } from '../microvm/network';
 import type { MicrovmNetworkResourceObserver } from '../microvm/network';
@@ -68,8 +69,4 @@ export class CloudHypervisorEmptyNetworkNamespace implements CloudHypervisorNetw
     await this.commands.ip(['netns', 'delete', this.plan.namespaceName]);
     this.namespaceCreated = false;
   }
-}
-
-function formatError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

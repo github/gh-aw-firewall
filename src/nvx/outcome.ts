@@ -1,4 +1,5 @@
 import { requireObject } from '../json-validation';
+import { formatError } from '../microvm/identity-utils';
 
 export const NVX_OUTCOME_SCHEMA_VERSION = 1;
 export const NVX_TEARDOWN_STAGES = [
@@ -174,8 +175,4 @@ function assertExactKeys(
       `${label} keys must be exactly: ${normalizedExpected.join(', ')}`,
     );
   }
-}
-
-function formatError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
