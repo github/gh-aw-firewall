@@ -53,9 +53,9 @@ jobs:
       - name: Fetch and verify pinned NVX release artifacts
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NVX_RELEASE: v0.1.0-dev.33efcb4536c6
+          NVX_RELEASE: v0.1.0-dev.5597d33c7432
           NVX_ARCHIVE: nvx-0.1.0-linux-kvm.tar.gz
-          NVX_ARCHIVE_SHA256: ec76923416a361b65f91dd461ff7fef2084b4bbbc9ba866dadd1ff4eb683e3c2
+          NVX_ARCHIVE_SHA256: 751d8bcc9de0ffbe85e6cd737f6de395f5214b47671fe52618b3f158d5df25b1
           SIGNER_WORKFLOW: github/gh-aw-firewall/.github/workflows/nvx-phase-3b-live-kvm.yml
         run: |
           set -euo pipefail
@@ -104,9 +104,9 @@ jobs:
                 sourceCommit:$source_commit
               },
               upstream:{
-                releaseTag:"v0.1.0-dev.33efcb4536c6",
-                nvxCommit:"33efcb4536c653a861330412507d3dc2926947b1",
-                openvmmCommit:"ebcca3a633e641d82df546d3a10a2378c3a6b869"
+                releaseTag:"v0.1.0-dev.5597d33c7432",
+                nvxCommit:"5597d33c7432ab29ddd89d2ac2d07301dc568a7c",
+                openvmmCommit:"a3e4afb6dec1c655b39c510dd3211fa64044f09c"
               },
               architecture:"x86_64",
               artifacts:{
@@ -300,9 +300,9 @@ jobs:
       - name: Download and verify full pinned NVX package
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NVX_RELEASE: v0.1.0-dev.33efcb4536c6
+          NVX_RELEASE: v0.1.0-dev.5597d33c7432
           NVX_ARCHIVE: nvx-0.1.0-linux-kvm.tar.gz
-          NVX_ARCHIVE_SHA256: ec76923416a361b65f91dd461ff7fef2084b4bbbc9ba866dadd1ff4eb683e3c2
+          NVX_ARCHIVE_SHA256: 751d8bcc9de0ffbe85e6cd737f6de395f5214b47671fe52618b3f158d5df25b1
         run: |
           set -euo pipefail
           package_dir="$RUNNER_TEMP/nvx-package"
@@ -326,8 +326,8 @@ jobs:
 
       - name: Fetch pinned NVX source
         env:
-          NVX_COMMIT: 33efcb4536c653a861330412507d3dc2926947b1
-          NVX_OPENVMM_COMMIT: ebcca3a633e641d82df546d3a10a2378c3a6b869
+          NVX_COMMIT: 5597d33c7432ab29ddd89d2ac2d07301dc568a7c
+          NVX_OPENVMM_COMMIT: a3e4afb6dec1c655b39c510dd3211fa64044f09c
         run: |
           set -euo pipefail
           source_dir="$RUNNER_TEMP/nvx-source"
