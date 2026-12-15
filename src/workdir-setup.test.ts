@@ -574,7 +574,7 @@ describe('prepareChrootHomeMounts (sub-function)', () => {
 
   it('prepares tool sources only under the private home', () => {
     const home = path.join(fixture.tempDir, 'private-home');
-    fs.mkdirSync(home);
+    fs.mkdirSync(home, { mode: 0o700 });
     workdirSetupTestHelpers.prepareChrootHomeMounts(buildConfig({ homeDir: home }));
     expect(fs.statSync(path.join(home, '.config')).isDirectory()).toBe(true);
     expect(fs.existsSync(path.join(fixture.tempDir, '.config'))).toBe(false);

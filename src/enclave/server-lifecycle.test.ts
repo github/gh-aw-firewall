@@ -4,6 +4,8 @@ import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
 import { PassThrough } from 'stream';
+import { DurableCloudHypervisorCleanupRegistry } from '../cloud-hypervisor/cleanup-registry';
+import type { CloudHypervisorNonDockerHostToolPaths } from '../cloud-hypervisor/preflight';
 import type { WrapperConfig } from '../types';
 import { resolveEnclavePaths } from './paths';
 import {
@@ -203,6 +205,20 @@ describe('server enclave lifecycle', () => {
       await expect(startServerEnclave(config, paths)).rejects.toThrow(/pinned kernel/);
       expect(execa.mock.calls.some(([, args]) => args.includes('create') || args.includes('start'))).toBe(false);
       expect(fs.existsSync(path.join(paths.root, 'server-instance.json'))).toBe(false);
+    });
+
+    it('passes the lifecycle facade exporting the cleanup registry to the VM watchdog', async () => {
+      const tools = { ip: '/trusted/ip', umount: '/trusted/umount' } as CloudHypervisorNonDockerHostToolPaths;
+      jest.spyOn(serverVm, 'startServerVm').mockImplementation(async (_config, _runId, arm) => {
+        await arm(tools);
+        return { connect: jest.fn(), stop: jest.fn() };
+      });
+      await startServerEnclave(config, paths);
+
+      const args = spawn.mock.calls[0][1] as string[];
+      expect(args.slice(-3)).toEqual([String(process.pid), JSON.stringify(tools), require.resolve('./server-lifecycle')]);
+      expect(jest.requireActual(args[args.length - 1]).DurableCloudHypervisorCleanupRegistry)
+        .toBe(DurableCloudHypervisorCleanupRegistry);
     });
 
     it('shares readiness and broker handling but uses only the VM transport', async () => {

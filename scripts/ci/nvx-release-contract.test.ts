@@ -7,10 +7,10 @@ import { buildNvxOneShotArguments } from '../../src/nvx/one-shot-arguments';
 import type { NvxOneShotExecutionRequest } from '../../src/nvx/one-shot-adapter';
 import type { NvxLiveMount } from '../../src/nvx/live-mount-policy';
 
-// Opt in with an extracted, unmodified v0.1.0-dev.33efcb4536c6 release.
+// Opt in with an extracted, unmodified v0.1.0-dev.5597d33c7432 release.
 const packageRoot = process.env.AWF_NVX_PACKAGE_ROOT;
 const releaseContract = packageRoot === undefined ? describe.skip : describe;
-const OPENVMM_REVISION = 'ebcca3a633e641d82df546d3a10a2378c3a6b869';
+const OPENVMM_REVISION = 'a3e4afb6dec1c655b39c510dd3211fa64044f09c';
 
 function sha256(file: string): string {
   return createHash('sha256').update(fs.readFileSync(file)).digest('hex');

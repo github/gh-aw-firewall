@@ -1,4 +1,5 @@
 import * as path from 'path';
+import { formatError } from '../microvm/identity-utils';
 import { NVX_CLEANUP_ROOT } from './paths';
 import { createNvxRunLayout } from './run-layout';
 
@@ -409,8 +410,4 @@ function nonNegativeInteger(value: unknown, label: string): number {
 function boolean(value: unknown, label: string): boolean {
   if (typeof value !== 'boolean') throw new Error(`NVX cleanup ${label} must be boolean`);
   return value;
-}
-
-function formatError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

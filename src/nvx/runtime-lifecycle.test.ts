@@ -11,6 +11,7 @@ import {
 } from './runtime-lifecycle';
 import type { NvxFilesystemBundle } from './filesystem-builder';
 import { runtimeUsesComposeAgent } from '../container-runtime';
+import { createAccountLockFs } from '../cloud-hypervisor/vmm-identity.test-utils';
 import * as runtimeLifecycle from './runtime-lifecycle';
 import * as identity from './identity';
 import * as cgroup from './cgroup';
@@ -41,9 +42,6 @@ function identityDependencies(
   let groupExists = false;
   let accountName = '';
   let accountComment = '';
-  let accountLockExists = false;
-  let deviceLockExists = false;
-  const ownerContents = new Map<string, string>();
   const aclPaths = new Set<string>();
   const run = jest.fn(async (command: string, args: readonly string[]) => {
     if (command === tools.useradd) {
@@ -94,37 +92,7 @@ function identityDependencies(
     throw new Error(`unexpected command: ${command}`);
   });
   const deps: NvxRuntimeLifecycleDependencies = {
-    mkdir: jest.fn(async (directory) => {
-      if (directory.endsWith('.account-lock')) {
-        if (accountLockExists) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
-        accountLockExists = true;
-      }
-      if (directory.endsWith('.device-acl-lock')) {
-        if (deviceLockExists) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
-        deviceLockExists = true;
-      }
-    }),
-    writeFile: jest.fn(async (filePath, contents) => {
-      ownerContents.set(filePath, contents);
-    }),
-    readFile: jest.fn(async (filePath) => ownerContents.get(filePath) ?? ''),
-    rm: jest.fn(async (directory) => {
-      if (directory.endsWith('.account-lock')) accountLockExists = false;
-      if (directory.endsWith('.device-acl-lock')) deviceLockExists = false;
-      for (const filePath of ownerContents.keys()) {
-        if (filePath.startsWith(`${directory}/`)) ownerContents.delete(filePath);
-      }
-    }),
-    rename: jest.fn(async (from: string, to: string) => {
-      if (from.endsWith('.account-lock')) accountLockExists = false;
-      if (from.endsWith('.device-acl-lock')) deviceLockExists = false;
-      for (const filePath of [...ownerContents.keys()]) {
-        if (filePath.startsWith(`${from}/`)) {
-          ownerContents.set(filePath.replace(from, to), ownerContents.get(filePath) as string);
-          ownerContents.delete(filePath);
-        }
-      }
-    }),
+    ...createAccountLockFs({ trackDeviceLock: true }).fs,
     rmdir: jest.fn().mockResolvedValue(undefined),
     lstat: jest.fn(async (filePath) => ({
       uid: 0,
@@ -407,24 +375,7 @@ describe('NVX Phase 3d runtime lifecycle', () => {
   });
 
   it('reclaims a stale lifecycle lock through an atomic quarantine rename', async () => {
-    const { deps } = identityDependencies();
-    let lockExists = true;
-    const removed: string[] = [];
-    deps.mkdir = jest.fn(async (directory: string) => {
-      if (directory.endsWith('.account-lock')) {
-        if (lockExists) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
-        lockExists = true;
-      }
-    }) as NvxRuntimeLifecycleDependencies['mkdir'];
-    deps.rename = jest.fn(async (from: string) => {
-      if (!lockExists) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
-      lockExists = false;
-      expect(from).toContain('.account-lock');
-    });
-    deps.rm = jest.fn(async (target: string) => {
-      removed.push(target);
-      if (target.endsWith('.account-lock')) lockExists = false;
-    });
+    const { deps } = identityDependencies(createAccountLockFs({ held: true }).fs);
     // The recorded owner PID is not running, so the lock is stale.
     deps.processStartTime = jest.fn(async (pid: number) => (pid === 123 ? '99' : undefined));
     deps.readFile = jest.fn(async () => JSON.stringify({
@@ -437,18 +388,14 @@ describe('NVX Phase 3d runtime lifecycle', () => {
       expect.stringContaining('.account-lock'),
       expect.stringMatching(/\.account-lock\.stale-[a-f0-9]{32}$/),
     );
-    expect(removed.some((target) => /\.stale-[a-f0-9]{32}$/.test(target))).toBe(true);
+    expect(deps.rm).toHaveBeenCalledWith(
+      expect.stringMatching(/\.stale-[a-f0-9]{32}$/),
+      { recursive: true, force: true },
+    );
   });
 
   it('preserves a lock whose owner becomes live before quarantine', async () => {
-    const { deps } = identityDependencies();
-    deps.mkdir = jest.fn(async (directory: string) => {
-      if (directory.endsWith('.account-lock')) {
-        throw Object.assign(new Error('exists'), { code: 'EEXIST' });
-      }
-    }) as NvxRuntimeLifecycleDependencies['mkdir'];
-    deps.rename = jest.fn().mockResolvedValue(undefined);
-    deps.rm = jest.fn().mockResolvedValue(undefined);
+    const { deps } = identityDependencies(createAccountLockFs({ held: true }).fs);
     let reads = 0;
     deps.readFile = jest.fn(async () => {
       // Revalidation finds a different, live owner before quarantine.

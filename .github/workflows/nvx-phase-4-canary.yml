@@ -121,9 +121,9 @@ jobs:
         if: matrix.runtime == 'nvx'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NVX_RELEASE: v0.1.0-dev.33efcb4536c6
+          NVX_RELEASE: v0.1.0-dev.5597d33c7432
           NVX_ARCHIVE: nvx-0.1.0-linux-kvm.tar.gz
-          NVX_ARCHIVE_SHA256: ec76923416a361b65f91dd461ff7fef2084b4bbbc9ba866dadd1ff4eb683e3c2
+          NVX_ARCHIVE_SHA256: 751d8bcc9de0ffbe85e6cd737f6de395f5214b47671fe52618b3f158d5df25b1
         run: |
           set -euo pipefail
           package="$RUNNER_TEMP/nvx-package"
@@ -169,7 +169,7 @@ jobs:
             --argjson openvmm_size "$(stat -c %s "$artifacts/openvmm")" \
             --argjson kernel_size "$(stat -c %s "$artifacts/vmlinux")" \
             --argjson initramfs_size "$(stat -c %s "$artifacts/initramfs.cpio.gz")" \
-            '{schemaVersion:2,release:{repository:"github/gh-aw-firewall",workflow:"github/gh-aw-firewall/.github/workflows/nvx-phase-4-canary.yml",tag:"v0.28.54",sourceCommit:$source},upstream:{releaseTag:"v0.1.0-dev.33efcb4536c6",nvxCommit:"33efcb4536c653a861330412507d3dc2926947b1",openvmmCommit:"ebcca3a633e641d82df546d3a10a2378c3a6b869"},architecture:"x86_64",artifacts:{nvx:{file:"nvx",sizeBytes:$nvx_size,sha256:$nvx},openvmm:{file:"openvmm",sizeBytes:$openvmm_size,sha256:$openvmm},kernel:{file:"vmlinux",sizeBytes:$kernel_size,sha256:$kernel},initramfs:{file:"initramfs.cpio.gz",sizeBytes:$initramfs_size,sha256:$initramfs}}}' \
+            '{schemaVersion:2,release:{repository:"github/gh-aw-firewall",workflow:"github/gh-aw-firewall/.github/workflows/nvx-phase-4-canary.yml",tag:"v0.28.54",sourceCommit:$source},upstream:{releaseTag:"v0.1.0-dev.5597d33c7432",nvxCommit:"5597d33c7432ab29ddd89d2ac2d07301dc568a7c",openvmmCommit:"a3e4afb6dec1c655b39c510dd3211fa64044f09c"},architecture:"x86_64",artifacts:{nvx:{file:"nvx",sizeBytes:$nvx_size,sha256:$nvx},openvmm:{file:"openvmm",sizeBytes:$openvmm_size,sha256:$openvmm},kernel:{file:"vmlinux",sizeBytes:$kernel_size,sha256:$kernel},initramfs:{file:"initramfs.cpio.gz",sizeBytes:$initramfs_size,sha256:$initramfs}}}' \
             > "$artifacts/manifest.json"
           sudo chown root:root "$artifacts/manifest.json"
           sudo chmod 0444 "$artifacts/manifest.json"
@@ -274,7 +274,7 @@ jobs:
           npx tsx scripts/ci/nvx-benchmark-campaign.ts plan \
             "$evidence/manifest.json" "$CAMPAIGN_ID" canary "$GITHUB_SHA" \
             ubuntu-24.04 "$runner_image" \
-            "NVX microsoft/nvx@v0.1.0-dev.33efcb4536c6; Cloud Hypervisor v53.0"
+            "NVX microsoft/nvx@v0.1.0-dev.5597d33c7432; Cloud Hypervisor v53.0"
           sample_id=$(jq -er --arg runtime "$RUNTIME" --arg workload "$WORKLOAD" \
             '.expectedRuns[] | select(.runtime == $runtime and .workload == $workload) | .sampleId' \
             "$evidence/manifest.json")

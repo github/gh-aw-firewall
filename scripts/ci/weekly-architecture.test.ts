@@ -1,6 +1,15 @@
-import { collectCandidates, isProductionSource } from './weekly-architecture';
+import { boundarySymbols, collectCandidates, isProductionSource } from './weekly-architecture';
 
 describe('weekly architecture candidate collector', () => {
+  it('excludes direct CommonJS aliases but retains locally declared symbols', () => {
+    expect(boundarySymbols([{ path: 'src/group.js', text: `
+const path = require('node:path'), https = require('https');
+const result = buildResult(), handler = () => true;
+function buildResult() {}
+class Boundary {}
+` }])).toEqual(['result', 'handler', 'buildResult', 'Boundary']);
+  });
+
   it('finds short named functions with parameter-order drift, including arrows', () => {
     const report = collectCandidates([
       { path: 'src/one.ts', text: 'export function isWithin(root, candidate) { return candidate.startsWith(root); }' },

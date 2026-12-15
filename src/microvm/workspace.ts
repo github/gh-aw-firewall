@@ -1,5 +1,6 @@
 import { promises as fs } from 'fs';
 import * as path from 'path';
+import { formatError } from './identity-utils';
 import {
   defaultMicrovmWorkspaceImageDependencies,
   prepareMicrovmWorkspaceImage,
@@ -209,8 +210,4 @@ export class MicrovmWorkspaceImage {
       }
     }
   }
-}
-
-function formatError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

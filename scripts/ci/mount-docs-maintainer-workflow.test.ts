@@ -95,7 +95,7 @@ describe('mount documentation maintainer workflow', () => {
       for (const step of job.steps) {
         expect(step.uses).not.toBe('./actions/setup');
         if (step.uses?.startsWith('github/gh-aw-actions/setup@')) {
-          expect(step.uses).toMatch(/^github\/gh-aw-actions\/setup@[a-f0-9]{40}$/);
+          expect(step.uses).toBe('github/gh-aw-actions/setup@v1.4.13');
         }
         if (step.with?.repository === 'github/gh-aw') {
           expect(step.with.ref).toMatch(/^[a-f0-9]{40}$/);

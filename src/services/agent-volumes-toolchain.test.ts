@@ -76,6 +76,30 @@ describe('agent service', () => {
     }
   });
 
+  it('masks a configured env file through runtime and binaries mounts without API proxy', () => {
+    const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-runtime-'));
+    const binDir = path.join(runtimeDir, 'bin');
+    fs.mkdirSync(binDir);
+    const envFile = path.join(binDir, 'agent.env');
+    fs.writeFileSync(envFile, 'OPENAI_API_KEY=synthetic-secret\n');
+    try {
+      const result = generateDockerCompose({
+        ...getConfig(),
+        runnerTopology: 'arc-dind',
+        enableApiProxy: false,
+        envFile,
+        chrootBinariesSourcePath: binDir,
+        volumeMounts: [`${runtimeDir}:/runner-runtime:ro`],
+      }, mockNetworkConfig);
+      const volumes = result.services.agent.volumes as string[];
+
+      expect(volumes).toContain(`/dev/null:/host/runner-runtime/bin/agent.env:ro`);
+      expect(volumes).toContain('/dev/null:/host/tmp/awf-runner-bin/agent.env:ro');
+    } finally {
+      fs.rmSync(runtimeDir, { recursive: true, force: true });
+    }
+  });
+
   it('should mount RUNNER_TOOL_CACHE when it is set to a real directory', () => {
     const runnerToolCacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-runner-toolcache-'));
 

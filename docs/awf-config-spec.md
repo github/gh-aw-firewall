@@ -437,6 +437,7 @@ points, configured limit, and remaining budget.
 - *(no config equivalent)* → `--capture-command-output-max-bytes <bytes>` *(CLI-only; requires `--capture-command-output`; default and maximum 67108864)*
 - `platform.type` → *(config-only; maps to `AWF_PLATFORM_TYPE`)*
 - `runner.topology` → *(config-only; sets runner deployment model — `standard` or `arc-dind`; when `arc-dind`, enables sysroot staging and emits RUNNER_TOOL_CACHE warnings)*
+- `runner.actions` → *(config-only; opt-in Compose launch defaults: `workspaceAsWorkdir`, `runtimeDirectory`, `arcDindChroot`, `requireToolCache`. See the [Actions launch example](arc-dind.md#actions-launch-defaults).)*
 - `runner.sysrootImage` → *(config-only; sysroot init-container image for `arc-dind` topology; defaults to `<container.imageRegistry>/build-tools:<container.imageTag>`, where `container.imageRegistry` defaults to `ghcr.io/github/gh-aw-firewall`)*
 - `enclaves[]` → *(config-only; no CLI equivalent, see §14)*
 - `enclaves[].repos[]` → *(config-only; no CLI equivalent, see §14)*
@@ -461,6 +462,15 @@ points, configured limit, and remaining budget.
 - `enclaves[].agent.github.cli` → *(config-only; deprecated closed legacy profile, see §14.3)*
 - `enclaves[].agent.tools.github` → *(config-only; closed GitHub MCP tool contract, see §14.3)*
 - `enclaves[].dynamic` → *(config-only; no CLI equivalent; requires compiler handoff; see §14.1a)*
+- `enclaves[].server` → *(config-only; no CLI equivalent; standalone job-scoped HTTP server, see §14.1b)*
+- `enclaves[].server.image` → *(config-only; no CLI equivalent, see §14.1b)*
+- `enclaves[].server.port` → *(config-only; no CLI equivalent, see §14.1b)*
+- `enclaves[].server.healthcheck` → *(config-only; no CLI equivalent, see §14.1b)*
+- `enclaves[].server.readiness_timeout` → *(config-only; no CLI equivalent, see §14.1b)*
+- `enclaves[].server.writable_paths` → *(config-only; no CLI equivalent, see §14.1b)*
+- `enclaves[].server.runtime` → *(config-only; no CLI equivalent; must match the primary sandbox backend, see §14.1b)*
+- `enclaves[].server.receipts` → *(config-only; no CLI equivalent, see §14.1b)*
+- `enclaves[].server.limits` → *(config-only; no CLI equivalent; keys `memory_limit`, `cpu_limit`, `pids_limit`, `tmpfs_limit`, `max_requests`, `max_request_bytes`, `max_response_bytes`, `requests_per_second`, `request_timeout_ms`, see §14.1b)*
 
 When `container.dockerHostPathPrefix` points at a daemon-visible shared `/tmp` path, the implementation stages the invoking CLI binary together with `/etc/passwd`, `/etc/group`, and the generated chroot `/etc/hosts` under that shared path so chroot mode can bootstrap on split-filesystem ARC/DinD hosts.
 

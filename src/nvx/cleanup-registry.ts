@@ -1,5 +1,6 @@
 import { promises as fs } from 'fs';
 import execa from 'execa';
+import { formatError } from '../microvm/identity-utils';
 import type { MicrovmNetworkPlan } from '../microvm/network';
 import * as capture from './cleanup-capture';
 import { captureProcessIdentity, sameProcess } from './cleanup-process-identity';
@@ -218,8 +219,4 @@ export class DurableNvxCleanupRegistry implements NvxCleanupRegistry {
     await attempt(() => removeIdentity(record, tools, this.dependencies));
     if (errors.length > 0) throw new Error(errors.map(formatError).join('; '));
   }
-}
-
-function formatError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

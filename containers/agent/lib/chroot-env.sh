@@ -163,15 +163,20 @@ setup_chroot_etc() {
       CAPSH_IDENTITY_ARGS=("--user=${HOST_USER}")
       echo "[entrypoint] Running as synthesized host user: ${HOST_USER} (UID: ${HOST_USER_UID})"
     else
-      CAPSH_IDENTITY_ARGS=("--gid=${HOST_USER_GID}" "--uid=${HOST_USER_UID}" "--groups=${HOST_USER_GID}")
+      CAPSH_IDENTITY_ARGS=("--gid=${HOST_USER_GID}" "--uid=${HOST_USER_UID}")
       if [ -z "${CHROOT_HOME_OVERRIDE}" ]; then
         CHROOT_HOME_OVERRIDE="${SYNTH_HOME}"
       fi
       echo "[entrypoint][WARN] Proceeding with numeric UID/GID fallback (${HOST_USER_UID}:${HOST_USER_GID})"
     fi
   else
-    CAPSH_IDENTITY_ARGS=("--user=${HOST_USER}")
-    echo "[entrypoint] Running as host user: ${HOST_USER} (UID: ${HOST_USER_UID})"
+    if [ -n "${AWF_CHROOT_IDENTITY_GID:-}" ]; then
+      CAPSH_IDENTITY_ARGS=("--gid=${HOST_USER_GID}" "--uid=${HOST_USER_UID}")
+      echo "[entrypoint] Running as host user: ${HOST_USER} (UID: ${HOST_USER_UID}, GID: ${HOST_USER_GID})"
+    else
+      CAPSH_IDENTITY_ARGS=("--user=${HOST_USER}")
+      echo "[entrypoint] Running as host user: ${HOST_USER} (UID: ${HOST_USER_UID})"
+    fi
   fi
 
   if [ -z "${CHROOT_USER_OVERRIDE}" ] && [ -n "${HOST_USER}" ]; then
@@ -186,12 +191,21 @@ build_path_script() {
   # CHROOT_HOME_OVERRIDE and CHROOT_USER_OVERRIDE must be set before calling.
   # Arguments: "$@" — the command to run inside the chroot.
 
+  printf '#!/bin/bash\n' > "/host${SCRIPT_FILE}"
+  # Apply identity after capsh switches users, before deriving paths from HOME.
+  if [ -n "${CHROOT_HOME_OVERRIDE}" ]; then
+    printf 'export HOME=%q\n' "${CHROOT_HOME_OVERRIDE}" >> "/host${SCRIPT_FILE}"
+  fi
+  if [ -n "${CHROOT_USER_OVERRIDE}" ]; then
+    printf 'export USER=%q\n' "${CHROOT_USER_OVERRIDE}" >> "/host${SCRIPT_FILE}"
+    printf 'export LOGNAME=%q\n' "${CHROOT_USER_OVERRIDE}" >> "/host${SCRIPT_FILE}"
+  fi
+
   # Use host's actual PATH if provided, otherwise construct a default
   # This ensures we use the same Python/Node/Go versions as the host
   if [ -n "${AWF_HOST_PATH}" ]; then
     echo "[entrypoint] Using host PATH for chroot"
-    cat > "/host${SCRIPT_FILE}" << AWFEOF
-#!/bin/bash
+    cat >> "/host${SCRIPT_FILE}" << AWFEOF
 # Use the host's actual PATH (passed via AWF_HOST_PATH)
 export PATH="${AWF_HOST_PATH}"
 AWFEOF
@@ -242,8 +256,7 @@ AWFEOF
     fi
   else
     echo "[entrypoint] Constructing default PATH for chroot"
-    cat > "/host${SCRIPT_FILE}" << 'AWFEOF'
-#!/bin/bash
+    cat >> "/host${SCRIPT_FILE}" << 'AWFEOF'
 # Set comprehensive PATH for host binaries
 # Include standard paths plus tool cache locations (GitHub Actions)
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -340,15 +353,6 @@ AWFEOF
     else
       echo "[entrypoint][WARN] AWF_PREFLIGHT_BINARY='${AWF_PREFLIGHT_BINARY}' contains unsafe characters; skipping preflight check." >&2
     fi
-  fi
-  # Apply explicit chroot identity overrides inside the script runtime (after
-  # capsh user-switch) so capsh does not clobber HOME/USER/LOGNAME.
-  if [ -n "${CHROOT_HOME_OVERRIDE}" ]; then
-    printf 'export HOME=%q\n' "${CHROOT_HOME_OVERRIDE}" >> "/host${SCRIPT_FILE}"
-  fi
-  if [ -n "${CHROOT_USER_OVERRIDE}" ]; then
-    printf 'export USER=%q\n' "${CHROOT_USER_OVERRIDE}" >> "/host${SCRIPT_FILE}"
-    printf 'export LOGNAME=%q\n' "${CHROOT_USER_OVERRIDE}" >> "/host${SCRIPT_FILE}"
   fi
   # Initialize browser state as the mapped user, not root against host binds.
   declare -f configure_chromium_config >> "/host${SCRIPT_FILE}"

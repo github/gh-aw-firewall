@@ -247,7 +247,7 @@ describe('container-lifecycle retry and timeout branches', () => {
       jest.useFakeTimers();
       const startTimeMs = Date.now();
       const runtimeDir = path.join(getDir(), 'api-proxy-logs', 'agent-runtime');
-      fs.mkdirSync(runtimeDir, { recursive: true });
+      fs.mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
       const markerPath = path.join(runtimeDir, 'host-started-at-ms');
       fs.writeFileSync(markerPath, String(startTimeMs + 10 * 60 * 1000));
       jest.setSystemTime(startTimeMs + 30_000);
@@ -297,7 +297,7 @@ describe('container-lifecycle retry and timeout branches', () => {
       jest.useFakeTimers();
       const entrypointStartMs = Date.now();
       const runtimeDir = path.join(getDir(), 'api-proxy-logs', 'agent-runtime');
-      fs.mkdirSync(runtimeDir, { recursive: true });
+      fs.mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
       fs.writeFileSync(path.join(runtimeDir, 'started-at-ms'), String(entrypointStartMs));
       jest.setSystemTime(entrypointStartMs + 2 * 60_000);
       try {

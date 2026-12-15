@@ -72,15 +72,72 @@ threat-detect installation, not AWF runtime privileges. ARC/DinD uses rootless
 installation even when sudo is available; `privileged` is rejected for this
 topology. Rootless installers put binaries in the job-scoped
 `$RUNNER_TEMP/gh-aw/bin` directory rather than `~/.local/bin`. The invoking
-workflow must expose that directory to the sandbox with an explicit read-only
-`--mount` of `$RUNNER_TEMP/gh-aw`; AWF's Compose volume builder does not add it
-automatically.
+workflow must expose that directory to the sandbox with a read-only `--mount`
+of `$RUNNER_TEMP/gh-aw` or the `runtimeDirectory` selector below.
 
 On other topologies, omitting `runner.installation` selects privileged
 installation when running as root or when passwordless `sudo -n true` succeeds;
 otherwise the installers fall back to rootless. An explicit `privileged`
 setting requests privileged installation but does not disable that fallback:
 without root or passwordless sudo, installation still proceeds rootlessly.
+
+## Actions launch defaults
+
+For either agent execution or detection, prepare `$RUNNER_TEMP/gh-aw` first,
+then use `awf --config "$config" -- <engine command>` with the following
+Compose config. Keep the phase's existing network and environment policy.
+Set `topology` to `standard` (or omit it) for a local runner.
+
+```json
+{
+  "runner": {
+    "topology": "arc-dind",
+    "actions": {
+      "workspaceAsWorkdir": true,
+      "runtimeDirectory": "gh-aw",
+      "arcDindChroot": true,
+      "requireToolCache": true
+    }
+  }
+}
+```
+
+AWF resolves these settings in memory after applying CLI overrides. It does
+not rewrite the file, expand shell expressions, enable DinD, or forward extra
+environment variables. Omit `runner.actions` to retain the original behavior.
+
+| Selector | Standard Docker | ARC/DinD |
+|---|---|---|
+| `workspaceAsWorkdir` | Use the existing read-write `GITHUB_WORKSPACE` mount as the container workdir, not AWF's scratch `workDir` | Same |
+| `runtimeDirectory` | One direct child of `RUNNER_TEMP`, mounted read-only at its original path inside the chroot (`/host` prefix outside); it cannot overlap `/tmp/gh-aw` | Same |
+| `arcDindChroot` | No change, even with TCP Docker | Use the validated `<runtime>/bin` directory as `chroot.binariesSourcePath` (`/tmp/awf-runner-bin:ro` inside the chroot), and `<runtime>/home` as a private writable identity home; use the invoking user's name, UID and GID |
+| `requireToolCache` | Require `container.runnerToolCachePath` or `RUNNER_TOOL_CACHE` for the usual same-path read-only mount | Same; use a daemon-visible cache |
+
+Explicit workdir, chroot fields and mounts at the runtime destination take
+precedence. `arcDindChroot` requires `runtimeDirectory`. Use a single name
+starting with a letter, digit, `_` or `-`, followed only by those characters
+or dots. Selected directories must exist on the runner and use canonical,
+absolute, non-root paths without symlinks, colons, `$` or control characters.
+Identity discovery requires a non-root account with positive IDs; under sudo,
+preserve `SUDO_USER`, `SUDO_UID` and `SUDO_GID`. The home is a chroot identity
+setting, not a request to bind the runner's home or make the runtime writable.
+AWF masks configured env files through every runtime bind alias; the private
+home overlay hides any existing files below `<runtime>/home` while keeping the
+runtime root and binaries mount read-only.
+
+No Docker flag is needed for the default socket, `unix://` sockets or loopback
+TCP `DOCKER_HOST`. AWF ignores external TCP endpoints for its own operations;
+the Docker URI never selects `arc-dind`. On split filesystems share the
+workspace, runtime and tool cache with the daemon, configuring
+`container.dockerHostPathPrefix` if necessary. Runner checks cannot verify
+daemon visibility.
+
+On standard Docker, `/opt` is already mounted read-only. AWF also discovers
+existing caches outside `/opt` and mounts them read-only, so a separate cache
+mount is unnecessary. With ARC sysroot staging, runner `/opt` is typically
+invisible; AWF warns but does not copy it. Redirect setup actions to a shared
+cache such as `/tmp/gh-aw/tool-cache`. Without `requireToolCache`, discovery
+remains best effort and can fall back to `<effective-home>/work/_tool`.
 
 ## Build-tools sysroot image
 
@@ -776,7 +833,7 @@ For fine-grained control (or when not using `runner.topology`):
 
 ## Field behavior
 
-- `chroot.identity.*`: applied inside entrypoint **after** `chroot /host` to override HOME/USER/LOGNAME and identity mapping hints.
+- `chroot.identity.*`: selects the chroot UID/GID and sets `HOME`, `USER`, and `LOGNAME` after switching identity. Home-relative tool paths, including the default npm global prefix, use the configured `HOME`.
 - `chroot.binariesSourcePath`: mounts a runner-side binaries directory at `/host/tmp/awf-runner-bin` (inside chroot: `/tmp/awf-runner-bin`) and prepends it to `PATH`, so runner-installed CLIs are visible even when `/usr` comes from the DinD daemon filesystem.
 - `dind.preStageDirs`: runs a short-lived staging container in DinD mode to create required workdir tree with open permissions.
 - `dind.stageEngineBinary`: copies an engine binary from the runner path into daemon-visible filesystem before compose startup.
