@@ -109,8 +109,8 @@ environment variables. Omit `runner.actions` to retain the original behavior.
 | Selector | Standard Docker | ARC/DinD |
 |---|---|---|
 | `workspaceAsWorkdir` | Use the existing read-write `GITHUB_WORKSPACE` mount as the container workdir, not AWF's scratch `workDir` | Same |
-| `runtimeDirectory` | One direct child of `RUNNER_TEMP`, mounted read-only at its original path inside the chroot (`/host` prefix outside) | Same |
-| `arcDindChroot` | No change, even with TCP Docker | Use that runtime directory as `chroot.binariesSourcePath` (`/tmp/awf-runner-bin:ro` inside the chroot), `<runtime>/home` as the identity home, and the invoking user's name, UID and GID |
+| `runtimeDirectory` | One direct child of `RUNNER_TEMP`, mounted read-only at its original path inside the chroot (`/host` prefix outside); it cannot overlap `/tmp/gh-aw` | Same |
+| `arcDindChroot` | No change, even with TCP Docker | Use the validated `<runtime>/bin` directory as `chroot.binariesSourcePath` (`/tmp/awf-runner-bin:ro` inside the chroot), and `<runtime>/home` as a private writable identity home; use the invoking user's name, UID and GID |
 | `requireToolCache` | Require `container.runnerToolCachePath` or `RUNNER_TOOL_CACHE` for the usual same-path read-only mount | Same; use a daemon-visible cache |
 
 Explicit workdir, chroot fields and mounts at the runtime destination take
@@ -121,6 +121,9 @@ absolute, non-root paths without symlinks, colons, `$` or control characters.
 Identity discovery requires a non-root account with positive IDs; under sudo,
 preserve `SUDO_USER`, `SUDO_UID` and `SUDO_GID`. The home is a chroot identity
 setting, not a request to bind the runner's home or make the runtime writable.
+AWF masks configured env files through every runtime bind alias; the private
+home overlay hides any existing files below `<runtime>/home` while keeping the
+runtime root and binaries mount read-only.
 
 No Docker flag is needed for the default socket, `unix://` sockets or loopback
 TCP `DOCKER_HOST`. AWF ignores external TCP endpoints for its own operations;

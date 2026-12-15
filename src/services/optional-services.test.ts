@@ -90,6 +90,22 @@ describe('optional-services helpers', () => {
       ]);
     });
 
+    it('preserves the configured read-only tool cache under a runner home dot-directory', () => {
+      const cache = '/home/runner/.cache/tool-cache';
+      const config: WrapperConfig = {
+        ...baseConfig,
+        workDir: '/tmp/awf-work',
+        runnerToolCachePath: cache,
+      };
+
+      expect(testHelpers.filterAgentVolumesForSysroot([
+        `${cache}:/host${cache}:ro`,
+        '/home/runner/.cache:/host/home/runner/.cache:rw',
+      ], config, '/home/runner')).toEqual([
+        `${cache}:/host${cache}:ro`,
+      ]);
+    });
+
     it('drops the chroot-home volume but keeps an explicitly mounted writable home', () => {
       const config: WrapperConfig = {
         ...baseConfig,

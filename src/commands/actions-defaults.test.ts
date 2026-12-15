@@ -3,7 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { validateAwfFileConfig } from '../config-file';
 import { withEnv } from '../services/service-test-setup.test-utils';
-import { applyActionsDefaults } from './actions-defaults';
+import { applyActionsDefaults, assertRuntimeDirectoryDoesNotOverlapHandoff } from './actions-defaults';
 
 describe('runner.actions', () => {
   const actions = { runtimeDirectory: 'gh-aw', workspaceAsWorkdir: true, arcDindChroot: true, requireToolCache: true };
@@ -13,6 +13,15 @@ describe('runner.actions', () => {
     ...['', '.', '..', '../other', '/etc', 'a/b', '$HOME', '$(id)', 'dir:rw'].map(runtimeDirectory => ({ runtimeDirectory })),
   ])('rejects invalid selectors %j', invalid => {
     expect(validateAwfFileConfig({ runner: { actions: invalid } })).not.toEqual([]);
+  });
+
+  it.each(['/tmp', '/tmp/gh-aw', '/tmp/gh-aw/runtime'])(
+    'rejects runtime directories that overlap the writable handoff (%s)',
+    runtime => expect(() => assertRuntimeDirectoryDoesNotOverlapHandoff(runtime)).toThrow('writable /tmp/gh-aw'),
+  );
+
+  it('allows runtime directories outside the writable handoff', () => {
+    expect(() => assertRuntimeDirectoryDoesNotOverlapHandoff('/tmp/runner-runtime')).not.toThrow();
   });
 
   it.each([undefined, '', '/', 'relative', '/tmp/..', '/tmp:$HOME', '/tmp\n'])('rejects unsafe path %j', value => {
@@ -33,6 +42,10 @@ describe('runner.actions', () => {
         expect(resolve).toThrow('runtimeDirectory');
         fs.unlinkSync(path.join(temp, 'gh-aw'));
         fs.mkdirSync(path.join(temp, 'gh-aw'));
+        expect(() => applyActionsDefaults({ runnerTopology: 'arc-dind' }, {
+          runtimeDirectory: 'gh-aw', arcDindChroot: true,
+        })).toThrow('Actions runtime bin directory');
+        fs.mkdirSync(path.join(temp, 'gh-aw', 'bin'));
         fs.symlinkSync(os.tmpdir(), path.join(temp, 'gh-aw', 'home'));
         expect(() => applyActionsDefaults({ runnerTopology: 'arc-dind' }, {
           runtimeDirectory: 'gh-aw', arcDindChroot: true,
@@ -51,6 +64,8 @@ describe('runner.actions', () => {
     });
     try {
       fs.mkdirSync(runtime);
+      fs.mkdirSync(path.join(runtime, 'bin'));
+      fs.mkdirSync(path.join(runtime, 'home'));
       const explicit = {
         runnerTopology: 'arc-dind', containerWorkdir: '/work', runnerToolCachePath: temp,
         chrootBinariesSourcePath: '/custom', chrootIdentityHome: '/home/custom', chrootIdentityUser: 'custom',
@@ -62,7 +77,12 @@ describe('runner.actions', () => {
       }, () => {
         const options = { ...explicit };
         applyActionsDefaults(options, actions);
-        expect(options).toEqual({ ...explicit, chrootIdentityUid: '1001', chrootIdentityGid: '1002' });
+        expect(options).toEqual({
+          ...explicit,
+          chrootRuntimeHome: path.join(runtime, 'home'),
+          chrootIdentityUid: '1001',
+          chrootIdentityGid: '1002',
+        });
         process.env.SUDO_UID = '0';
         expect(() => applyActionsDefaults({ ...explicit }, actions)).toThrow('non-root');
       });

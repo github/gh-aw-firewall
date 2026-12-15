@@ -1076,6 +1076,41 @@ else
   fail "run_agent_with_token_protection() does not repair gh-aw handoff permissions after failures and signals"
 fi
 
+run_chroot_requested_gid_fixture() {
+  local tmp_dir host_root fixture_entrypoint result=0
+  tmp_dir="$(mktemp -d)"
+  host_root="${tmp_dir}/host-root"
+  fixture_entrypoint="${tmp_dir}/entrypoint-fixture.sh"
+  mkdir -p "${host_root}/etc"
+  printf '%s\n' 'runner:x:3333:1111:Runner:/home/runner:/bin/bash' > "${host_root}/etc/passwd"
+  printf '%s\n' 'old-group:x:1111:' 'requested-group:x:4444:' > "${host_root}/etc/group"
+  printf '%s\n' '127.0.0.1 localhost' > "${host_root}/etc/hosts"
+  printf '%s\n' 'nameserver 127.0.0.1' > "${host_root}/etc/resolv.conf"
+  write_entrypoint_fixture "${fixture_entrypoint}"
+
+  AWF_TEST_HOST_ROOT="${host_root}" AWF_CHROOT_IDENTITY_UID=3333 AWF_CHROOT_IDENTITY_GID=4444 \
+    bash -ec '
+      . "$1"
+      chroot() {
+        [ "$2" = getent ] && [ "$3" = passwd ] || return 1
+        awk -F: -v uid="$4" '"'"'$3 == uid { print; exit }'"'"' "${AWF_TEST_HOST_ROOT}/etc/passwd"
+      }
+      setup_chroot_etc
+      [ "${CAPSH_IDENTITY_ARGS[0]}" = "--gid=4444" ]
+      [ "${CAPSH_IDENTITY_ARGS[1]}" = "--uid=3333" ]
+      [ "${CAPSH_IDENTITY_ARGS[2]}" = "--groups=4444" ]
+    ' _ "${fixture_entrypoint}" > "${tmp_dir}/log" 2>&1 || result=$?
+  if [ "${result}" -ne 0 ]; then cat "${tmp_dir}/log"; fi
+  rm -rf "${tmp_dir}"
+  return "${result}"
+}
+
+if run_chroot_requested_gid_fixture; then
+  pass "setup_chroot_etc() honors the requested GID when the UID already exists"
+else
+  fail "setup_chroot_etc() ignores the requested GID when the UID already exists"
+fi
+
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"
 

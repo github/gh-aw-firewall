@@ -3,8 +3,6 @@ import { getSafeHostGid, getSafeHostUid } from '../../host-env';
 import { getRealUserHome } from '../../host-identity';
 import { logger } from '../../logger';
 import { WrapperConfig } from '../../types';
-import { FOUNDRY_ENV } from '../../api-proxy-env-constants';
-import { readEnvFile } from '../../github-env';
 import { applyHostPathPrefixToVolumes, isSharedDockerHostPathPrefix } from '../host-path-prefix';
 import { buildCredentialHidingOverlays, pruneUnmountableCredentialOverlays } from './credential-hiding';
 import { buildExposedHomeSecretOverlays } from './exposed-home-secrets';
@@ -126,13 +124,8 @@ export function buildAgentVolumes(params: AgentVolumesParams): string[] {
     ]),
   );
   const localSourceResolver = createLocalSourceResolver(runnerSourceRoots, config.dockerHostPathPrefix);
-  const envFileValues = config.enableApiProxy && config.envFile ? readEnvFile(config.envFile) : {};
-  const foundryEnvFile = [FOUNDRY_ENV.KEY, FOUNDRY_ENV.ENTRA_TOKEN]
-    .some((key) => Object.prototype.hasOwnProperty.call(envFileValues, key))
-    ? config.envFile
-    : undefined;
   const credentialOverlays = buildCredentialHidingOverlays(
-    effectiveHome, agentVolumes, localSourceResolver, process.env, foundryEnvFile,
+    effectiveHome, agentVolumes, localSourceResolver, process.env, config.envFile,
   );
   const runnerHome = getRealUserHome();
   credentialOverlays.push(...buildExposedHomeSecretOverlays(

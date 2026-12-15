@@ -1,3 +1,4 @@
+import * as path from 'path';
 import { WrapperConfig } from '../types';
 import { LogPaths } from '../log-paths';
 import { logger } from '../logger';
@@ -91,6 +92,12 @@ export function filterAgentVolumesForSysroot(
   const normalizedWorkDirPrefix = prefixedHostPath(config.workDir).replace(/\/+$/, '');
   const prefixedEffectiveHome = prefixedHostPath(effectiveHome);
   const hostHomeMountPrefix = `/host${effectiveHome}`;
+  const toolCacheSource = config.runnerToolCachePath
+    ? prefixedHostPath(config.runnerToolCachePath).replace(/\/+$/, '') || '/'
+    : undefined;
+  const toolCacheTarget = config.runnerToolCachePath
+    ? `/host${path.resolve(config.runnerToolCachePath).replace(/\/+$/, '')}`
+    : undefined;
   // Source:target pairs of explicitly supplied `--mount` specs.  Their sources
   // are chosen by the caller (the gh-aw compiler or the user), who asserts the
   // Docker daemon can resolve them, so they must survive the sysroot filter even
@@ -109,6 +116,7 @@ export function filterAgentVolumesForSysroot(
     if (parts.length < 2) return true; // Keep malformed entries unchanged
     const source = parts[0];
     const target = parts[1];
+    const mode = parts[2] ?? '';
 
     // Drop sysroot-shadowed targets (system binaries provided by volume)
     if (sysrootShadowedTargets.has(target)) return false;
@@ -135,6 +143,8 @@ export function filterAgentVolumesForSysroot(
       source.startsWith(prefixedEffectiveHome) &&
       target.startsWith(hostHomeMountPrefix) &&
       !explicitMountSpecs.has(mountSpecKey(source, target)) &&
+      !(source.replace(/\/+$/, '') === toolCacheSource && target.replace(/\/+$/, '') === toolCacheTarget &&
+        mode.split(',').includes('ro')) &&
       !isProtectedCustomDescendant(source, target, parts[2])
     ) {
       const normalizedSource = source.replace(/\/+$/, '') || '/';

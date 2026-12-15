@@ -8,6 +8,14 @@ import { parseOperatorId } from '../sudo-identity';
 
 type ActionsDefaults = NonNullable<NonNullable<AwfFileConfig['runner']>['actions']>;
 
+export function assertRuntimeDirectoryDoesNotOverlapHandoff(runtime: string): void {
+  const handoff = '/host/tmp/gh-aw';
+  const runtimeTarget = `/host${runtime}`;
+  if (runtimeTarget === handoff || runtimeTarget.startsWith(`${handoff}/`) || handoff.startsWith(`${runtimeTarget}/`)) {
+    throw new Error('runner.actions.runtimeDirectory must not overlap the writable /tmp/gh-aw handoff');
+  }
+}
+
 function directory(name: string, value: string | undefined): string {
   if (value && value.trim() === value && path.isAbsolute(value) && !/[:$\p{Cc}]/u.test(value)) {
     const dir = value.replace(/\/+$/, '');
@@ -49,6 +57,7 @@ export function applyActionsDefaults(options: Record<string, unknown>, actions: 
 
   const temp = directory('RUNNER_TEMP', process.env.RUNNER_TEMP);
   const runtime = directory('runner.actions.runtimeDirectory', path.join(temp, actions.runtimeDirectory));
+  assertRuntimeDirectoryDoesNotOverlapHandoff(runtime);
   const mounts = (options.mount as string[] | undefined) ?? [];
   const parsed = parseVolumeMounts(mounts);
   if (!parsed.success) throw new Error(parsed.reason);
@@ -59,13 +68,18 @@ export function applyActionsDefaults(options: Record<string, unknown>, actions: 
   if (!explicit) options.mount = [...mounts, `${runtime}:/host${runtime}:ro`];
 
   if (actions.arcDindChroot && options.runnerTopology === 'arc-dind') {
-    options.chrootBinariesSourcePath ??= runtime;
-    if (options.chrootIdentityHome === undefined) {
-      const home = path.join(runtime, 'home');
-      const entry = fs.lstatSync(home, { throwIfNoEntry: false });
-      if (entry && !entry.isDirectory()) throw new Error('Actions runtime home must be a directory, not a file or symlink');
-      options.chrootIdentityHome = home;
+    const runtimeBin = directory('Actions runtime bin directory', path.join(runtime, 'bin'));
+    const runtimeHome = path.join(runtime, 'home');
+    const runtimeHomeEntry = fs.lstatSync(runtimeHome, { throwIfNoEntry: false });
+    if (runtimeHomeEntry && !runtimeHomeEntry.isDirectory()) {
+      throw new Error('Actions runtime home must be a directory, not a file or symlink');
     }
     applyIdentity(options);
+    if (!runtimeHomeEntry) fs.mkdirSync(runtimeHome, { mode: 0o700 });
+    options.chrootBinariesSourcePath ??= runtimeBin;
+    options.chrootRuntimeHome ??= runtimeHome;
+    if (options.chrootIdentityHome === undefined) {
+      options.chrootIdentityHome = runtimeHome;
+    }
   }
 }

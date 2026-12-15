@@ -49,6 +49,8 @@ describe('Actions launch defaults', () => {
     jest.spyOn(jest.requireActual<typeof os>('os'), 'userInfo').mockReturnValue(caller);
     try {
       for (const dir of [runtime, workspace, cache]) fs.mkdirSync(dir);
+      fs.mkdirSync(path.join(runtime, 'bin'));
+      fs.mkdirSync(path.join(runtime, 'home'));
       fs.writeFileSync(configPath, raw);
       withEnv({
         RUNNER_TEMP: temp, GITHUB_WORKSPACE: workspace, RUNNER_TOOL_CACHE: cache,
@@ -64,7 +66,7 @@ describe('Actions launch defaults', () => {
           containerWorkDir: workspace,
           runnerToolCachePath: undefined,
           volumeMounts: [`${runtime}:${runtime}:ro`, `${cache}:${cache}:ro`],
-          chrootBinariesSourcePath: arc ? runtime : undefined,
+          chrootBinariesSourcePath: arc ? path.join(runtime, 'bin') : undefined,
           chrootIdentity: arc ? { user: 'runner', uid: 1234, gid: 1235, home: `${runtime}/home` } : undefined,
         }, mockNetworkConfig).services.agent;
         expect(agent.environment).toEqual(explicit.environment);
@@ -74,12 +76,33 @@ describe('Actions launch defaults', () => {
         expect(agent.volumes).toEqual(expect.arrayContaining([
           `${workspace}:/host${workspace}:rw`, `${runtime}:/host${runtime}:ro`, `${cache}:/host${cache}:ro`,
         ]));
-        expect(agent.volumes?.includes(`${runtime}:/host/tmp/awf-runner-bin:ro`)).toBe(arc);
+        expect(agent.volumes?.includes(`${path.join(runtime, 'bin')}:/host/tmp/awf-runner-bin:ro`)).toBe(arc);
+        if (arc) {
+          expect(agent.tmpfs).toContain(`/host${runtime}/home:rw,exec,nosuid,nodev,size=1g,uid=1234,gid=1235,mode=0700`);
+        } else {
+          expect(agent.tmpfs).not.toContain(`/host${runtime}/home:rw,exec,nosuid,nodev,size=1g`);
+        }
         expect(fs.readFileSync(configPath, 'utf8')).toBe(raw);
       });
     } finally {
       fs.rmSync(temp, { recursive: true, force: true });
     }
+  });
+
+  it('keeps the derived runtime home private when an explicit identity home overrides it', () => {
+    const config: WrapperConfig = {
+      ...mockConfig,
+      runnerTopology: 'arc-dind',
+      chrootRuntimeHome: '/runner/runtime/home',
+      chrootIdentity: { home: '/home/custom', uid: 1234, gid: 1235 },
+    };
+
+    const agent = generateDockerCompose(config, mockNetworkConfig).services.agent;
+
+    expect(agent.tmpfs).toContain(
+      '/host/runner/runtime/home:rw,exec,nosuid,nodev,size=1g,uid=1234,gid=1235,mode=0700',
+    );
+    expect(agent.tmpfs).not.toContain('/host/home/custom:rw,exec,nosuid,nodev,size=1g,uid=1234,gid=1235,mode=0700');
   });
 });
 

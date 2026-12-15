@@ -170,8 +170,13 @@ setup_chroot_etc() {
       echo "[entrypoint][WARN] Proceeding with numeric UID/GID fallback (${HOST_USER_UID}:${HOST_USER_GID})"
     fi
   else
-    CAPSH_IDENTITY_ARGS=("--user=${HOST_USER}")
-    echo "[entrypoint] Running as host user: ${HOST_USER} (UID: ${HOST_USER_UID})"
+    if [ -n "${AWF_CHROOT_IDENTITY_GID:-}" ]; then
+      CAPSH_IDENTITY_ARGS=("--gid=${HOST_USER_GID}" "--uid=${HOST_USER_UID}" "--groups=${HOST_USER_GID}")
+      echo "[entrypoint] Running as host user: ${HOST_USER} (UID: ${HOST_USER_UID}, GID: ${HOST_USER_GID})"
+    else
+      CAPSH_IDENTITY_ARGS=("--user=${HOST_USER}")
+      echo "[entrypoint] Running as host user: ${HOST_USER} (UID: ${HOST_USER_UID})"
+    fi
   fi
 
   if [ -z "${CHROOT_USER_OVERRIDE}" ] && [ -n "${HOST_USER}" ]; then
