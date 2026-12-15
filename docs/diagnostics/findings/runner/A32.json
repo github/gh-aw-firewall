@@ -2,7 +2,7 @@
   "$schema": "../../schema.json",
   "id": "A32",
   "boundary": "runner",
-  "title": "ARC/DinD launch aborts validating opt-in runner.actions defaults",
+  "title": "Launch aborts validating opt-in runner.actions defaults",
   "symptoms": [
     "runner.actions.arcDindChroot requires a non-root invoking user, UID and GID",
     "runner.actions.runtimeDirectory must name an existing, absolute, non-root directory without symlinks",
@@ -15,17 +15,17 @@
     "The opt-in runner.actions block selects workspaceAsWorkdir, requireToolCache, runtimeDirectory or arcDindChroot. Directory errors can also name GITHUB_WORKSPACE, RUNNER_TOOL_CACHE or RUNNER_TEMP.",
     "arcDindChroot requires runtimeDirectory. Identity discovery runs only with runner.topology: arc-dind, not from a TCP DOCKER_HOST alone."
   ],
-  "affects": { "runner": "arc-dind", "runtime": "chroot", "provider": "any", "authMode": "any" },
+  "affects": { "runner": "any", "runtime": "any", "provider": "any", "authMode": "any" },
   "versions": { "introduced": "unknown", "fixed": "unknown" },
   "status": "workaround",
-  "rootCause": "AWF validates selected paths and the invoking identity before launch. The runtime must be an existing canonical child of RUNNER_TEMP without symlinks, colons, $ or control characters. An existing runtime home must be a real directory.",
+  "rootCause": "AWF requires a Compose agent and validates selected paths before launch. A configured runtime directory must be an existing canonical child of RUNNER_TEMP without symlinks, colons, $ or control characters. With arcDindChroot on ARC/DinD, AWF also validates the invoking identity, runtime bin and any existing runtime home.",
   "probe": {
     "command": "test -d \"$RUNNER_TEMP/gh-aw/bin\" && test ! -L \"$RUNNER_TEMP/gh-aw\" && id -u",
-    "expect": "For runtimeDirectory: gh-aw, run before sudo. Expect an existing bin directory, a non-symlink gh-aw and a non-zero UID. This does not check every path component or the sudo identity. Do not print environment files or the process environment.",
+    "expect": "For runtimeDirectory: gh-aw with arcDindChroot on ARC/DinD, run before sudo. Expect an existing bin directory, a non-symlink gh-aw and a non-zero UID. This does not check every path component or the sudo identity. Do not print environment files or the process environment.",
     "readOnly": true,
     "secretSafe": true
   },
-  "action": "Prepare $RUNNER_TEMP/gh-aw with bin outside /tmp/gh-aw. Set runner.topology: arc-dind explicitly. Invoke from a non-root account and preserve SUDO_USER, SUDO_UID and SUDO_GID under sudo. Share workspace, runtime and tool cache with the Docker daemon, using container.dockerHostPathPrefix if needed.",
+  "action": "Use a Compose agent or remove runner.actions for a non-Compose runtime. Correct only the selected directory defaults; for runtimeDirectory: gh-aw, prepare $RUNNER_TEMP/gh-aw outside /tmp/gh-aw. For arcDindChroot on ARC/DinD, set runner.topology: arc-dind explicitly, provide bin, invoke from a non-root account and preserve SUDO_USER, SUDO_UID and SUDO_GID under sudo. Share selected paths with the Docker daemon, using container.dockerHostPathPrefix if needed.",
   "references": [
     { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/13277" },
     { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/13257" },

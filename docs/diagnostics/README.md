@@ -284,7 +284,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | A29 | runner | ARC/DinD api-proxy token-usage log not found at /tmp/gh-aw | workaround | [`findings/runner/A29.json`](./findings/runner/A29.json) |
 | A30 | runner | ARC/DinD startup aborts on an optional NODE_EXTRA_CA_CERTS path not staged in the chroot | fixed | [`findings/runner/A30.json`](./findings/runner/A30.json) |
 | A31 | runner | Host TMPDIR discarded by --env-all can redirect Copilot session state outside /tmp/gh-aw on ARC/DinD | fixed | [`findings/runner/A31.json`](./findings/runner/A31.json) |
-| A32 | runner | ARC/DinD launch aborts validating opt-in runner.actions defaults | workaround | [`findings/runner/A32.json`](./findings/runner/A32.json) |
+| A32 | runner | Launch aborts validating opt-in runner.actions defaults | workaround | [`findings/runner/A32.json`](./findings/runner/A32.json) |
 | A4 | runner | capsh, /bin/bash, or node missing inside the DinD chroot | workaround | [`findings/runner/A4.json`](./findings/runner/A4.json) |
 | B36 | runner | setup-uv paths under RUNNER_TEMP are unwritable with --env-all | fixed | [`findings/runner/B36.json`](./findings/runner/B36.json) |
 | B37 | runner | No-sudo self-hosted VM blocked by gh-aw compiler and setup commands | unresolved | [`findings/runner/B37.json`](./findings/runner/B37.json) |
@@ -386,7 +386,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | Self-hosted Cloud Hypervisor requires a local Docker Unix socket without DOCKER_CONTEXT | D17 | runner | workaround |
 | Self-hosted NVX requires a rootful Docker Engine without userns-remap and with valid security options | D17 | runner | workaround |
 | Self-hosted Cloud Hypervisor requires enabled Landlock | D17 | runner | workaround |
-| Shared runner/daemon filesystem probe is inconclusive and startup fails | D17 | runner | workaround |
+| Self-hosted microVM runtimes could not verify the shared runner/Docker filesystem | D17 | runner | workaround |
 | OCI runtime create failed | RT-001 | runtime | needs-evidence |
 | unknown capability reported by the container runtime at start | RT-001 | runtime | needs-evidence |
 | unsupported mount reported by the container runtime at start | RT-001 | runtime | needs-evidence |

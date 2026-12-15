@@ -54,7 +54,7 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 | Self-hosted Cloud Hypervisor requires a local Docker Unix socket without DOCKER_CONTEXT | D17 | runner | workaround |
 | Self-hosted NVX requires a rootful Docker Engine without userns-remap and with valid security options | D17 | runner | workaround |
 | Self-hosted Cloud Hypervisor requires enabled Landlock | D17 | runner | workaround |
-| Shared runner/daemon filesystem probe is inconclusive and startup fails | D17 | runner | workaround |
+| Self-hosted microVM runtimes could not verify the shared runner/Docker filesystem | D17 | runner | workaround |
 | OCI runtime create failed | RT-001 | runtime | needs-evidence |
 | unknown capability reported by the container runtime at start | RT-001 | runtime | needs-evidence |
 | unsupported mount reported by the container runtime at start | RT-001 | runtime | needs-evidence |
@@ -240,16 +240,16 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 - **Provenance:** issue: Closed: make the host TMPDIR fallback visible (https://github.com/github/gh-aw-firewall/issues/12203) · issue: Closed: Copilot session-state permission failures (https://github.com/github/gh-aw-firewall/issues/12194) · pull-request: Warn when inherited host TMPDIR is discarded (https://github.com/github/gh-aw-firewall/pull/12227) · pull-request: Test-only TMPDIR forwarding coverage (https://github.com/github/gh-aw-firewall/pull/12210) · code: src/services/agent-environment/environment-builder.ts · test: src/services/agent-environment/environment-builder.test.ts
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
 
-### A32 — ARC/DinD launch aborts validating opt-in runner.actions defaults
+### A32 — Launch aborts validating opt-in runner.actions defaults
 
 - **Boundary:** runner · **Status:** workaround
-- **Affects:** runner=arc-dind, runtime=chroot, provider=any, auth=any
+- **Affects:** runner=any, runtime=any, provider=any, auth=any
 - **Versions:** introduced=unknown, fixed=unknown
 - **Symptoms:** runner.actions.arcDindChroot requires a non-root invoking user, UID and GID · runner.actions.runtimeDirectory must name an existing, absolute, non-root directory without symlinks · Actions runtime bin directory must name an existing, absolute, non-root directory without symlinks · runner.actions.runtimeDirectory must not overlap the writable /tmp/gh-aw handoff · Actions runtime home must be a directory, not a file or symlink · runner.actions requires a Compose agent
 - **Discriminating conditions:** The opt-in runner.actions block selects workspaceAsWorkdir, requireToolCache, runtimeDirectory or arcDindChroot. Directory errors can also name GITHUB_WORKSPACE, RUNNER_TOOL_CACHE or RUNNER_TEMP. · arcDindChroot requires runtimeDirectory. Identity discovery runs only with runner.topology: arc-dind, not from a TCP DOCKER_HOST alone.
-- **Root cause:** AWF validates selected paths and the invoking identity before launch. The runtime must be an existing canonical child of RUNNER_TEMP without symlinks, colons, $ or control characters. An existing runtime home must be a real directory.
-- **Safe probe:** `test -d "$RUNNER_TEMP/gh-aw/bin" && test ! -L "$RUNNER_TEMP/gh-aw" && id -u` → For runtimeDirectory: gh-aw, run before sudo. Expect an existing bin directory, a non-symlink gh-aw and a non-zero UID. This does not check every path component or the sudo identity. Do not print environment files or the process environment.
-- **Action:** Prepare $RUNNER_TEMP/gh-aw with bin outside /tmp/gh-aw. Set runner.topology: arc-dind explicitly. Invoke from a non-root account and preserve SUDO_USER, SUDO_UID and SUDO_GID under sudo. Share workspace, runtime and tool cache with the Docker daemon, using container.dockerHostPathPrefix if needed.
+- **Root cause:** AWF requires a Compose agent and validates selected paths before launch. A configured runtime directory must be an existing canonical child of RUNNER_TEMP without symlinks, colons, $ or control characters. With arcDindChroot on ARC/DinD, AWF also validates the invoking identity, runtime bin and any existing runtime home.
+- **Safe probe:** `test -d "$RUNNER_TEMP/gh-aw/bin" && test ! -L "$RUNNER_TEMP/gh-aw" && id -u` → For runtimeDirectory: gh-aw with arcDindChroot on ARC/DinD, run before sudo. Expect an existing bin directory, a non-symlink gh-aw and a non-zero UID. This does not check every path component or the sudo identity. Do not print environment files or the process environment.
+- **Action:** Use a Compose agent or remove runner.actions for a non-Compose runtime. Correct only the selected directory defaults; for runtimeDirectory: gh-aw, prepare $RUNNER_TEMP/gh-aw outside /tmp/gh-aw. For arcDindChroot on ARC/DinD, set runner.topology: arc-dind explicitly, provide bin, invoke from a non-root account and preserve SUDO_USER, SUDO_UID and SUDO_GID under sudo. Share selected paths with the Docker daemon, using container.dockerHostPathPrefix if needed.
 - **Related:** A4, A28
 - **Provenance:** pull-request: https://github.com/github/gh-aw-firewall/pull/13277 · issue: https://github.com/github/gh-aw-firewall/issues/13257 · doc: Actions launch defaults (docs/arc-dind.md) · code: src/commands/actions-defaults.ts · test: src/commands/actions-defaults.test.ts · test: src/compose-generator-arc-dind.test.ts
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
@@ -339,7 +339,7 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 - **Boundary:** runner · **Status:** workaround
 - **Affects:** runner=self-hosted, runtime=cloud-hypervisor|nvx, provider=any, auth=any
 - **Versions:** introduced=unknown, fixed=unknown
-- **Symptoms:** Self-hosted Cloud Hypervisor requires Ubuntu 24.04 · Self-hosted NVX requires Ubuntu 24.04 · Self-hosted NVX requires cgroup v2 CPU, memory, and PID controllers · /dev/kvm or /dev/net/tun must be a character device or cannot be opened · Self-hosted Cloud Hypervisor requires a local Docker Unix socket without DOCKER_CONTEXT · Self-hosted NVX requires a rootful Docker Engine without userns-remap and with valid security options · Self-hosted Cloud Hypervisor requires enabled Landlock · Shared runner/daemon filesystem probe is inconclusive and startup fails
+- **Symptoms:** Self-hosted Cloud Hypervisor requires Ubuntu 24.04 · Self-hosted NVX requires Ubuntu 24.04 · Self-hosted NVX requires cgroup v2 CPU, memory, and PID controllers · /dev/kvm or /dev/net/tun must be a character device or cannot be opened · Self-hosted Cloud Hypervisor requires a local Docker Unix socket without DOCKER_CONTEXT · Self-hosted NVX requires a rootful Docker Engine without userns-remap and with valid security options · Self-hosted Cloud Hypervisor requires enabled Landlock · Self-hosted microVM runtimes could not verify the shared runner/Docker filesystem
 - **Discriminating conditions:** GITHUB_ACTIONS=true and RUNNER_ENVIRONMENT=self-hosted with --container-runtime cloud-hypervisor or nvx. · --cloud-hypervisor-self-hosted only makes the self-hosted profile mandatory.
 - **Root cause:** The host failed selfHostedHostChecks(), assertRootfulDockerSecurityOptions() or a runtime requirement (Landlock for Cloud Hypervisor, seccomp kill_process for NVX). Both runtimes fail closed without Docker fallback. Containerized and ARC/DinD runners are outside the target profile.
 - **Safe probe:** `test -c /dev/kvm && test -c /dev/net/tun && docker info --format '{{json .SecurityOptions}}'` → Both devices are character devices and security options contain neither name=rootless nor name=userns. Failure is inconclusive; success does not prove device access, Ubuntu 24.04, cgroups, Landlock, seccomp or a shared filesystem.

@@ -11,7 +11,7 @@
     "Self-hosted Cloud Hypervisor requires a local Docker Unix socket without DOCKER_CONTEXT",
     "Self-hosted NVX requires a rootful Docker Engine without userns-remap and with valid security options",
     "Self-hosted Cloud Hypervisor requires enabled Landlock",
-    "Shared runner/daemon filesystem probe is inconclusive and startup fails"
+    "Self-hosted microVM runtimes could not verify the shared runner/Docker filesystem"
   ],
   "conditions": [
     "GITHUB_ACTIONS=true and RUNNER_ENVIRONMENT=self-hosted with --container-runtime cloud-hypervisor or nvx.",

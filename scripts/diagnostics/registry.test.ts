@@ -607,6 +607,38 @@ describe('diagnosis routing fixtures', () => {
       expected: 'A32',
     },
     {
+      name: 'Actions defaults reject non-Compose Cloud Hypervisor',
+      query: {
+        text: 'runner.actions requires a Compose agent',
+        boundary: 'runner', runner: 'self-hosted', runtime: 'cloud-hypervisor',
+      },
+      expected: 'A32',
+    },
+    {
+      name: 'Actions workspace validation on a non-ARC runner',
+      query: {
+        text: 'GITHUB_WORKSPACE must name an existing, absolute, non-root directory without symlinks',
+        boundary: 'runner', runner: 'self-hosted', runtime: 'runc',
+      },
+      expected: 'A32',
+    },
+    {
+      name: 'Actions runtime directory validation on a non-ARC runner',
+      query: {
+        text: 'runner.actions.runtimeDirectory must not overlap the writable /tmp/gh-aw handoff',
+        boundary: 'runner', runner: 'github-hosted', runtime: 'gvisor',
+      },
+      expected: 'A32',
+    },
+    {
+      name: 'self-hosted microVM inconclusive filesystem probe without topology hints',
+      query: {
+        text: 'Self-hosted microVM runtimes could not verify the shared runner/Docker filesystem',
+        boundary: 'runner',
+      },
+      expected: 'D17',
+    },
+    {
       name: 'self-hosted Cloud Hypervisor Landlock preflight',
       query: {
         text: 'Self-hosted Cloud Hypervisor requires enabled Landlock',
