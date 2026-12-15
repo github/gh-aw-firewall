@@ -2,13 +2,11 @@ import fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-  clearAgentRuntimeOutcome,
   clearAgentRuntimeOutcomeDiscovery,
   createAgentRuntimeOutcomeFinalizer,
   ensureAgentRuntimeStartMarker,
-  isAgentRuntimeOutcomeProtected,
-  writeAgentRuntimeOutcome,
 } from './agent-runtime-start';
+import { isAgentRuntimeOutcomeProtected } from './agent-runtime/outcome-protection';
 import { logger } from './logger';
 
 describe('agent runtime start marker', () => {
@@ -128,24 +126,32 @@ describe('agent runtime start marker', () => {
   });
 
   describe('agent runtime outcome record', () => {
+    beforeEach(() => {
+      jest.replaceProperty(process, 'env', { ...process.env });
+      delete process.env.GITHUB_ENV;
+    });
+
+    it('exposes the finalizer without the low-level outcome helpers', () => {
+      const runtime = jest.requireActual<typeof import('./agent-runtime-start')>('./agent-runtime-start');
+      expect(runtime.createAgentRuntimeOutcomeFinalizer).toBe(createAgentRuntimeOutcomeFinalizer);
+      expect(runtime).not.toHaveProperty('isAgentRuntimeOutcomeProtected');
+      expect(runtime).not.toHaveProperty('clearAgentRuntimeOutcome');
+      expect(runtime).not.toHaveProperty('writeAgentRuntimeOutcome');
+    });
+
     it.each([
       { outcome: 'exited' as const, exitCode: 0, agentTimeoutMinutes: 20 },
       { outcome: 'timed_out' as const, exitCode: 124, agentTimeoutMinutes: 20 },
       { outcome: 'cancelled' as const, exitCode: 143, agentTimeoutMinutes: undefined },
     ])('writes $outcome outcome with invocationId and optional timeout', ({ outcome, exitCode, agentTimeoutMinutes }) => {
       const proxyLogsDir = path.join(workDir, 'external-logs');
-      const record = writeAgentRuntimeOutcome({
-        workDir,
-        proxyLogsDir,
-        invocationId: 'inv-123',
-        outcome,
-        exitCode,
-        agentTimeoutMinutes,
-      });
+      const finalizer = createAgentRuntimeOutcomeFinalizer(
+        { workDir, proxyLogsDir, agentTimeout: agentTimeoutMinutes }, 'inv-123',
+      );
+      expect(finalizer.finalize(outcome, exitCode)).toBe(true);
       const outcomePath = path.join(proxyLogsDir, 'api-proxy-logs', 'agent-runtime', 'host-outcome.json');
       const parsed = JSON.parse(fs.readFileSync(outcomePath, 'utf8'));
 
-      expect(record).toEqual(parsed);
       expect(parsed).toMatchObject({
         schemaVersion: 1,
         invocationId: 'inv-123',
@@ -166,20 +172,17 @@ describe('agent runtime start marker', () => {
       const proxyLogsDir = path.join(workDir, 'external-logs');
       const outcomePath = path.join(proxyLogsDir, 'api-proxy-logs', 'agent-runtime', 'host-outcome.json');
 
-      expect(clearAgentRuntimeOutcome(workDir, proxyLogsDir)).toBe(true);
+      const warn = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+      const config = { workDir, proxyLogsDir, agentTimeout: 15 };
+      const first = createAgentRuntimeOutcomeFinalizer(config, 'inv-first');
+      first.clearPrior();
       expect(fs.existsSync(path.dirname(outcomePath))).toBe(false);
 
-      expect(writeAgentRuntimeOutcome({
-        workDir,
-        proxyLogsDir,
-        invocationId: 'inv-first',
-        outcome: 'timed_out',
-        exitCode: 124,
-        agentTimeoutMinutes: 15,
-      })).toBeDefined();
+      expect(first.finalize('timed_out', 124)).toBe(true);
       expect(fs.existsSync(outcomePath)).toBe(true);
 
-      expect(clearAgentRuntimeOutcome(workDir, proxyLogsDir)).toBe(true);
+      createAgentRuntimeOutcomeFinalizer(config, 'inv-second').clearPrior();
+      expect(warn).not.toHaveBeenCalled();
       expect(fs.existsSync(outcomePath)).toBe(false);
     });
 
@@ -192,14 +195,11 @@ describe('agent runtime start marker', () => {
       fs.writeFileSync(targetFile, 'protected');
       fs.symlinkSync(targetDir, path.join(logDir, 'agent-runtime'));
 
-      expect(clearAgentRuntimeOutcome(workDir)).toBe(false);
-      expect(writeAgentRuntimeOutcome({
-        workDir,
-        invocationId: 'inv-sym',
-        outcome: 'timed_out',
-        exitCode: 124,
-        agentTimeoutMinutes: 5,
-      })).toBeUndefined();
+      const warn = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+      const sym = createAgentRuntimeOutcomeFinalizer({ workDir, agentTimeout: 5 }, 'inv-sym');
+      sym.clearPrior();
+      expect(warn).toHaveBeenCalledWith('Could not clear prior host runtime outcome record');
+      expect(sym.finalize('timed_out', 124)).toBe(false);
       expect(fs.readFileSync(targetFile, 'utf8')).toBe('protected');
 
       // Replace symlink dir with a real dir containing a symlinked outcome file.
@@ -208,23 +208,17 @@ describe('agent runtime start marker', () => {
       fs.mkdirSync(markerDir, { mode: 0o700 });
       fs.symlinkSync(targetFile, path.join(markerDir, 'host-outcome.json'));
 
-      expect(writeAgentRuntimeOutcome({
-        workDir,
-        invocationId: 'inv-real',
-        outcome: 'exited',
-        exitCode: 0,
-      })).toBeDefined();
+      const real = createAgentRuntimeOutcomeFinalizer({ workDir }, 'inv-real');
+      expect(real.finalize('exited', 0)).toBe(true);
       expect(fs.readFileSync(targetFile, 'utf8')).toBe('protected');
 
       // Refuse directory owned by another user.
       jest.spyOn(process, 'geteuid').mockReturnValue((process.geteuid?.() ?? 0) + 1);
-      expect(clearAgentRuntimeOutcome(workDir)).toBe(false);
-      expect(writeAgentRuntimeOutcome({
-        workDir,
-        invocationId: 'inv-other-user',
-        outcome: 'cancelled',
-        exitCode: 143,
-      })).toBeUndefined();
+      warn.mockClear();
+      const otherUser = createAgentRuntimeOutcomeFinalizer({ workDir }, 'inv-other-user');
+      otherUser.clearPrior();
+      expect(warn).toHaveBeenCalledWith('Could not clear prior host runtime outcome record');
+      expect(otherUser.finalize('cancelled', 143)).toBe(false);
       expect(JSON.parse(fs.readFileSync(path.join(markerDir, 'host-outcome.json'), 'utf8')).invocationId)
         .toBe('inv-real');
     });
@@ -290,13 +284,11 @@ describe('agent runtime start marker', () => {
 
         fs.symlinkSync(otherTree, path.join(workDir, 'api-proxy-logs'));
 
-        expect(clearAgentRuntimeOutcome(workDir)).toBe(false);
-        expect(writeAgentRuntimeOutcome({
-          workDir,
-          invocationId: 'inv-parent-symlink',
-          outcome: 'cancelled',
-          exitCode: 143,
-        })).toBeUndefined();
+        const warn = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+        const finalizer = createAgentRuntimeOutcomeFinalizer({ workDir }, 'inv-parent-symlink');
+        finalizer.clearPrior();
+        expect(warn).toHaveBeenCalledWith('Could not clear prior host runtime outcome record');
+        expect(finalizer.finalize('cancelled', 143)).toBe(false);
         expect(fs.readFileSync(otherOutcome, 'utf8')).toBe('{"outcome":"timed_out"}\n');
         expect(fs.statSync(otherRuntimeDir).mode & 0o777).toBe(0o755);
       } finally {
@@ -429,12 +421,8 @@ describe('agent runtime start marker', () => {
       try {
         const outcomePath = path.join(workDir, 'api-proxy-logs', 'agent-runtime', 'host-outcome.json');
         // Pre-existing file from another run must not be touched before beginOwnedSession.
-        expect(writeAgentRuntimeOutcome({
-          workDir,
-          invocationId: 'inv-other',
-          outcome: 'exited',
-          exitCode: 0,
-        })).toBeDefined();
+        const other = createAgentRuntimeOutcomeFinalizer({ workDir }, 'inv-other');
+        expect(other.finalize('exited', 0)).toBe(true);
 
         const preLockCancel = createAgentRuntimeOutcomeFinalizer(
           { workDir, agentTimeout: 10 },

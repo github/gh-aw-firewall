@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { isAgentRuntimeOutcomeProtected } from '../agent-runtime-start';
+import { isAgentRuntimeOutcomeProtected } from './outcome-protection';
 
 describe('isAgentRuntimeOutcomeProtected', () => {
   it.each([
