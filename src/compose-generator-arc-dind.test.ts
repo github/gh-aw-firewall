@@ -1,4 +1,7 @@
 import { generateDockerCompose } from './compose-generator';
+import { applyConfigFilePrecedence } from './commands/preflight';
+import { buildConfig } from './commands/build-config';
+import { buildMinimalBuildConfigInput } from './test-helpers/build-config.test-utils';
 import { getRealUserHome } from './host-identity';
 import * as hostIdentity from './host-identity';
 import * as dockerHostStaging from './services/agent-volumes/docker-host-staging';
@@ -30,6 +33,77 @@ beforeEach(() => {
 afterEach(() => {
   jest.restoreAllMocks();
   fs.rmSync(mockConfig.workDir, { recursive: true, force: true });
+});
+
+describe('Actions launch defaults', () => {
+  it.each(['standard', 'arc-dind'])('matches explicit gh-aw launch settings on %s', topology => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'actions-'));
+    const runtime = path.join(temp, 'gh-aw');
+    const workspace = path.join(temp, 'workspace');
+    const cache = path.join(temp, '_tool');
+    const configPath = path.join(temp, 'config.json');
+    const actions = { workspaceAsWorkdir: true, runtimeDirectory: 'gh-aw', arcDindChroot: true, requireToolCache: true };
+    const raw = JSON.stringify({ runner: { topology, actions } });
+    const arc = topology === 'arc-dind';
+    const caller = { username: 'runner', uid: 1234, gid: 1235, homedir: '/home/runner', shell: '/bin/bash' };
+    jest.spyOn(jest.requireActual<typeof os>('os'), 'userInfo').mockReturnValue(caller);
+    try {
+      for (const dir of [runtime, workspace, cache]) fs.mkdirSync(dir);
+      fs.mkdirSync(path.join(runtime, 'bin'));
+      fs.mkdirSync(path.join(runtime, 'home'));
+      fs.writeFileSync(configPath, raw);
+      withEnv({
+        RUNNER_TEMP: temp, GITHUB_WORKSPACE: workspace, RUNNER_TOOL_CACHE: cache,
+        DOCKER_HOST: 'tcp://localhost:2375',
+      }, () => {
+        const inputs = buildMinimalBuildConfigInput();
+        const options: typeof inputs.options = { ...inputs.options, config: configPath, workDir: mockConfig.workDir };
+        applyConfigFilePrecedence(options, () => undefined);
+        const config = buildConfig({ ...inputs, options, volumeMounts: options.mount as string[] });
+        const agent = generateDockerCompose(config, mockNetworkConfig).services.agent;
+        const explicit = generateDockerCompose({
+          ...config,
+          containerWorkDir: workspace,
+          runnerToolCachePath: undefined,
+          volumeMounts: [`${runtime}:${runtime}:ro`, `${cache}:${cache}:ro`],
+          chrootBinariesSourcePath: arc ? path.join(runtime, 'bin') : undefined,
+          chrootIdentity: arc ? { user: 'runner', uid: 1234, gid: 1235, home: `${runtime}/home` } : undefined,
+        }, mockNetworkConfig).services.agent;
+        expect(agent.environment).toEqual(explicit.environment);
+        expect(agent.environment?.AWF_WORKDIR).toBe(workspace);
+        const targets = (volumes?: string[]) => volumes?.map(spec => spec.slice(spec.indexOf(':'))).sort();
+        expect(targets(agent.volumes)).toEqual(targets(explicit.volumes));
+        expect(agent.volumes).toEqual(expect.arrayContaining([
+          `${workspace}:/host${workspace}:rw`, `${runtime}:/host${runtime}:ro`, `${cache}:/host${cache}:ro`,
+        ]));
+        expect(agent.volumes?.includes(`${path.join(runtime, 'bin')}:/host/tmp/awf-runner-bin:ro`)).toBe(arc);
+        if (arc) {
+          expect(agent.tmpfs).toContain(`/host${runtime}/home:rw,exec,nosuid,nodev,size=1g,uid=1234,gid=1235,mode=0700`);
+        } else {
+          expect(agent.tmpfs).not.toContain(`/host${runtime}/home:rw,exec,nosuid,nodev,size=1g`);
+        }
+        expect(fs.readFileSync(configPath, 'utf8')).toBe(raw);
+      });
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the derived runtime home private when an explicit identity home overrides it', () => {
+    const config: WrapperConfig = {
+      ...mockConfig,
+      runnerTopology: 'arc-dind',
+      chrootRuntimeHome: '/runner/runtime/home',
+      chrootIdentity: { home: '/home/custom', uid: 1234, gid: 1235 },
+    };
+
+    const agent = generateDockerCompose(config, mockNetworkConfig).services.agent;
+
+    expect(agent.tmpfs).toContain(
+      '/host/runner/runtime/home:rw,exec,nosuid,nodev,size=1g,uid=1234,gid=1235,mode=0700',
+    );
+    expect(agent.tmpfs).not.toContain('/host/home/custom:rw,exec,nosuid,nodev,size=1g,uid=1234,gid=1235,mode=0700');
+  });
 });
 
 describe('generateDockerCompose: ARC/DinD shared-file ownership', () => {

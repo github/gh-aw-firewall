@@ -437,6 +437,7 @@ points, configured limit, and remaining budget.
 - *(no config equivalent)* → `--capture-command-output-max-bytes <bytes>` *(CLI-only; requires `--capture-command-output`; default and maximum 67108864)*
 - `platform.type` → *(config-only; maps to `AWF_PLATFORM_TYPE`)*
 - `runner.topology` → *(config-only; sets runner deployment model — `standard` or `arc-dind`; when `arc-dind`, enables sysroot staging and emits RUNNER_TOOL_CACHE warnings)*
+- `runner.actions` → *(config-only; opt-in Compose launch defaults: `workspaceAsWorkdir`, `runtimeDirectory`, `arcDindChroot`, `requireToolCache`. See the [Actions launch example](arc-dind.md#actions-launch-defaults).)*
 - `runner.sysrootImage` → *(config-only; sysroot init-container image for `arc-dind` topology; defaults to `<container.imageRegistry>/build-tools:<container.imageTag>`, where `container.imageRegistry` defaults to `ghcr.io/github/gh-aw-firewall`)*
 - `enclaves[]` → *(config-only; no CLI equivalent, see §14)*
 - `enclaves[].repos[]` → *(config-only; no CLI equivalent, see §14)*

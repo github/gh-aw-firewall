@@ -62,6 +62,9 @@ function buildAgentSecurityConfig(config: WrapperConfig): any {
       // Executable temporary files are required by compilers and setup tools.
       '/tmp:rw,exec,nosuid,nodev,size=2097152k',
       '/host/tmp:rw,exec,nosuid,nodev,size=2097152k',
+      ...(config.runnerTopology === 'arc-dind' && config.chrootRuntimeHome
+        ? [`/host${config.chrootRuntimeHome}:rw,exec,nosuid,nodev,size=1g,uid=${config.chrootIdentity?.uid ?? getSafeHostUid()},gid=${config.chrootIdentity?.gid ?? getSafeHostGid()},mode=0700`]
+        : []),
       ...dockerSensitiveTmpfs(config.workDir),
       '/host/dev/shm:rw,noexec,nosuid,nodev,size=65536k',
     ],

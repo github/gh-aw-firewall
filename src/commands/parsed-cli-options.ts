@@ -49,6 +49,7 @@ export interface ParsedCliOptions extends Record<string, unknown>, Omit<Partial<
   steeringBudget?: boolean;
   enclaves?: AwfFileConfig['enclaves'];
   chrootIdentityHome?: string;
+  chrootRuntimeHome?: string;
   chrootIdentityUser?: string;
   chrootIdentityUid?: string | number;
   chrootIdentityGid?: string | number;

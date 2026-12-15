@@ -76,7 +76,6 @@ describe('npm audit acceptance', () => {
       }],
     }, currentTime)).toThrow('Unsupported');
   });
-
   it('accepts only the listed tar advisories reached through @yao-pkg/pkg', () => {
     const currentTime = new Date('2026-12-02T00:00:00Z');
     const tarIds = (historicalRootConfig.acceptances as Array<{ package: string; advisory: string }>)

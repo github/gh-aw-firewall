@@ -1686,6 +1686,44 @@
       "description": "Runner topology configuration. Declares the runner deployment model so AWF can activate the correct split-filesystem, sysroot, and network isolation behavior.",
       "additionalProperties": false,
       "properties": {
+        "actions": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "workspaceAsWorkdir": {
+              "type": "boolean",
+              "description": "Default the Compose container workdir to GITHUB_WORKSPACE."
+            },
+            "runtimeDirectory": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]*$",
+              "description": "Mount this single directory under RUNNER_TEMP read-only at the same chroot path."
+            },
+            "arcDindChroot": {
+              "type": "boolean",
+              "description": "On arc-dind, default chroot binaries to the runtime directory and identity to the invoking user with home under that directory."
+            },
+            "requireToolCache": {
+              "type": "boolean",
+              "description": "Require an existing runnerToolCachePath or RUNNER_TOOL_CACHE for the existing read-only cache mount."
+            }
+          },
+          "if": {
+            "required": [
+              "arcDindChroot"
+            ],
+            "properties": {
+              "arcDindChroot": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "runtimeDirectory"
+            ]
+          }
+        },
         "topology": {
           "type": "string",
           "enum": [

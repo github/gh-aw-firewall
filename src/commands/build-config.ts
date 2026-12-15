@@ -142,6 +142,7 @@ export function buildConfig(
     runnerTopology: options.runnerTopology,
     sysrootImage: options.sysrootImage,
     chrootBinariesSourcePath: options.chrootBinariesSourcePath,
+    ...(options.chrootRuntimeHome === undefined ? {} : { chrootRuntimeHome: options.chrootRuntimeHome }),
     chrootIdentity,
     dind,
     cloudHypervisor,

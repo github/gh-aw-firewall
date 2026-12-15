@@ -202,6 +202,9 @@ export interface RuntimeOptions {
     gid?: number;
   };
 
+  /** Private writable overlay hiding the Actions runtime's host-side home directory. */
+  chrootRuntimeHome?: string;
+
   /**
    * Optional host directory of runner-installed binaries to overlay at
    * `/usr/local/bin` inside chroot mode.
