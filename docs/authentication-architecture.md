@@ -11,7 +11,7 @@ All LLM providers use the same credential-isolation architecture. API keys are h
 | Port  | Provider           | Auth header                     |
 |-------|--------------------|---------------------------------|
 | 10000 | OpenAI             | `Authorization: Bearer` (static/Azure OIDC/GCP/OpenAI WIF), `api-key` (Azure BYOK via Copilot), or AWS SigV4 |
-| 10001 | Anthropic (Claude) | `x-api-key` (static) or `Authorization: Bearer` (OIDC/WIF) |
+| 10001 | Anthropic (Claude) | `x-api-key` (static), `Authorization: Bearer` (OIDC/WIF), or AWS SigV4 when `AWF_AUTH_PROVIDER=aws` is bound via `ANTHROPIC_API_TARGET` |
 | 10002 | GitHub Copilot     | `Authorization: Bearer` or `token`, or AWS SigV4 |
 | 10003 | Google Gemini      | `x-goog-api-key` (static) or `Authorization: Bearer` (GCP WIF) |
 | 10004 | Google Vertex AI   | `x-goog-api-key` (static) or `Authorization: Bearer` (GCP WIF) |
