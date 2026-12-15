@@ -179,8 +179,10 @@ describe('offline scheduled source maintenance: capture', () => {
 
   it('indexes the selected revision with trusted code and rejects source symlinks', async () => {
     const workflow = fs.readFileSync(path.join(__dirname, '../../.github/workflows/model-api-mapping-updater.md'), 'utf8');
-    const frontmatter = yaml.load(workflow.split('---')[1]) as any;
-    const step = frontmatter.jobs.select_maintenance_pr.steps.find((item: any) => item.name === 'Index pending-model evidence');
+    const frontmatter = yaml.load(workflow.split('---')[1]) as {
+      jobs: { select_maintenance_pr: { steps: { name: string; env: { BASE_REVISION: string }; run: string }[] } };
+    };
+    const step = frontmatter.jobs.select_maintenance_pr.steps.find(item => item.name === 'Index pending-model evidence')!;
     expect(step.env.BASE_REVISION).toBe('${{ steps.select.outputs.base_revision }}');
     const command = step.run.replace('dir=/tmp/gh-aw/model-maintenance', 'dir="$EVIDENCE"')
       .replace('node scripts/model-information/maintain.cjs', `node "${path.join(__dirname, 'maintain.cjs')}"`);
