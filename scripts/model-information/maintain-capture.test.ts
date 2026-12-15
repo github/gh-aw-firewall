@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import * as yaml from 'js-yaml';
 import {
-  createMaintenanceFixture, rawFile, quote, priced, catalog, fakeFetch,
+  createMaintenanceFixture, rawFile, quote, priced, catalog, fakeFetch, git, write,
 } from './maintain.test-helpers';
 
 const {
@@ -118,6 +120,103 @@ describe('offline scheduled source maintenance: capture', () => {
     expect(cards).toEqual(expectedCards);
     indexCaptures(evidence);
     expect(fs.readFileSync(cardsFile, 'utf8')).toBe(cardsBytes);
+  });
+
+  it('groups bounded model windows by pending lookup ID, preserving misses and Unicode locators', async () => {
+    const file = path.join(cwd, 'shared/model-information/sources/coding-tiers.json');
+    const tiers = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const entry of tiers.entries) {
+      if (entry.lookupId === 'gpt-6-1-sol') delete entry.releaseDate;
+      if (entry.lookupId === 'gpt-6-1-terra') delete entry.vendor;
+    }
+    fs.writeFileSync(file, json(tiers));
+    const document = `🚀 gpt-6.1-terra-mini ${`gpt-6.1-sol. gpt-6.1-sol ${'x'.repeat(600)} `.repeat(4)}`;
+    await captureSources(evidence, async (url: string) =>
+      url === sources.find((source: { id: string }) => source.id === 'openai-models').urls[0]
+        ? new Response(document) : fakeFetch()(url));
+    indexCaptures(evidence);
+    const cards = fs.readFileSync(path.join(evidence, 'fact-cards.jsonl'), 'utf8').trim().split('\n')
+      .map(line => JSON.parse(line)).filter(card => card.kind === 'model');
+    const result = JSON.parse(execFileSync(process.execPath, [
+      path.join(__dirname, 'maintain.cjs'), 'index-pending', evidence, cwd,
+    ], { input: cards.map(card => JSON.stringify(card)).join('\n'), encoding: 'utf8' }));
+    expect(Object.keys(result)).toEqual(['gpt-6-1-sol', 'gpt-6-1-terra']);
+    expect(result['gpt-6-1-terra']).toEqual({ missing: ['vendor'], windows: [], truncated: false });
+    const sol = result['gpt-6-1-sol'];
+    expect(sol.truncated).toBe(true);
+    expect(sol.windows).toHaveLength(3);
+    const text = fs.readFileSync(path.join(evidence, 'openai-models.txt'), 'utf8');
+    for (const window of sol.windows) {
+      expect(window).toMatchObject({ source: 'openai-models', file: 'openai-models.txt', line: 1, sha256: hash(text) });
+      expect(Array.from(text).slice(window.offset, window.offset + 11).join('')).toBe('gpt-6.1-sol');
+      expect(window.text).toBe(Array.from(text).slice(window.start, window.start + 500).join(''));
+    }
+  });
+
+  it('finds JSON-property model locators without accepting longer IDs', async () => {
+    const file = path.join(cwd, 'shared/model-information/sources/coding-tiers.json');
+    const tiers = JSON.parse(fs.readFileSync(file, 'utf8'));
+    delete tiers.entries.find((entry: { lookupId: string }) => entry.lookupId === 'gpt-6-1-sol').vendor;
+    delete tiers.entries.find((entry: { lookupId: string }) => entry.lookupId === 'gpt-6-1-terra').vendor;
+    fs.writeFileSync(file, json(tiers));
+    const document = `🚀 {"id": "gpt-6.1-sol"} {"id": "gpt-6.1-terra-mini"} ${'additional evidence '.repeat(5)}`;
+    await captureSources(evidence, async (url: string) =>
+      url === sources.find((source: { id: string }) => source.id === 'openai-models').urls[0]
+        ? new Response(document) : fakeFetch()(url));
+    indexCaptures(evidence);
+    const cards = fs.readFileSync(path.join(evidence, 'fact-cards.jsonl'), 'utf8').trim().split('\n')
+      .map(line => JSON.parse(line)).filter(card => card.kind === 'model');
+    const result = JSON.parse(execFileSync(process.execPath, [
+      path.join(__dirname, 'maintain.cjs'), 'index-pending', evidence, cwd,
+    ], { input: cards.map(card => JSON.stringify(card)).join('\n'), encoding: 'utf8' }));
+    const text = fs.readFileSync(path.join(evidence, 'openai-models.txt'), 'utf8');
+    const [window] = result['gpt-6-1-sol'].windows;
+    expect(window).toMatchObject({ source: 'openai-models', sha256: hash(text), line: 1 });
+    expect(Array.from(text).slice(window.offset, window.offset + 4).join('')).toBe('"id"');
+    expect(window.text).toContain('"id": "gpt-6.1-sol"');
+    expect(result['gpt-6-1-terra'].windows).toEqual([]);
+  });
+
+  it('indexes the selected revision with trusted code and rejects source symlinks', async () => {
+    const workflow = fs.readFileSync(path.join(__dirname, '../../.github/workflows/model-api-mapping-updater.md'), 'utf8');
+    const frontmatter = yaml.load(workflow.split('---')[1]) as {
+      jobs: { select_maintenance_pr: { steps: { name: string; env: { BASE_REVISION: string }; run: string }[] } };
+    };
+    const step = frontmatter.jobs.select_maintenance_pr.steps.find(item => item.name === 'Index pending-model evidence')!;
+    expect(step.env.BASE_REVISION).toBe('${{ steps.select.outputs.base_revision }}');
+    const command = step.run.replace('dir=/tmp/gh-aw/model-maintenance', 'dir="$EVIDENCE"')
+      .replace('node scripts/model-information/maintain.cjs', `node "${path.join(__dirname, 'maintain.cjs')}"`);
+    const initial = git(cwd, 'rev-parse', 'HEAD').trim();
+    write(cwd, 'shared/model-information/sources/native-protocols.json', json({ models: [{
+      identity: { provider: 'openai', lookupId: 'gpt-6-2-sol' },
+      lifecycle: { status: 'active' }, provenance: { authority: 'maintained' },
+      protocols: [{ protocol: 'responses', support: { state: 'supported' } }],
+    }] }));
+    write(cwd, 'scripts/model-information/maintain.cjs', 'throw new Error("untrusted code ran");');
+    git(cwd, 'add', '.');
+    git(cwd, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet', '-m', 'selected');
+    const selected = git(cwd, 'rev-parse', 'HEAD').trim();
+    git(cwd, 'checkout', initial, '--', 'shared/model-information/sources/native-protocols.json');
+    await captureSources(evidence, async (url: string) =>
+      url === sources.find((source: { id: string }) => source.id === 'openai-models').urls[0]
+        ? new Response(`Evidence for gpt-6.2-sol ${'additional evidence '.repeat(5)}`) : fakeFetch()(url));
+    indexCaptures(evidence);
+    fs.mkdirSync(path.join(evidence, 'context'), { recursive: true });
+    const run = (revision: string) => execFileSync('bash', ['-c', command], {
+      cwd, env: { ...process.env, RUNNER_TEMP: evidence, EVIDENCE: evidence, BASE_REVISION: revision },
+    });
+    run(initial);
+    expect(JSON.parse(fs.readFileSync(path.join(evidence, 'context/pending-evidence.json'), 'utf8')))
+      .not.toHaveProperty('gpt-6-2-sol');
+    run(selected);
+    const result = JSON.parse(fs.readFileSync(path.join(evidence, 'context/pending-evidence.json'), 'utf8'));
+    expect(result['gpt-6-2-sol'].missing).toEqual(['codingTier', 'releaseDate', 'vendor']);
+    expect(result['gpt-6-2-sol'].windows[0].text).toContain('gpt-6.2-sol');
+    fs.symlinkSync('/etc/passwd', path.join(cwd, 'shared/model-information/sources/unsafe.json'));
+    git(cwd, 'add', 'shared/model-information/sources/unsafe.json');
+    git(cwd, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet', '-m', 'symlink');
+    expect(() => run(git(cwd, 'rev-parse', 'HEAD').trim())).toThrow();
+    expect(fs.readdirSync(evidence).some(name => name.startsWith('model-sources.'))).toBe(false);
   });
 
   it('does not index tampered or incomplete evidence as successful captures', () => {
