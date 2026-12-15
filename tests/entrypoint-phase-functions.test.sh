@@ -1111,6 +1111,46 @@ else
   fail "setup_chroot_etc() ignores the requested GID when the UID already exists"
 fi
 
+run_chroot_home_path_fixture() (
+  local tmp_dir
+  tmp_dir="$(mktemp -d)" || return 1
+  trap 'rm -rf "${tmp_dir}"' EXIT
+  mkdir -p "${tmp_dir}/host" "${tmp_dir}/original/.cargo/bin" "${tmp_dir}/runner home/.cargo/bin" || return 1
+  write_entrypoint_fixture "${tmp_dir}/entrypoint.sh" || return 1
+
+  env -i PATH="${PATH}" AWF_TEST_HOST_ROOT="${tmp_dir}/host" bash -ec '
+    . "$1/entrypoint.sh"
+    configure_chromium_config() { :; }
+    SCRIPT_FILE=/command.sh
+    CHROOT_HOME_OVERRIDE="$1/runner home"
+    CHROOT_USER_OVERRIDE=runner
+    command=(/bin/bash -c '"'"'printf "%s\n" "$HOME" "$USER" "$LOGNAME" "$NPM_CONFIG_PREFIX" "$PATH"'"'"')
+
+    AWF_HOST_PATH=/usr/bin:/bin build_path_script "${command[@]}"
+    actual="$(HOME="$1/original" NPM_CONFIG_PREFIX= bash "$AWF_TEST_HOST_ROOT$SCRIPT_FILE")"
+    expected="$(printf "%s\n" "$CHROOT_HOME_OVERRIDE" runner runner \
+      "$CHROOT_HOME_OVERRIDE/.npm-global" "$CHROOT_HOME_OVERRIDE/.npm-global/bin:$CHROOT_HOME_OVERRIDE/.cargo/bin:/usr/bin:/bin")"
+    if [ "$actual" != "$expected" ]; then
+      printf "Expected:\n%s\nActual:\n%s\n" "$expected" "$actual" >&2
+      exit 1
+    fi
+
+    AWF_HOST_PATH= build_path_script "${command[@]}"
+    actual="$(HOME="$1/original" NPM_CONFIG_PREFIX="$1/custom-npm" bash "$AWF_TEST_HOST_ROOT$SCRIPT_FILE")"
+    expected="$(printf "%s\n" "$CHROOT_HOME_OVERRIDE" runner runner "$1/custom-npm")"
+    case "$actual" in
+      "$expected"$'"'"'\n'"'"'"$1/custom-npm/bin:$CHROOT_HOME_OVERRIDE/.cargo/bin:"*) ;;
+      *) printf "Unexpected default PATH context:\n%s\n" "$actual" >&2; exit 1 ;;
+    esac
+  ' _ "${tmp_dir}"
+)
+
+if run_chroot_home_path_fixture; then
+  pass "build_path_script() uses the chroot home for tool paths and preserves an explicit npm prefix"
+else
+  fail "build_path_script() does not initialize tool paths from the chroot home"
+fi
+
 echo ""
 echo "Results: ${PASS} passed, ${FAIL} failed"
 
