@@ -34,6 +34,7 @@ export function validateRunSandboxBackend(
   return Object.entries({
     ...enclaves.executors,
     ...(enclaves.server && { server: enclaves.server }),
+    ...(enclaves.testcontainers && { testcontainers: enclaves.testcontainers }),
   })
     .filter(([, executor]) => executor.enabled && executor.runtime !== backend)
     .map(([kind, executor]) =>

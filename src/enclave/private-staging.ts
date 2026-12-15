@@ -138,8 +138,12 @@ export async function stageEnclavePrivateState(
     // token.
     logger.info('Enclaves: no repository seed is cloned, staged, or mounted.');
   }
-  await storageChecks.check('capability-staging', () =>
-    writeExclusive(paths.capabilityPath, `${env[ENCLAVE_MCP_CAPABILITY_ENV]}\n`, 0o600));
+  if (enclaves.testcontainers?.enabled) {
+    storageChecks.notRequired('capability-staging');
+  } else {
+    await storageChecks.check('capability-staging', () =>
+      writeExclusive(paths.capabilityPath, `${env[ENCLAVE_MCP_CAPABILITY_ENV]}\n`, 0o600));
+  }
   if (isEnclaveGithubEnabled(config)) {
     await storageChecks.check('github-identity', () => {
       if (!staticGithubCapability) {

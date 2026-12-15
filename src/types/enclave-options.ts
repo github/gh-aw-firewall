@@ -242,10 +242,38 @@ export interface EnclaveServerExecutorConfig {
   receipts: boolean;
 }
 
+export interface EnclaveTestcontainersConfig {
+  enabled: true;
+  runtime: 'docker' | 'cloud-hypervisor';
+  /** Registries permitted for image pulls (defaults to registries in network.allowed when omitted). */
+  allowedRegistries?: string[];
+  /** Optional image allowlist patterns (exact, repo:*, or @sha256:...). */
+  allowedImages?: string[];
+  /** Network mode for spawned testcontainers. Phase 1 uses an internal-only Docker bridge. */
+  network: 'internal';
+  /** Ryuk handling: scoped-broker rewrites Ryuk's socket mount to the broker's scoped socket. */
+  ryuk: 'scoped-broker' | 'disabled';
+  /** Bind-mount policy for workspace paths inside testcontainers. */
+  workspaceMounts: 'none' | 'readonly' | 'readwrite';
+  /** Job-scoped lifetime in seconds. */
+  timeout: number;
+  receipts: boolean;
+  maxContainers: number;
+  maxTotalContainers: number;
+  memoryLimit: string;
+  totalMemoryLimit: string;
+  cpuLimit: string;
+  pidsLimit: number;
+  tmpfsLimit: string;
+  maxPorts: number;
+  pullTimeout: number;
+}
+
 export interface EnclavesConfig {
   enabled: boolean;
   privateRepos: EnclaveRepository[];
   server?: EnclaveServerExecutorConfig;
+  testcontainers?: EnclaveTestcontainersConfig;
   executors: {
     script: EnclaveScriptExecutorConfig;
     agent: EnclaveAgentExecutorConfig;
@@ -327,7 +355,40 @@ export interface RawEnclaveServerEntry {
   agent?: never;
 }
 
-export type RawEnclaveEntry = RawEnclaveScriptEntry | RawEnclaveAgentEntry | RawEnclaveServerEntry;
+export interface RawEnclaveTestcontainersEntry {
+  testcontainers: {
+    runtime?: EnclaveTestcontainersConfig['runtime'];
+    allowed_registries?: string[];
+    allowed_images?: string[];
+    network?: EnclaveTestcontainersConfig['network'];
+    ryuk?: EnclaveTestcontainersConfig['ryuk'];
+    workspace_mounts?: EnclaveTestcontainersConfig['workspaceMounts'];
+    receipts?: boolean;
+    limits?: {
+      max_containers?: number;
+      max_total_containers?: number;
+      memory_limit?: string;
+      total_memory_limit?: string;
+      cpu_limit?: string;
+      pids_limit?: number;
+      tmpfs_limit?: string;
+      max_ports?: number;
+      pull_timeout?: number;
+    };
+  };
+  timeout?: number;
+  repos?: never;
+  dynamic?: never;
+  script?: never;
+  agent?: never;
+  server?: never;
+}
+
+export type RawEnclaveEntry =
+  | RawEnclaveScriptEntry
+  | RawEnclaveAgentEntry
+  | RawEnclaveServerEntry
+  | RawEnclaveTestcontainersEntry;
 
 export type RawEnclavesConfig = RawEnclaveEntry[];
 

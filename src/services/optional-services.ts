@@ -7,6 +7,10 @@ import { buildApiProxyService } from './api-proxy-service';
 import { buildDohProxyService } from './doh-proxy-service';
 import { buildCliProxyService } from './cli-proxy-service';
 import { buildEnclaveMcpService } from './enclave-mcp-service';
+import {
+  AGENT_TESTCONTAINERS_SOCKET_PATH,
+  getActiveTestcontainersRun,
+} from '../enclave/testcontainers-lifecycle';
 import { buildRouterService, ROUTER_SERVICE_NAME } from './router-service';
 import { buildSysrootStageService, isSysrootEnabled } from './sysroot-service';
 import { resolveDockerHostGateway } from './host-gateway';
@@ -408,6 +412,35 @@ function assembleEnclaveMcpService(params: AssembleOptionalServicesParams): void
   // is deliberately no agent dependency, mount, environment, or direct URL.
 }
 
+function assembleTestcontainersBrokerWiring(params: AssembleOptionalServicesParams): void {
+  const { config, agentService, agentVolumes, environment } = params;
+  if (!config.enclaves?.testcontainers?.enabled) return;
+  const active = getActiveTestcontainersRun(config.workDir);
+  if (!active) return;
+
+  // Mount inside both container root and chroot /host so DOCKER_HOST works before & after chroot.
+  const translated = applyHostPathPrefixToVolumes(
+    [
+      `${active.socketPath}:${AGENT_TESTCONTAINERS_SOCKET_PATH}:rw`,
+      `${active.socketPath}:/host${AGENT_TESTCONTAINERS_SOCKET_PATH}:rw`,
+    ],
+    config.dockerHostPathPrefix,
+  );
+  agentVolumes.push(...translated);
+
+  environment.DOCKER_HOST = `unix://${AGENT_TESTCONTAINERS_SOCKET_PATH}`;
+  environment.TESTCONTAINERS_HOST_OVERRIDE = active.gatewayIp;
+  environment.AWF_TESTCONTAINERS_PROXY_IP = active.gatewayIp;
+  if (active.ryuk === 'disabled') {
+    environment.TESTCONTAINERS_RYUK_DISABLED = 'true';
+  }
+
+  agentService.networks = {
+    ...(agentService.networks ?? {}),
+    [active.networkName]: {},
+  };
+}
+
 function finalizeSysrootVolumes(
   agentVolumes: string[],
   sysrootActive: boolean,
@@ -446,6 +479,9 @@ export function assembleOptionalServices(
 
   presetSidecarIpEnvVars(environment, config, networkConfig);
   assembleEnclaveMcpService(params);
+  if (includeComposeAgent) {
+    assembleTestcontainersBrokerWiring(params);
+  }
   assembleRouterService(params);
   if (includeComposeAgent) {
     assembleSysrootService(params, imageConfig.registry, imageConfig.parsedTag, sysrootActive);

@@ -6,6 +6,7 @@ import {
   ENCLAVE_MCP_CONTROL_NETWORK,
 } from '../enclave/network';
 import { ROUTING_NETWORK_NAME } from '../services/router-service';
+import { getActiveTestcontainersRun } from '../enclave/testcontainers-lifecycle';
 
 interface FeatureNetwork {
   enabled: (config: WrapperConfig) => boolean;
@@ -39,7 +40,7 @@ const featureNetworks: FeatureNetwork[] = [
     }),
   },
   {
-    enabled: config => !!config.enclaves?.enabled,
+    enabled: config => !!(config.enclaves?.enabled && !config.enclaves.testcontainers?.enabled),
     name: ENCLAVE_MCP_CONTROL_NETWORK,
     build: () => ({
       name: ENCLAVE_MCP_CONTROL_NETWORK,
@@ -63,5 +64,14 @@ export function registerFeatureNetworks(config: WrapperConfig, compose: DockerCo
     if (feature.enabled(config)) {
       compose.networks[feature.name] = feature.build();
     }
+  }
+  const activeTc = config.enclaves?.testcontainers?.enabled
+    ? getActiveTestcontainersRun(config.workDir)
+    : undefined;
+  if (activeTc) {
+    compose.networks[activeTc.networkName] = {
+      name: activeTc.networkName,
+      external: true,
+    };
   }
 }

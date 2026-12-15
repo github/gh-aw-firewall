@@ -235,6 +235,12 @@ configure_nat_bypasses() {
     echo "[iptables] Allow traffic to CLI proxy sidecar (${AWF_CLI_PROXY_IP})..."
     iptables -t nat -A OUTPUT -d "$AWF_CLI_PROXY_IP" -j RETURN
   fi
+
+  # Allow traffic to Testcontainers enclave port proxy (when enabled)
+  if [ -n "$AWF_TESTCONTAINERS_PROXY_IP" ] && is_valid_ipv4 "$AWF_TESTCONTAINERS_PROXY_IP"; then
+    echo "[iptables] Allow traffic to Testcontainers port proxy (${AWF_TESTCONTAINERS_PROXY_IP})..."
+    iptables -t nat -A OUTPUT -d "$AWF_TESTCONTAINERS_PROXY_IP" -j RETURN
+  fi
 }
 
 configure_dns_nat_rules() {
@@ -461,6 +467,11 @@ configure_filter_chain() {
   # Allow traffic to CLI proxy sidecar (when enabled)
   if [ -n "$AWF_CLI_PROXY_IP" ]; then
     iptables -A OUTPUT -p tcp -d "$AWF_CLI_PROXY_IP" -j ACCEPT
+  fi
+
+  # Allow traffic to Testcontainers enclave port proxy (when enabled)
+  if [ -n "$AWF_TESTCONTAINERS_PROXY_IP" ] && is_valid_ipv4 "$AWF_TESTCONTAINERS_PROXY_IP"; then
+    iptables -A OUTPUT -p tcp -d "$AWF_TESTCONTAINERS_PROXY_IP" -j ACCEPT
   fi
 
   # Log dangerous port access attempts for audit (rate-limited to avoid log flooding)

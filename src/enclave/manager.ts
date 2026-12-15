@@ -4,6 +4,7 @@ import { fixArtifactPermissionsForRootless } from '../artifact-permissions';
 import type { PrivateRepositorySeedMap } from '../bounded-execution';
 import { releaseSeedPermissions } from './staging';
 import { startServerEnclave, stopServerEnclave } from './server-lifecycle';
+import { startTestcontainersEnclave, stopTestcontainersEnclave } from './testcontainers-lifecycle';
 import { getLocalDockerEnv } from '../host-env';
 import { logger } from '../logger';
 import { LOCAL_ENCLAVE_MCP_SERVER_IMAGE } from '../constants';
@@ -60,6 +61,10 @@ export async function prepareEnclaves(
   if (enclaves.server?.enabled) {
     updateEnclaveStartupProgress(config, { stage: 'host-service' });
     await runtimeChecks.check('host-service', () => startServerEnclave(config, paths));
+  }
+  if (enclaves.testcontainers?.enabled) {
+    updateEnclaveStartupProgress(config, { stage: 'host-service' });
+    await runtimeChecks.check('host-service', () => startTestcontainersEnclave(config, paths));
   }
   if (dockerSelected) {
     updateEnclaveStartupProgress(config, { stage: 'host-service' });
@@ -168,6 +173,7 @@ function removePrivateState(
 export async function teardownEnclaves(config: WrapperConfig): Promise<void> {
   if (!isEnclavesEnabled(config)) return;
   await stopServerEnclave(config);
+  await stopTestcontainersEnclave(config);
   const paths = resolveEnclavePaths(config.workDir);
   const staging = neverLaunchedStaging.get(paths.root);
   await stopDockerEnclaveLifecycle(config, () => {

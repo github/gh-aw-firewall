@@ -1782,12 +1782,22 @@
             "required": [
               "server"
             ]
+          },
+          {
+            "required": [
+              "testcontainers"
+            ]
           }
         ],
         "anyOf": [
           {
             "required": [
               "server"
+            ]
+          },
+          {
+            "required": [
+              "testcontainers"
             ]
           },
           {
@@ -1927,6 +1937,121 @@
                     "minimum": 1,
                     "maximum": 60000,
                     "default": 10000
+                  }
+                }
+              }
+            }
+          },
+          "testcontainers": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "On-demand Testcontainers broker enclave with run-scoped Docker API filtering, internal network isolation, and deterministic teardown.",
+            "properties": {
+              "runtime": {
+                "enum": [
+                  "docker",
+                  "cloud-hypervisor"
+                ],
+                "default": "docker"
+              },
+              "allowed_registries": {
+                "type": "array",
+                "maxItems": 32,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 253
+                }
+              },
+              "allowed_images": {
+                "type": "array",
+                "maxItems": 128,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                }
+              },
+              "network": {
+                "enum": [
+                  "internal"
+                ],
+                "default": "internal"
+              },
+              "ryuk": {
+                "enum": [
+                  "scoped-broker",
+                  "disabled"
+                ],
+                "default": "scoped-broker"
+              },
+              "workspace_mounts": {
+                "enum": [
+                  "none",
+                  "readonly",
+                  "readwrite"
+                ],
+                "default": "readonly"
+              },
+              "receipts": {
+                "type": "boolean",
+                "default": true
+              },
+              "limits": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "max_containers": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 64,
+                    "default": 8
+                  },
+                  "max_total_containers": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 512,
+                    "default": 64
+                  },
+                  "memory_limit": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,8}[bkmgBKMG]$",
+                    "default": "2g"
+                  },
+                  "total_memory_limit": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,8}[bkmgBKMG]$",
+                    "default": "6g"
+                  },
+                  "cpu_limit": {
+                    "type": "string",
+                    "pattern": "^(?!0{1,2}(?:\\.0+)?$)[0-9]{1,2}(?:\\.[0-9]{1,3})?$",
+                    "default": "2"
+                  },
+                  "pids_limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 4096,
+                    "default": 256
+                  },
+                  "tmpfs_limit": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,8}[bkmgBKMG]$",
+                    "default": "256m"
+                  },
+                  "max_ports": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 256,
+                    "default": 32
+                  },
+                  "pull_timeout": {
+                    "type": "integer",
+                    "minimum": 10,
+                    "maximum": 600,
+                    "default": 120
                   }
                 }
               }
