@@ -88,14 +88,25 @@ function pendingEvidence(directory, gaps, cards) {
     }
     // Cards locate tokens, not IDs. Reject embedded names and longer siblings.
     if (offset && /[\w.-]/.test(characters[offset - 1])) continue;
-    const token = characters.slice(offset, offset + 161).join('').match(/^[\w.-]+/)?.[0].replace(/\.+$/, '');
+    let tokenOffset = offset;
+    const property = characters.slice(offset, offset + 4).join('').toLowerCase() === '"id"';
+    if (property) {
+      tokenOffset += 4;
+      while (/[ \t]/.test(characters[tokenOffset] || '')) tokenOffset++;
+      if (characters[tokenOffset++] !== ':') continue;
+      while (/[ \t]/.test(characters[tokenOffset] || '')) tokenOffset++;
+      if (characters[tokenOffset++] !== '"') continue;
+    }
+    let token = characters.slice(tokenOffset, tokenOffset + 161).join('').match(/^[\w.-]+/)?.[0];
+    if (property && characters[tokenOffset + (token?.length || 0)] !== '"') continue;
+    if (!property) token = token?.replace(/\.+$/, '');
     if (!token || !exactId.test(token)) continue;
     const entry = pending.get(lookup(token));
     if (!entry) continue;
     const previous = entry.windows.at(-1);
     const end = previous?.file === file ? previous.start + 500 : 0;
     if (offset < end) {
-      if (offset + token.length > end) entry.truncated = true;
+      if (tokenOffset + token.length > end) entry.truncated = true;
       continue;
     }
     const start = Math.max(end, offset - 180);

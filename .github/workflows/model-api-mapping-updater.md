@@ -111,11 +111,17 @@ jobs:
       - name: Build bounded doc digests
         run: node scripts/model-information/maintain.cjs build-context
       - name: Index pending-model evidence
+        env:
+          BASE_REVISION: ${{ steps.select.outputs.base_revision }}
         run: |
           set -eo pipefail
           dir=/tmp/gh-aw/model-maintenance
+          snapshot=$(mktemp -d "$RUNNER_TEMP/model-sources.XXXXXX")
+          trap 'rm -rf "$snapshot"' EXIT
+          git archive "$BASE_REVISION" shared/model-information/sources | tar -x -C "$snapshot"
+          test -z "$(find "$snapshot" -type l -print -quit)"
           jq -c 'select(.kind == "model" and (.file | endswith(".txt")))' "$dir/fact-cards.jsonl" |
-            node scripts/model-information/maintain.cjs index-pending > "$dir/context/pending-evidence.json"
+            node scripts/model-information/maintain.cjs index-pending "$dir" "$snapshot" > "$dir/context/pending-evidence.json"
       - name: Preserve source health and last successful evidence
         if: always()
         run: |

@@ -109,8 +109,11 @@ describe('scheduled canonical model source maintenance', () => {
       expect(context).toBeGreaterThan(index);
       expect(pending).toBeGreaterThan(context);
       expect(pending).toBeLessThan(upload);
+      expect(producer.steps[pending].env.BASE_REVISION).toBe('${{ steps.select.outputs.base_revision }}');
+      expect(producer.steps[pending].run).toContain('git archive "$BASE_REVISION" shared/model-information/sources');
+      expect(producer.steps[pending].run).toContain('find "$snapshot" -type l');
       expect(producer.steps[pending].run).toContain('.kind == "model"');
-      expect(producer.steps[pending].run).toContain('maintain.cjs index-pending > "$dir/context/pending-evidence.json"');
+      expect(producer.steps[pending].run).toContain('maintain.cjs index-pending "$dir" "$snapshot" > "$dir/context/pending-evidence.json"');
     }
     expect(source).toContain('/tmp/gh-aw/model-maintenance/context/pending-evidence.json');
     expect(source).toContain('At most 12 evidence-lookup bash calls total');
