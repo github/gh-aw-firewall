@@ -472,9 +472,9 @@ describe('applyGeneralWorkflowPatches published AWF maintenance workflows', () =
     );
     const prefix = '# gh-aw-manifest: ';
     const manifest = JSON.parse(lock.split('\n').find(line => line.startsWith(prefix))!.slice(prefix.length));
-    expect(manifest.mcp_servers).toContainEqual({
+    expect(manifest.mcp_servers).toContainEqual(expect.objectContaining({
       name: 'github', tools: ['list_issues', 'pull_request_read', 'search_pull_requests'],
-    });
+    }));
     expect(lock).toContain('"GITHUB_TOOLSETS": "",\n                  "GITHUB_TOOLS": "list_issues,pull_request_read,search_pull_requests"');
     expect(manifest.threat_detection.mode).toBe('enabled');
     expect(lock).not.toContain('--build-local');

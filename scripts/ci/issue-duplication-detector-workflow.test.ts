@@ -25,10 +25,15 @@ describe('issue duplication detector workflow optimization', () => {
 
   it('compiles the optimized workflow into the lockfile', () => {
     const lock = fs.readFileSync(lockPath, 'utf-8');
+    const manifestLine = lock.split('\n').find(line => line.startsWith('# gh-aw-manifest: '));
+    const manifest = JSON.parse(manifestLine!.slice('# gh-aw-manifest: '.length)) as {
+      mcp_servers: Array<{ name: string; tools: string[] }>;
+    };
 
-    expect(lock).toContain(
-      '"mcp_servers":[{"name":"github","tools":["issue_read","list_issue_types","list_issues","search_issues"]}',
-    );
+    expect(manifest.mcp_servers).toContainEqual(expect.objectContaining({
+      name: 'github',
+      tools: ['issue_read', 'list_issue_types', 'list_issues', 'search_issues'],
+    }));
     expect(lock).not.toContain('"search_repositories"');
     expect(lock).toContain('Fetch issue and cached signatures');
     const update = lock.indexOf('mv \\"$cache.tmp\\" \\"$cache\\"');

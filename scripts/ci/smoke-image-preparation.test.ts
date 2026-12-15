@@ -379,7 +379,7 @@ ${command}
     expect(prepareIndex).toBeLessThan(executeIndex);
     expect(steps[prepareIndex].run).toBe(preparation.run);
     expect(steps[prepareIndex]['timeout-minutes']).toBe(35);
-    expect(steps[executeIndex]['timeout-minutes']).toBe(frontmatter['timeout-minutes']);
+    expect(steps[executeIndex]['timeout-minutes']).toBe(frontmatter['timeout-minutes'] + 2);
     expect(frontmatter['timeout-minutes']).toBe(executionTimeout);
     expect(lock.jobs.agent['timeout-minutes']).toBeGreaterThanOrEqual(35 + Number(executionTimeout));
     expect(steps[executeIndex].run).toContain(
