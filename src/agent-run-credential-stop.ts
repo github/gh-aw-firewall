@@ -8,6 +8,7 @@ export function createCredentialStop(): {
   redactOutput: (source: NodeJS.ReadableStream | null) => NodeJS.ReadableStream | null;
   waitForStop: () => Promise<unknown>;
 } {
+  const maskOnlyJwt = process.env.AWF_JWT_MASK_ONLY === '1';
   let credentialStopPromise: Promise<unknown> | undefined;
   const stopOnCredentialDisclosure = (): void => {
     if (credentialStopPromise) return;
@@ -21,7 +22,7 @@ export function createCredentialStop(): {
   return {
     redactOutput: source =>
       source && typeof (source as { pipe?: unknown }).pipe === 'function'
-        ? source.pipe(new CredentialRedactingStream(stopOnCredentialDisclosure))
+        ? source.pipe(new CredentialRedactingStream(stopOnCredentialDisclosure, maskOnlyJwt))
         : null,
     waitForStop: async () => credentialStopPromise,
   };

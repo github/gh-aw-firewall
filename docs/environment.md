@@ -45,6 +45,25 @@ With AWF already installed:
   run: sudo --preserve-env=AWF_CONFIG awf -- curl https://api.github.com
 ```
 
+## Docker agent output: `AWF_JWT_MASK_ONLY`
+
+By default, AWF masks suspected GitHub tokens and JWTs in the Docker agent's
+stdout and stderr and stops the container (often exit 143). This includes
+tool results printed by the engine, such as signed Linear upload URLs in PR
+comments, even when the model did not generate the text.
+
+To mask JWTs without stopping the container, set `AWF_JWT_MASK_ONLY=1` in
+the host environment that launches AWF, not in the agent's `--env` options:
+
+```bash
+# Preserve the host setting through sudo; add it to any existing --preserve-env list.
+AWF_JWT_MASK_ONLY=1 sudo --preserve-env=AWF_JWT_MASK_ONLY awf --allow-domains api.github.com -- gh pr view 123 --comments
+```
+
+This applies to **all JWT matches**, including real credentials, not just
+signed URLs. GitHub token matches still trigger masking and a stop. Any value
+other than `1` keeps the default behavior.
+
 ## Usage
 
 ```bash
