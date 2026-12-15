@@ -5,6 +5,7 @@ const { sanitizeForLog } = require('./logging');
 const { parseBodyAsObject } = require('./body-utils');
 const { buildDecisionEndpointError } = require('./decision-model-endpoints');
 const { makeCodexHostedWebTransform } = require('./codex-hosted-web');
+const { addDaybreakBlue } = require('./providers/openai');
 
 function validateAttemptModel({ body, provider, upstreamPath, req, targetHost, targetScheme }) {
   const parsed = parseBodyAsObject(body);
@@ -67,11 +68,19 @@ function enforceCodexAttempt(body, provider, upstreamPath, req, getProviderAdapt
       getProviderAdapter?.('openai')?._hostedWebPolicy;
     if (policy) transform = makeCodexHostedWebTransform(policy);
   }
-  if (!transform) return body;
-  const transformed = transform(body, {
+  const attemptReq = {
     method: req.method, headers: req.headers, url: req.url, awfUpstreamPath: upstreamPath,
-  });
-  return transformed || body;
+  };
+  const transformed = transform?.(body, attemptReq) || body;
+  if (provider !== 'openai' ||
+      !(req.awfOpenAIDaybreakBlue || getProviderAdapter?.('openai')?._daybreakBlue)) return transformed;
+  if (req.awfOriginProvider !== 'openai') {
+    attemptReq.url = /\/(?:v1\/)?responses\/?(?:\?|$)/.test(upstreamPath) ? '/v1/responses' : '';
+  } else if (req.awfOpenAIDaybreakBasePath &&
+      attemptReq.url?.startsWith(`${req.awfOpenAIDaybreakBasePath}/`)) {
+    attemptReq.url = attemptReq.url.slice(req.awfOpenAIDaybreakBasePath.length);
+  }
+  return addDaybreakBlue(transformed, attemptReq) || transformed;
 }
 
 function rejectEnclaveBudgetAttempt(budgetAttempt, {

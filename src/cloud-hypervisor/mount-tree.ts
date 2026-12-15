@@ -1,3 +1,4 @@
+import { formatError } from '../microvm/identity-utils';
 import type { CloudHypervisorDirectoryExport } from './exports';
 import { readExactMounts, readTreeMountInfo } from './mount-tree-parse';
 import type { MountInfoEntry } from './mount-tree-parse';
@@ -409,8 +410,4 @@ function isBusyMountError(error: unknown): boolean {
 function isBusyDirectoryError(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
   return code === 'EBUSY' || code === 'ENOTEMPTY';
-}
-
-function formatError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

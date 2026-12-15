@@ -1,4 +1,5 @@
 import { promises as fs } from 'fs';
+import { formatError } from '../microvm/identity-utils';
 import {
   LinuxNetworkCommands,
   MicrovmNetworkManager,
@@ -239,8 +240,4 @@ export class NvxManager {
   getConfinementEvidence(): NvxConfinementEvidence | undefined {
     return this.state.confinementEvidence;
   }
-}
-
-function formatError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

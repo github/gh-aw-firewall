@@ -5,7 +5,7 @@
 # externally on the host, started by the gh-aw compiler.  A TCP tunnel
 # forwards localhost traffic to the external proxy for TLS hostname matching.
 #
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS gh-build
+FROM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS gh-build
 ENV GOTOOLCHAIN=go1.27.3
 
 ARG GH_VERSION=2.98.0
@@ -34,7 +34,7 @@ RUN wget -q "https://github.com/cli/cli/archive/refs/tags/v${GH_VERSION}.tar.gz"
     && /tmp/cli-${GH_VERSION}/bin/gh --version
 
 # Pin to a specific alpine version so the curl constraint below is stable.
-FROM node:26.14.0-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f
+FROM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392
 
 ARG NPM_CONFIG_REGISTRY=https://packagefeedproxy.microsoft.io/npm/
 

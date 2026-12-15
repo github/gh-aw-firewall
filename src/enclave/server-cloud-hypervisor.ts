@@ -13,6 +13,7 @@ import {
 } from '../cloud-hypervisor/preflight';
 import type { CloudHypervisorRunPaths } from '../cloud-hypervisor/manager';
 import type { CloudHypervisorCleanupHandle } from '../cloud-hypervisor/cleanup-registry';
+import { logger } from '../logger';
 import type { WrapperConfig } from '../types';
 import { serverResources } from './server-oci';
 import { connectServerVsock } from './server-vsock';
@@ -107,7 +108,11 @@ export async function startServerVm(
     const socket = manager.paths.vsockSocketPath;
     return { stop, connect: (ms: number) => connectServerVsock(socket, ms) };
   } catch (error) {
-    await stop();
+    try {
+      await stop();
+    } catch (cleanupError) {
+      logger.error('Server VM startup cleanup failed', cleanupError);
+    }
     throw error;
   }
 }
