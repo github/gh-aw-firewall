@@ -64,16 +64,6 @@
       "repo": "astral-sh/setup-uv",
       "version": "v10.4.2",
       "sha": "36300bab3f61b84e19f32b6bd26b7897f3c7e951"
-    },
-    "github/gh-aw-actions/setup-cli@v1.4.12": {
-      "repo": "github/gh-aw-actions/setup-cli",
-      "version": "v1.4.12",
-      "sha": "a5fbd5748c0b601934c93f552f0290a7ce16c494"
-    },
-    "github/gh-aw-actions/setup@v1.4.12": {
-      "repo": "github/gh-aw-actions/setup",
-      "version": "v1.4.12",
-      "sha": "a5fbd5748c0b601934c93f552f0290a7ce16c494"
     }
   },
   "containers": {

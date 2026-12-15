@@ -45,7 +45,7 @@ describe('enclave private-root mount policy', () => {
 
   it('rejects private state exposed through the selected job home', () => {
     const home = path.join(testRoot, 'job-home');
-    fs.mkdirSync(home);
+    fs.mkdirSync(home, { mode: 0o700 });
     expect(() => assertEnclavePrivateRootIsolated(
       { ...config(workDir), homeDir: home },
       resolveEnclavePaths(workDir, path.join(home, '.config')),

@@ -54,12 +54,18 @@ function* files(
   }
 }
 
+function hostMounts(): MountIdentity[] {
+  const mountInfo = '/proc/self/mountinfo';
+  return process.platform === 'linux'
+    ? parseSocketMountInfo(fs.readFileSync(mountInfo, 'utf8'))
+    : [];
+}
+
 /** Find aliases which realpath cannot identify, including mounts nested inside a share. */
 export function executableAliases(
   sources: string[],
   roots: string[],
-  mounts = process.platform === 'linux'
-    ? parseSocketMountInfo(fs.readFileSync('/proc/self/mountinfo', 'utf8')) : [],
+  mounts = hostMounts(),
 ): string[] {
   const aliases = new Set<string>();
   const identities = roots.flatMap(root =>

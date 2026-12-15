@@ -72,7 +72,7 @@ describe('agent runtime start marker', () => {
   it('replaces a marker symlink without writing to its target', () => {
     const markerDir = path.join(workDir, 'api-proxy-logs', 'agent-runtime');
     const target = path.join(workDir, 'target');
-    fs.mkdirSync(markerDir, { recursive: true });
+    fs.mkdirSync(markerDir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(target, 'unchanged');
     fs.symlinkSync(target, path.join(markerDir, 'host-started-at-ms'));
 
@@ -83,7 +83,7 @@ describe('agent runtime start marker', () => {
   it('does not follow a symlinked marker directory', () => {
     const logDir = path.join(workDir, 'api-proxy-logs');
     const target = path.join(workDir, 'target-dir');
-    fs.mkdirSync(logDir);
+    fs.mkdirSync(logDir, { mode: 0o700 });
     fs.mkdirSync(target, { mode: 0o755 });
     fs.symlinkSync(target, path.join(logDir, 'agent-runtime'));
 
@@ -107,7 +107,7 @@ describe('agent runtime start marker', () => {
     const markerDir = path.join(logDir, 'agent-runtime');
     const movedDir = path.join(workDir, 'moved-runtime');
     const target = path.join(workDir, 'target-dir');
-    fs.mkdirSync(logDir);
+    fs.mkdirSync(logDir, { mode: 0o700 });
     fs.mkdirSync(target, { mode: 0o700 });
     const fchmod = fs.fchmodSync;
     let replaced = false;
