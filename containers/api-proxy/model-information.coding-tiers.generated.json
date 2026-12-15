@@ -46,12 +46,10 @@
   },
   "claude-opus-4-6": {
     "tier": "premium",
-    "releaseDate": "2026-02-05",
     "vendor": "anthropic"
   },
   "claude-opus-4-7": {
     "tier": "premium",
-    "releaseDate": "2026-04-16",
     "vendor": "anthropic"
   },
   "claude-opus-4-8": {
@@ -90,7 +88,6 @@
   },
   "gemini-3-1-pro-preview": {
     "tier": "premium",
-    "releaseDate": "2026-02-19",
     "vendor": "google"
   },
   "gemini-3-8-flash": {
@@ -185,7 +182,6 @@
   },
   "gpt-6-3-astra": {
     "tier": "premium",
-    "releaseDate": "2026-12-12",
     "vendor": "openai"
   },
   "gpt-6-astra": {
@@ -220,7 +216,6 @@
   },
   "kimi-k3": {
     "tier": "standard",
-    "releaseDate": "2026-08-06",
     "vendor": "moonshot-ai"
   },
   "mai-code-1-1-flash": {
