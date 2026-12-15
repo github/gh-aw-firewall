@@ -51,7 +51,7 @@ function report() {
 }
 
 describe('npm audit acceptance', () => {
-  it('scopes the root cross-spawn acceptance to its Windows-only advisory', () => {
+  it('does not accept the patched cross-spawn advisory', () => {
     const currentTime = new Date('2026-12-01T00:00:00Z');
     const crossSpawnReport = {
       auditReportVersion: 2,
@@ -65,12 +65,10 @@ describe('npm audit acceptance', () => {
       metadata: { vulnerabilities: { high: 0, critical: 2 } },
     };
     expect([...new Set(validateAcceptances(rootConfig, currentTime).map((entry) => entry.package))])
-      .toEqual(['cross-spawn', 'tar']);
-    expect(() => enforceNpmAudit(crossSpawnReport, rootConfig, currentTime)).not.toThrow();
+      .toEqual(['tar']);
+    expect(() => enforceNpmAudit(crossSpawnReport, rootConfig, currentTime))
+      .toThrow('Unaccepted high/critical npm vulnerabilities: cross-spawn (critical)');
     expect(() => enforceNpmAudit(report(), rootConfig, currentTime)).toThrow('Unaccepted');
-    expect(() => enforceNpmAudit(
-      crossSpawnReport, rootConfig, new Date('2026-12-15T00:00:00Z'),
-    )).toThrow('expired');
   });
 
   it('accepts only the listed tar advisories reached through @yao-pkg/pkg', () => {
