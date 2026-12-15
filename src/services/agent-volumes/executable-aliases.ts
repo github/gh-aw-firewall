@@ -56,7 +56,7 @@ function* files(
 
 function hostMounts(): MountIdentity[] {
   const mountInfo = '/proc/self/mountinfo';
-  return process.platform === 'linux' && fs.existsSync(mountInfo)
+  return process.platform === 'linux'
     ? parseSocketMountInfo(fs.readFileSync(mountInfo, 'utf8'))
     : [];
 }
