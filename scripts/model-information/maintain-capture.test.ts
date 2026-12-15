@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import {
   createMaintenanceFixture, rawFile, quote, priced, catalog, fakeFetch,
 } from './maintain.test-helpers';
@@ -121,7 +122,13 @@ describe('offline scheduled source maintenance: capture', () => {
   });
 
   it('groups bounded model windows by pending lookup ID, preserving misses and Unicode locators', async () => {
-    const tiers = require('./coding-tier-maintenance.cjs');
+    const file = path.join(cwd, 'shared/model-information/sources/coding-tiers.json');
+    const tiers = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const entry of tiers.entries) {
+      if (entry.lookupId === 'gpt-6-1-sol') delete entry.releaseDate;
+      if (entry.lookupId === 'gpt-6-1-terra') delete entry.vendor;
+    }
+    fs.writeFileSync(file, json(tiers));
     const document = `🚀 gpt-6.1-terra-mini ${`gpt-6.1-sol. gpt-6.1-sol ${'x'.repeat(600)} `.repeat(4)}`;
     await captureSources(evidence, async (url: string) =>
       url === sources.find((source: { id: string }) => source.id === 'openai-models').urls[0]
@@ -129,9 +136,9 @@ describe('offline scheduled source maintenance: capture', () => {
     indexCaptures(evidence);
     const cards = fs.readFileSync(path.join(evidence, 'fact-cards.jsonl'), 'utf8').trim().split('\n')
       .map(line => JSON.parse(line)).filter(card => card.kind === 'model');
-    const gaps = [{ lookupId: 'gpt-6-1-sol', missing: ['releaseDate'] },
-      { lookupId: 'gpt-6-1-terra', missing: ['vendor'] }, { displayName: 'GPT 6' }];
-    const result = tiers.pendingEvidence(evidence, gaps, cards);
+    const result = JSON.parse(execFileSync(process.execPath, [
+      path.join(__dirname, 'maintain.cjs'), 'index-pending', evidence, cwd,
+    ], { input: cards.map(card => JSON.stringify(card)).join('\n'), encoding: 'utf8' }));
     expect(Object.keys(result)).toEqual(['gpt-6-1-sol', 'gpt-6-1-terra']);
     expect(result['gpt-6-1-terra']).toEqual({ missing: ['vendor'], windows: [], truncated: false });
     const sol = result['gpt-6-1-sol'];
