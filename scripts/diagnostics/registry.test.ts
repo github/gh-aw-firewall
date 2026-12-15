@@ -134,7 +134,7 @@ describe('diagnosis registry', () => {
       expect(note).toContain('SSL_CERT_DIR');
       expect(note).not.toContain('/tmp/awf-lib/system-ca-certificates.crt');
     }
-    for (const id of ['A30', 'A31', 'C11']) {
+    for (const id of ['A30', 'A31', 'A32', 'C11', 'D17']) {
       const row = catalog.split('\n').find((line) => line.startsWith(`| ${id} |`))!;
       expect(row).toBeDefined();
       expect(row.match(/(?<!\\)\|/g)).toHaveLength(7);
@@ -597,6 +597,62 @@ describe('diagnosis routing fixtures', () => {
         runner: 'self-hosted', runtime: 'runc',
       },
       expected: 'B37',
+    },
+    {
+      name: 'ARC/DinD Actions chroot identity validation',
+      query: {
+        text: 'runner.actions.arcDindChroot requires a non-root invoking user, UID and GID',
+        runner: 'arc-dind', runtime: 'chroot',
+      },
+      expected: 'A32',
+    },
+    {
+      name: 'Actions defaults reject non-Compose Cloud Hypervisor',
+      query: {
+        text: 'runner.actions requires a Compose agent',
+        boundary: 'runner', runner: 'self-hosted', runtime: 'cloud-hypervisor',
+      },
+      expected: 'A32',
+    },
+    {
+      name: 'Actions workspace validation on a non-ARC runner',
+      query: {
+        text: 'GITHUB_WORKSPACE must name an existing, absolute, non-root directory without symlinks',
+        boundary: 'runner', runner: 'self-hosted', runtime: 'runc',
+      },
+      expected: 'A32',
+    },
+    {
+      name: 'Actions runtime directory validation on a non-ARC runner',
+      query: {
+        text: 'runner.actions.runtimeDirectory must not overlap the writable /tmp/gh-aw handoff',
+        boundary: 'runner', runner: 'github-hosted', runtime: 'gvisor',
+      },
+      expected: 'A32',
+    },
+    {
+      name: 'self-hosted microVM inconclusive filesystem probe without topology hints',
+      query: {
+        text: 'Self-hosted microVM runtimes could not verify the shared runner/Docker filesystem',
+        boundary: 'runner',
+      },
+      expected: 'D17',
+    },
+    {
+      name: 'self-hosted Cloud Hypervisor Landlock preflight',
+      query: {
+        text: 'Self-hosted Cloud Hypervisor requires enabled Landlock',
+        runner: 'self-hosted', runtime: 'cloud-hypervisor',
+      },
+      expected: 'D17',
+    },
+    {
+      name: 'self-hosted NVX cgroup preflight',
+      query: {
+        text: 'Self-hosted NVX requires cgroup v2 CPU, memory, and PID controllers',
+        runner: 'self-hosted', runtime: 'nvx',
+      },
+      expected: 'D17',
     },
     {
       name: 'no-sudo self-hosted installers',

@@ -135,12 +135,24 @@ curl -q -sS -o /dev/null -w '%{http_code}\n' https://api.github.com/repos/github
 
 Expect `200`; anonymous rate limits and network restrictions can also affect the result. Upgrade for github/gh-aw-firewall#12224. Public lookups use anonymous requests; signer, issuer and checksum verification remain fail-closed. Requires `jq`.
 
+For ARC/DinD launch validation (A32), check whether `runner.actions` is configured. `arcDindChroot` needs `runtimeDirectory` and only discovers identity with explicit `runner.topology: arc-dind`; a TCP `DOCKER_HOST` is not enough. For `runtimeDirectory: gh-aw`, check before sudo:
+
+```bash
+test -d "$RUNNER_TEMP/gh-aw/bin" && test ! -L "$RUNNER_TEMP/gh-aw" && id -u
+```
+
+Expect a non-zero UID. Verify `bin` and any existing `home` under `$RUNNER_TEMP/gh-aw` are real directories, not symlinks. AWF creates a missing `home`. Check that sudo preserves the invoking user, UID and GID without dumping the environment.
+
+For self-hosted Cloud Hypervisor or NVX preflight failures (D17), follow the checklist in `docs/cloud-hypervisor-runner-guide.md`. Check KVM/TUN, local rootful Docker, shared storage and writable cgroup v2, then Landlock for Cloud Hypervisor or seccomp `kill_process` for NVX. Do not suggest Docker fallback. Use direct AWF invocation for Cloud Hypervisor because gh-aw's generated setup rejects self-hosted runners.
+
 ### 3. Match symptom → failure mode
 
 Use the imported knowledge base to map the observed error strings and environment facts to the most likely failure mode ID. Cite the matched ID and linked issue numbers in your output.
 
 Prefer the narrowest match. Examples:
 
+- `runner.actions.* must ...` or `runner.actions.arcDindChroot requires ...` → A32
+- `Self-hosted ... requires ...` during Cloud Hypervisor or NVX host preflight → D17
 - split filesystem / missing bind-mounted files → A1 or A3
 - `capsh` / musl / `node: command not found` in DinD chroot → A4, A8
 - `mkdirat ... : read-only file system` during chroot agent startup → A12

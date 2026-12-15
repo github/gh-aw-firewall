@@ -284,12 +284,14 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | A29 | runner | ARC/DinD api-proxy token-usage log not found at /tmp/gh-aw | workaround | [`findings/runner/A29.json`](./findings/runner/A29.json) |
 | A30 | runner | ARC/DinD startup aborts on an optional NODE_EXTRA_CA_CERTS path not staged in the chroot | fixed | [`findings/runner/A30.json`](./findings/runner/A30.json) |
 | A31 | runner | Host TMPDIR discarded by --env-all can redirect Copilot session state outside /tmp/gh-aw on ARC/DinD | fixed | [`findings/runner/A31.json`](./findings/runner/A31.json) |
+| A32 | runner | Launch aborts validating opt-in runner.actions defaults | workaround | [`findings/runner/A32.json`](./findings/runner/A32.json) |
 | A4 | runner | capsh, /bin/bash, or node missing inside the DinD chroot | workaround | [`findings/runner/A4.json`](./findings/runner/A4.json) |
 | B36 | runner | setup-uv paths under RUNNER_TEMP are unwritable with --env-all | fixed | [`findings/runner/B36.json`](./findings/runner/B36.json) |
 | B37 | runner | No-sudo self-hosted VM blocked by gh-aw compiler and setup commands | unresolved | [`findings/runner/B37.json`](./findings/runner/B37.json) |
 | B38 | runner | Claude Code apiKeyHelper exits 127 in chroot because config references the host path | fixed | [`findings/runner/B38.json`](./findings/runner/B38.json) |
 | B39 | runner | Rootless Docker sub-UID mapping may block agent input access and audit redaction | needs-evidence | [`findings/runner/B39.json`](./findings/runner/B39.json) |
 | C11 | runner | GHE.com installs fail with 401 when public github.com release and attestation lookups carry an enterprise token | fixed | [`findings/runner/C11.json`](./findings/runner/C11.json) |
+| D17 | runner | Self-hosted Cloud Hypervisor / NVX run stops at the shared host preflight | workaround | [`findings/runner/D17.json`](./findings/runner/D17.json) |
 | RT-001 | runtime | Alternative container runtime rejects the AWF agent container configuration | needs-evidence | [`findings/runtime/RT-001.json`](./findings/runtime/RT-001.json) |
 | RT-002 | runtime | Cloud Hypervisor enclave storage inherits shared mount propagation | fixed | [`findings/runtime/RT-002.json`](./findings/runtime/RT-002.json) |
 | RT-003 | runtime | Shared enclave rootfs exceeds the host verification storage ceiling | fixed | [`findings/runtime/RT-003.json`](./findings/runtime/RT-003.json) |
@@ -354,6 +356,12 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | Startup aborts before the agent runs | A30 | runner | fixed |
 | EACCES writing Copilot session state | A31 | runner | fixed |
 | Host TMPDIR is not forwarded by --env-all | A31 | runner | fixed |
+| runner.actions.arcDindChroot requires a non-root invoking user, UID and GID | A32 | runner | workaround |
+| runner.actions.runtimeDirectory must name an existing, absolute, non-root directory without symlinks | A32 | runner | workaround |
+| Actions runtime bin directory must name an existing, absolute, non-root directory without symlinks | A32 | runner | workaround |
+| runner.actions.runtimeDirectory must not overlap the writable /tmp/gh-aw handoff | A32 | runner | workaround |
+| Actions runtime home must be a directory, not a file or symlink | A32 | runner | workaround |
+| runner.actions requires a Compose agent | A32 | runner | workaround |
 | capsh: not found | A4 | runner | workaround |
 | /bin/bash: no such file or directory during chroot startup | A4 | runner | workaround |
 | node: not found when the harness binary starts | A4 | runner | workaround |
@@ -372,6 +380,14 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | Failed to transfer safeoutputs ownership to chroot user | B39 | runner | needs-evidence |
 | 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
 | Release provenance lookup failed | C11 | runner | fixed |
+| Self-hosted Cloud Hypervisor requires Ubuntu 24.04 | D17 | runner | workaround |
+| Self-hosted NVX requires Ubuntu 24.04 | D17 | runner | workaround |
+| Self-hosted NVX requires cgroup v2 CPU, memory, and PID controllers | D17 | runner | workaround |
+| /dev/kvm or /dev/net/tun must be a character device or cannot be opened | D17 | runner | workaround |
+| Self-hosted Cloud Hypervisor requires a local Docker Unix socket without DOCKER_CONTEXT | D17 | runner | workaround |
+| Self-hosted NVX requires a rootful Docker Engine without userns-remap and with valid security options | D17 | runner | workaround |
+| Self-hosted Cloud Hypervisor requires enabled Landlock | D17 | runner | workaround |
+| Self-hosted microVM runtimes could not verify the shared runner/Docker filesystem | D17 | runner | workaround |
 | OCI runtime create failed | RT-001 | runtime | needs-evidence |
 | unknown capability reported by the container runtime at start | RT-001 | runtime | needs-evidence |
 | unsupported mount reported by the container runtime at start | RT-001 | runtime | needs-evidence |

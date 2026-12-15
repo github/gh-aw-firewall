@@ -1,0 +1,42 @@
+{
+  "$schema": "../../schema.json",
+  "id": "D17",
+  "boundary": "runner",
+  "title": "Self-hosted Cloud Hypervisor / NVX run stops at the shared host preflight",
+  "symptoms": [
+    "Self-hosted Cloud Hypervisor requires Ubuntu 24.04",
+    "Self-hosted NVX requires Ubuntu 24.04",
+    "Self-hosted NVX requires cgroup v2 CPU, memory, and PID controllers",
+    "/dev/kvm or /dev/net/tun must be a character device or cannot be opened",
+    "Self-hosted Cloud Hypervisor requires a local Docker Unix socket without DOCKER_CONTEXT",
+    "Self-hosted NVX requires a rootful Docker Engine without userns-remap and with valid security options",
+    "Self-hosted Cloud Hypervisor requires enabled Landlock",
+    "Self-hosted microVM runtimes could not verify the shared runner/Docker filesystem"
+  ],
+  "conditions": [
+    "GITHUB_ACTIONS=true and RUNNER_ENVIRONMENT=self-hosted with --container-runtime cloud-hypervisor or nvx.",
+    "--cloud-hypervisor-self-hosted only makes the self-hosted profile mandatory."
+  ],
+  "affects": { "runner": "self-hosted", "runtime": "cloud-hypervisor|nvx", "provider": "any", "authMode": "any" },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "workaround",
+  "rootCause": "The host failed selfHostedHostChecks(), assertRootfulDockerSecurityOptions() or a runtime requirement (Landlock for Cloud Hypervisor, seccomp kill_process for NVX). Both runtimes fail closed without Docker fallback. Containerized and ARC/DinD runners are outside the target profile.",
+  "probe": {
+    "command": "test -c /dev/kvm && test -c /dev/net/tun && docker info --format '{{json .SecurityOptions}}'",
+    "expect": "Both devices are character devices and security options contain neither name=rootless nor name=userns. Failure is inconclusive; success does not prove device access, Ubuntu 24.04, cgroups, Landlock, seccomp or a shared filesystem.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Follow docs/cloud-hypervisor-runner-guide.md on a dedicated Ubuntu 24.04 x86_64 runner with KVM, a rootful local Docker Unix socket and writable cgroup v2. Preload busybox:latest for --skip-pull. Use the primary agent only (no enclaves). Invoke AWF directly for Cloud Hypervisor because gh-aw generated setup rejects self-hosted runners. Treat the profile as unqualified until acceptance checks pass. For adjacent runtime failures see shared runner catalog D14, D15 and D16.",
+  "references": [
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/13064" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/13094" },
+    { "kind": "doc", "ref": "docs/cloud-hypervisor-runner-guide.md" },
+    { "kind": "code", "ref": "src/microvm/self-hosted-runner.ts" },
+    { "kind": "code", "ref": "src/cloud-hypervisor/preflight-host-policy.ts" },
+    { "kind": "test", "ref": "src/microvm/self-hosted-runner.test.ts" }
+  ],
+  "related": ["B39"],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-31"
+}
