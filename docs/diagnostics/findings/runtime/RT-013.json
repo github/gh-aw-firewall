@@ -2,7 +2,7 @@
   "$schema": "../../schema.json",
   "id": "RT-013",
   "boundary": "runtime",
-  "title": "Self-hosted Cloud Hypervisor or NVX run stops at host preflight instead of falling back to Docker",
+  "title": "Self-hosted Cloud Hypervisor run stops at host preflight instead of falling back to Docker",
   "symptoms": [
     "--cloud-hypervisor-self-hosted requires a self-hosted GitHub Actions runner",
     "Self-hosted Cloud Hypervisor requires Ubuntu 24.04",
@@ -16,13 +16,13 @@
     "/dev/net/tun must be a character device"
   ],
   "conditions": [
-    "GITHUB_ACTIONS=true and RUNNER_ENVIRONMENT=self-hosted, or --cloud-hypervisor-self-hosted / cloudHypervisor.selfHosted is set, with --container-runtime cloud-hypervisor (or nvx for the shared host checks)",
+    "GITHUB_ACTIONS=true and RUNNER_ENVIRONMENT=self-hosted, or --cloud-hypervisor-self-hosted / cloudHypervisor.selfHosted is set, with --container-runtime cloud-hypervisor",
     "The failure is reported before any infrastructure or agent command starts, and no Docker fallback warning is logged",
-    "Enclaves are enabled, development unattested artifacts are allowed, Docker is rootless or userns-remapped, DOCKER_CONTEXT is set, or a split runner/Docker filesystem or --docker-host-path-prefix is configured"
+    "Possible causes include enabled enclaves, allowed development unattested artifacts, rootless or userns-remapped Docker, a set DOCKER_CONTEXT, or a split runner/Docker filesystem or configured --docker-host-path-prefix"
   ],
   "affects": {
     "runner": "self-hosted",
-    "runtime": "cloud-hypervisor|nvx",
+    "runtime": "cloud-hypervisor",
     "provider": "any",
     "authMode": "any"
   },
@@ -33,8 +33,8 @@
   "status": "needs-evidence",
   "rootCause": "Intentional fail-closed design (#13064). On a self-hosted Actions runner the self-hosted profile is selected automatically (applyDetectedSelfHostedCloudHypervisorProfile) and, unlike the GitHub-hosted profile, the unsupported-host error is not converted into a Docker fallback in runtime-preflight.ts. The profile requires an Ubuntu 24.04 x86_64 runner, a character-device /dev/kvm and /dev/net/tun the AWF process can open, cgroup v2 CPU/memory/PID controllers with a writable subtree_control, enabled Landlock, a rootful local Docker Engine without userns-remap, a non-remapped operator UID/GID, attested release artifacts, a primary agent without enclaves, and no split runner/Docker filesystem. Which specific requirement a given host misses is identified by the single failing message; the failing reason is the signal, not a defect. Source and unit tests on the default branch verify the gates, but live acceptance on a self-hosted runner, shipped release scope and the guest compatibility pin are not verified here, and docs/cloud-hypervisor-runner-guide.md still treats the profile as unqualified until its acceptance checks pass on the target runner image.",
   "probe": {
-    "command": "sh -c 'test \"${RUNNER_ENVIRONMENT:-}\" = self-hosted && echo self-hosted-runner || echo not-self-hosted; test -c /dev/kvm && echo kvm-char-device || echo no-kvm; test -c /dev/net/tun && echo tun-char-device || echo no-tun; test \"$(stat -fc %T /sys/fs/cgroup)\" = cgroup2fs && echo cgroup2 || echo not-cgroup2; grep -qw landlock /sys/kernel/security/lsm && echo landlock || echo no-landlock'",
-    "expect": "Run in the Actions job on the failing runner before AWF. Expect self-hosted-runner, kvm-char-device, tun-char-device, cgroup2 and landlock. A different line identifies one unmet prerequisite that AWF also checks; passing does not establish that every gate passes, KVM can be opened read/write, or that a microVM ran. Read-only: it reads one named variable and file metadata, and does not dump the environment, start a VM or container, exchange credentials or read any credential file. Compare the exact failing message with the Minimum requirements table in docs/cloud-hypervisor-runner-guide.md before attributing it to a defect.",
+    "command": "sh -c 'test \"${RUNNER_ENVIRONMENT:-}\" = self-hosted && echo self-hosted-runner || echo not-self-hosted; test -c /dev/kvm && echo kvm-char-device || echo no-kvm; test -c /dev/net/tun && echo tun-char-device || echo no-tun; if fs=$(stat -fc %T /sys/fs/cgroup); then test \"$fs\" = cgroup2fs && echo cgroup2 || echo not-cgroup2; else echo cgroup-check-failed; fi; if lsms=$(sudo -n cat /sys/kernel/security/lsm); then case \",$lsms,\" in *,landlock,*) echo landlock ;; *) echo no-landlock ;; esac; else echo landlock-check-failed; fi'",
+    "expect": "Run in the Actions job on the failing runner before AWF, with the same non-interactive sudo privileges used to run AWF. Expect self-hosted-runner, kvm-char-device, tun-char-device, cgroup2 and landlock. A failed check means the probe could not determine the prerequisite, not that it is absent; investigate the command error and permissions. Passing does not establish that every gate passes, KVM can be opened read/write, or that a microVM ran. Read-only: it reads one named variable, file metadata and the kernel LSM list, and does not dump the environment, start a VM or container, exchange credentials or read any credential file. Compare the exact failing message with the Minimum requirements table in docs/cloud-hypervisor-runner-guide.md before attributing it to a defect.",
     "readOnly": true,
     "secretSafe": true
   },

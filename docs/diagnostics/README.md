@@ -302,7 +302,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | RT-010 | runtime | pnpm from pnpm/action-setup is not visible inside the Compose agent sandbox | workaround | [`findings/runtime/RT-010.json`](./findings/runtime/RT-010.json) |
 | RT-011 | runtime | Chromium Crashpad fails when the agent config home is read-only | fixed | [`findings/runtime/RT-011.json`](./findings/runtime/RT-011.json) |
 | RT-012 | runtime | Claude apiKeyHelper exits 127 in chroot when the config keeps a host-only helper path | needs-evidence | [`findings/runtime/RT-012.json`](./findings/runtime/RT-012.json) |
-| RT-013 | runtime | Self-hosted Cloud Hypervisor or NVX run stops at host preflight instead of falling back to Docker | needs-evidence | [`findings/runtime/RT-013.json`](./findings/runtime/RT-013.json) |
+| RT-013 | runtime | Self-hosted Cloud Hypervisor run stops at host preflight instead of falling back to Docker | needs-evidence | [`findings/runtime/RT-013.json`](./findings/runtime/RT-013.json) |
 | NET-001 | network | Squid denies a request because the domain is not in the allowlist | workaround | [`findings/network/NET-001.json`](./findings/network/NET-001.json) |
 | NET-002 | network | DNS resolution fails because the resolver is not in the trusted DNS server list | workaround | [`findings/network/NET-002.json`](./findings/network/NET-002.json) |
 | NET-003 | network | Custom provider upstream port is lost or rejected by Squid | fixed | [`findings/network/NET-003.json`](./findings/network/NET-003.json) |
