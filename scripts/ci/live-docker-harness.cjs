@@ -55,7 +55,8 @@ async function ownedRemove(name) {
   const inspected = await docker(['inspect', '--format', `{{index .Config.Labels "${label}"}}`, name],
     { reject: false });
   if (inspected.exitCode !== 0) {
-    assert.match(inspected.stderr, /No such (object|container)/, 'cannot establish cleanup ownership');
+    assert.match(inspected.stderr, /No such (object|container)|no such object|No such container/i,
+      'cannot establish cleanup ownership');
     containers.delete(name);
     return;
   }
@@ -215,6 +216,7 @@ fi`], { reject: false });
     probeContextExists: fs.existsSync(`${run.directory}/workspace/probe-context`),
     commandContextExists: fs.existsSync(run.commandFile),
     entrypointErrorClasses: errorClasses,
+    entrypointLogs: logs.stderr.split('\n').slice(-80),
   }, null, 2));
 }
 async function finishRun() {

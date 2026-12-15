@@ -1098,7 +1098,7 @@ run_chroot_requested_gid_fixture() {
       setup_chroot_etc
       [ "${CAPSH_IDENTITY_ARGS[0]}" = "--gid=4444" ]
       [ "${CAPSH_IDENTITY_ARGS[1]}" = "--uid=3333" ]
-      [ "${CAPSH_IDENTITY_ARGS[2]}" = "--groups=4444" ]
+      [ "${#CAPSH_IDENTITY_ARGS[@]}" -eq 2 ]
     ' _ "${fixture_entrypoint}" > "${tmp_dir}/log" 2>&1 || result=$?
   if [ "${result}" -ne 0 ]; then cat "${tmp_dir}/log"; fi
   rm -rf "${tmp_dir}"

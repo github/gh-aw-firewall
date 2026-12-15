@@ -163,7 +163,7 @@ setup_chroot_etc() {
       CAPSH_IDENTITY_ARGS=("--user=${HOST_USER}")
       echo "[entrypoint] Running as synthesized host user: ${HOST_USER} (UID: ${HOST_USER_UID})"
     else
-      CAPSH_IDENTITY_ARGS=("--gid=${HOST_USER_GID}" "--uid=${HOST_USER_UID}" "--groups=${HOST_USER_GID}")
+      CAPSH_IDENTITY_ARGS=("--gid=${HOST_USER_GID}" "--uid=${HOST_USER_UID}")
       if [ -z "${CHROOT_HOME_OVERRIDE}" ]; then
         CHROOT_HOME_OVERRIDE="${SYNTH_HOME}"
       fi
@@ -171,7 +171,7 @@ setup_chroot_etc() {
     fi
   else
     if [ -n "${AWF_CHROOT_IDENTITY_GID:-}" ]; then
-      CAPSH_IDENTITY_ARGS=("--gid=${HOST_USER_GID}" "--uid=${HOST_USER_UID}" "--groups=${HOST_USER_GID}")
+      CAPSH_IDENTITY_ARGS=("--gid=${HOST_USER_GID}" "--uid=${HOST_USER_UID}")
       echo "[entrypoint] Running as host user: ${HOST_USER} (UID: ${HOST_USER_UID}, GID: ${HOST_USER_GID})"
     else
       CAPSH_IDENTITY_ARGS=("--user=${HOST_USER}")
