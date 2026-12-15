@@ -110,6 +110,12 @@ jobs:
         run: node scripts/model-information/maintain.cjs index-captures
       - name: Build bounded doc digests
         run: node scripts/model-information/maintain.cjs build-context
+      - name: Index pending-model evidence
+        run: |
+          set -eo pipefail
+          dir=/tmp/gh-aw/model-maintenance
+          jq -c 'select(.kind == "model" and (.file | endswith(".txt")))' "$dir/fact-cards.jsonl" |
+            node scripts/model-information/maintain.cjs index-pending > "$dir/context/pending-evidence.json"
       - name: Preserve source health and last successful evidence
         if: always()
         run: |

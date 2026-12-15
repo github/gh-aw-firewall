@@ -120,6 +120,31 @@ describe('offline scheduled source maintenance: capture', () => {
     expect(fs.readFileSync(cardsFile, 'utf8')).toBe(cardsBytes);
   });
 
+  it('groups bounded model windows by pending lookup ID, preserving misses and Unicode locators', async () => {
+    const tiers = require('./coding-tier-maintenance.cjs');
+    const document = `🚀 gpt-6.1-terra-mini ${`gpt-6.1-sol. gpt-6.1-sol ${'x'.repeat(600)} `.repeat(4)}`;
+    await captureSources(evidence, async (url: string) =>
+      url === sources.find((source: { id: string }) => source.id === 'openai-models').urls[0]
+        ? new Response(document) : fakeFetch()(url));
+    indexCaptures(evidence);
+    const cards = fs.readFileSync(path.join(evidence, 'fact-cards.jsonl'), 'utf8').trim().split('\n')
+      .map(line => JSON.parse(line)).filter(card => card.kind === 'model');
+    const gaps = [{ lookupId: 'gpt-6-1-sol', missing: ['releaseDate'] },
+      { lookupId: 'gpt-6-1-terra', missing: ['vendor'] }, { displayName: 'GPT 6' }];
+    const result = tiers.pendingEvidence(evidence, gaps, cards);
+    expect(Object.keys(result)).toEqual(['gpt-6-1-sol', 'gpt-6-1-terra']);
+    expect(result['gpt-6-1-terra']).toEqual({ missing: ['vendor'], windows: [], truncated: false });
+    const sol = result['gpt-6-1-sol'];
+    expect(sol.truncated).toBe(true);
+    expect(sol.windows).toHaveLength(3);
+    const text = fs.readFileSync(path.join(evidence, 'openai-models.txt'), 'utf8');
+    for (const window of sol.windows) {
+      expect(window).toMatchObject({ source: 'openai-models', file: 'openai-models.txt', line: 1, sha256: hash(text) });
+      expect(Array.from(text).slice(window.offset, window.offset + 11).join('')).toBe('gpt-6.1-sol');
+      expect(window.text).toBe(Array.from(text).slice(window.start, window.start + 500).join(''));
+    }
+  });
+
   it('does not index tampered or incomplete evidence as successful captures', () => {
     fs.appendFileSync(path.join(evidence, 'openai-models.raw'), 'tampered');
     expect(() => indexCaptures(evidence)).toThrow('hash mismatch');

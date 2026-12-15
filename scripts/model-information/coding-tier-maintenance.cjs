@@ -75,6 +75,40 @@ function coverage(cwd, directory, text) {
   return gaps;
 }
 
+function pendingEvidence(directory, gaps, cards) {
+  const pending = new Map(gaps.filter(gap => gap.lookupId).map(({ lookupId, missing }) =>
+    [lookupId, { missing, windows: [], truncated: false }]));
+  let currentFile;
+  let characters;
+  for (const { source, file, sha256, line, offset } of cards) {
+    if (!tierSources.has(source) || file !== `${source}.txt`) continue;
+    if (file !== currentFile) {
+      characters = Array.from(fs.readFileSync(path.join(directory, file), 'utf8'));
+      currentFile = file;
+    }
+    // Cards locate tokens, not IDs. Reject embedded names and longer siblings.
+    if (offset && /[\w.-]/.test(characters[offset - 1])) continue;
+    const token = characters.slice(offset, offset + 161).join('').match(/^[\w.-]+/)?.[0].replace(/\.+$/, '');
+    if (!token || !exactId.test(token)) continue;
+    const entry = pending.get(lookup(token));
+    if (!entry) continue;
+    const previous = entry.windows.at(-1);
+    const end = previous?.file === file ? previous.start + 500 : 0;
+    if (offset < end) {
+      if (offset + token.length > end) entry.truncated = true;
+      continue;
+    }
+    const start = Math.max(end, offset - 180);
+    if (entry.windows.length === 3) {
+      entry.truncated = true;
+      continue;
+    }
+    entry.windows.push({ source, file, sha256, line, offset, start,
+      text: characters.slice(start, start + 500).join('') });
+  }
+  return Object.fromEntries(pending);
+}
+
 function changes(before, after) {
   const old = entriesById(before);
   const next = entriesById(after);
@@ -149,4 +183,4 @@ function pendingChanges(before, after, current, previous) {
   });
 }
 
-module.exports = { file, coverage, verifyChanges, pendingChanges };
+module.exports = { file, coverage, pendingEvidence, verifyChanges, pendingChanges };
