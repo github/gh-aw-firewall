@@ -15,6 +15,7 @@ import type { WrapperConfig } from '../types';
 import { schema as preflightSchema } from './host-preflight-schema';
 import { createExecutorScratchDirectory } from './host-enclave-executor.test-utils';
 import { parseEnclaveArtifactManifestBytes } from './enclave-artifact-manifest';
+import { buildEnclaveRootfsManifest } from './enclave-manifest.test-utils';
 
 describe('Cloud Hypervisor host enclave artifact preflight', () => {
   it('rejects artifact preflight when the attestation tool is not trusted', async () => {
@@ -81,27 +82,13 @@ describe('Cloud Hypervisor host enclave artifact preflight', () => {
       '{"fixture":"shared"}\n',
     );
     if (!shared) await writeTrustedFile('enclave-agent-rootfs.provenance.sigstore.jsonl', '{"fixture":"agent"}\n');
-    await fs.writeFile(manifestPath, JSON.stringify({
-      schemaVersion: 1,
-      artifactType: 'awf-cloud-hypervisor-enclave-rootfs-set',
-      architecture: 'x86_64',
-      release: {
-        repository: 'github/gh-aw-firewall',
-        workflow: 'github/gh-aw-firewall/.github/workflows/release.yml',
-        tag: releaseTag,
-        sourceCommit: 'b'.repeat(40),
-      },
-      compatibility: {
-        cloudHypervisorVersion: '53.0',
-        kernelVersion: '6.1.141',
-        supervisorVersion: releaseTag,
-      },
+    await fs.writeFile(manifestPath, JSON.stringify(buildEnclaveRootfsManifest(releaseTag, {
       ...(shared ? { guestBase: {
         image: `ghcr.io/github/gh-aw-firewall/cloud-hypervisor-guest-base@sha256:${'a'.repeat(64)}`,
         imageId: `sha256:${'a'.repeat(64)}`,
       } } : {}),
       rootfs: { script: scriptArtifact, agent: agentArtifact },
-    }), { mode: 0o400 });
+    })), { mode: 0o400 });
     const toolTrust = jest.spyOn(artifactTrust, 'assertTrustedHostTool').mockResolvedValue();
 
     const artifactChecks = [

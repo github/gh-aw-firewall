@@ -1,4 +1,5 @@
 import { CLOUD_HYPERVISOR_ARTIFACT_RELEASE_TAG, CLOUD_HYPERVISOR_ARTIFACT_SIGNER_WORKFLOW } from './artifact-manifest';
+import { buildEnclaveRootfsManifest, releaseIdentity } from './enclave-manifest.test-utils';
 
 const commit = 'a'.repeat(40);
 const workflow = 'github/gh-aw-firewall/.github/workflows/daily-agent-runtime-regression.yml';
@@ -34,14 +35,15 @@ it('binds both common and enclave manifests to the same compiled main commit', (
     const enclave: typeof import('./enclave-artifact-manifest') = jest.requireActual('./enclave-artifact-manifest');
     expect(policy.CLOUD_HYPERVISOR_REGRESSION_COMMIT).toBe(commit);
     expect(policy.CLOUD_HYPERVISOR_ARTIFACT_SIGNER_WORKFLOW).toBe(workflow);
-    const release = { repository: 'github/gh-aw-firewall', workflow, tag, sourceCommit: 'b'.repeat(40) };
+    const release = { ...releaseIdentity(tag), workflow };
     expect(() => policy.parseCloudHypervisorArtifactManifest(JSON.stringify({
       schemaVersion: 1, architecture: 'x86_64', release, artifacts: {},
     }), tag)).toThrow(/source must match the compiled main commit/);
-    expect(() => enclave.parseCloudHypervisorEnclaveArtifactManifest(JSON.stringify({
-      schemaVersion: 2, artifactType: 'awf-cloud-hypervisor-enclave-rootfs-set',
-      architecture: 'x86_64', release, compatibility: {}, guestBase: {}, rootfs: {}, entrypoints: {},
-    }), tag)).toThrow(/shared rootfs from the compiled main commit/);
+    const manifest = buildEnclaveRootfsManifest(tag, {
+      schemaVersion: 2, release, compatibility: {}, guestBase: {}, rootfs: {}, entrypoints: {},
+    });
+    expect(() => enclave.parseCloudHypervisorEnclaveArtifactManifest(JSON.stringify(manifest), tag))
+      .toThrow(/shared rootfs from the compiled main commit/);
   });
 });
 
@@ -50,14 +52,9 @@ it('accepts a complete generated-style regression enclave manifest with local im
     const enclave: typeof import('./enclave-artifact-manifest') = jest.requireActual('./enclave-artifact-manifest');
     const digest = 'a'.repeat(64);
     const imageId = `sha256:${digest}`;
-    const manifest = {
+    const manifest = buildEnclaveRootfsManifest(tag, {
       schemaVersion: 2,
-      artifactType: 'awf-cloud-hypervisor-enclave-rootfs-set',
-      architecture: 'x86_64',
-      release: { repository: 'github/gh-aw-firewall', workflow, tag, sourceCommit: commit },
-      compatibility: {
-        cloudHypervisorVersion: '53.0', kernelVersion: '6.1.141', supervisorVersion: tag,
-      },
+      release: { ...releaseIdentity(tag), workflow, sourceCommit: commit },
       guestBase: { image: 'awf-cloud-hypervisor-guest-base:build', imageId },
       rootfs: {
         file: 'enclave-rootfs.ext4', version: tag, sha256: digest, sizeBytes: 4096,
@@ -68,7 +65,7 @@ it('accepts a complete generated-style regression enclave manifest with local im
       entrypoints: {
         script: '/usr/local/bin/run-enclave-script', agent: '/usr/local/bin/run-enclave-agent',
       },
-    };
+    });
     expect(() => enclave.parseCloudHypervisorEnclaveArtifactManifest(JSON.stringify(manifest), tag)).not.toThrow();
     expect(() => enclave.parseCloudHypervisorEnclaveArtifactManifest(JSON.stringify({
       ...manifest, rootfs: { ...manifest.rootfs, sourceImageId: `sha256:${'b'.repeat(64)}` },
