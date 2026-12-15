@@ -40,6 +40,8 @@ acceptance('server enclave keeps state, publishes no port and expires without a 
     await handler.handle({ path: '/health', method: 'POST', body: '503' });
     const second = await handler.handle({ path: '/health' });
     expect(second.structuredContent.status).toBe(503);
+    const raw = await handler.handle({ path: '/./health', rawPath: true });
+    expect(raw.structuredContent).toMatchObject({ status: 307, headers: { location: '/health' } });
     await new Promise(resolve => setTimeout(resolve, 11_000));
     expect(list()).toBe('');
     expect((await handler.handle({ path: '/' })).isError).toBe(true);

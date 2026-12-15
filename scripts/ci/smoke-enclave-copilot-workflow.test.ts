@@ -202,8 +202,8 @@ describe('Cloud Hypervisor Copilot agent enclave smoke', () => {
       'bash "${RUNNER_TEMP}/gh-aw/actions/install_awf_binary.sh" v0.28.62 ' +
       '--checksums-sha256 4a4d55b288c6146349cc3d3a5e0f492a5609127393a57f64ce59dcf7e8edd82b'
     );
-    expect(lock).toContain('"compiler_version":"v1.4.12"');
-    expect(lock).toContain('github/gh-aw-actions/setup@a5fbd5748c0b601934c93f552f0290a7ce16c494');
+    expect(lock).toContain('"compiler_version":"v1.4.13"');
+    expect(lock).toContain('github/gh-aw-actions/setup@v1.4.13');
     expect(lock).toContain('actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce');
     expect(lock).toContain('ghcr.io/github/gh-aw-mcpg:v0.5.20@sha256:a8e95addd6ee6e49dd162f7a6944c6844dcada3e96e3b538eeddb8ffccdcac43');
     expect(lock).toContain('ghcr.io/github/gh-aw-firewall/enclave-agent:0.28.62@');

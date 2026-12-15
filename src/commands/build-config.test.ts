@@ -1,6 +1,6 @@
 import { buildConfig } from './build-config';
 import { mapAwfFileConfigToCliOptions } from '../config-mapper';
-import { testHelpers as apiProxyEnvTestHelpers } from '../services/api-proxy-env-config';
+import { buildProviderTargetEnv, testHelpers as apiProxyEnvTestHelpers } from '../services/api-proxy-env-config';
 import { buildMinimalBuildConfigInput } from '../test-helpers/build-config.test-utils';
 import * as githubEnv from '../github-env';
 import { resolveDatabricksOidcHost } from '../api-proxy-config-validation';
@@ -904,11 +904,20 @@ describe('buildConfig', () => {
       expect(config.copilotApiTarget).toBe('https://copilot.example.com');
     });
 
-    it('should not pass through copilotByokExtraHeaders', () => {
+    it.each(['copilot', 'threat-detect --engine copilot'])('preserves BYOM headers for %s', (agentCommand) => {
+      const extraHeaders = { 'x-example-registration-id': 'run-42' };
+      const mapped = mapAwfFileConfigToCliOptions({
+        apiProxy: { targets: { copilot: { extraHeaders } } },
+      });
       const config = buildConfig(makeInputs({
-        options: { ...makeInputs().options, copilotByokExtraHeaders: { 'x-session-id': 'run-42' } },
-      }));
-      expect(config).not.toHaveProperty('copilotByokExtraHeaders');
+        agentCommand,
+        options: { ...makeInputs().options, ...mapped, enableApiProxy: true },
+      }), {
+        COPILOT_PROVIDER_TYPE: 'openai',
+        COPILOT_PROVIDER_BASE_URL: 'https://gateway.example.com/openai/',
+      });
+      expect(config.copilotByokExtraHeaders).toEqual(extraHeaders);
+      expect(buildProviderTargetEnv(config).AWF_BYOK_EXTRA_HEADERS).toBe(JSON.stringify(extraHeaders));
     });
 
     it('should pass through copilotByokExtraBodyFields', () => {

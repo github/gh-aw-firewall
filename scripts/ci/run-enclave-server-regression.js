@@ -143,10 +143,10 @@ function validateHttpProbe(responses) {
       throw gateFailure('result', 'expected-result-mismatch', 'probe-mismatch');
     }
   }
-  // Go's ServeMux redirects the unnormalized target before the health handler runs.
+  // The pinned whoami image returns a temporary redirect before the health handler runs.
   const raw = parseServerToolResponse(responses.raw, 10);
   const invalid = parseServerToolResponse(responses.invalid, 11);
-  if (raw.isError || raw.structured.status !== 301 || raw.structured.headers?.location !== '/health'
+  if (raw.isError || raw.structured.status !== 307 || raw.structured.headers?.location !== '/health'
     || !invalid.isError || invalid.structured.reason !== 'invalid_request') {
     throw gateFailure('result', 'expected-result-mismatch', 'probe-mismatch');
   }

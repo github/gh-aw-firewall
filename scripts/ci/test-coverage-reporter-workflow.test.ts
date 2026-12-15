@@ -12,8 +12,15 @@ describe('test coverage reporter workflow token optimization config', () => {
   it('allows 30 minutes for reporting in the source and compiled agent settings', () => {
     const source = fs.readFileSync(sourcePath, 'utf-8');
     const lock = fs.readFileSync(lockPath, 'utf-8');
+    const compiled = yaml.load(lock) as {
+      jobs: Record<string, {
+        steps: Array<{ id?: string; 'timeout-minutes'?: number; env?: Record<string, string | number> }>;
+      }>;
+    };
+    const execution = compiled.jobs.agent.steps.find(step => step.id === 'agentic_execution');
 
     expect(source).toMatch(/^timeout-minutes: 30$/m);
+    expect(execution?.['timeout-minutes']).toBe(32);
     expect(lock).toMatch(/^        timeout-minutes: 32$/m);
     expect(lock).toMatch(/^          GH_AW_TIMEOUT_MINUTES: 30$/m);
     expect(lock).toMatch(/^          GH_AW_ENGINE_STEP_TIMEOUT_MINUTES: 30$/m);

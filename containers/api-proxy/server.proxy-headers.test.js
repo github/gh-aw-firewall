@@ -77,6 +77,29 @@ describe('proxyRequest X-Initiator injection', () => {
     expect(JSON.parse(getWrittenBody())).toEqual(body);
   });
 
+  it('forwards the Copilot BYOM registration header to the configured responses endpoint', async () => {
+    const { createCopilotAdapter } = require('./providers/copilot');
+    const { createProxyHandler } = require('./server-factory');
+    const adapter = createCopilotAdapter({
+      COPILOT_PROVIDER_TYPE: 'openai',
+      COPILOT_PROVIDER_API_KEY: 'test-only-byom-key',
+      COPILOT_API_TARGET: 'https://gateway.example.com',
+      COPILOT_API_BASE_PATH: '/openai',
+      AWF_BYOK_EXTRA_HEADERS: '{"x-example-registration-id":"run-42"}',
+    });
+    const { getCaptured } = mockHttpsRequest();
+    const req = makeReqFactory('/responses', { 'content-type': 'application/json' });
+    createProxyHandler(adapter, () => false, proxyRequest)(req, makeRes());
+    req.emit('data', Buffer.from(JSON.stringify({ model: 'gpt-5.4', input: 'fixture' })));
+    req.emit('end');
+    await flushPromises();
+    expect(getCaptured()).toMatchObject({
+      hostname: 'gateway.example.com',
+      path: '/openai/responses',
+      headers: { 'x-example-registration-id': 'run-42' },
+    });
+  });
+
   it('injects x-initiator: agent when absent on direct copilot requests', async () => {
     const { getCaptured } = mockHttpsRequest();
     const req = makeReq();
