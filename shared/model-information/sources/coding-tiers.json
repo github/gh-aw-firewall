@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "provenance": {
     "authority": "maintained",
-    "source": "https://developers.openai.com/api/docs/models",
-    "revision": "694490ba61dffd681dd860ed6c9ace2314e7f49d4301ed344009c3964904c60a",
-    "at": "2026-12-12T00:52:13.650Z",
+    "source": "https://github.blog/changelog/label/copilot/",
+    "revision": "f0bea9e5fcdc8858eba3409934ccfdd8fb8f47ccea4446fe5c97d938a234d8a1",
+    "at": "2026-12-15T00:51:10.039Z",
     "confidence": "verified"
   },
   "entries": [
@@ -147,22 +147,32 @@
     {
       "lookupId": "claude-opus-4-6",
       "codingTier": "premium",
+      "releaseDate": "2026-02-05",
       "vendor": "anthropic",
       "evidence": [
         {
           "url": "https://platform.claude.com/docs/en/about-claude/models/overview",
           "quote": "Claude Opus 4.5 and Claude Opus 4.6 both report opus; line can be used to group models in a model picker."
+        },
+        {
+          "url": "https://github.blog/changelog/label/copilot/",
+          "quote": "FEB.5 Release Claude Opus 4.6 is now generally available for GitHub Copilot"
         }
       ]
     },
     {
       "lookupId": "claude-opus-4-7",
       "codingTier": "premium",
+      "releaseDate": "2026-04-16",
       "vendor": "anthropic",
       "evidence": [
         {
           "url": "https://platform.claude.com/docs/en/about-claude/models/overview",
           "quote": "Claude Opus 4.7 1M tokens 128K tokens"
+        },
+        {
+          "url": "https://github.blog/changelog/label/copilot/",
+          "quote": "APR.16 Release Claude Opus 4.7 is generally available"
         }
       ]
     },
@@ -272,11 +282,16 @@
     {
       "lookupId": "gemini-3-1-pro-preview",
       "codingTier": "premium",
+      "releaseDate": "2026-02-19",
       "vendor": "google",
       "evidence": [
         {
           "url": "https://ai.google.dev/gemini-api/docs/models?hl=en",
           "quote": "* [Gemini 3.1 Pro](/docs/models/gemini-3.1-pro-preview) * `gemini-3.1-pro-preview`"
+        },
+        {
+          "url": "https://github.blog/changelog/label/copilot/",
+          "quote": "FEB.19 Release Gemini 3.1 Pro is now in public preview in GitHub Copilot"
         }
       ]
     },
@@ -559,11 +574,16 @@
     {
       "lookupId": "gpt-6-3-astra",
       "codingTier": "premium",
+      "releaseDate": "2026-12-12",
       "vendor": "openai",
       "evidence": [
         {
           "url": "https://developers.openai.com/api/docs/models",
           "quote": "Astra GPT-6.3 Astra Our flagship model for your hardest projects Model ID gpt-6.3-astra"
+        },
+        {
+          "url": "https://github.blog/changelog/label/copilot/",
+          "quote": "DEC.12 Release GPT-6.3 Astra in GitHub Copilot"
         }
       ]
     },
@@ -658,6 +678,7 @@
     {
       "lookupId": "kimi-k3",
       "codingTier": "standard",
+      "releaseDate": "2026-08-06",
       "vendor": "moonshot-ai",
       "evidence": [
         {
@@ -671,6 +692,10 @@
         {
           "url": "https://docs.github.com/en/copilot/reference/ai-models/supported-models",
           "quote": "Kimi K3 Moonshot AI GA"
+        },
+        {
+          "url": "https://github.blog/changelog/label/copilot/",
+          "quote": "AUG.6 Release Kimi K3 is now available in GitHub Copilot"
         }
       ]
     },

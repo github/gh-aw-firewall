@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "compilerVersion": 8,
   "schemaHash": "df9780a1fd9a1418ec8d99cb4aaf27d49bda9c8a08d157036c6893798c64f479",
-  "catalogRevision": "38ac3b9a080676aad9b195317075938fdd3972611496b394dcdd0fdf1e489aa3",
+  "catalogRevision": "32331daf1cd87dd35ffc083cc4351fa849f2f5548b0e01300b4b3b89f095f5e6",
   "generatedAt": "2026-12-14T12:38:52.673Z",
   "sourceFiles": [
     "shared/model-information/sources/coding-tiers.json",
