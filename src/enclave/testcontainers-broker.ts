@@ -94,10 +94,19 @@ export function parseImageReference(rawRef: string): { registry: string; repo: s
 
 function matchSimplePattern(pattern: string, value: string): boolean {
   if (pattern === '*') return true;
-  if (!pattern.includes('*')) return pattern === value;
-  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
-  // eslint-disable-next-line security/detect-non-literal-regexp -- Escaped allowlist glob from trusted config.
-  return new RegExp(`^${escaped}$`).test(value);
+  const [prefix, ...parts] = pattern.split('*');
+  const suffix = parts.pop();
+  if (suffix === undefined) return pattern === value;
+  if (!value.startsWith(prefix) || !value.endsWith(suffix) || /[\r\n\u2028\u2029]/.test(value)) {
+    return false;
+  }
+  let offset = prefix.length;
+  for (const part of parts) {
+    const index = value.indexOf(part, offset);
+    if (index === -1) return false;
+    offset = index + part.length;
+  }
+  return offset <= value.length - suffix.length;
 }
 
 export function isRyukImage(imageRef: string): boolean {

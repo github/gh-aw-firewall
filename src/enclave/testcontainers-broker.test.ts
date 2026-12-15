@@ -129,6 +129,19 @@ describe('image reference & allowlist matching', () => {
     expect(isImageAllowed('testcontainers/ryuk:0.11.0', pinned, []).allowed).toBe(true);
     expect(isImageAllowed('redis:7-alpine', pinned, []).allowed).toBe(false);
   });
+
+  it.each([
+    ['ghcr.io/org/*tool*:1.*', 'ghcr.io/org/tool:1.0', true],
+    ['ghcr.io/org/*tool*:1.*', 'ghcr.io/org/apps/toolkit:1.2', true],
+    ['docker.io/library/postgres:16.*-alpine', 'postgres:16.5-alpine', true],
+    ['ghcr.io/org/*:1.0', 'ghcr.io/org/tool:1.01', false],
+    ['ghcr.io/org/*:1.0', 'quay.io/org/tool:1.0', false],
+    ['ghcr.io/org/tool*ol:1.0', 'ghcr.io/org/tool:1.0', false],
+    ['ghcr.io/org/*:1.0', 'ghcrxio/org/tool:1.0', false],
+  ])('matches image glob %s against the whole reference %s: %s', (pattern, image, allowed) => {
+    const config = makeTcConfig({ allowedImages: [pattern] });
+    expect(isImageAllowed(image, config, []).allowed).toBe(allowed);
+  });
 });
 
 describe('TestcontainersBroker policy & port proxy', () => {

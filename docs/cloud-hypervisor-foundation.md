@@ -2578,7 +2578,9 @@ private capability custody, network enforcement, Compose configuration,
 infrastructure service startup, gateway identity and exclusive network membership,
 actual MCP initialize/initialized/exact-tools proof, optional GitHub route
 attachment/readiness, and optional dynamic admission. A gateway handshake
-alone is not overall readiness. The existing guest isolation controls remain
+alone is not overall readiness. Testcontainers-only runs have no MCP gateway,
+so gateway attachment, gateway readiness, and capability staging are
+`not-required` only in that mode. The existing guest isolation controls remain
 per-invocation controls; this host startup checklist does not claim guest
 boot, guest DNS, data-plane connectivity, or workload execution.
 
