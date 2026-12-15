@@ -52,7 +52,7 @@ function report() {
 }
 
 describe('npm audit acceptance', () => {
-  it('scopes the root cross-spawn acceptance to its Windows-only advisory', () => {
+  it('rejects the resolved cross-spawn advisory', () => {
     const currentTime = new Date('2026-12-01T00:00:00Z');
     const crossSpawnReport = {
       auditReportVersion: 2,
@@ -65,13 +65,16 @@ describe('npm audit acceptance', () => {
       },
       metadata: { vulnerabilities: { high: 0, critical: 2 } },
     };
-    expect([...new Set(validateAcceptances(historicalRootConfig, currentTime).map((entry) => entry.package))])
-      .toEqual(['cross-spawn', 'tar']);
-    expect(() => enforceNpmAudit(crossSpawnReport, historicalRootConfig, currentTime)).not.toThrow();
-    expect(() => enforceNpmAudit(report(), historicalRootConfig, currentTime)).toThrow('Unaccepted');
-    expect(() => enforceNpmAudit(
-      crossSpawnReport, historicalRootConfig, new Date('2026-12-15T00:00:00Z'),
-    )).toThrow('expired');
+    expect(() => enforceNpmAudit(crossSpawnReport, rootConfig, currentTime))
+      .toThrow('Unaccepted high/critical npm vulnerabilities');
+    expect(() => validateAcceptances({
+      acceptances: [{
+        advisory: 'GHSA-ghv9-86vm-4v8m',
+        package: 'cross-spawn',
+        expires: '2026-12-15',
+        reason: 'Historical test fixture for a resolved acceptance.',
+      }],
+    }, currentTime)).toThrow('Unsupported');
   });
 
   it('accepts only the listed tar advisories reached through @yao-pkg/pkg', () => {
