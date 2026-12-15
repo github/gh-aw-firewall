@@ -56,7 +56,8 @@ To mask JWTs without stopping the container, set `AWF_JWT_MASK_ONLY=1` in
 the host environment that launches AWF, not in the agent's `--env` options:
 
 ```bash
-AWF_JWT_MASK_ONLY=1 awf --allow-domains api.github.com -- gh pr view 123 --comments
+# Preserve the host setting through sudo; add it to any existing --preserve-env list.
+AWF_JWT_MASK_ONLY=1 sudo --preserve-env=AWF_JWT_MASK_ONLY awf --allow-domains api.github.com -- gh pr view 123 --comments
 ```
 
 This applies to **all JWT matches**, including real credentials, not just
