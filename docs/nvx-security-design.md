@@ -8,11 +8,11 @@ description: Security contract for the opt-in NVX primary-agent preview.
 This document describes AWF's one-shot NVX primary-agent microVM backend and
 the security contract for its opt-in preview.
 
-The design is pinned to NVX release `v0.1.0-dev.33efcb4536c6`, commit
-`33efcb4536c653a861330412507d3dc2926947b1`, and OpenVMM commit
-`ebcca3a633e641d82df546d3a10a2378c3a6b869`. The Linux KVM archive is
+The design is pinned to NVX release `v0.1.0-dev.5597d33c7432`, commit
+`5597d33c7432ab29ddd89d2ac2d07301dc568a7c`, and OpenVMM commit
+`a3e4afb6dec1c655b39c510dd3211fa64044f09c`. The Linux KVM archive is
 `nvx-0.1.0-linux-kvm.tar.gz` with SHA-256
-`ec76923416a361b65f91dd461ff7fef2084b4bbbc9ba866dadd1ff4eb683e3c2`.
+`751d8bcc9de0ffbe85e6cd737f6de395f5214b47671fe52618b3f158d5df25b1`.
 
 AWF launches the attested `bin/nvx` supervisor with `sandbox run`. NVX owns
 the OpenVMM command line and guest boot protocol. AWF does not launch OpenVMM

@@ -49,6 +49,10 @@ describe.each([
   let directory: string;
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-smoke-images-'));
+    // Compose scans writable mounts; don't scan the checkout shared by parallel tests.
+    const workspace = path.join(directory, 'workspace');
+    fs.mkdirSync(workspace);
+    jest.replaceProperty(process, 'env', { ...process.env, GITHUB_WORKSPACE: workspace });
     fs.mkdirSync(path.join(directory, 'awf-smoke'), { recursive: true });
     fs.copyFileSync(
       path.join(root, 'scripts/ci/build-smoke-images.sh'),
@@ -56,6 +60,7 @@ describe.each([
     );
   });
   afterEach(() => {
+    jest.restoreAllMocks();
     fs.rmSync(directory, { recursive: true, force: true });
   });
 

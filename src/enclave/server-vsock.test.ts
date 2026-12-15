@@ -116,6 +116,12 @@ describe('connectServerVsock', () => {
     expect((await error)[0].message).not.toContain(path);
   });
 
+  it('reports a missing shutdown socket through settled alone without crashing', async () => {
+    const { stream, settled } = connectServerVsock(`${path}.missing`, 1000, 5002);
+    stream.end('SHUTDOWN\n');
+    await expect(settled).rejects.toThrow(/^Server vsock transport failed$/);
+  });
+
   it('settles promptly on cancellation before the ACK', async () => {
     const { stream, settled } = connectServerVsock(path, 10000);
     stream.write('request');

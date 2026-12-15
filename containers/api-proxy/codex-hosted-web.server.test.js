@@ -10,6 +10,7 @@ const {
   flushPromises,
 } = require('./test-helpers/server-mock-factories');
 const { createOpenAIAdapter } = require('./providers/openai');
+const { enforceCodexAttempt } = require('./upstream-dispatch-guards');
 
 let proxyRequest;
 
@@ -38,15 +39,81 @@ async function dispatch(adapter, path, body) {
     adapter.getBasePath(),
     adapter.getBodyTransform(),
   );
-  req.emit('data', Buffer.from(JSON.stringify(body)));
+  req.emit('data', Buffer.from(typeof body === 'string' ? body : JSON.stringify(body)));
   req.emit('end');
   await flushPromises();
   const written = upstreamRequest.write.mock.calls[0];
   return {
     res,
     upstreamBody: written ? JSON.parse(written[0].toString('utf8')) : null,
+    upstreamRaw: written ? written[0].toString('utf8') : null,
   };
 }
+
+describe('OpenAI Responses access programs', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  const optIn = { AWF_OPENAI_CYBER_ACCESS_PROGRAM: 'daybreak_blue' };
+  const body = { model: 'gpt-6-sol', input: 'hello' };
+
+  it.each(['/v1/responses', '/responses?stream=true'])('opts in at %s', async path => {
+    const adapter = createOpenAIAdapter(optIn);
+    expect((await dispatch(adapter, path, body)).upstreamBody)
+      .toEqual({ ...body, access_programs: { cyber: 'daybreak_blue' } });
+  });
+
+  it('adds only the missing cyber field alongside hosted-web policy', async () => {
+    const adapter = createOpenAIAdapter({ ...optIn, AWF_CODEX_HOSTED_WEB_POLICY: POLICY });
+    const request = { ...body, access_programs: { other: true }, tools: [{ type: 'web_search' }] };
+    const { upstreamBody } = await dispatch(adapter, '/v1/responses', request);
+    expect(upstreamBody.access_programs).toEqual({ other: true, cyber: 'daybreak_blue' });
+    expect(upstreamBody.tools[0].filters.allowed_domains).toEqual(['docs.github.com']);
+  });
+
+  it.each([
+    '{"model":"gpt-6-sol","schema":{"const":9007199254740993}}',
+    '{"model":"gpt-6-sol","access_programs":{"other":9007199254740993}}',
+    '{"access_programs":{"old":1},"access_programs":{"other":9007199254740993}}',
+  ])('preserves numeric lexemes when inserting into %s', async request => {
+    const { upstreamRaw } = await dispatch(createOpenAIAdapter(optIn), '/v1/responses', request);
+    expect(upstreamRaw).toContain('9007199254740993');
+    expect(JSON.parse(upstreamRaw).access_programs.cyber).toBe('daybreak_blue');
+  });
+
+  it('supports a custom upstream base path without matching unrelated endpoints', async () => {
+    const adapter = createOpenAIAdapter({ ...optIn, OPENAI_API_BASE_PATH: '/gateway' });
+    expect((await dispatch(adapter, '/v1/responses', body)).upstreamBody.access_programs)
+      .toEqual({ cyber: 'daybreak_blue' });
+    jest.restoreAllMocks();
+    expect((await dispatch(adapter, '/gateway/v1/responses', body)).upstreamBody.access_programs)
+      .toEqual({ cyber: 'daybreak_blue' });
+    jest.restoreAllMocks();
+    expect((await dispatch(adapter, '/v1/other/responses', body)).upstreamBody).toEqual(body);
+  });
+
+  it('applies the OpenAI setting on a cross-provider Responses attempt', () => {
+    const adapter = createOpenAIAdapter(optIn);
+    const request = { method: 'POST', url: '/v1/responses', awfOriginProvider: 'copilot' };
+    const source = Buffer.from(JSON.stringify(body));
+    const result = enforceCodexAttempt(source, 'openai', '/gateway/v1/responses', request, () => adapter);
+    expect(JSON.parse(result).access_programs).toEqual({ cyber: 'daybreak_blue' });
+    expect(JSON.parse(source).access_programs).toBeUndefined();
+  });
+
+  it.each([{}, optIn])('preserves client access programs with %j', async env => {
+    const request = { ...body, access_programs: { cyber: 'client-choice', other: true } };
+    expect((await dispatch(createOpenAIAdapter(env), '/v1/responses', request)).upstreamBody).toEqual(request);
+  });
+
+  it.each([
+    [{}, '/v1/responses'],
+    [{ AWF_OPENAI_CYBER_ACCESS_PROGRAM: 'unknown' }, '/v1/responses'],
+    [optIn, '/v1/chat/completions'],
+    [optIn, '/v1/responses/compact'],
+  ])('leaves requests unchanged with %j at %s', async (env, path) => {
+    expect((await dispatch(createOpenAIAdapter(env), path, body)).upstreamBody).toEqual(body);
+  });
+});
 
 describe('Codex hosted-web policy through the OpenAI adapter', () => {
   afterEach(() => jest.restoreAllMocks());
