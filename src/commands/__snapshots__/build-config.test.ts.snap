@@ -67,6 +67,9 @@ exports[`buildConfig preserves the complete configured config 1`] = `
   "copilotByokExtraBodyFields": {
     "session_id": "test-session",
   },
+  "copilotByokExtraHeaders": {
+    "x-session": "test-session",
+  },
   "copilotByokSessionId": "test-session",
   "copilotGithubToken": undefined,
   "copilotProviderApiKey": undefined,
@@ -257,6 +260,7 @@ exports[`buildConfig preserves the complete minimal config 1`] = `
   "copilotApiBasePath": undefined,
   "copilotApiTarget": undefined,
   "copilotByokExtraBodyFields": undefined,
+  "copilotByokExtraHeaders": undefined,
   "copilotByokSessionId": undefined,
   "copilotGithubToken": undefined,
   "copilotProviderApiKey": undefined,
