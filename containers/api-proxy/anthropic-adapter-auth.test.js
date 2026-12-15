@@ -68,6 +68,27 @@ describe('createAnthropicAdapter — OIDC getAuthHeaders', () => {
     adapter.getOidcProvider().shutdown();
   });
 
+  it('avoids a null provider dereference during AWS OIDC validation', () => {
+    const adapter = createAnthropicAdapter({
+      AWF_AUTH_TYPE: 'github-oidc',
+      AWF_AUTH_PROVIDER: 'aws',
+      ACTIONS_ID_TOKEN_REQUEST_URL: 'http://localhost/token',
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'test-token',
+      AWF_AUTH_AWS_ROLE_ARN: 'arn:aws:iam::123456789012:role/my-role',
+      AWF_AUTH_AWS_REGION: 'us-east-1',
+      ANTHROPIC_API_TARGET: 'https://bedrock-runtime.us-east-1.amazonaws.com',
+    });
+
+    expect(adapter.getOidcProvider()).toBeNull();
+    expect(adapter.getAwsOidcProvider()).not.toBeNull();
+    expect(adapter.getValidationProbe()).toEqual({
+      skip: true,
+      reason: 'OIDC auth; validation via token acquisition',
+    });
+
+    adapter.getAwsOidcProvider().shutdown();
+  });
+
   it('passes AWF_AUTH_ANTHROPIC_TOKEN_URL to Anthropic OIDC provider', () => {
     const adapter = createAnthropicAdapter({
       ...oidcEnv,

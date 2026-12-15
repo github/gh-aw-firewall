@@ -76,7 +76,7 @@ function createAnthropicAuth(env) {
         buildStaticHeaders: () => buildStaticAuthHeaders(apiKey),
       };
     },
-    createAdapterMethodsOptions: ({ apiKey, authProvider, oidcConfigured, oidcProvider, resolveHeaders }) => ({
+    createAdapterMethodsOptions: ({ apiKey, authProvider, oidcConfigured, oidcProvider, awsOidcProvider, validationSkip, resolveHeaders }) => ({
       validationPath: '/v1/messages',
       validationMethod: 'POST',
       validationBody: '{}',
@@ -90,8 +90,9 @@ function createAnthropicAuth(env) {
       },
       validationSkip: () => {
         if (!oidcConfigured) return null;
+        if (awsOidcProvider) return validationSkip();
         // After OIDC init, validate using the acquired token
-        if (oidcProvider.isReady()) return null;
+        if (oidcProvider?.isReady()) return null;
         return { skip: true, reason: 'OIDC auth; token not yet available' };
       },
       skipModelsFetch: () => oidcConfigured && !oidcProvider?.isReady(),

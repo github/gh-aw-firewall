@@ -26,12 +26,12 @@
   "status": "fixed",
   "rootCause": "The AWS OIDC signer passed service 'bedrock-runtime' to signAwsRequest, and aws-sigv4.js defaulted to the same value. Bedrock Runtime's SigV4 signing name is 'bedrock' (the endpoint host stays bedrock-runtime.<region>.amazonaws.com), so the credential scope was rejected. Pull request #12919 changed the provider and signer default to 'bedrock' and kept the exact-host check on bedrock-runtime.<region>.amazonaws.com.",
   "probe": {
-    "command": "docker logs awf-api-proxy 2>&1 | grep -E 'Credential should be scoped|cloud_oidc_not_bound|cloud_oidc_target_refused'",
-    "expect": "Run while containers are kept (--keep-containers). A 403 naming service 'bedrock' indicates the pre-fix signing scope. After the fix, signed requests should no longer produce that message. Do not print request headers, Authorization values, docker inspect output, or the container environment.",
+    "command": "docker logs awf-api-proxy 2>&1 | grep 'upstream_error_response'",
+    "expect": "After reproducing the request while containers are kept (--keep-containers), inspect the upstream_error_response record's status and redacted response body. A 403 stating the credential should be scoped to service 'bedrock' points to the signing scope. Do not print request headers, Authorization values, docker inspect output, or the container environment.",
     "readOnly": true,
     "secretSafe": true
   },
-  "action": "Upgrade to an AWF build that includes the signing-service fix (pull request #12919). Do not change id-token permissions or rotate AWS credentials for this error. If the 403 persists on a current build, verify the aws-sigv4 credential scope in the sidecar log and check the role trust policy, without printing credential values.",
+  "action": "Upgrade to an AWF build that includes the signing-service fix (pull request #12919). Do not change id-token permissions or rotate AWS credentials for this error. If the 403 persists, compare the redacted AWS response with the deployed AWF version and source: the signer must use service 'bedrock' for the bedrock-runtime.<region>.amazonaws.com endpoint. Do not log or inspect Authorization headers or credential values.",
   "references": [
     {
       "kind": "issue",
