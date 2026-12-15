@@ -3,7 +3,36 @@ import {
   cloudHypervisorVmmIdentityTestHelpers,
   withCloudHypervisorDeviceAclLock,
 } from './vmm-identity';
-import { dependencies, tools } from './vmm-identity.test-utils';
+import { createAccountLockFs, dependencies, tools } from './vmm-identity.test-utils';
+
+function heldUntilSleep(ownerContents: string) {
+  const lock = createAccountLockFs({ held: true });
+  return {
+    ...lock.fs,
+    writeFile: jest.fn(async (_filePath: string, contents: string) => {
+      ownerContents = contents;
+    }),
+    readFile: jest.fn(async () => ownerContents),
+    sleep: jest.fn(async () => {
+      lock.release();
+    }),
+  };
+}
+
+it('keeps a replacement account lock held when the quarantined lock is removed', async () => {
+  const { fs } = createAccountLockFs();
+  const directory = '/run/awf-cloud-hypervisor/.account-lock';
+  const stale = `${directory}.stale-old`;
+  await fs.mkdir(directory);
+  await fs.writeFile(`${directory}/owner.json`, 'old');
+  await fs.rename(directory, stale);
+  expect(await fs.readFile(`${stale}/owner.json`)).toBe('old');
+  await fs.mkdir(directory);
+  await fs.rm(stale);
+  await expect(fs.mkdir(directory)).rejects.toMatchObject({ code: 'EEXIST' });
+  await fs.rm(directory);
+  await expect(fs.mkdir(directory)).resolves.toBeUndefined();
+});
 
 describe('CloudHypervisorVmmIdentityManager locking', () => {
   it.each([
@@ -131,25 +160,11 @@ describe('CloudHypervisorVmmIdentityManager locking', () => {
   });
 
   it('waits for a live account-lock owner instead of reclaiming it', async () => {
-    let lockExists = true;
     const owner = { pid: 4321, startTime: '77', nonce: 'a'.repeat(32) };
-    let ownerContents = `${JSON.stringify(owner)}\n`;
     const base = dependencies({
-      mkdir: jest.fn(async (directory) => {
-        if (directory.endsWith('.account-lock')) {
-          if (lockExists) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
-          lockExists = true;
-        }
-      }),
-      writeFile: jest.fn(async (_filePath, contents) => {
-        ownerContents = contents;
-      }),
-      readFile: jest.fn(async () => ownerContents),
+      ...heldUntilSleep(`${JSON.stringify(owner)}\n`),
       lstat: jest.fn().mockResolvedValue({ uid: 0, gid: 0, ino: 42, mtimeMs: 0 }),
       processStartTime: jest.fn(async (pid) => pid === owner.pid ? owner.startTime : '99'),
-      sleep: jest.fn(async () => {
-        lockExists = false;
-      }),
     });
     const manager = new CloudHypervisorVmmIdentityManager('live-lock', tools, base.deps);
 
@@ -158,27 +173,13 @@ describe('CloudHypervisorVmmIdentityManager locking', () => {
   });
 
   it('waits for a fresh incomplete account lock', async () => {
-    let lockExists = true;
-    let ownerContents = '{';
     const base = dependencies({
-      mkdir: jest.fn(async (directory) => {
-        if (directory.endsWith('.account-lock')) {
-          if (lockExists) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
-          lockExists = true;
-        }
-      }),
-      writeFile: jest.fn(async (_filePath, contents) => {
-        ownerContents = contents;
-      }),
-      readFile: jest.fn(async () => ownerContents),
+      ...heldUntilSleep('{'),
       lstat: jest.fn().mockResolvedValue({
         uid: 0,
         gid: 0,
         ino: 42,
         mtimeMs: Date.now(),
-      }),
-      sleep: jest.fn(async () => {
-        lockExists = false;
       }),
     });
     const manager = new CloudHypervisorVmmIdentityManager('fresh-lock', tools, base.deps);
@@ -187,24 +188,18 @@ describe('CloudHypervisorVmmIdentityManager locking', () => {
   });
 
   it('backs off when another process owns stale-lock reclamation', async () => {
-    let lockExists = true;
     let reaperExists = true;
     const owner = { pid: 4321, startTime: '77', nonce: 'a'.repeat(32) };
-    let ownerContents = `${JSON.stringify(owner)}\n`;
+    const lock = heldUntilSleep(`${JSON.stringify(owner)}\n`);
     const base = dependencies({
+      ...lock,
       mkdir: jest.fn(async (directory) => {
         if (directory.endsWith('.reaper')) {
           if (reaperExists) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
           reaperExists = true;
-        } else if (directory.endsWith('.account-lock')) {
-          if (lockExists) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
-          lockExists = true;
         }
+        await lock.mkdir(directory);
       }),
-      writeFile: jest.fn(async (_filePath, contents) => {
-        ownerContents = contents;
-      }),
-      readFile: jest.fn(async () => ownerContents),
       lstat: jest.fn(async (filePath) => ({
         uid: 0,
         gid: 0,
@@ -216,7 +211,7 @@ describe('CloudHypervisorVmmIdentityManager locking', () => {
         reaperExists = false;
       }),
       sleep: jest.fn(async () => {
-        lockExists = false;
+        await lock.sleep();
         reaperExists = false;
       }),
     });
@@ -227,24 +222,14 @@ describe('CloudHypervisorVmmIdentityManager locking', () => {
   });
 
   it('does not reap a lock whose inode changes after claiming the reaper', async () => {
-    let lockExists = true;
-    let ownerContents = `${JSON.stringify({
+    const ownerContents = `${JSON.stringify({
       pid: 4321,
       startTime: '77',
       nonce: 'a'.repeat(32),
     })}\n`;
     let lockStatsReads = 0;
     const base = dependencies({
-      mkdir: jest.fn(async (directory) => {
-        if (directory.endsWith('.account-lock')) {
-          if (lockExists) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
-          lockExists = true;
-        }
-      }),
-      writeFile: jest.fn(async (_filePath, contents) => {
-        ownerContents = contents;
-      }),
-      readFile: jest.fn(async () => ownerContents),
+      ...heldUntilSleep(ownerContents),
       lstat: jest.fn(async () => ({
         uid: 0,
         gid: 0,
@@ -252,9 +237,6 @@ describe('CloudHypervisorVmmIdentityManager locking', () => {
         mtimeMs: 0,
       })),
       processStartTime: jest.fn(async (pid) => pid === 4321 ? 'stale' : '99'),
-      sleep: jest.fn(async () => {
-        lockExists = false;
-      }),
     });
     const manager = new CloudHypervisorVmmIdentityManager('replaced-lock', tools, base.deps);
 
@@ -264,27 +246,13 @@ describe('CloudHypervisorVmmIdentityManager locking', () => {
 
   it('revalidates stale-lock liveness and freshness after claiming the reaper', async () => {
     const owner = { pid: 4321, startTime: '77', nonce: 'a'.repeat(32) };
-    let lockExists = true;
-    let ownerContents = `${JSON.stringify(owner)}\n`;
     let ownerChecks = 0;
     const becameLive = dependencies({
-      mkdir: jest.fn(async (directory) => {
-        if (directory.endsWith('.account-lock')) {
-          if (lockExists) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
-          lockExists = true;
-        }
-      }),
-      writeFile: jest.fn(async (_filePath, contents) => {
-        ownerContents = contents;
-      }),
-      readFile: jest.fn(async () => ownerContents),
+      ...heldUntilSleep(`${JSON.stringify(owner)}\n`),
       lstat: jest.fn().mockResolvedValue({ uid: 0, gid: 0, ino: 42, mtimeMs: 0 }),
       processStartTime: jest.fn(async (pid) => {
         if (pid !== owner.pid) return '99';
         return ownerChecks++ === 0 ? 'stale' : owner.startTime;
-      }),
-      sleep: jest.fn(async () => {
-        lockExists = false;
       }),
     });
     await expect(new CloudHypervisorVmmIdentityManager(
@@ -293,29 +261,15 @@ describe('CloudHypervisorVmmIdentityManager locking', () => {
       becameLive.deps,
     ).allocate()).resolves.toMatchObject({ uid: 23001, gid: 23002 });
 
-    lockExists = true;
-    ownerContents = '';
     let statsReads = 0;
     const becameFresh = dependencies({
-      mkdir: jest.fn(async (directory) => {
-        if (directory.endsWith('.account-lock')) {
-          if (lockExists) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
-          lockExists = true;
-        }
-      }),
-      writeFile: jest.fn(async (_filePath, contents) => {
-        ownerContents = contents;
-      }),
-      readFile: jest.fn(async () => ownerContents),
+      ...heldUntilSleep(''),
       lstat: jest.fn(async () => ({
         uid: 0,
         gid: 0,
         ino: 42,
         mtimeMs: statsReads++ === 0 ? 0 : Date.now(),
       })),
-      sleep: jest.fn(async () => {
-        lockExists = false;
-      }),
     });
     await expect(new CloudHypervisorVmmIdentityManager(
       'became-fresh-lock',
@@ -326,11 +280,7 @@ describe('CloudHypervisorVmmIdentityManager locking', () => {
 
   it('surfaces unexpected stale-lock metadata errors', async () => {
     const unreadable = dependencies({
-      mkdir: jest.fn(async (directory) => {
-        if (directory.endsWith('.account-lock')) {
-          throw Object.assign(new Error('exists'), { code: 'EEXIST' });
-        }
-      }),
+      ...createAccountLockFs({ held: true }).fs,
       lstat: jest.fn().mockResolvedValue({ uid: 0, gid: 0, ino: 42, mtimeMs: 0 }),
       readFile: jest.fn(async () => {
         throw Object.assign(new Error('denied'), { code: 'EACCES' });
@@ -342,13 +292,14 @@ describe('CloudHypervisorVmmIdentityManager locking', () => {
       unreadable.deps,
     ).allocate()).rejects.toThrow('denied');
 
+    const lock = createAccountLockFs({ held: true });
     const reaperDenied = dependencies({
+      ...lock.fs,
       mkdir: jest.fn(async (directory) => {
-        if (directory === '/run/awf-cloud-hypervisor') return;
-        throw Object.assign(
-          new Error('denied'),
-          { code: directory.endsWith('.reaper') ? 'EACCES' : 'EEXIST' },
-        );
+        if (directory.endsWith('.reaper')) {
+          throw Object.assign(new Error('denied'), { code: 'EACCES' });
+        }
+        await lock.fs.mkdir(directory);
       }),
       lstat: jest.fn().mockResolvedValue({ uid: 0, gid: 0, ino: 42, mtimeMs: 0 }),
       readFile: jest.fn(async () => ''),
@@ -365,11 +316,7 @@ describe('CloudHypervisorVmmIdentityManager locking', () => {
       .mockReturnValueOnce(0)
       .mockReturnValue(10_001);
     const missing = dependencies({
-      mkdir: jest.fn(async (directory) => {
-        if (directory.endsWith('.account-lock')) {
-          throw Object.assign(new Error('exists'), { code: 'EEXIST' });
-        }
-      }),
+      ...createAccountLockFs({ held: true }).fs,
       lstat: jest.fn(async () => {
         throw Object.assign(new Error('missing'), { code: 'ENOENT' });
       }),
@@ -382,11 +329,7 @@ describe('CloudHypervisorVmmIdentityManager locking', () => {
     now.mockRestore();
 
     const denied = dependencies({
-      mkdir: jest.fn(async (directory) => {
-        if (directory.endsWith('.account-lock')) {
-          throw Object.assign(new Error('exists'), { code: 'EEXIST' });
-        }
-      }),
+      ...createAccountLockFs({ held: true }).fs,
       lstat: jest.fn(async () => {
         throw Object.assign(new Error('denied'), { code: 'EACCES' });
       }),
@@ -399,24 +342,17 @@ describe('CloudHypervisorVmmIdentityManager locking', () => {
   });
 
   it('backs off when a competing reaper disappears', async () => {
-    let lockExists = true;
     let reaperVanished = false;
     const owner = { pid: 4321, startTime: '77', nonce: 'a'.repeat(32) };
-    let ownerContents = `${JSON.stringify(owner)}\n`;
+    const lock = heldUntilSleep(`${JSON.stringify(owner)}\n`);
     const base = dependencies({
+      ...lock,
       mkdir: jest.fn(async (directory) => {
         if (directory.endsWith('.reaper') && !reaperVanished) {
           throw Object.assign(new Error('exists'), { code: 'EEXIST' });
         }
-        if (directory.endsWith('.account-lock')) {
-          if (lockExists) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
-          lockExists = true;
-        }
+        await lock.mkdir(directory);
       }),
-      writeFile: jest.fn(async (_filePath, contents) => {
-        ownerContents = contents;
-      }),
-      readFile: jest.fn(async () => ownerContents),
       lstat: jest.fn(async (filePath) => {
         if (filePath.endsWith('.reaper')) {
           throw Object.assign(new Error('missing'), { code: 'ENOENT' });
@@ -425,7 +361,7 @@ describe('CloudHypervisorVmmIdentityManager locking', () => {
       }),
       processStartTime: jest.fn(async (pid) => pid === owner.pid ? 'stale' : '99'),
       sleep: jest.fn(async () => {
-        lockExists = false;
+        await lock.sleep();
         reaperVanished = true;
       }),
     });
@@ -473,23 +409,16 @@ describe('CloudHypervisorVmmIdentityManager locking', () => {
   });
 
   it('recovers a stale zero-byte lock without racing a replacement owner', async () => {
-    const base = dependencies();
-    let lockExists = true;
+    const lock = createAccountLockFs({ held: true });
+    const base = dependencies(lock.fs);
     let reaperExists = false;
-    let ownerContents = '';
     base.deps.mkdir = jest.fn(async (directory) => {
       if (directory.endsWith('.reaper')) {
         if (reaperExists) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
         reaperExists = true;
-      } else if (directory.endsWith('.account-lock')) {
-        if (lockExists) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
-        lockExists = true;
       }
+      await lock.fs.mkdir(directory);
     });
-    base.deps.writeFile = jest.fn(async (filePath, contents) => {
-      if (filePath.endsWith('owner.json')) ownerContents = contents;
-    });
-    base.deps.readFile = jest.fn(async () => ownerContents);
     base.deps.lstat = jest.fn(async (filePath) => {
       if (filePath.includes('.account-lock.stale-')) {
         return { uid: 0, gid: 0, ino: 42, mtimeMs: 0 };
@@ -497,16 +426,8 @@ describe('CloudHypervisorVmmIdentityManager locking', () => {
       if (filePath.endsWith('.reaper') && !reaperExists) {
         throw Object.assign(new Error('missing'), { code: 'ENOENT' });
       }
-      if (!lockExists) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+      if (!lock.exists()) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
       return { uid: 0, gid: 0, ino: 42, mtimeMs: 0 };
-    });
-    base.deps.rename = jest.fn(async () => {
-      lockExists = false;
-    });
-    base.deps.rm = jest.fn(async (filePath) => {
-      if (filePath.endsWith('.account-lock')) {
-        lockExists = false;
-      }
     });
     base.deps.rmdir = jest.fn(async () => {
       if (!reaperExists) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
