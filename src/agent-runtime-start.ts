@@ -14,14 +14,14 @@ import {
 } from './agent-runtime/pinned-files';
 import { logger } from './logger';
 
-export { type AgentRuntimeOutcomeConfig, isAgentRuntimeOutcomeProtected, clearAgentRuntimeOutcomeDiscovery };
+export { clearAgentRuntimeOutcomeDiscovery };
 export { ensureAgentRuntimeStartMarker } from './agent-runtime/pinned-files';
 
 const AGENT_RUNTIME_OUTCOME_FILE = 'host-outcome.json';
 
 export type AgentRuntimeOutcome = 'exited' | 'timed_out' | 'cancelled';
 
-export interface AgentRuntimeOutcomeRecord {
+interface AgentRuntimeOutcomeRecord {
   schemaVersion: 1;
   invocationId: string;
   outcome: AgentRuntimeOutcome;
@@ -30,7 +30,7 @@ export interface AgentRuntimeOutcomeRecord {
   recordedAt: string;
 }
 
-export interface AgentRuntimeOutcomeWriteOptions {
+interface AgentRuntimeOutcomeWriteOptions {
   workDir: string;
   proxyLogsDir?: string;
   dockerHostPathPrefix?: string;
@@ -48,7 +48,7 @@ export interface AgentRuntimeOutcomeFinalizer {
   finalize(outcome: AgentRuntimeOutcome, exitCode: number): boolean;
 }
 
-export function clearAgentRuntimeOutcome(
+function clearAgentRuntimeOutcome(
   workDir: string,
   proxyLogsDir?: string,
   dockerHostPathPrefix?: string,
@@ -67,7 +67,7 @@ export function clearAgentRuntimeOutcome(
   });
 }
 
-export function writeAgentRuntimeOutcome(
+function writeAgentRuntimeOutcome(
   options: AgentRuntimeOutcomeWriteOptions,
 ): AgentRuntimeOutcomeRecord | undefined {
   const record: AgentRuntimeOutcomeRecord = {

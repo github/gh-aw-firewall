@@ -1,0 +1,96 @@
+[tiers]
+Apply coding-tiers.json to shared/model-information/sources/coding-tiers.json.
+Check codingTierGaps against approved exact agent IDs, not display names,
+wildcards or OpenRouter. Tier and date are independent. Preview announcements
+count; capture and rollout dates do not. Preserve prior citations. Each changed
+fact needs lookupId, field (codingTier/releaseDate/vendor), after, source, url,
+quote; include URL and quote in the model entry too. Uncaptured links and
+undated facts remain incomplete.
+
+[protocols]
+Apply protocols.json eligibility and features.tool_calls rules to
+shared/model-information/sources/native-protocols.json and OpenAI agent
+edits in decisions.json. Verify exact (provider, model ID, protocol), not
+wildcards or routing patterns. Use openai-models, openai-responses,
+openai-reasoning or anthropic-models for the corresponding provider.
+Copilot captures and OpenRouter listings never vouch for native endpoints,
+tool calls or reasoning. Set support/tool-call provenance source/revision
+to captured URL/SHA-256. Support receipt: model (<provider>/<rawId>),
+protocol, after (state or null on removal), source, url, quote. Separate
+feature receipt: same fields plus feature: "tool_calls"; the quote must
+name the exact ID and tool/function calling support.
+
+[reasoning]
+Apply reasoning.json to shared/model-information/sources/mapping.json.
+Maintain exact-ID routingPatterns/routing/routingEvidence; no wildcards or
+inferred siblings. Verify efforts, mode, default and context with OpenAI
+captures. If unknown, omit routing.contextWindowTokens instead of inventing
+a capacity; classifier context gates remain. routingEvidence: captured URL,
+exact IDs, scope {provider: "openai", channel: "native-api"}. Receipt:
+model: "openai/<rawId>", field: "reasoning", after (routing object/null),
+approved OpenAI source, capture url, verbatim quote.
+
+[decisions]
+Check openai-decisions, openai-decisions-sdk, copilot-decisions and
+copilot-decisions-auth for new supported exact model IDs, /decisions
+relative to /v1 versus full /v1/decisions, typed-question/input/cache
+constraints and lifecycle changes. Author canonical protocols. Do not
+hand-edit modelProtocols or broaden wildcards. Copilot observed
+gpt-6-luna-decisions, not OpenAI's gpt-6-luna; neither verifies unsuffixed
+Copilot support. Missing endpoint metadata is unknown. No translation from
+endpoint availability. Apply credentials.json separately: Copilot PAT
+rejection is not model incompatibility; injection is not acceptance.
+Job-token success is permissions/integration-limited. Other acceptance
+needs approved fetched quotes and receipts. Report failed documentation
+retrieval and missing credential coverage as incomplete.
+
+[tariffs]
+Compare copilot-pricing tables and footnotes with exact GA completion records
+in copilot-api billing scope only, never native/OpenRouter prices. Require
+model/tariff/component provenance for defaults, long tiers and thresholds;
+report missing components, ambiguous IDs, conflicts and partial retrieval.
+Explicitly unavailable cache-write is not zero. Never infer cached-input prices.
+Retain promotion intervals and only independently evidenced successors;
+neither November 6 Gemini footnote publishes one. No doubled Flash or native
+Google estimates: unverified successors expire to fallback/estimate/unpriced.
+Only the helper may reconcile fulfilled Gemini 3.8 Flash staged pricing;
+preserve all unrelated staged availability, reasoning, routing and Grok
+corrections. Prices establish neither host-side nor CLI eligibility.
+Use exact decimals and zero tolerance unless reviewed provider policy permits.
+Maintained prices cannot override provider/feed/operator prices. Separate
+fallback tariff changes from historical bare-slug lookups.
+
+[changes]
+For changed governed facts run /opt/gh-aw/model-maintenance/run refresh-import
+with real retrieval metadata. Never hand-edit imports, metadata or snapshots.
+models.dev.catalog.json is a historical name, not models.dev provenance.
+Aliases/variable-price sentinels are counted exclusions; other rejections,
+collisions or incomplete pagination fail. Imports/retirement are runtime inputs.
+Edit only evidenced canonical shared/model-information/sources/*.json.
+Update provenance only for changed facts (captured URL/hash/time/justified
+confidence). No elapsed-time or HTML/order/description-only churn. Preserve
+documented CLI suggestion ordering in lifecycle-compatibility.json.
+Use edit to write /tmp/gh-aw/model-maintenance/proposal.json with every
+edited maintained file:
+{"changes":[{"file":"shared/model-information/sources/target.json","beforeSha256":"SHA256 of base bytes","afterSha256":"SHA256 of edited bytes","scope":"provider/channel/deployment and IDs","summary":"changed facts and limitations","evidence":[{"source":"openai-models","quote":"Verbatim support of at least 20 characters per changed fact"}]}]}
+Hash git show <SHA from /tmp/gh-aw/model-maintenance/base-revision>:path
+with sha256sum; hash edited bytes directly. Include field receipts above.
+Mechanical checks do not replace human semantic review.
+
+[publish]
+Apply ownership.json and maintenance.json review/impact gates. Commit the
+complete validated set including generated projections/report; never hand-author
+them. Use separate plain git checkout -b/git switch, git add <paths>,
+git commit -m …, git status, git diff or git log commands. Do not use global
+git options or chain or pipe publishing commands. Require a clean committed
+tree. Independent validation checks the bundle against original captures,
+pinned baselines, offline model/API proxy tests and projections before writes.
+For non-null /tmp/gh-aw/model-maintenance/existing-pr.json use only
+push_to_pull_request_branch with its exact number and actual local branch.
+For null use only create_pull_request, title "refresh canonical model sources"
+(prefix produces "chore: refresh canonical model sources"), branch
+automation/model-source-maintenance- plus GITHUB_RUN_ID. PR body/commit:
+changes, evidence, unknowns, health, import counts, exclusions, collisions,
+review gates and committed report. Link tariff evidence to #11225/#10029
+without closing unrelated work. Human merge only; GITHUB_TOKEN PRs may need
+maintainer-enabled CI. No token/app/environment provisioning.

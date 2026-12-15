@@ -302,6 +302,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | RT-010 | runtime | pnpm from pnpm/action-setup is not visible inside the Compose agent sandbox | workaround | [`findings/runtime/RT-010.json`](./findings/runtime/RT-010.json) |
 | RT-011 | runtime | Chromium Crashpad fails when the agent config home is read-only | fixed | [`findings/runtime/RT-011.json`](./findings/runtime/RT-011.json) |
 | RT-012 | runtime | Claude apiKeyHelper exits 127 in chroot when the config keeps a host-only helper path | needs-evidence | [`findings/runtime/RT-012.json`](./findings/runtime/RT-012.json) |
+| RT-013 | runtime | Self-hosted Cloud Hypervisor run stops at host preflight instead of falling back to Docker | needs-evidence | [`findings/runtime/RT-013.json`](./findings/runtime/RT-013.json) |
 | NET-001 | network | Squid denies a request because the domain is not in the allowlist | workaround | [`findings/network/NET-001.json`](./findings/network/NET-001.json) |
 | NET-002 | network | DNS resolution fails because the resolver is not in the trusted DNS server list | workaround | [`findings/network/NET-002.json`](./findings/network/NET-002.json) |
 | NET-003 | network | Custom provider upstream port is lost or rejected by Squid | fixed | [`findings/network/NET-003.json`](./findings/network/NET-003.json) |
@@ -402,6 +403,16 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | Chromium cannot create its default config database even though a temporary --user-data-dir was supplied | RT-011 | runtime | fixed |
 | Claude Code fails with 'apiKeyHelper failed: exited 127' and '/bin/sh: ... get-claude-key.sh: No such file or directory' inside chroot mode | RT-012 | runtime | needs-evidence |
 | The entrypoint reports the helper copied to /run/awf-lib, yet Claude's config still references /usr/local/bin/get-claude-key.sh | RT-012 | runtime | needs-evidence |
+| --cloud-hypervisor-self-hosted requires a self-hosted GitHub Actions runner | RT-013 | runtime | needs-evidence |
+| Self-hosted Cloud Hypervisor requires Ubuntu 24.04 | RT-013 | runtime | needs-evidence |
+| Self-hosted Cloud Hypervisor requires cgroup v2 CPU, memory, and PID controllers | RT-013 | runtime | needs-evidence |
+| Self-hosted Cloud Hypervisor requires enabled Landlock | RT-013 | runtime | needs-evidence |
+| Self-hosted Cloud Hypervisor requires a rootful Docker Engine without userns-remap and with valid security options | RT-013 | runtime | needs-evidence |
+| Self-hosted Cloud Hypervisor requires an operator UID and GID that are not remapped | RT-013 | runtime | needs-evidence |
+| Self-hosted Cloud Hypervisor requires a Cloud Hypervisor primary agent without enclaves | RT-013 | runtime | needs-evidence |
+| Self-hosted Cloud Hypervisor requires attested release artifacts | RT-013 | runtime | needs-evidence |
+| /dev/kvm must be a character device | RT-013 | runtime | needs-evidence |
+| /dev/net/tun must be a character device | RT-013 | runtime | needs-evidence |
 | TCP_DENIED | NET-001 | network | workaround |
 | 403 Forbidden returned by the proxy for an outbound request | NET-001 | network | workaround |
 | curl: (56) Received HTTP code 403 from proxy after CONNECT | NET-001 | network | workaround |

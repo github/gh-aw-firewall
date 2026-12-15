@@ -8,6 +8,8 @@ const lockText = fs.readFileSync(path.join(workflowsDir, 'model-api-mapping-upda
 const frontmatter = yaml.load(source.split('---')[1]) as Record<string, any>;
 const lock = yaml.load(lockText) as Record<string, any>;
 const tools = '/opt/gh-aw/model-maintenance';
+const contracts = fs.readFileSync(path.resolve(__dirname, '../model-information/maintenance-contracts.txt'), 'utf8')
+  .replace(/\s+/g, ' ');
 
 describe('scheduled canonical model source maintenance', () => {
   it('pins reviewed Copilot downloads in source and both installer jobs, independent of cache availability', () => {
@@ -102,16 +104,23 @@ describe('scheduled canonical model source maintenance', () => {
       const context = producer.steps.findIndex((step: any) =>
         step.run === 'node scripts/model-information/maintain.cjs build-context');
       const upload = producer.steps.findIndex((step: any) => step.name === 'Upload captured evidence');
+      const pending = producer.steps.findIndex((step: { name: string }) => step.name === 'Index pending-model evidence');
       expect(index).toBeGreaterThan(capture);
       expect(context).toBeGreaterThan(index);
-      expect(context).toBeLessThan(upload);
+      expect(pending).toBeGreaterThan(context);
+      expect(pending).toBeLessThan(upload);
+      expect(producer.steps[pending].env.BASE_REVISION).toBe('${{ steps.select.outputs.base_revision }}');
+      expect(producer.steps[pending].run).toContain('git archive "$BASE_REVISION" shared/model-information/sources');
+      expect(producer.steps[pending].run).toContain('find "$snapshot" -type l');
+      expect(producer.steps[pending].run).toContain('.kind == "model"');
+      expect(producer.steps[pending].run).toContain('maintain.cjs index-pending "$dir" "$snapshot" > "$dir/context/pending-evidence.json"');
     }
-    expect(source).toContain('{source-id}.index.json');
-    expect(source).toContain('locator-only `fact-cards.jsonl`');
-    expect(source).toContain('at most 150 lines and at most 1,500');
-    expect(source).toContain("`jq -Rrs '.[START:END]'` slices of at most 1,500 characters");
-    expect(source).toContain('Never re-read a window already in context');
-    expect(source).toContain('Ground all claims and verbatim quotes in unchanged approved captures');
+    expect(source).toContain('/tmp/gh-aw/model-maintenance/context/pending-evidence.json');
+    expect(source).toContain('At most 12 evidence-lookup bash calls total');
+    expect(source).toContain('one query per ID returns all its windows in one call');
+    expect(source).toContain('Never scan by offset or re-read windows');
+    expect(source).toContain('150 lines and 1,500');
+    expect(source).toContain('quotes in unchanged approved captures');
   });
 
   it('starts with bounded doc digests instead of whole-file views while preserving receipt and validation gates', () => {
@@ -120,13 +129,17 @@ describe('scheduled canonical model source maintenance', () => {
       expect(source).toContain(`\`${digest}.json\``);
     }
     expect(source).toContain('Do not view whole docs');
-    expect(source).toContain('at least 20 characters');
-    expect(source).toContain('beforeSha256');
-    expect(source).toContain('afterSha256');
+    expect(source).toContain(`${tools}/scripts/model-information/maintenance-contracts.txt`);
+    for (const section of ['tiers', 'protocols', 'reasoning', 'decisions', 'tariffs', 'changes', 'publish']) {
+      expect(contracts).toContain(`[${section}]`);
+    }
+    expect(contracts).toContain('at least 20 characters');
+    expect(contracts).toContain('beforeSha256');
+    expect(contracts).toContain('afterSha256');
     const body = source.split('\n---\n')[1];
-    expect(Buffer.byteLength(body)).toBeLessThan(11000);
+    expect(Buffer.byteLength(body)).toBeLessThan(2943);
     expect(body).toMatch(/run generate\n.*run report\n.*run check\n.*run verify/);
-    expect(body).toContain('Never\ncreate a second PR');
+    expect(body).toContain('Never create a second PR');
     expect(body).toContain('No auto-merge');
     expect(frontmatter.engine).not.toHaveProperty('max-turns');
     expect(frontmatter.tools).not.toHaveProperty('max-calls');
@@ -258,16 +271,16 @@ describe('scheduled canonical model source maintenance', () => {
     for (const tool of ['shell(git status:*)', 'shell(git log:*)', 'shell(git add:*)', 'shell(git commit:*)']) {
       expect(launch).toContain(tool);
     }
-    expect(source).toContain('Do not use global git options');
-    expect(source).toContain('do not chain or pipe publishing');
+    expect(contracts).toContain('Do not use global git options');
+    expect(contracts).toContain('or chain or pipe publishing');
     const entrypoint = path.resolve(__dirname, '../model-information/maintenance-command.cjs');
     expect(fs.statSync(entrypoint).mode & 0o111).not.toBe(0);
     for (const command of ['refresh-copilot-pricing', 'generate', 'report', 'check', 'verify']) {
       expect(source).toContain(`${tools}/run ${command}`);
     }
     expect(source).not.toContain(`${tools}/run test`);
-    expect(source).toContain('exactly one of');
-    expect(source).toContain('not inline scripts or unlisted helpers');
+    expect(source).toContain('no python3, inline interpreters');
+    expect(source).toContain('extra wrapper arguments');
   });
 
   it('compares Copilot billing evidence without broadening the data-only or network gates', () => {
@@ -276,12 +289,12 @@ describe('scheduled canonical model source maintenance', () => {
       urls: ['https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing'],
     });
     expect(frontmatter.network.allowed.filter((domain: string) => domain === 'docs.github.com')).toHaveLength(1);
-    expect(source).toContain('`copilot-api` billing scope');
-    expect(source).toContain('model/tariff/component provenance');
-    expect(source).toContain('only independently evidenced successors');
-    expect(source).toContain('Explicitly unavailable cache-write');
-    expect(source).toContain('Never infer cached-input prices');
-    expect(source).toContain('preserve all unrelated staged availability, reasoning, routing');
+    expect(contracts).toContain('copilot-api billing scope');
+    expect(contracts).toContain('model/tariff/component provenance');
+    expect(contracts).toContain('only independently evidenced successors');
+    expect(contracts).toContain('Explicitly unavailable cache-write');
+    expect(contracts).toContain('Never infer cached-input prices');
+    expect(contracts).toContain('preserve all unrelated staged availability, reasoning, routing');
     expect(source).toContain('catalogue-pricing.test.js guards/ai-credits-tariff.test.js guards/ai-credits-notices.test.js guards/ai-credits-promotions.test.js guards/ai-credits-pricing-fallback.test.js');
     expect(frontmatter['safe-outputs']['create-pull-request']['allowed-files'])
       .not.toContain('containers/api-proxy/*.js');
@@ -298,24 +311,24 @@ describe('scheduled canonical model source maintenance', () => {
     const sources = require('../model-information/maintenance-sources.json');
     for (const id of ['openai-decisions', 'openai-decisions-sdk', 'copilot-decisions', 'copilot-decisions-auth']) {
       expect(sources.find((entry: any) => entry.id === id)).toMatchObject({ kind: 'documentation' });
-      expect(source).toContain(`\`${id}\``);
+      expect(contracts).toContain(id);
     }
-    expect(source).toContain('new supported **exact** model IDs');
-    expect(source).toContain('typed-question/input/cache constraints and lifecycle changes');
-    expect(source).toContain('PAT rejection is not model incompatibility');
-    expect(source).toContain('Report failed documentation retrieval');
-    expect(source).toContain('Do not hand-edit `modelProtocols`');
+    expect(contracts).toContain('new supported exact model IDs');
+    expect(contracts).toContain('typed-question/input/cache constraints and lifecycle changes');
+    expect(contracts).toContain('PAT rejection is not model incompatibility');
+    expect(contracts).toContain('Report failed documentation retrieval');
+    expect(contracts).toContain('Do not hand-edit modelProtocols');
     expect(sources.find((entry: any) => entry.id === 'openai-reasoning')).toMatchObject({
       kind: 'documentation',
       urls: ['https://developers.openai.com/api/docs/guides/reasoning'],
     });
-    expect(source).toContain('shared/model-information/sources/native-protocols.json');
-    expect(source).toContain('shared/model-information/sources/mapping.json');
-    expect(source).toContain('features.tool_calls');
-    expect(source).toContain('feature: "tool_calls"');
-    expect(source).toContain('Copilot captures and OpenRouter listings never vouch for native');
-    expect(source).toContain('openai-reasoning');
-    expect(source).toContain('omit\n`routing.contextWindowTokens` instead of inventing a capacity');
+    expect(contracts).toContain('shared/model-information/sources/native-protocols.json');
+    expect(contracts).toContain('shared/model-information/sources/mapping.json');
+    expect(contracts).toContain('features.tool_calls');
+    expect(contracts).toContain('feature: "tool_calls"');
+    expect(contracts).toContain('Copilot captures and OpenRouter listings never vouch for native');
+    expect(contracts).toContain('openai-reasoning');
+    expect(contracts).toContain('omit routing.contextWindowTokens instead of inventing a capacity');
     const check = frontmatter.jobs.validate_model_proposal.steps.at(-1).run;
     for (const test of ['model-api-mapping.test.js', 'runtime-model-catalog.test.js',
       'routing-catalogue.test.js', 'routing-candidates.test.js', 'routing-fallback.test.js',

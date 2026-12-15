@@ -47,7 +47,10 @@ describe('connectServerVsock', () => {
     await new Promise(resolve => setImmediate(resolve));
     peer.write('12345\n');
     const request = await requestReceived;
-    expect(request).toContain('AWF/1 2000\n');
+    // The broker sends the remaining request budget, which can drop below 2000ms on a slow runner.
+    const budget = Number(/AWF\/1 (\d+)\n/.exec(request)?.[1]);
+    expect(budget).toBeGreaterThan(0);
+    expect(budget).toBeLessThanOrEqual(2000);
     const closed = once(peer, 'close');
     peer.write('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok');
     await expect(result).resolves.toMatchObject({ status: 200, body: 'ok' });
