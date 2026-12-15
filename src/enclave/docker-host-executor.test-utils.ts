@@ -1,6 +1,5 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { randomBytes } from 'crypto';
 import { createDockerHostEnclaveExecutor, type DockerHostExecutorEntry } from './docker-host-executor';
 import { expectedDockerHostContainer, type DockerHostCommand } from './docker-host-recovery';
 import { mountDockerHostStorage, cleanupDockerHostStorage, ownDockerHostStorageFile } from './docker-host-storage';
@@ -148,8 +147,7 @@ export function useDockerHostExecutorFixture() {
     jest.mocked(preservePublicEnclaveArtifacts).mockReset().mockResolvedValue();
     jest.mocked(hasDockerHostMountCapability).mockReturnValue(true);
     jest.mocked(ownDockerHostStorageFile).mockReset().mockImplementation(realOwnDockerHostStorageFile);
-    root = path.join(process.cwd(), `.docker-host-executor-${randomBytes(8).toString('hex')}`);
-    fs.mkdirSync(root, { mode: 0o700 });
+    root = fs.mkdtempSync(path.join(path.dirname(process.cwd()), '.docker-host-executor-'));
     jest.mocked(resolveDockerPublicEnclaveDebugPaths).mockReturnValue({
       protectedRoot: root, root: path.join(root, 'debug-artifacts', 'docker'),
     });
