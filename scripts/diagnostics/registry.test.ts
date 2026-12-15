@@ -134,7 +134,7 @@ describe('diagnosis registry', () => {
       expect(note).toContain('SSL_CERT_DIR');
       expect(note).not.toContain('/tmp/awf-lib/system-ca-certificates.crt');
     }
-    for (const id of ['A30', 'A31', 'C11']) {
+    for (const id of ['A30', 'A31', 'A32', 'C11', 'D17']) {
       const row = catalog.split('\n').find((line) => line.startsWith(`| ${id} |`))!;
       expect(row).toBeDefined();
       expect(row.match(/(?<!\\)\|/g)).toHaveLength(7);
@@ -597,6 +597,30 @@ describe('diagnosis routing fixtures', () => {
         runner: 'self-hosted', runtime: 'runc',
       },
       expected: 'B37',
+    },
+    {
+      name: 'ARC/DinD Actions chroot identity validation',
+      query: {
+        text: 'runner.actions.arcDindChroot requires a non-root invoking user, UID and GID',
+        runner: 'arc-dind', runtime: 'chroot',
+      },
+      expected: 'A32',
+    },
+    {
+      name: 'self-hosted Cloud Hypervisor Landlock preflight',
+      query: {
+        text: 'Self-hosted Cloud Hypervisor requires enabled Landlock',
+        runner: 'self-hosted', runtime: 'cloud-hypervisor',
+      },
+      expected: 'D17',
+    },
+    {
+      name: 'self-hosted NVX cgroup preflight',
+      query: {
+        text: 'Self-hosted NVX requires cgroup v2 CPU, memory, and PID controllers',
+        runner: 'self-hosted', runtime: 'nvx',
+      },
+      expected: 'D17',
     },
     {
       name: 'no-sudo self-hosted installers',
