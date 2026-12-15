@@ -140,6 +140,16 @@ Reuse these instead of duplicating their commands:
 | Chromium cannot create its default config database even though a temporary --user-data-dir was supplied | RT-011 | runtime | fixed |
 | Claude Code fails with 'apiKeyHelper failed: exited 127' and '/bin/sh: ... get-claude-key.sh: No such file or directory' inside chroot mode | RT-012 | runtime | needs-evidence |
 | The entrypoint reports the helper copied to /run/awf-lib, yet Claude's config still references /usr/local/bin/get-claude-key.sh | RT-012 | runtime | needs-evidence |
+| --cloud-hypervisor-self-hosted requires a self-hosted GitHub Actions runner | RT-013 | runtime | needs-evidence |
+| Self-hosted Cloud Hypervisor requires Ubuntu 24.04 | RT-013 | runtime | needs-evidence |
+| Self-hosted Cloud Hypervisor requires cgroup v2 CPU, memory, and PID controllers | RT-013 | runtime | needs-evidence |
+| Self-hosted Cloud Hypervisor requires enabled Landlock | RT-013 | runtime | needs-evidence |
+| Self-hosted Cloud Hypervisor requires a rootful Docker Engine without userns-remap and with valid security options | RT-013 | runtime | needs-evidence |
+| Self-hosted Cloud Hypervisor requires an operator UID and GID that are not remapped | RT-013 | runtime | needs-evidence |
+| Self-hosted Cloud Hypervisor requires a Cloud Hypervisor primary agent without enclaves | RT-013 | runtime | needs-evidence |
+| Self-hosted Cloud Hypervisor requires attested release artifacts | RT-013 | runtime | needs-evidence |
+| /dev/kvm must be a character device | RT-013 | runtime | needs-evidence |
+| /dev/net/tun must be a character device | RT-013 | runtime | needs-evidence |
 | TCP_DENIED | NET-001 | network | workaround |
 | 403 Forbidden returned by the proxy for an outbound request | NET-001 | network | workaround |
 | curl: (56) Received HTTP code 403 from proxy after CONNECT | NET-001 | network | workaround |
@@ -389,7 +399,7 @@ Reuse these instead of duplicating their commands:
 - **Action:** Record the selected runtime, exact create/start error and runtime version, then consult docs/gvisor-integration.md and docs/compatibility.md. gVisor uses static service DNS and proxy-only egress rather than the iptables-init path; do not infer identical behavior for Kata or microVM backends. Collect evidence rather than disabling seccomp or capabilities.
 - **Related:** A4
 - **Provenance:** doc: gVisor integration (docs/gvisor-integration.md) · doc: Supported platforms (docs/compatibility.md) · code: Runtime detection (src/container-runtime.ts) · test: src/container-lifecycle-gvisor.test.ts · test: src/container-runtime.test.ts
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-15
 
 ### RT-002 — Cloud Hypervisor enclave storage inherits shared mount propagation
 
@@ -403,7 +413,7 @@ Reuse these instead of duplicating their commands:
 - **Action:** Use source containing both allocation-private and invocation-state-private fixes, with release-matched trusted artifacts. Current code verifies the journal, privatizes only the captured mount and rechecks exact identity/options. Never change host-wide propagation, choose a topmost duplicate, or relax cleanup. Fixed source does not prove a released version or guest acceptance.
 - **Related:** RT-003
 - **Provenance:** pull-request: Allocation propagation fix (https://github.com/github/gh-aw-firewall/pull/9530) · pull-request: Invocation destination fix and v0.28.44 evidence (https://github.com/github/gh-aw-firewall/pull/9536) · pull-request: Storage module extraction; preserves propagation and journal ordering (https://github.com/github/gh-aw-firewall/pull/12272) · code: Provider and preparation facade (src/cloud-hypervisor/trusted-enclave-storage.ts) · code: Allocation-private and captured invocation-private mounts (src/cloud-hypervisor/trusted-enclave-storage-mounts.ts) · code: Exact private propagation, mount options, capacity and device verification (src/cloud-hypervisor/trusted-enclave-storage-propagation.ts) · test: src/cloud-hypervisor/trusted-enclave-storage.test.ts · test: Mount journal ordering and failure-stop regressions (src/cloud-hypervisor/trusted-enclave-storage-mounts.test.ts) · test: Privileged Linux cases; not macOS acceptance (src/cloud-hypervisor/enclave-trusted-storage.integration.test.ts) · doc: docs/cloud-hypervisor-foundation.md#private-invocation-state-mount
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-15
 
 ### RT-003 — Shared enclave rootfs exceeds the host verification storage ceiling
 
@@ -417,7 +427,7 @@ Reuse these instead of duplicating their commands:
 - **Action:** Use source with the 4 GiB host verification/image-staging ceiling and per-role temporary-copy release, keeping guest writable limits, immutable artifacts, digest/attestation checks and cleanup guards unchanged. Preserve startup and cleanup evidence even when verification fails; do not infer a fixed release tag.
 - **Related:** RT-002
 - **Provenance:** pull-request: https://github.com/github/gh-aw-firewall/pull/11239 · pull-request: Storage module extraction; preserves the host-only verification ceiling (https://github.com/github/gh-aw-firewall/pull/12272) · code: Provider facade re-exports the host verification storage profile (src/cloud-hypervisor/trusted-enclave-storage.ts) · code: 4 GiB host verification and separate image-staging allocations (src/cloud-hypervisor/trusted-enclave-storage-mounts.ts) · code: src/cloud-hypervisor/enclave-artifact-preflight.ts · test: Frozen profile re-export and host-cap mount regressions (src/cloud-hypervisor/trusted-enclave-storage-mounts.test.ts) · test: src/cloud-hypervisor/trusted-enclave-preflight.test.ts · test: src/cloud-hypervisor/host-enclave-executor.test.ts · doc: docs/cloud-hypervisor-foundation.md
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-15
 
 ### RT-004 — Cloud Hypervisor enclave transcript writer fails session-log preflight
 
@@ -431,7 +441,7 @@ Reuse these instead of duplicating their commands:
 - **Action:** Use matching staging and guest code from the writer-identity fix: root-owned 0700 session-state, 0600 transcript, exact trusted transcript export and append-open validation. Engine children remain permanently non-root. Do not chmod arbitrary host paths, broaden exports or disable root squashing globally. Live VM/provider acceptance remains separate.
 - **Related:** CI-003
 - **Provenance:** pull-request: https://github.com/github/gh-aw-firewall/pull/11275 · code: src/cloud-hypervisor/enclave-invocation-staging.ts · code: containers/enclave/agent-entrypoint.py · code: guest/microvm-supervisor/runtime_linux.go · test: guest/microvm-supervisor/session_log_linux_test.go · test: src/enclave/invocation-staging.test.ts · doc: docs/cloud-hypervisor-foundation.md#public-fixture-enclave-debugging
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-15
 
 ### RT-005 — JVM HTTPS fails after the chroot CA overlay hides Adoptium or Debian JDK cacerts targets
 
@@ -444,7 +454,7 @@ Reuse these instead of duplicating their commands:
 - **Safe probe:** `docker exec awf-agent chroot /host /bin/sh -c 'ls -l /usr/lib/jvm/*/lib/security/cacerts; status=$?; ls -l /run/awf-lib/trust/certs/*/cacerts || status=$?; exit "$status"'` → Compare each JDK cacerts symlink target with the staged /run/awf-lib/trust/certs/<vendor>/cacerts files. A missing matching vendor store indicates the overlay gap. Listings alone do not prove that symlinks resolve, the files are readable, or the keystores contain trust anchors.
 - **Action:** Use AWF source that includes the vendor-aware Java store preservation in containers/agent/lib/chroot-staging.sh copy_system_ca_bundle() (#12066; relocated from containers/agent/entrypoint.sh by #12521) and confirm the chroot-trust smoke fixture passes for both java and adoptium vendors. Do not widen the overlay, mount the host /tmp, or copy host keystores into a writable host path. If a JDK still reports empty trust anchors, collect the symlink target and the staged directory listing before asserting a cause, because a non-regular target is intentionally skipped.
 - **Provenance:** pull-request: Preserve Adoptium Java trust stores in the CA overlay (https://github.com/github/gh-aw-firewall/pull/12066) · code: copy_system_ca_bundle() vendor-aware Java store staging (relocated by #12521) (containers/agent/lib/chroot-staging.sh) · test: Java and Adoptium fixture cases (tests/entrypoint-phase-functions.test.sh) · test: Adoptium keystore preservation smoke (scripts/security/chroot-trust-smoke.sh) · doc: Java keystore preservation in the CA overlay (docs/troubleshooting.md)
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-15
 
 ### RT-006 — ARC DinD agent startup aborts on an inherited NODE_EXTRA_CA_CERTS path absent from the chroot
 
@@ -458,7 +468,7 @@ Reuse these instead of duplicating their commands:
 - **Action:** Use source containing the #12189 copy_system_ca_bundle resolver (see containers/agent/lib/chroot-staging.sh). If the bundle is genuinely required for private trust, stage and mount it into the chroot rather than relaxing the filter; do not disable CA verification or distrust-policy checks. If the abort persists on current source, collect the NODE_EXTRA_CA_CERTS form (absolute or relative), CHROOT_WORKDIR, and whether AWF_CA_CHROOT or AWF_SSL_BUMP_ENABLED is set before asserting a cause.
 - **Related:** RT-005, A1
 - **Provenance:** pull-request: Fix ARC DinD startup failures from unresolved extra CA paths (https://github.com/github/gh-aw-firewall/pull/12189) · issue: ARC DinD: NODE_EXTRA_CA_CERTS not visible to the agent container aborts startup (https://github.com/github/gh-aw-firewall/issues/12185) · code: copy_system_ca_bundle() optional extra CA resolution (containers/agent/lib/chroot-staging.sh) · code: Fail-closed trust filter for absent mandatory inputs (containers/agent/trust/filter-ca-store.sh) · test: Optional runner-only extra CA warning and mandatory AWF CA cases (tests/entrypoint-phase-functions.test.sh) · doc: ARC/DinD corporate CA staging (docs/arc-dind.md)
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-15
 
 ### RT-007 — Host TMPDIR is filtered when forwarding the environment into the sandbox
 
@@ -472,7 +482,7 @@ Reuse these instead of duplicating their commands:
 - **Action:** No action is needed for the filtering warning alone. For a confirmed temporary-path failure, inspect the reported path and its derivation, and verify permissions on that path in the agent context. Keep the sandbox default private /tmp, or set an explicit sandbox-writable TMPDIR with --env TMPDIR=<sandbox-writable-path> or an env file. Do not forward the host TMPDIR or mount the host /tmp to satisfy the tool.
 - **Related:** A29, RT-006
 - **Provenance:** pull-request: Warn when --env-all discards host TMPDIR (https://github.com/github/gh-aw-firewall/pull/12227) · pull-request: Cover ARC/DinD Copilot path isolation with private TMPDIR (https://github.com/github/gh-aw-firewall/pull/12210) · code: Host TMPDIR discard warning and /tmp default (src/services/agent-environment/environment-builder.ts) · test: Host TMPDIR warning-condition cases (src/services/agent-environment/environment-builder.test.ts) · test: ARC/DinD handoff-path TMPDIR regression (src/compose-generator-arc-dind.test.ts) · doc: Temporary directory environment behavior (docs/environment.md) · doc: ARC/DinD runner guidance (docs/arc-dind.md)
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-15
 
 ### RT-008 — Private host socket isolation fails closed on unsupported runtime topology
 
@@ -485,8 +495,8 @@ Reuse these instead of duplicating their commands:
 - **Safe probe:** `sh -c 'id -u; test "$(uname -s)" = Linux && echo linux-host || echo non-linux-host; cat /proc/self/mountinfo >/dev/null && echo mountinfo-readable'` → Expect uid 0, linux-host and mountinfo-readable for the supported topology. A different result identifies an unmet prerequisite checked by this probe; passing does not establish that the topology is supported. Read-only; this does not start a container, exchange credentials, or prove the socket directory is safe. Compare the failing reason string with the fail-closed list in docs/mount-policy.md before attributing it to a defect.
 - **Action:** Match the failure reason to the fail-closed list in docs/mount-policy.md. Keep the private socket directory declaration and use a supported local Linux Docker/runc topology with root host inspection. Confirm the socket directory is an existing absolute private directory on ext4, XFS or tmpfs and does not overlap another mount. Removing the declaration disables AWF's isolation checks; do not remove it to bypass the gate, widen mounts, enable host access, or chmod or bind host socket paths to satisfy the check.
 - **Related:** RT-001, RT-006
-- **Provenance:** pull-request: fix: isolate trusted host socket directories (https://github.com/github/gh-aw-firewall/pull/12181) · issue: Guarantee isolation of host socket directories (https://github.com/github/gh-aw-firewall/issues/12180) · doc: Private host socket isolation: supported and fail-closed topologies (docs/mount-policy.md) · doc: filesystem.privateHostSocketDirs (docs/awf-config-spec.md) · code: Startup gates and topology checks (src/private-host-sockets.ts) · code: Bootstrap and command gate scripts (fail-closed 'not established' exit; split by #12400/#12468) (src/private-host-socket-gate.ts) · code: Runtime and topology fail-closed assertions (src/private-host-socket-runtime-assertions.ts) · test: Path and topology cases (src/private-host-sockets.test.ts) · test: Live same-UID socket checks (tests/integration/private-host-sockets.test.ts)
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Provenance:** pull-request: fix: isolate trusted host socket directories (https://github.com/github/gh-aw-firewall/pull/12181) · issue: Guarantee isolation of host socket directories (https://github.com/github/gh-aw-firewall/issues/12180) · doc: Private host socket isolation: supported and fail-closed topologies (docs/mount-policy.md) · doc: filesystem.privateHostSocketDirs (docs/awf-config-spec.md) · code: Startup gates and topology checks (src/private-host-sockets.ts) · code: Bootstrap and command gate scripts (fail-closed 'not established' exit; split by #12400/#12468) (src/private-host-socket-gate.ts) · code: Shared control directory and bootstrap environment constants (extracted by #12905) (src/private-host-socket-gate-constants.ts) · code: Runtime and topology fail-closed assertions (src/private-host-socket-runtime-assertions.ts) · test: Path and topology cases (src/private-host-sockets.test.ts) · test: Live same-UID socket checks (tests/integration/private-host-sockets.test.ts)
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-15
 
 ### RT-009 — Root-owned ~/.gradle blocks the Gradle wrapper lock on fresh agent homes
 
@@ -500,7 +510,7 @@ Reuse these instead of duplicating their commands:
 - **Action:** Use AWF source that includes the configure_jvm_proxy() ownership change for newly created ~/.gradle (see containers/agent/lib/agent-config.sh and tests/entrypoint-phase-functions.test.sh). Do not chown or chmod an existing ~/.gradle, overwrite an existing gradle.properties, or mount the host home to satisfy the wrapper. If the wrapper still cannot write on current source, collect the directory listing and the owner of the parent home before asserting a cause.
 - **Related:** RT-005
 - **Provenance:** pull-request: Make newly created Gradle directories writable by the agent (https://github.com/github/gh-aw-firewall/pull/12469) · issue: AWF creates a root-owned .gradle directory that the agent can't write to (https://github.com/github/gh-aw-firewall/issues/12415) · code: configure_jvm_proxy() Gradle directory ownership for newly created ~/.gradle (containers/agent/lib/agent-config.sh) · test: configure_jvm_proxy() owns only new Gradle paths (fresh, existing-dir, existing-config; chroot on and off) (tests/entrypoint-phase-functions.test.sh)
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-15
 
 ### RT-010 — pnpm from pnpm/action-setup is not visible inside the Compose agent sandbox
 
@@ -514,7 +524,7 @@ Reuse these instead of duplicating their commands:
 - **Action:** Document and use the workaround in the existing pnpm/action-setup step: set with.dest using the runner.tool_cache expression context with /pnpm appended (see docs/troubleshooting.md for the exact YAML), and keep the action pin and other inputs. Do not install or update pnpm inside the read-only tool cache from the agent, and do not mount the host home or ~/setup-pnpm to satisfy the lookup. Do not relax the registry allowlist for corepack without separate evidence that a policy denial, rather than a DNS or proxy failure, is the cause.
 - **Related:** RT-007
 - **Provenance:** pull-request: Document pnpm tool-cache setup and cover sandbox visibility (https://github.com/github/gh-aw-firewall/pull/12463) · issue: [awf] agent sandbox: pnpm from pnpm/action-setup not visible to agent (https://github.com/github/gh-aw-firewall/issues/12441) · doc: pnpm / Corepack issues: pnpm/action-setup tool-cache workaround (docs/troubleshooting.md) · test: pnpm in the tool cache is exposed without exposing ~/setup-pnpm (src/services/agent-volumes-toolchain.test.ts)
-- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2026-12-09
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-15
 
 ### RT-011 — Chromium Crashpad fails when the agent config home is read-only
 
@@ -543,6 +553,20 @@ Reuse these instead of duplicating their commands:
 - **Related:** RT-006
 - **Provenance:** pull-request: Fix Claude API key helper path in chroot (https://github.com/github/gh-aw-firewall/pull/12879) · issue: apiKeyHelper path not rewritten to /run/awf-lib/get-claude-key.sh on UID 1000 self-hosted runners (closed by #12879) (https://github.com/github/gh-aw-firewall/issues/12654) · code: copy_claude_key_helper() stages the helper before Claude config is written (containers/agent/lib/chroot-staging.sh) · code: Calls copy_claude_key_helper before configure_claude_api_key in chroot mode (containers/agent/entrypoint.sh) · code: configure_claude_api_key() writes apiKeyHelper into ~/.claude.json and settings.json (containers/agent/lib/agent-config.sh) · test: Fresh and existing config cases, staging failure warning, and call ordering for copy_claude_key_helper (tests/entrypoint-phase-functions.test.sh)
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-12
+
+### RT-013 — Self-hosted Cloud Hypervisor run stops at host preflight instead of falling back to Docker
+
+- **Boundary:** runtime · **Status:** needs-evidence
+- **Affects:** runner=self-hosted, runtime=cloud-hypervisor, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** --cloud-hypervisor-self-hosted requires a self-hosted GitHub Actions runner · Self-hosted Cloud Hypervisor requires Ubuntu 24.04 · Self-hosted Cloud Hypervisor requires cgroup v2 CPU, memory, and PID controllers · Self-hosted Cloud Hypervisor requires enabled Landlock · Self-hosted Cloud Hypervisor requires a rootful Docker Engine without userns-remap and with valid security options · Self-hosted Cloud Hypervisor requires an operator UID and GID that are not remapped · Self-hosted Cloud Hypervisor requires a Cloud Hypervisor primary agent without enclaves · Self-hosted Cloud Hypervisor requires attested release artifacts · /dev/kvm must be a character device · /dev/net/tun must be a character device
+- **Discriminating conditions:** GITHUB_ACTIONS=true and RUNNER_ENVIRONMENT=self-hosted, or --cloud-hypervisor-self-hosted / cloudHypervisor.selfHosted is set, with --container-runtime cloud-hypervisor · The failure is reported before any infrastructure or agent command starts, and no Docker fallback warning is logged · Possible causes include enabled enclaves, allowed development unattested artifacts, rootless or userns-remapped Docker, a set DOCKER_CONTEXT, or a split runner/Docker filesystem or configured --docker-host-path-prefix
+- **Root cause:** Intentional fail-closed design (#13064). On a self-hosted Actions runner the self-hosted profile is selected automatically (applyDetectedSelfHostedCloudHypervisorProfile) and, unlike the GitHub-hosted profile, the unsupported-host error is not converted into a Docker fallback in runtime-preflight.ts. The profile requires an Ubuntu 24.04 x86_64 runner, a character-device /dev/kvm and /dev/net/tun the AWF process can open, cgroup v2 CPU/memory/PID controllers with a writable subtree_control, enabled Landlock, a rootful local Docker Engine without userns-remap, a non-remapped operator UID/GID, attested release artifacts, a primary agent without enclaves, and no split runner/Docker filesystem. Which specific requirement a given host misses is identified by the single failing message; the failing reason is the signal, not a defect. Source and unit tests on the default branch verify the gates, but live acceptance on a self-hosted runner, shipped release scope and the guest compatibility pin are not verified here, and docs/cloud-hypervisor-runner-guide.md still treats the profile as unqualified until its acceptance checks pass on the target runner image.
+- **Safe probe:** `sh -c 'test "${RUNNER_ENVIRONMENT:-}" = self-hosted && echo self-hosted-runner || echo not-self-hosted; test -c /dev/kvm && echo kvm-char-device || echo no-kvm; test -c /dev/net/tun && echo tun-char-device || echo no-tun; if fs=$(stat -fc %T /sys/fs/cgroup); then test "$fs" = cgroup2fs && echo cgroup2 || echo not-cgroup2; else echo cgroup-check-failed; fi; if lsms=$(sudo -n cat /sys/kernel/security/lsm); then case ",$lsms," in *,landlock,*) echo landlock ;; *) echo no-landlock ;; esac; else echo landlock-check-failed; fi'` → Run in the Actions job on the failing runner before AWF, with the same non-interactive sudo privileges used to run AWF. Expect self-hosted-runner, kvm-char-device, tun-char-device, cgroup2 and landlock. A failed check means the probe could not determine the prerequisite, not that it is absent; investigate the command error and permissions. Passing does not establish that every gate passes, KVM can be opened read/write, or that a microVM ran. Read-only: it reads one named variable, file metadata and the kernel LSM list, and does not dump the environment, start a VM or container, exchange credentials or read any credential file. Compare the exact failing message with the Minimum requirements table in docs/cloud-hypervisor-runner-guide.md before attributing it to a defect.
+- **Action:** Match the exact failing message to the Minimum requirements table in docs/cloud-hypervisor-runner-guide.md and fix the runner, not the gate: use a dedicated Ubuntu 24.04 x86_64 self-hosted runner with usable KVM, /dev/net/tun, cgroup v2 controllers, Landlock and rootful local Docker without userns-remap, and attested release artifacts, without enclaves or ARC/DinD. Treat a job that succeeds as proof of a microVM only when the self-hosted detection log line, the guest smoke output and the Cloud Hypervisor ready stage are present and no Docker fallback warning appears. Do not spoof RUNNER_ENVIRONMENT, use unattested artifacts, drop the self-hosted profile to get a Docker fallback, or loosen the host checks to bypass a failure. Route ARC/DinD or remote Docker topology to the runner boundary instead.
+- **Related:** RT-001, RT-008
+- **Provenance:** pull-request: Add opt-in Cloud Hypervisor support for self-hosted runners (https://github.com/github/gh-aw-firewall/pull/13064) · code: Self-hosted host checks, rootful Docker security options and local Docker socket resolution (src/microvm/self-hosted-runner.ts) · code: Automatic self-hosted profile selection and primary-agent, attestation and Docker host gates (src/cloud-hypervisor/runtime-validation.ts) · code: assertSelfHostedRunnerEligibility() runner gate (src/cloud-hypervisor/host-eligibility.ts) · code: Self-hosted host policy, Landlock and Docker infrastructure preflight (src/cloud-hypervisor/preflight-host-policy.ts) · code: Docker fallback is skipped when the self-hosted profile is active (src/commands/main-action/runtime-preflight.ts) · test: Self-hosted attestation, device, capability, Docker security option and identity cases (src/cloud-hypervisor/preflight.test.ts) · test: Self-hosted runner eligibility cases (src/cloud-hypervisor/host-eligibility.test.ts) · test: Self-hosted gate and enclave/unattested rejection cases (src/cloud-hypervisor/runtime-validation.test.ts) · doc: Runner requirements, setup checklist and acceptance evidence (docs/cloud-hypervisor-runner-guide.md)
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-15
 
 ## Boundary: network
 
