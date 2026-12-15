@@ -143,6 +143,10 @@ async function main() {
     indexCaptures(directory);
   } else if (command === 'build-context') {
     buildContext(directory, targetRoot);
+  } else if (command === 'index-pending') {
+    const gaps = codingTiers.coverage(targetRoot, directory, documentText);
+    const cards = fs.readFileSync(0, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
+    console.log(json(codingTiers.pendingEvidence(directory, gaps, cards)));
   } else if (command === 'refresh-import') {
     console.log(refreshImport(targetRoot, directory) ? 'Import source changed; regenerate before review' : 'Import facts unchanged');
   } else if (command === 'refresh-copilot-pricing') {
@@ -165,7 +169,7 @@ async function main() {
   } else if (command === 'select-pr') {
     console.log(json(selectPullRequest(read(directory))));
   } else {
-    throw new Error('Expected capture, index-captures, refresh-import, refresh-copilot-pricing, report, verify, verify-committed, check-pending-tiers or select-pr');
+    throw new Error('Expected capture, index-captures, build-context, index-pending, refresh-import, refresh-copilot-pricing, report, verify, verify-committed, check-pending-tiers or select-pr');
   }
 }
 

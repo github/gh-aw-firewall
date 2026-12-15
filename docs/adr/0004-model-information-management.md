@@ -1013,6 +1013,11 @@ Its shell allowlist names the specific maintenance/generation/test commands,
 not unrestricted interpreters or package installers. Captures are produced in
 a separate pre-agent job, which seals the manifest digest in an Actions job
 output. Captured text is untrusted evidence, not an instruction source.
+The pre-agent job joins model fact cards to pending coding-tier lookup IDs
+in `context/pending-evidence.json`. Each ID has up to three non-overlapping
+500-character windows from approved text captures. Empty or truncated results
+do not prove absence. Batch IDs within 12 evidence-lookup calls, query each
+ID once and report unresolved gaps rather than scanning by offset.
 
 The canonical raw import remains the historically named
 `containers/api-proxy/models.dev.catalog.json`. Its origin is not thereby
