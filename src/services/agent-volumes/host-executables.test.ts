@@ -104,8 +104,8 @@ describe('host executable mount protection', () => {
   it('warns when an absent executable directory makes sibling tool data read-only', () => {
     const warn = jest.spyOn(logger, 'warn').mockImplementation(() => {});
     try {
-      protect([`${root}/.cache:/cache:rw`], [`${root}/.cache/missing/bin`]);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${root}/.cache/missing/bin`));
+      protect([`${root}/.cache:/cache:rw`], [`${root}/.cache/missing`]);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${root}/.cache/missing`));
       expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${root}/.cache:/cache`));
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('sibling tool data'));
     } finally {

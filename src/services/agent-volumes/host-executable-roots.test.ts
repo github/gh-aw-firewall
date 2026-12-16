@@ -68,6 +68,19 @@ describe('host executable root discovery', () => {
     ]));
   });
 
+  it('keeps a fresh HOME writable while pinning missing executable parents through DinD', () => {
+    const volumes = protectHostExecutables(
+      ['/daemon/home:/host/home:rw'], discover(), () => home,
+    );
+    expect(volumes).toEqual(expect.arrayContaining([
+      '/daemon/home:/host/home:rw',
+      '/daemon/home/.docker:/host/home/.docker:ro',
+      '/daemon/home/.local:/host/home/.local:ro',
+    ]));
+    expect(fs.readdirSync(`${home}/.docker`)).toEqual([]);
+    expect(fs.readdirSync(`${home}/.local`)).toEqual([]);
+  });
+
   it('protects an explicit shell launcher outside the entrypoint and PATH directories', () => {
     const launcher = file('custom-launchers/firewall', '#!/bin/sh\n');
     process.env.AWF_LAUNCHER_PATH = launcher;
