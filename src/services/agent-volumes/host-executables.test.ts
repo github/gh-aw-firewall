@@ -101,12 +101,15 @@ describe('host executable mount protection', () => {
     ]);
   });
 
-  it('warns when an absent executable directory makes sibling tool data read-only', () => {
+  it('warns and fails closed when the bind source is missing', () => {
     const warn = jest.spyOn(logger, 'warn').mockImplementation(() => {});
     try {
-      protect([`${root}/.cache:/cache:rw`], [`${root}/.cache/missing`]);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${root}/.cache/missing`));
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${root}/.cache:/cache`));
+      expect(protect([`${root}/absent:/cache:rw`], [`${root}/absent/missing/bin`])).toEqual([
+        `${root}/absent:/cache:ro`,
+      ]);
+      expect(fs.existsSync(`${root}/absent`)).toBe(false);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${root}/absent/missing/bin`));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${root}/absent:/cache`));
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('sibling tool data'));
     } finally {
       warn.mockRestore();
@@ -162,9 +165,8 @@ describe('host executable mount protection', () => {
       `${workspace}:/workspace:rw`,
     ], [`${root}/.cache/tools/bin`]);
     expect(result).toContain(`${root}/.cache:/cache:ro`);
-    expect(result).toContain(exists
-      ? `${workspace}/tools:/workspace/tools:ro`
-      : `${workspace}:/workspace:ro`);
+    expect(result).toContain(`${workspace}:/workspace:rw`);
+    expect(result).toContain(`${workspace}/tools:/workspace/tools:ro`);
   });
 
   it('uses runner provenance for translated daemon paths and fails closed if it is unavailable', () => {

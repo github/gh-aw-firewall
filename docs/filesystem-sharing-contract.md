@@ -60,8 +60,11 @@ export their absolute `AWF_LAUNCHER_PATH` before execing AWF.
 
 When a writable bind contains a protected path, its first child on that path is
 overlaid read-only so an agent cannot rename an intermediate install parent.
-If that child is missing or a symlink, the containing bind becomes read-only
-instead; this also prevents planting a missing executable search directory.
+If that child is a missing intermediate directory, AWF creates it on the host
+before mounting it read-only. For example, reserving `~/.docker` for
+`~/.docker/cli-plugins` leaves `~/.cache` writable. If creation fails, the
+child is a symlink, or the missing child is itself the protected path (possibly
+a file), the containing bind becomes read-only instead.
 AWF warns with the protected path and downgraded bind: sibling tool data can lose
 writes too, including Python user-site directories beside an absent
 `~/.local/lib/awf`. Existing nested masks are preserved, not replaced with the
