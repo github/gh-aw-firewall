@@ -471,6 +471,15 @@ points, configured limit, and remaining budget.
 - `enclaves[].server.runtime` → *(config-only; no CLI equivalent; must match the primary sandbox backend, see §14.1b)*
 - `enclaves[].server.receipts` → *(config-only; no CLI equivalent, see §14.1b)*
 - `enclaves[].server.limits` → *(config-only; no CLI equivalent; keys `memory_limit`, `cpu_limit`, `pids_limit`, `tmpfs_limit`, `max_requests`, `max_request_bytes`, `max_response_bytes`, `requests_per_second`, `request_timeout_ms`, see §14.1b)*
+- `enclaves[].testcontainers` → *(config-only; no CLI equivalent; on-demand Testcontainers broker enclave with run-scoped Docker API filtering and internal network isolation; must be the only `enclaves` entry)*
+- `enclaves[].testcontainers.runtime` → *(config-only; no CLI equivalent; `docker` (default) or `cloud-hypervisor`)*
+- `enclaves[].testcontainers.allowed_registries` → *(config-only; no CLI equivalent; registries permitted for image pulls)*
+- `enclaves[].testcontainers.allowed_images` → *(config-only; no CLI equivalent; optional image allowlist patterns)*
+- `enclaves[].testcontainers.network` → *(config-only; no CLI equivalent; only `internal` is supported)*
+- `enclaves[].testcontainers.ryuk` → *(config-only; no CLI equivalent; `scoped-broker` (default) or `disabled`)*
+- `enclaves[].testcontainers.workspace_mounts` → *(config-only; no CLI equivalent; `none`, `readonly` (default), or `readwrite`)*
+- `enclaves[].testcontainers.receipts` → *(config-only; no CLI equivalent; defaults to `true`)*
+- `enclaves[].testcontainers.limits` → *(config-only; no CLI equivalent; keys `max_containers`, `max_total_containers`, `memory_limit`, `total_memory_limit`, `cpu_limit`, `pids_limit`, `tmpfs_limit`, `max_ports`, `pull_timeout`)*
 
 When `container.dockerHostPathPrefix` points at a daemon-visible shared `/tmp` path, the implementation stages the invoking CLI binary together with `/etc/passwd`, `/etc/group`, and the generated chroot `/etc/hosts` under that shared path so chroot mode can bootstrap on split-filesystem ARC/DinD hosts.
 
