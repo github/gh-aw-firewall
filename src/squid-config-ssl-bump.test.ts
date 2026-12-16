@@ -95,7 +95,7 @@ describe('generateSquidConfig', () => {
       };
       const result = generateSquidConfig(config);
 
-      const safePortsDenyPos = result.indexOf('http_access deny CONNECT !Safe_ports');
+      const safePortsDenyPos = result.indexOf('http_access deny CONNECT !SSL_ports');
       const urlAllowPos = result.indexOf('http_access allow allowed_url_0');
       expect(safePortsDenyPos).toBeGreaterThan(-1);
       expect(urlAllowPos).toBeGreaterThan(-1);

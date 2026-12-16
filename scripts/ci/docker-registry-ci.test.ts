@@ -64,6 +64,19 @@ describe('CI registry retrieval', () => {
     expect(buildTools).toContain('test "$(gosu nobody id -u)" = 65534');
   });
 
+  it('retries GitHub CLI source downloads with bounded curl retries and verifies the checksum', () => {
+    for (const image of ['agent', 'build-tools', 'cli-proxy']) {
+      const dockerfile = fs.readFileSync(path.join(root, `containers/${image}/Dockerfile`), 'utf8');
+      const start = dockerfile.indexOf('FROM golang:');
+      const end = dockerfile.indexOf('\nFROM ', start + 1);
+      const ghBuild = dockerfile.slice(start, end);
+      expect(ghBuild).toContain('apk add --no-cache curl');
+      expect(ghBuild).toContain('--retry 3 --retry-all-errors --retry-max-time 120');
+      expect(ghBuild).toContain('--connect-timeout 15 --max-time 60');
+      expect(ghBuild).toContain('sha256sum -c -');
+    }
+  });
+
   const prShards = jobs('supply-chain-scan.yml')['pr-image-scans'].strategy!.matrix.include
     .filter(shard => shard['pr-images']);
 

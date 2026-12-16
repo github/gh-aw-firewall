@@ -7,25 +7,29 @@
 # NOTE: ARG declared before first FROM is global and available in all FROM statements
 ARG BASE_IMAGE=default-base
 
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS gh-build
+FROM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS gh-build
 
-ENV GOTOOLCHAIN=go1.27.3
+ENV GOTOOLCHAIN=local
 
 ARG GH_VERSION=2.98.0
 ARG GH_SOURCE_SHA256=abada9e8b550547ac93f99250f3ad4d90ad623fa245cb54cb058f78030a6a5f6
 ARG GH_SOURCE_DATE_EPOCH=1787263311
 ARG GH_GRPC_VERSION=1.83.2
-ARG GH_X_CRYPTO_VERSION=0.57.0
-ARG GH_X_NET_VERSION=0.60.0
+ARG GH_X_CRYPTO_VERSION=0.60.0
+ARG GH_X_NET_VERSION=0.64.0
 ARG GH_KLAUSPOST_COMPRESS_VERSION=1.20.2
-RUN wget -q "https://github.com/cli/cli/archive/refs/tags/v${GH_VERSION}.tar.gz" -O /tmp/gh.tar.gz \
+RUN apk add --no-cache curl \
+    && curl -fsSL --retry 3 --retry-all-errors --retry-max-time 120 \
+         --connect-timeout 15 --max-time 60 \
+         "https://github.com/cli/cli/archive/refs/tags/v${GH_VERSION}.tar.gz" \
+         -o /tmp/gh.tar.gz \
     && echo "${GH_SOURCE_SHA256}  /tmp/gh.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/gh.tar.gz -C /tmp \
     && cd "/tmp/cli-${GH_VERSION}" \
     && go get "google.golang.org/grpc@v${GH_GRPC_VERSION}" "golang.org/x/crypto@v${GH_X_CRYPTO_VERSION}" "golang.org/x/net@v${GH_X_NET_VERSION}" "github.com/klauspost/compress@v${GH_KLAUSPOST_COMPRESS_VERSION}" \
     && CGO_ENABLED=0 GH_VERSION="${GH_VERSION}" SOURCE_DATE_EPOCH="${GH_SOURCE_DATE_EPOCH}" \
          go run ./script/build.go bin/gh \
-    && go version -m bin/gh | head -n 1 | grep -Eq ': go1\.27\.3$' \
+    && go version -m bin/gh | head -n 1 | grep -Eq ': go1\.27\.5$' \
     && go version -m bin/gh | awk -v version="v${GH_GRPC_VERSION}" \
          '$1 == "dep" && $2 == "google.golang.org/grpc" && $3 == version { found=1 } END { exit !found }' \
     && go version -m bin/gh | awk -v version="v${GH_X_CRYPTO_VERSION}" \
@@ -42,9 +46,17 @@ FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5
 # Never bundle libc or its loader: those belong to the runner's runtime.
 FROM ubuntu:22.04@sha256:0a9887931b0e38af2e3487ed39e29436b0535c4f3f52e57745baaf79d1898956 AS browser-libs
 
+# Force immutable by-hash URLs to avoid mutable archive mirror indexes.
 RUN set -eux; \
+    apt_update_retry() { \
+      for attempt in 1 2 3; do \
+        if apt-get -o Acquire::Retries=3 -o Acquire::By-Hash=force -o Acquire::CompressionTypes::Order=xz -o APT::Update::Error-Mode=any update; then return 0; fi; \
+        if [ "$attempt" -eq 3 ]; then return 1; fi; \
+        sleep 5; \
+      done; \
+    }; \
     BROWSER_PKGS="libasound2 libatk-bridge2.0-0 libatk1.0-0 libatspi2.0-0 libcairo2 libcups2 libdbus-1-3 libdrm2 libexpat1 libgbm1 libglib2.0-0 libnspr4 libnss3 libpango-1.0-0 libpangocairo-1.0-0 libudev1 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 libxrender1 libxshmfence1 fonts-liberation"; \
-    apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && \
+    apt_update_retry && \
     apt-get -o Acquire::Retries=3 install -y --no-install-recommends $BROWSER_PKGS && \
     apt-get -o Acquire::Retries=3 upgrade -y --no-install-recommends && \
     # Include dependencies already in the base image (e.g. libpcre3), not just
@@ -70,8 +82,20 @@ FROM ${BASE_IMAGE} AS one-shot-token-build
 COPY one-shot-token/one-shot-token.c /tmp/one-shot-token.c
 # Use the base image's standard archive/security mirrors, not DNS-only Azure selection.
 RUN set -eux; \
-    apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \
-      -o APT::Update::Error-Mode=any update && \
+    source=/etc/apt/sources.list.d/ubuntu.sources; \
+    if [ -f "$source" ]; then \
+      sed -i -e '/^By-Hash:/d' -e '/^Types:/a By-Hash: force' "$source"; \
+    fi
+RUN set -eux; \
+    apt_update_retry() { \
+      for attempt in 1 2 3; do \
+        if apt-get -o Acquire::Retries=3 -o Acquire::By-Hash=force -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \
+          -o Acquire::CompressionTypes::Order=xz -o APT::Update::Error-Mode=any update; then return 0; fi; \
+        if [ "$attempt" -eq 3 ]; then return 1; fi; \
+        sleep 5; \
+      done; \
+    }; \
+    apt_update_retry && \
     apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \
       install -y --no-install-recommends gcc libc6-dev binutils && \
     gcc -shared -fPIC -fvisibility=hidden -O2 -Wall -s \
@@ -85,6 +109,13 @@ ARG NPM_CONFIG_REGISTRY=https://packagefeedproxy.microsoft.io/npm/
 
 COPY --from=browser-libs /usr/local/share/awf/ /usr/local/share/awf/
 
+# Force by-hash on the selected base image's sources before updating its indexes.
+RUN set -eux; \
+    source=/etc/apt/sources.list.d/ubuntu.sources; \
+    if [ -f "$source" ]; then \
+      sed -i -e '/^By-Hash:/d' -e '/^Types:/a By-Hash: force' "$source"; \
+    fi
+
 # Install required and runner-parity packages, apply security upgrades, then install
 # Node.js 22.23.2 and npm 12.2.1. Keeping apt work in one layer avoids repeatedly
 # downloading package indexes during cold CI builds.
@@ -92,8 +123,12 @@ COPY --from=browser-libs /usr/local/share/awf/ /usr/local/share/awf/
 # Retain the base image's mirrors; apt retries fetch failures and rejects partial indexes.
 RUN set -eux; \
     apt_update_retry() { \
-      apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \
-        -o APT::Update::Error-Mode=any update; \
+      for attempt in 1 2 3; do \
+        if apt-get -o Acquire::Retries=3 -o Acquire::By-Hash=force -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \
+          -o Acquire::CompressionTypes::Order=xz -o APT::Update::Error-Mode=any update; then return 0; fi; \
+        if [ "$attempt" -eq 3 ]; then return 1; fi; \
+        sleep 5; \
+      done; \
     }; \
     apt_install_retry() { \
       apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \

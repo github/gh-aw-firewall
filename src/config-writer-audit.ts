@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { WrapperConfig, DockerComposeConfig } from './types';
+import { WrapperConfig, DockerComposeConfig, API_PROXY_PORTS } from './types';
 import { logger } from './logger';
 import { generatePolicyManifest } from './squid-config';
 import { resolveTopologyPeerHosts } from './topology-peers';
@@ -93,6 +93,7 @@ export function writeAuditArtifacts(
     dnsServers: squidDnsServers ?? config.dnsServers,
     ...(config.enableApiProxy && networkConfig.proxyIp ? {
       apiProxyIp: networkConfig.proxyIp,
+      apiProxyPorts: Object.values(API_PROXY_PORTS),
       apiProxyUpstreams: resolveApiProxyUpstreams(config),
       apiProxyBrokerUpstreams: resolveCopilotBrokerUpstreams(config),
     } : {}),
