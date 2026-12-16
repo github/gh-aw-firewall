@@ -9,7 +9,19 @@ FROM ${BUILD_TOOLS_IMAGE} AS build-tools
 FROM ${ENCLAVE_AGENT_IMAGE} AS copilot-runtime
 
 FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS guest-base
-RUN apt-get update \
+RUN set -eux; \
+    source=/etc/apt/sources.list.d/ubuntu.sources; \
+    test -f "$source"; \
+    sed -i -e '/^By-Hash:/d' -e '/^Types:/a By-Hash: force' "$source"
+RUN set -eu; \
+    apt_update_retry() { \
+      for attempt in 1 2 3; do \
+        if apt-get -o Acquire::Retries=3 -o Acquire::By-Hash=force -o APT::Update::Error-Mode=any update; then return 0; fi; \
+        if [ "$attempt" -eq 3 ]; then return 1; fi; \
+        sleep 5; \
+      done; \
+    }; \
+    apt_update_retry \
     && apt-get install -y --no-install-recommends \
       ca-certificates python3 bash coreutils findutils grep sed gawk \
       tar gzip bzip2 xz-utils unzip zip curl wget git jq iproute2 \
@@ -36,7 +48,15 @@ ARG BUILD_TOOLS_IMAGE
 LABEL org.opencontainers.image.base.name="${GUEST_BASE_IMAGE}"
 # Keep the existing build-tools sysroot's toolchain and reviewed gh build
 # available to the primary guest without changing the ARC/DinD image itself.
-RUN apt-get update \
+RUN set -eu; \
+    apt_update_retry() { \
+      for attempt in 1 2 3; do \
+        if apt-get -o Acquire::Retries=3 -o Acquire::By-Hash=force -o APT::Update::Error-Mode=any update; then return 0; fi; \
+        if [ "$attempt" -eq 3 ]; then return 1; fi; \
+        sleep 5; \
+      done; \
+    }; \
+    apt_update_retry \
     && apt-get install -y --no-install-recommends \
       build-essential gcc g++ make cmake autoconf automake libtool \
       pkg-config binutils bison flex m4 \
@@ -56,7 +76,15 @@ FROM ${GUEST_BASE_IMAGE} AS enclave
 ARG GUEST_BASE_IMAGE
 ARG ENCLAVE_AGENT_IMAGE
 LABEL org.opencontainers.image.base.name="${GUEST_BASE_IMAGE}"
-RUN apt-get update \
+RUN set -eu; \
+    apt_update_retry() { \
+      for attempt in 1 2 3; do \
+        if apt-get -o Acquire::Retries=3 -o Acquire::By-Hash=force -o APT::Update::Error-Mode=any update; then return 0; fi; \
+        if [ "$attempt" -eq 3 ]; then return 1; fi; \
+        sleep 5; \
+      done; \
+    }; \
+    apt_update_retry \
     && apt-get install -y --no-install-recommends \
       build-essential cmake pkg-config ripgrep \
     && rm -rf /var/lib/apt/lists/*
