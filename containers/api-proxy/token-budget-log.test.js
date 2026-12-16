@@ -406,6 +406,20 @@ describe('curated prices for default-model traffic', () => {
     expect(quote(300_000)).toBe(135);
   });
 
+  it('keeps inferred cache reads in actual charges but requires an explicit rate to quote them', () => {
+    const baseline = { provider: 'openai', model: recordB.model };
+    const context = { logRequest, provider: 'openai', baseline };
+    const cost = { input: '0.000001', output: '0.000002' };
+    process.env.AWF_API_PROXY_PROVIDERS = JSON.stringify({ openai: { models: { [baseline.model]: { cost } } } });
+    const usage = { input_tokens: 1000, cache_read_tokens: 1000, output_tokens: 0 };
+    const result = computeTokenBudgetUsage(context, usage, baseline.model);
+    expect(result.ai_credits_this_response).toBe(0.01);
+    expect(result).not.toHaveProperty('baseline_model');
+    expect(result).not.toHaveProperty('baseline_ai_credits');
+    expect(computeTokenBudgetUsage(context, { ...usage, cache_read_tokens: 0 }, baseline.model))
+      .toMatchObject({ ai_credits_this_response: 0.1, baseline_ai_credits: 0.1 });
+  });
+
   it('honors explicit cache and reasoning prices, not unavailable write rates', () => {
     const baseline = { provider: 'openai', model: 'gpt-6.1-sol' };
     const context = { logRequest, provider: 'openai', baseline };

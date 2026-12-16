@@ -128,7 +128,7 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
     const scope = provider
       ? { provider, channel: provider === PROVIDER_COPILOT ? 'copilot-api' : 'native-api' } : null;
     const capture = { identity: null, scope, inputTokens, time: null, maxAge: null, sources: {
-      operator: () => provider ? getProviderPricingFact(provider, pricingModel) : null,
+      operator: () => provider ? getProviderPricingFact(provider, pricingModel, { verifiedOnly: options.verifiedOnly }) : null,
       configured: () => provider ? getConfiguredPricingFact(provider, pricingModel) : null,
       runtime: () => {
         capture.runtimeFact = provider

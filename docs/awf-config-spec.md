@@ -2077,8 +2077,10 @@ the same record MAY also include the following pair:
 
 The proxy MUST omit both fields for routing classifier calls, other providers,
 incomplete or ambiguous usage (including multiple responses on one WebSocket
-record), or missing or unverified rates for used tokens. Zero is a valid priced
-estimate. The estimate MUST NOT contribute to actual or cumulative credits,
+record), or missing or unverified rates for used tokens. For example, when an
+operator omits the cache-read rate, the inferred rate used for actual charges
+does not qualify for a baseline estimate if the request read cached tokens.
+Zero is a valid priced estimate. The estimate MUST NOT contribute to actual or cumulative credits,
 budget enforcement, steering, or model selection.
 
 ## 11. Max-Runs Enforcement
