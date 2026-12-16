@@ -35,6 +35,9 @@ export function buildProxyEnvironment(params: ProxyEnvironmentParams): void {
   // and MCP URLs address peers by hostname (e.g. http://awmg-mcpg:8080), which
   // is what undici matches NO_PROXY against.
   if (config.networkIsolation && runtimeUsesComposeAgent(config.containerRuntime)) {
+    // curl and wget ignore HTTP_PROXY for plain HTTP, and isolation has no DNAT fallback.
+    environment.http_proxy = environment.HTTP_PROXY;
+
     if (config.topologyAttach) {
       noProxyHosts.push(...config.topologyAttach);
     }
