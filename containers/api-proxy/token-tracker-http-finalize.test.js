@@ -196,6 +196,9 @@ test('throwing budget observers do not suppress metrics, persistence, or span co
 
 test('cache-read rollup warning is emitted before accounting', () => {
   const opts = makeOpts();
+  opts.onUsage.mockReturnValue({
+    ai_credits_this_response: 0.1, baseline_model: 'gpt-6.1-sol', baseline_ai_credits: 0.2,
+  });
   finalizeHttpTracking(makeState({
     streamingUsage: { input_tokens: 10, output_tokens: 5 },
     observedCacheReadTokens: 50,
@@ -204,6 +207,11 @@ test('cache-read rollup warning is emitted before accounting', () => {
     expect.objectContaining({ observed_cache_read_tokens: 50, rolled_up_cache_read_tokens: 0 }));
   const warningOrder = diag.mock.invocationCallOrder[diag.mock.calls.findIndex(([event]) => event === 'CACHE_READ_ROLLUP_MISMATCH')];
   expect(warningOrder).toBeLessThan(opts.onUsage.mock.invocationCallOrder[0]);
+  expect(opts.onUsageMissing).not.toHaveBeenCalled();
+  const record = writeTokenUsage.mock.calls[0][0];
+  expect(record.ai_credits_this_response).toBe(0.1);
+  expect(record).not.toHaveProperty('baseline_model');
+  expect(record).not.toHaveProperty('baseline_ai_credits');
 });
 
 test('span callback exceptions retain their propagation behavior', () => {

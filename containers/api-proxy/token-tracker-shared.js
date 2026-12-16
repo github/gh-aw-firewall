@@ -18,16 +18,18 @@ function warnCacheReadRollupMismatch({ logRequest, diag, requestId, provider, mo
     };
     logRequest('warn', 'token_cache_read_rollup_mismatch', context);
     diag('CACHE_READ_ROLLUP_MISMATCH', context);
+    return true;
   }
+  return false;
 }
 
 /**
  * Merge AI-credit budget result fields
  * onto a token usage log record.
  */
-function mergeBudgetFields(record, budgetResult, completeUsage) {
+function mergeBudgetFields(record, budgetResult, canEstimate) {
   if (!budgetResult) return;
-  if (completeUsage && budgetResult.baseline_ai_credits != null) {
+  if (canEstimate && budgetResult.baseline_ai_credits != null) {
     record.baseline_model = budgetResult.baseline_model;
     record.baseline_ai_credits = budgetResult.baseline_ai_credits;
   }

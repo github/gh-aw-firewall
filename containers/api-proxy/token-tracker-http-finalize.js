@@ -47,12 +47,12 @@ function notifyObserver(callback, ...args) {
  * @param {object|null} params.billingInfo
  * @param {string|null} params.initiatorSent
  * @param {object|undefined} params.budgetResult
- * @param {boolean} params.completeUsage
+ * @param {boolean} params.canEstimate
  * @param {{ type: string, threshold: number }|undefined} [params.steering]
  * @param {object|null} [params.caller] - Parsed x-awf-caller (req.awfCaller)
  * @param {object|undefined} [params.modelFallback] - Ordered-fallback details when the request was served by a fallback model
  */
-function buildAndWriteTokenRecord(normalized, { requestId, provider, model, reqPath, pathSource, status, streaming, duration, responseBytes, billingInfo, initiatorSent, budgetResult, completeUsage, purpose, caller, steering, modelFallback, requestedEndpoint, upstreamEndpoint, isDecisionEndpoint }) {
+function buildAndWriteTokenRecord(normalized, { requestId, provider, model, reqPath, pathSource, status, streaming, duration, responseBytes, billingInfo, initiatorSent, budgetResult, canEstimate, purpose, caller, steering, modelFallback, requestedEndpoint, upstreamEndpoint, isDecisionEndpoint }) {
   const record = buildTokenUsageRecord(normalized, {
     requestId,
     provider,
@@ -79,7 +79,7 @@ function buildAndWriteTokenRecord(normalized, { requestId, provider, model, reqP
   if (modelFallback) record.model_fallback = modelFallback;
 
   // Include AI credit budget fields when computed
-  mergeBudgetFields(record, budgetResult, completeUsage);
+  mergeBudgetFields(record, budgetResult, canEstimate);
 
   // Write to JSONL log file
   writeTokenUsage(record);
@@ -145,9 +145,10 @@ function recordUsage(state, proxyRes, opts, usage, normalized, model, duration) 
 
   auditTrack('TRACK_END', { rid: requestId, result: 'ok', streaming, model: model || requestModel, input: normalized.input_tokens, output: normalized.output_tokens, cache_read: normalized.cache_read_tokens });
 
-  if (state.observedCacheReadTokens > 0 && normalized.cache_read_tokens === 0) {
-    warnCacheReadRollupMismatch({ logRequest, diag, requestId, provider, model, observedCacheReadTokens: state.observedCacheReadTokens, normalizedCacheReadTokens: normalized.cache_read_tokens, streaming });
-  }
+  const cacheMismatch = warnCacheReadRollupMismatch({
+    logRequest, diag, requestId, provider, model, streaming,
+    observedCacheReadTokens: state.observedCacheReadTokens, normalizedCacheReadTokens: normalized.cache_read_tokens,
+  });
 
   const completeUsage = hasCompleteModelUsage(usage);
   if (!completeUsage) {
@@ -174,7 +175,7 @@ function recordUsage(state, proxyRes, opts, usage, normalized, model, duration) 
     billingInfo,
     initiatorSent,
     budgetResult,
-    completeUsage,
+    canEstimate: completeUsage && !cacheMismatch,
     purpose,
     caller,
     steering,
