@@ -392,15 +392,20 @@ export class TestcontainersBroker {
     return { owned: true, inspect: res.data };
   }
 
-  private async inspectVisibleImage(name: string, res: http.ServerResponse) {
-    const up = await this.callUpstreamJson('GET', `/images/${encodeURIComponent(name)}/json`);
+  private async inspectVisibleImage(name: string, targetPath: string, res: http.ServerResponse) {
+    const up = await this.callUpstreamJson('GET', targetPath);
+    if (up.status !== 200) {
+      res.writeHead(up.status, up.headers);
+      res.end(up.raw);
+      return;
+    }
     const owner = up.data?.Config?.Labels?.[TESTCONTAINERS_RUN_LABEL];
-    if (up.status !== 200 || !up.data?.Config || typeof up.data.Id !== 'string'
+    if (!up.data?.Config || typeof up.data.Id !== 'string'
       || (owner !== undefined && owner !== this.opts.runId)) {
       this.sendJson(res, 404, { message: `No such image: ${name}` });
       return;
     }
-    return up.data;
+    return up;
   }
 
   private injectRunLabelFilter(url: URL): string {
@@ -522,8 +527,11 @@ export class TestcontainersBroker {
           return;
         }
       }
-      const image = await this.inspectVisibleImage(name, res);
-      if (image) this.sendJson(res, 200, image);
+      const image = await this.inspectVisibleImage(name, rawUrl, res);
+      if (image) {
+        res.writeHead(image.status, image.headers);
+        res.end(image.raw);
+      }
       return;
     }
 
@@ -790,9 +798,30 @@ export class TestcontainersBroker {
     }
 
     // Pin the checked image so a concurrent retag cannot change the run label.
-    const inspected = await this.inspectVisibleImage(image, res);
+    const createUrl = new URL(rawUrl, 'http://localhost');
+    const platform = createUrl.searchParams.get('platform');
+    const parts = platform ? platform.split('/') : [];
+    if (parts.length > 3 || parts.some((part) => !part)) {
+      this.sendJson(res, 400, { message: 'Invalid image platform' });
+      return;
+    }
+    const version = /^\/v\d+\.\d+(?=\/)/.exec(createUrl.pathname)?.[0] ?? '';
+    const inspectUrl = new URL(`${version}/images/${encodeURIComponent(image)}/json`, 'http://localhost');
+    if (parts.length) {
+      const [os, architecture, variant] = parts;
+      inspectUrl.searchParams.set('platform', JSON.stringify({ os, architecture, variant }));
+    }
+    const inspected = await this.inspectVisibleImage(image, `${inspectUrl.pathname}${inspectUrl.search}`, res);
     if (!inspected) return;
-    body.Image = inspected.Id;
+    const checkedImage = inspected.data;
+    if (!/^sha256:[a-f0-9]{64}$/.test(checkedImage.Id)
+      || (parts.length > 0 && checkedImage.Os !== parts[0])
+      || (parts.length > 1 && checkedImage.Architecture !== parts[1])
+      || (parts.length > 2 && checkedImage.Variant !== parts[2])) {
+      this.sendJson(res, 404, { message: `No such image: ${image}` });
+      return;
+    }
+    body.Image = checkedImage.Id;
 
     // Enforce memory cap & aggregate memory budget
     const maxMem = parseDockerSizeBytes(this.opts.config.memoryLimit);

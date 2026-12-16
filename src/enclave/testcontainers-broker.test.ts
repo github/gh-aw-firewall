@@ -165,8 +165,11 @@ describe('TestcontainersBroker policy & port proxy', () => {
   const fakeContainers = new Map<string, any>();
   let lastCreateBody: any;
   let lastListQuery = '';
+  let lastImageInspectUrl = '';
+  let imageInspectOverride: { status: number; data: unknown } | undefined;
   const foreignId = `sha256:${'a'.repeat(64)}`;
   const dependencyId = `sha256:${'b'.repeat(64)}`;
+  const armId = `sha256:${'c'.repeat(64)}`;
 
   beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-tc-broker-test-'));
@@ -175,6 +178,8 @@ describe('TestcontainersBroker policy & port proxy', () => {
     fakeContainers.clear();
     lastCreateBody = undefined;
     lastListQuery = '';
+    lastImageInspectUrl = '';
+    imageInspectOverride = undefined;
 
     // Add a foreign container (e.g. awf-squid) that the agent must never see or touch
     fakeContainers.set('foreign-squid-id', {
@@ -220,11 +225,18 @@ describe('TestcontainersBroker policy & port proxy', () => {
         }
         const imageMatch = /^\/images\/(.+)\/json$/.exec(apiPath);
         if (imageMatch) {
+          lastImageInspectUrl = req.url || '';
+          if (imageInspectOverride) return send(imageInspectOverride.status, imageInspectOverride.data);
           const name = decodeURIComponent(imageMatch[1]);
           const foreign = name === 'foreign:latest' || name === foreignId;
+          const platform = url.searchParams.get('platform');
+          const arm = platform && JSON.parse(platform).architecture === 'arm64';
           return send(200, {
-            Id: foreign ? foreignId : dependencyId,
+            Id: foreign ? foreignId : arm ? armId : dependencyId,
             Config: { Labels: foreign ? foreignLabels : null },
+            Os: 'linux',
+            Architecture: arm ? 'arm64' : 'amd64',
+            ...(url.searchParams.has('manifests') ? { Manifests: [{ ID: 'manifest' }] } : {}),
           });
         }
         const execCreateMatch = /^\/containers\/([^/]+)\/exec$/.exec(apiPath);
@@ -385,6 +397,68 @@ describe('TestcontainersBroker policy & port proxy', () => {
     const created = await requestUnix(brokerSocket, 'POST', '/containers/create', { Image: 'postgres:16-alpine' });
     expect(created.status).toBe(201);
     expect(lastCreateBody.Image).toBe(dependencyId);
+  });
+
+  it('preserves image inspection API versions and options', async () => {
+    const url = '/v1.49/images/postgres:16-alpine/json?manifests=true';
+    const inspected = await requestUnix(brokerSocket, 'GET', url);
+    expect(lastImageInspectUrl).toBe(url);
+    expect(inspected.data.Manifests).toEqual([{ ID: 'manifest' }]);
+
+    const platform = encodeURIComponent(JSON.stringify({ os: 'linux', architecture: 'arm64' }));
+    const platformUrl = `/v1.49/images/postgres:16-alpine/json?platform=${platform}`;
+    const arm = await requestUnix(brokerSocket, 'GET', platformUrl);
+    expect(lastImageInspectUrl).toBe(platformUrl);
+    expect(arm.data.Id).toBe(armId);
+  });
+
+  it('checks and pins the platform-specific image at container creation', async () => {
+    const created = await requestUnix(brokerSocket, 'POST', '/v1.49/containers/create?platform=linux%2Farm64', {
+      Image: 'postgres:16-alpine',
+    });
+    expect(created.status).toBe(201);
+    const inspectUrl = new URL(lastImageInspectUrl, 'http://localhost');
+    expect(inspectUrl.pathname).toBe('/v1.49/images/postgres%3A16-alpine/json');
+    expect(JSON.parse(inspectUrl.searchParams.get('platform')!)).toEqual({ os: 'linux', architecture: 'arm64' });
+    expect(lastCreateBody.Image).toBe(armId);
+  });
+
+  it('fails closed when a daemon ignores the requested platform', async () => {
+    imageInspectOverride = {
+      status: 200,
+      data: { Id: dependencyId, Config: { Labels: null }, Os: 'linux', Architecture: 'amd64' },
+    };
+    const created = await requestUnix(brokerSocket, 'POST', '/v1.45/containers/create?platform=linux%2Farm64', {
+      Image: 'postgres:16-alpine',
+    });
+    expect(created.status).toBe(404);
+    expect(lastCreateBody).toBeUndefined();
+  });
+
+  it('rejects a foreign platform variant and unpinnable image IDs', async () => {
+    for (const data of [
+      { Id: armId, Config: { Labels: { [TESTCONTAINERS_RUN_LABEL]: 'other-run' } }, Os: 'linux', Architecture: 'arm64' },
+      { Id: 'not-a-content-digest', Config: { Labels: null }, Os: 'linux', Architecture: 'arm64' },
+    ]) {
+      imageInspectOverride = { status: 200, data };
+      const created = await requestUnix(brokerSocket, 'POST', '/v1.49/containers/create?platform=linux%2Farm64', {
+        Image: 'postgres:16-alpine',
+      });
+      expect(created.status).toBe(404);
+      expect(lastCreateBody).toBeUndefined();
+    }
+  });
+
+  it.each([400, 404, 500])('propagates Docker image inspection status %i', async (status) => {
+    imageInspectOverride = { status, data: { message: `daemon error ${status}` } };
+    for (const [method, url, body] of [
+      ['GET', '/v1.49/images/postgres:16-alpine/json?manifests=true', undefined],
+      ['POST', '/v1.49/containers/create', { Image: 'postgres:16-alpine' }],
+    ] as const) {
+      const response = await requestUnix(brokerSocket, method, url, body);
+      expect(response).toEqual({ status, data: { message: `daemon error ${status}` } });
+    }
+    expect(lastCreateBody).toBeUndefined();
   });
 
   it('denies privileged containers, host root mounts, host networking, and unlisted registries', async () => {
