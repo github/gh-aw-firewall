@@ -190,10 +190,8 @@ describe('stats-formatter', () => {
       const output = formatStats(stats, 'pretty', false);
 
       expect(output).toContain('Domains:');
-      expect(output).toContain('github.com');
-      expect(output).toContain('5 allowed');
-      expect(output).toContain('evil.com');
-      expect(output).toContain('2 denied');
+      expect(output).toMatch(/^\s*github\.com\s+5 allowed, 0 denied$/m);
+      expect(output).toMatch(/^\s*evil\.com\s+3 allowed, 2 denied$/m);
     });
 
     it('should include time range when available', () => {
