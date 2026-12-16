@@ -1,4 +1,5 @@
 import { assertSafeForSquidConfig } from './domain-acl';
+import type { SquidConfig } from '../types';
 
 export const SNI_GUARD_CERT_PATH = '/var/run/squid/awf-sni-guard-cert.pem';
 export const SNI_GUARD_KEY_PATH = '/var/run/squid/awf-sni-guard-key.pem';
@@ -10,6 +11,7 @@ interface TlsSniGuardOptions {
   blockedDomains?: string[];
   blockedDomainPatterns?: string[];
   allowedIps?: string[];
+  otlpEndpoints?: SquidConfig['otlpEndpoints'];
   apiProxyIp?: string;
   cliProxyIp?: string;
 }
@@ -27,6 +29,7 @@ export function generateTlsSniGuardSection(options: TlsSniGuardOptions): string 
     blockedDomains = [],
     blockedDomainPatterns = [],
     allowedIps = [],
+    otlpEndpoints = [],
     apiProxyIp,
     cliProxyIp,
   } = options;
@@ -82,6 +85,16 @@ export function generateTlsSniGuardSection(options: TlsSniGuardOptions): string 
     ...(apiProxyIp ? ['ssl_bump splice tls_sni_guard_api_proxy'] : []),
     ...(cliProxyIp ? ['ssl_bump splice tls_sni_guard_cli_proxy'] : []),
   ];
+  const otlpTlsPorts = [...new Set(otlpEndpoints
+    .filter(endpoint => endpoint.protocol === 'https' && endpoint.port !== 443)
+    .map(endpoint => endpoint.port))];
+  const otlpSniRules = otlpEndpoints.flatMap((endpoint, index) =>
+    endpoint.protocol === 'https'
+      ? [
+          `ssl_bump splice tls_sni_guard_step2 otlp_endpoint_${index}_host otlp_endpoint_${index}_port otlp_endpoint_${index}_sni`,
+        ]
+      : []
+  );
 
   return `# TLS SNI allowlist enforcement
 # Squid peeks only at the TLS ClientHello, then splices allowed connections
@@ -93,7 +106,7 @@ http_port [::]:${port} ssl-bump cert=${SNI_GUARD_CERT_PATH} key=${SNI_GUARD_KEY_
 
 acl tls_sni_guard_step1 at_step SslBump1
 acl tls_sni_guard_step2 at_step SslBump2
-acl tls_sni_guard_port port 443
+acl tls_sni_guard_port port 443${otlpTlsPorts.map(port => ` ${port}`).join('')}
 ${allowedSniAcls.join('\n')}
 ${blockedSniAcls.join('\n')}
 ${allowedIpAcls.join('\n')}
@@ -110,8 +123,7 @@ ${allowedIps.length > 0 ? 'ssl_bump splice tls_sni_guard_step1 tls_sni_guard_all
 # to be allowlisted. --client-requested prevents fallback to the CONNECT host
 # when the client omits SNI.
 ssl_bump peek tls_sni_guard_step1
-${blockedSniRules.join('\n')}
-${allowedSniRules.join('\n')}
+${[...blockedSniRules, ...otlpSniRules, ...allowedSniRules].join('\n')}
 ssl_bump terminate tls_sni_guard_step2
 ssl_bump terminate all`;
 }
@@ -134,6 +146,7 @@ export function generateSslBumpSection(
   urlPatterns?: string[],
   allowCliProxyArtifactStorage = false,
   brokerTlsSection = '',
+  otlpEndpoints: SquidConfig['otlpEndpoints'] = [],
 ): string {
   // Build the SSL Bump domain list for the bump directive
   let bumpAcls = '';
@@ -156,6 +169,16 @@ export function generateSslBumpSection(
       .join('\n');
     urlAclSection = `\n# URL pattern ACLs for HTTPS content inspection\n${urlAcls}\n`;
   }
+
+  const otlpTlsRules = otlpEndpoints
+    .map((endpoint, index) => endpoint.protocol === 'https'
+      ? [
+          `ssl_bump terminate step2 otlp_endpoint_${index}_host otlp_endpoint_${index}_port !otlp_endpoint_${index}_sni`,
+          `ssl_bump bump step2 otlp_endpoint_${index}_host otlp_endpoint_${index}_port otlp_endpoint_${index}_sni`,
+        ].join('\n')
+      : '')
+    .filter(Boolean)
+    .join('\n');
 
   return `
 # SSL Bump configuration for HTTPS content inspection
@@ -203,7 +226,7 @@ ${allowCliProxyArtifactStorage ? `# Splice the CLI proxy's scoped artifact-stora
 ssl_bump splice from_cli_proxy cli_proxy_artifact_storage
 ` : ''}# Stare at server certificate to validate it
 ssl_bump stare step2
-
+${otlpTlsRules ? `${otlpTlsRules}\n` : ''}
 # Bump (intercept) connections to allowed domains
 ${bumpAcls}
 

@@ -62,11 +62,54 @@ describe('generateSquidConfig', () => {
 
       expect(result).toContain('acl allow_api_proxy_ip dst -n 172.30.0.30');
       expect(result).toContain('acl api_proxy_connect_ports port 10001');
+      expect(result).toContain('acl from_api_proxy src 172.30.0.30/32');
+      expect(result.indexOf('http_access allow from_api_proxy CONNECT'))
+        .toBeLessThan(result.indexOf('http_access deny CONNECT !SSL_ports'));
       expect(result).toContain('http_access allow CONNECT allow_api_proxy_ip api_proxy_connect_ports');
       expect(result.indexOf('http_access allow CONNECT allow_api_proxy_ip api_proxy_connect_ports'))
         .toBeLessThan(result.indexOf('http_access deny CONNECT !SSL_ports'));
       expect(result.indexOf('http_access deny CONNECT !SSL_ports'))
         .toBeLessThan(result.indexOf('http_access allow allow_api_proxy_ip'));
+    });
+
+    it('admits only configured HTTPS OTLP host/port CONNECT with matching TLS SNI', () => {
+      const result = generateSquidConfig({
+        domains: ['example.com'],
+        blockedDomains: ['blocked.example.com'],
+        enableDlp: true,
+        port: defaultPort,
+        otlpEndpoints: [{ hostname: 'otel.example.com', port: 4318, protocol: 'https' }],
+      });
+
+      expect(result).toContain('acl otlp_endpoint_0_host dstdomain otel.example.com');
+      expect(result).toContain('acl otlp_endpoint_0_port port 4318');
+      expect(result).toContain(
+        'acl otlp_endpoint_0_sni ssl::server_name --client-requested otel.example.com'
+      );
+      expect(result).toContain('acl SSL_ports port 4318');
+      expect(result).toContain('acl otlp_https_connect_ports port 4318');
+      const exactAllow = result.indexOf(
+        'http_access allow CONNECT otlp_endpoint_0_host otlp_endpoint_0_port'
+      );
+      const blockedGuard = result.indexOf(
+        'http_access deny CONNECT otlp_https_connect_ports blocked_domains'
+      );
+      const dlpGuard = result.indexOf(
+        'http_access deny CONNECT otlp_https_connect_ports dlp_blocked'
+      );
+      const customPortDeny = result.indexOf('http_access deny CONNECT otlp_https_connect_ports\n');
+      const nonTlsDeny = result.indexOf('http_access deny CONNECT !SSL_ports');
+      expect(exactAllow).toBeGreaterThan(-1);
+      expect(blockedGuard).toBeGreaterThan(-1);
+      expect(dlpGuard).toBeGreaterThan(-1);
+      expect(blockedGuard).toBeLessThan(exactAllow);
+      expect(dlpGuard).toBeLessThan(exactAllow);
+      expect(exactAllow).toBeLessThan(customPortDeny);
+      expect(customPortDeny).toBeLessThan(nonTlsDeny);
+      expect(result).toContain('acl tls_sni_guard_port port 443 4318');
+      expect(result).toContain(
+        'ssl_bump splice tls_sni_guard_step2 otlp_endpoint_0_host otlp_endpoint_0_port otlp_endpoint_0_sni'
+      );
     });
 
     it('should deny access to domains not in the allowlist', () => {

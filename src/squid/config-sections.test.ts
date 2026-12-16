@@ -50,6 +50,35 @@ describe('buildConfigSections', () => {
       expect(sslBumpSection).toContain('generate-host-certificates=off');
     });
 
+    it('validates SNI for configured HTTPS OTLP endpoints on custom ports', () => {
+      const { sslBumpSection } = buildWithDefaults({
+        otlpEndpoints: [{ hostname: 'otel.example.com', port: 4318, protocol: 'https' }],
+      });
+      expect(sslBumpSection).toContain('acl tls_sni_guard_port port 443 4318');
+      expect(sslBumpSection).toContain(
+        'ssl_bump splice tls_sni_guard_step2 otlp_endpoint_0_host otlp_endpoint_0_port otlp_endpoint_0_sni'
+      );
+      expect(sslBumpSection).not.toContain(
+        'ssl_bump splice tls_sni_guard_step2 otlp_endpoint_0_sni'
+      );
+      expect(sslBumpSection).toContain('ssl_bump terminate tls_sni_guard_step2');
+    });
+
+    it('validates OTLP SNI in full SSL Bump mode', () => {
+      const { sslBumpSection } = buildWithDefaults({
+        sslBump: true,
+        caFiles: { certPath: '/cert.pem', keyPath: '/key.pem' },
+        sslDbPath: '/tmp/ssl_db',
+        otlpEndpoints: [{ hostname: 'otel.example.com', port: 4318, protocol: 'https' }],
+      });
+      expect(sslBumpSection).toContain(
+        'ssl_bump terminate step2 otlp_endpoint_0_host otlp_endpoint_0_port !otlp_endpoint_0_sni'
+      );
+      expect(sslBumpSection).toContain(
+        'ssl_bump bump step2 otlp_endpoint_0_host otlp_endpoint_0_port otlp_endpoint_0_sni'
+      );
+    });
+
     it('emits an IPv6 guard-only listener', () => {
       const { sslBumpSection } = buildWithDefaults({ port: 3128 });
       expect(sslBumpSection).toContain('http_port [::]:3128 ssl-bump');
@@ -245,6 +274,26 @@ describe('buildConfigSections', () => {
       expect(portAclsAndRules).not.toContain('http_access allow CONNECT api_proxy_connect_ports');
     });
 
+    it('allows only exact HTTPS OTLP endpoints before rejecting other non-TLS CONNECT', () => {
+      const { portAclsAndRules } = buildWithDefaults({
+        otlpEndpoints: [{ hostname: 'otel.example.com', port: 4318, protocol: 'https' }],
+        otlpConnectPolicyGuards:
+          'http_access deny CONNECT otlp_https_connect_ports blocked_domains',
+        otlpConnectAccessRules:
+          'http_access allow CONNECT otlp_endpoint_0_host otlp_endpoint_0_port',
+      });
+      expect(portAclsAndRules).toContain('acl Safe_ports port 4318');
+      expect(portAclsAndRules).toContain('acl SSL_ports port 4318');
+      expect(portAclsAndRules.indexOf(
+        'http_access deny CONNECT otlp_https_connect_ports blocked_domains'
+      )).toBeLessThan(
+        portAclsAndRules.indexOf('http_access allow CONNECT otlp_endpoint_0_host otlp_endpoint_0_port')
+      );
+      expect(portAclsAndRules.indexOf('http_access allow CONNECT otlp_endpoint_0_host otlp_endpoint_0_port')).toBeLessThan(
+        portAclsAndRules.indexOf('http_access deny CONNECT !SSL_ports')
+      );
+    });
+
     it('does not add user ports when enableHostAccess is false', () => {
       const { portAclsAndRules } = buildWithDefaults({
         enableHostAccess: false,
@@ -279,16 +328,18 @@ describe('buildConfigSections', () => {
     });
 
     it('includes allow rules for the apiProxyIp when provided', () => {
-      const { apiProxySection } = buildWithDefaults({ apiProxyIp: '172.30.0.30' });
-      expect(apiProxySection).toContain('172.30.0.30');
+      const { apiProxySection, portAclsAndRules } = buildWithDefaults({ apiProxyIp: '172.30.0.30' });
+      expect(portAclsAndRules).toContain('acl from_api_proxy src 172.30.0.30/32');
       expect(apiProxySection).toContain('http_access allow allow_api_proxy_ip');
       expect(apiProxySection).toContain('http_access allow from_api_proxy');
     });
 
     it('matches only literal api-proxy IPs without resolving unlisted hostnames', () => {
-      const { apiProxySection, portAclsAndRules } = buildWithDefaults({ apiProxyIp: '172.30.0.30' });
+      const { portAclsAndRules } = buildWithDefaults({ apiProxyIp: '172.30.0.30' });
       expect(portAclsAndRules).toMatch(/^acl allow_api_proxy_ip dst -n 172\.30\.0\.30$/m);
-      expect(apiProxySection).toContain('acl from_api_proxy src 172.30.0.30/32');
+      expect(portAclsAndRules).toContain('acl from_api_proxy src 172.30.0.30/32');
+      expect(portAclsAndRules.indexOf('http_access allow from_api_proxy CONNECT'))
+        .toBeLessThan(portAclsAndRules.indexOf('http_access deny CONNECT !SSL_ports'));
     });
   });
 

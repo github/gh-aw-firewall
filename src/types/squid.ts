@@ -156,8 +156,8 @@ export interface SquidConfig {
    * Ports served by the AWF api-proxy sidecar (e.g., [10000, 10001, 10002, 10003]).
    *
    * When set, these ports are appended to Squid's `Safe_ports` ACL. With
-   * apiProxyIp, CONNECT to these ports is permitted only at that sidecar IP,
-   * before non-TLS CONNECT is denied for all other destinations.
+   * apiProxyIp, CONNECT to these ports is permitted only at that sidecar IP;
+   * trusted sidecar-originated CONNECT requests to Safe_ports are also preserved.
    */
   apiProxyPorts?: number[];
 

@@ -107,11 +107,13 @@ with socket.create_connection(proxy, timeout=10) as sock:
     if b' 403 ' not in response.split(b'\\r\\n', 1)[0]:
         raise SystemExit('non-TLS CONNECT tunnel was not denied: ' + repr(response[:100]))
 PY
+status=$?
+if [ "$status" -ne 0 ]; then exit "$status"; fi
 curl -fsS --max-time 20 http://nodejs.org/ > /dev/null &&
 curl -fsS --max-time 20 https://nodejs.org/ > /dev/null`,
         {
           allowDomains: ['nodejs.org'],
-          buildLocal: true,
+          skipPull: true,
           timeout: 600000,
         }
       );

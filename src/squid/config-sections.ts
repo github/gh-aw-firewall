@@ -34,6 +34,7 @@ function generateSslSections(options: {
   domainsByProto: DomainsByProto;
   patternsByProto: PatternsByProto;
   blockedDomains?: string[];
+  otlpEndpoints?: SquidConfig['otlpEndpoints'];
   apiProxyIp?: string;
   cliProxyIp?: string;
   brokerTlsSection?: string;
@@ -42,7 +43,17 @@ function generateSslSections(options: {
   sslBumpSection: string;
   sslBumpUrlAccessSection: string;
 } {
-  const { port, sslBump, caFiles, sslDbPath, urlPatterns, domainsByProto, patternsByProto, cliProxyIp } = options;
+  const {
+    port,
+    sslBump,
+    caFiles,
+    sslDbPath,
+    urlPatterns,
+    domainsByProto,
+    patternsByProto,
+    cliProxyIp,
+    otlpEndpoints,
+  } = options;
 
   let sslBumpSection: string;
   let sslBumpUrlAccessSection = '';
@@ -60,6 +71,7 @@ function generateSslSections(options: {
       urlPatterns,
       Boolean(cliProxyIp),
       options.brokerTlsSection,
+      otlpEndpoints,
     );
     if (urlPatterns && urlPatterns.length > 0) {
       const urlAccessLines = urlPatterns
@@ -105,6 +117,7 @@ ${denyNonMatching}
       allowedIps,
       apiProxyIp: options.apiProxyIp,
       cliProxyIp,
+      otlpEndpoints,
     });
     portConfig = '';
   }
@@ -122,6 +135,8 @@ function generatePortAclsAndRules(
   apiProxyPorts?: number[],
   otlpEndpoints?: SquidConfig['otlpEndpoints'],
   apiProxyIp?: string,
+  otlpConnectAccessRules?: string,
+  otlpConnectPolicyGuards?: string,
 ): string {
   let portAclsSection = `# Port ACLs
 acl SSL_ports port 443
@@ -140,6 +155,7 @@ acl Safe_ports port 443         # HTTPS`;
 
   if (apiProxyIp) {
     portAclsSection += `\nacl allow_api_proxy_ip dst -n ${apiProxyIp}`;
+    portAclsSection += `\nacl from_api_proxy src ${apiProxyIp}/32`;
   }
 
   if (apiProxyPorts && apiProxyPorts.length > 0) {
@@ -159,12 +175,25 @@ acl Safe_ports port 443         # HTTPS`;
     }
   }
 
+  for (const port of [...new Set((otlpEndpoints ?? [])
+    .filter(endpoint => endpoint.protocol === 'https' && endpoint.port !== 443)
+    .map(endpoint => endpoint.port))]) {
+    const sanitizedPort = validateAndSanitizeHostAccessPort(String(port));
+    portAclsSection += `\nacl SSL_ports port ${sanitizedPort}     # HTTPS OTLP collector endpoint`;
+  }
+  const otlpHttpsPorts = [...new Set((otlpEndpoints ?? [])
+    .filter(endpoint => endpoint.protocol === 'https' && endpoint.port !== 443)
+    .map(endpoint => endpoint.port))];
+  if (otlpHttpsPorts.length > 0) {
+    portAclsSection += `\nacl otlp_https_connect_ports port ${otlpHttpsPorts.join(' ')}`;
+  }
+
   return `${portAclsSection}
 
 # Access rules
 # Deny unsafe ports (only allow Safe_ports defined above)
 http_access deny !Safe_ports
-${apiProxyIp && apiProxyPorts?.length ? '# Allow non-TLS CONNECT only to the AWF API sidecar on its configured ports.\nhttp_access allow CONNECT allow_api_proxy_ip api_proxy_connect_ports\n' : ''}# Reject non-TLS tunnels: their HTTP Host header is invisible to domain ACLs.
+${apiProxyIp ? 'http_access allow from_api_proxy CONNECT\n' : ''}${otlpConnectPolicyGuards ? `${otlpConnectPolicyGuards}\n` : ''}${otlpConnectAccessRules ? `${otlpConnectAccessRules}\n` : ''}${apiProxyIp && apiProxyPorts?.length ? '# Preserve non-TLS CONNECT to the AWF API sidecar only on its configured ports.\nhttp_access allow CONNECT allow_api_proxy_ip api_proxy_connect_ports\n' : ''}${otlpHttpsPorts.length > 0 ? 'http_access deny CONNECT otlp_https_connect_ports\n' : ''}# Reject non-TLS tunnels: their HTTP Host header is invisible to domain ACLs.
 http_access deny CONNECT !SSL_ports`;
 }
 
@@ -181,7 +210,6 @@ http_access allow allow_api_proxy_ip
 # The sidecar must reach upstream API endpoints (e.g. api.anthropic.com for
 # WIF/OIDC token exchange) that may not be in the agent's allow-list.
 # The api-proxy is a trusted AWF component (not the agent threat model).
-acl from_api_proxy src ${apiProxyIp}/32
 http_access allow from_api_proxy
 ` : '';
 }
@@ -280,6 +308,8 @@ function generateConfigSections(options: {
   dnsServers?: string[];
   topologyPeers?: string[];
   otlpEndpoints?: SquidConfig['otlpEndpoints'];
+  otlpConnectAccessRules?: string;
+  otlpConnectPolicyGuards?: string;
   cliProxyIp?: string;
   brokerTlsSection?: string;
 }): {
@@ -312,6 +342,8 @@ function generateConfigSections(options: {
     dnsServers,
     topologyPeers,
     otlpEndpoints,
+    otlpConnectAccessRules,
+    otlpConnectPolicyGuards,
     cliProxyIp,
   } = options;
 
@@ -325,11 +357,20 @@ function generateConfigSections(options: {
     domainsByProto,
     patternsByProto,
     blockedDomains,
+    otlpEndpoints,
     apiProxyIp,
     cliProxyIp,
     brokerTlsSection: options.brokerTlsSection,
   });
-  const portAclsAndRules = generatePortAclsAndRules(enableHostAccess, allowHostPorts, apiProxyPorts, otlpEndpoints, apiProxyIp);
+  const portAclsAndRules = generatePortAclsAndRules(
+    enableHostAccess,
+    allowHostPorts,
+    apiProxyPorts,
+    otlpEndpoints,
+    apiProxyIp,
+    otlpConnectAccessRules,
+    otlpConnectAccessRules ? otlpConnectPolicyGuards : '',
+  );
   const apiProxySection = generateApiProxySection(apiProxyIp);
   const allowedIpSection = generateAllowedIpSection(domains ?? []);
   const topologyPeersSection = generateTopologyPeersSection(topologyPeers);
