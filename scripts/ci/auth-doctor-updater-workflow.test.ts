@@ -112,12 +112,53 @@ describe('auth doctor updater workflow config', () => {
     expect(lock.indexOf(step.name)).toBeLessThan(lock.indexOf('Execute GitHub Copilot CLI'));
   });
 
+  it('binds bounded change summaries to selected PR timestamps and local history', () => {
+    const source = fs.readFileSync(sourcePath, 'utf8');
+    const config = yaml.load(source.split('---')[1]) as { steps: { run: string }[] };
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'auth-evidence-'));
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: directory, encoding: 'utf8' }).trim();
+    try {
+      git('init', '-q');
+      git('config', 'user.name', 'Test');
+      git('config', 'user.email', 'test@example.org');
+      git('commit', '--allow-empty', '-qm', 'base');
+      const base = git('rev-parse', 'HEAD');
+      for (let i = 0; i < 41; i++) fs.writeFileSync(path.join(directory, `file-${i}`), 'content');
+      git('add', '.');
+      git('commit', '-qm', 'integrated');
+      const snapshot = git('rev-parse', 'HEAD');
+      fs.writeFileSync(path.join(directory, '.git/shallow'), `${base}\n`);
+      const updated_at = '2026-12-01T00:00:00Z';
+      const firstTime = [1, 2, 3, 4, 5].map(number => ({
+        number, updated_at, title: 'Auth', html_url: `https://github.com/github/gh-aw-firewall/pull/${number}`,
+      }));
+      const runtimeMergeMetadata = [snapshot, base, 'a'.repeat(40), '--invalid', snapshot, snapshot]
+        .map((merge_commit_sha, i) => ({ number: i + 1, updated_at: i === 4 ? 'stale' : updated_at, merge_commit_sha }));
+      fs.writeFileSync(path.join(directory, 'auth-review.json'), JSON.stringify({
+        reviewQueue: { firstTime, deferred: [] }, runtimeMergeMetadata,
+      }));
+      execFileSync('bash', ['-eo', 'pipefail', '-c', config.steps[1].run.replace(/\/tmp\/gh-aw\/agent/g, directory)], { cwd: directory });
+      const rows = fs.readFileSync(path.join(directory, 'auth-evidence.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+      expect(rows).toHaveLength(3);
+      expect(rows[0]).toMatchObject({ ...firstTime[0], snapshot, status: 'ready', truncated: true });
+      expect(rows[0].changes).toHaveLength(40);
+      expect(rows[0].changes[0]).toBe('A\tfile-0');
+      expect(rows[1]).toMatchObject({ number: 2, status: 'shallow', changes: [] });
+      expect(rows[2]).toMatchObject({ number: 3, status: 'needs-evidence', changes: [] });
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it('uses targeted reads and persists progress before the integrity-filter stop', () => {
     const source = fs.readFileSync(sourcePath, 'utf8');
     expect(source).not.toContain('Read these documentation files in full');
     expect(source).not.toMatch(/^cat (?:README\.md|docs\/|src\/|containers\/)/m);
     expect(source).toContain('grep -nEi');
     expect(source).toContain('bounded surrounding sections');
+    expect(source).toContain('at most 40 lines per call');
+    expect(source).toContain('/tmp/gh-aw/cache-memory/auth-claims.json');
+    expect(source).toContain('read `/tmp/gh-aw/agent/auth-evidence.jsonl` once');
     expect(source).toContain('Persist receipts after each attempted candidate');
     expect(source).toContain('After 3 integrity-filtered reads');
     expect(source).toContain('including partially filtered responses');
@@ -135,7 +176,7 @@ describe('auth doctor updater workflow config', () => {
     };
     expect(config.model).toBe('router');
     expect(config.tools.github.toolsets).toEqual(['repos', 'issues', 'pull_requests']);
-    const allowed = ['pull_request_read', 'list_commits', 'get_commit', 'search_pull_requests', 'issue_read', 'search_issues'];
+    const allowed = ['pull_request_read', 'search_pull_requests', 'issue_read'];
     expect(config.tools.github.allowed).toEqual(allowed);
     expect(config.tools.bash).toBe(true);
     expect(config.tools).toHaveProperty('edit');
