@@ -64,8 +64,9 @@ LABEL org.opencontainers.image.description="Build-tools sysroot for ARC/DinD age
 # (see actions/runner-images toolset-2204.json) minus language runtimes.
 # Keep Ubuntu's standard archive/security mirrors: DNS reachability alone does
 # not establish Azure mirror throughput, and apt timeouts do not bound slow transfers.
+# Prefer XZ indexes, which Ubuntu publishes at immutable by-hash URLs.
 RUN set -eux; \
-    apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update && \
+    apt-get -o Acquire::Retries=3 -o Acquire::CompressionTypes::Order=xz -o APT::Update::Error-Mode=any update && \
     apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
       # Build toolchain
       build-essential gcc g++ make cmake autoconf automake libtool \

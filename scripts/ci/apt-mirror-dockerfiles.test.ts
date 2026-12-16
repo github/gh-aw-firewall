@@ -19,11 +19,12 @@ describe.each(['build-tools', 'agent'])('%s standard Ubuntu mirrors', image => {
     expect(dockerfile).not.toMatch(/sed .*sources|force_archive_mirror/);
   });
 
-  it('retries fetches and rejects incomplete package indexes in every Ubuntu stage', () => {
+  it('prefers by-hash XZ indexes, retries fetches and rejects incomplete indexes in every Ubuntu stage', () => {
     const updates = dockerfile.match(/apt-get [^;]*?\bupdate/g) ?? [];
     expect(updates).toHaveLength(image === 'agent' ? 3 : 1);
     for (const command of updates) {
       expect(command).toContain('Acquire::Retries=3');
+      expect(command).toContain('Acquire::CompressionTypes::Order=xz');
       expect(command).toContain('APT::Update::Error-Mode=any');
     }
   });
