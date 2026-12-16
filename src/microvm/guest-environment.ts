@@ -36,7 +36,7 @@ export function buildGuestEnvironment({
     SQUID_PROXY_HOST: networkConfig.squidIp,
     HOSTNAME: `awf-${runtimeName}`,
     AWF_RUNTIME: runtimeName,
-    // The shared container-runtime environment intentionally omits
+    // Standard container mode (without network isolation) intentionally omits
     // lowercase http_proxy (curl on Ubuntu 22.04 ignores uppercase
     // HTTP_PROXY for plain HTTP, so HTTP falls through to iptables DNAT
     // -> Squid instead of an explicit proxy connection, which is what

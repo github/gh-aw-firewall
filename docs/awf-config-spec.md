@@ -269,7 +269,7 @@ for shell and GitHub Actions examples.
 - `apiProxy.modelFallback` → *(config-only; model fallback strategy)*
 - `apiProxy.fallbackModels` → *(config-only; maps to `AWF_FALLBACK_MODELS` — ordered model IDs, optionally provider-qualified for cross-provider fallback, retried on 5xx, timeout, or model-not-supported failures)*
 - `experimental.modelRouting` → *(config-only; experimental opt-in required for `apiProxy.routing`; defaults to off)*
-- `apiProxy.routing` → *(config-only; requires `experimental.modelRouting: true`; task-level routing objective and task conversation input)*
+- `apiProxy.routing` → *(config-only; requires `experimental.modelRouting: true`; task-level routing objective and task conversation input, and/or a sub-agent prompts file (`subagentsFile`) for startup sub-agent classification)*
 - `apiProxy.routing.candidateModels` → *(optional glob patterns that limit router/classifier choices; intersected with the model policy; defaults to `apiProxy.allowedModels`)*
 - `apiProxy.routing.endpoints` → *(optional unordered list of inference endpoints supported by the engine: `/responses`, `/chat/completions`, `/v1/messages`; restricts router and fallback candidates and protocol selection to those endpoints)*
 - `apiProxy.routing.supportedEfforts` → *(optional unordered list of reasoning effort values supported by the engine driver: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; restricts reasoning choices in the router and fallback candidate pool to those efforts)*
@@ -568,6 +568,7 @@ container regardless of user configuration. Values from `--env-all` and
 | Variable | Value | Purpose |
 |----------|-------|---------|
 | `HTTP_PROXY` | `http://<squid-ip>:3128` | Squid forward proxy for HTTP |
+| `http_proxy` | `http://<squid-ip>:3128` | Lowercase HTTP alias for network-isolated Compose agents |
 | `HTTPS_PROXY` | `http://<squid-ip>:3128` | Squid forward proxy for HTTPS |
 | `https_proxy` | `http://<squid-ip>:3128` | Lowercase alias (Yarn 4, undici, Corepack) |
 | `NO_PROXY` | `localhost,127.0.0.1,::1,...` | Loopback and container IPs bypassing Squid |
@@ -576,10 +577,10 @@ container regardless of user configuration. Values from `--env-all` and
 | `PATH` | *(container default)* | MUST use the container's PATH, not the host's |
 | `HOME` | *(host user's home, or `--home` override)* | Derived via `sudo`-aware detection unless `--home <path>` selects the agent home |
 
-> **Note:** Lowercase `http_proxy` is intentionally NOT set. Certain curl
-> builds on Ubuntu 22.04 ignore uppercase `HTTP_PROXY` for HTTP URLs
-> (httpoxy mitigation), causing HTTP traffic to fall through to iptables
-> DNAT interception — the intended defense-in-depth behavior.
+> **Note:** curl and wget ignore uppercase `HTTP_PROXY` for plain HTTP.
+> Standard Compose agents leave `http_proxy` unset and rely on iptables
+> DNAT. With `networkIsolation: true`, there is no DNAT fallback, so AWF
+> sets `http_proxy` to the same Squid URL as `HTTP_PROXY`.
 
 ### 8.3 Excluded Variables
 
@@ -3482,7 +3483,7 @@ without hardcoding a path (see [ARC + DinD](arc-dind.md#locating-api-proxy-token
 | File | Format | Description | Always written |
 |------|--------|-------------|----------------|
 | `token-usage.jsonl` | JSONL (`token-usage/v<version>` schema) | Per-API-call token usage and cost records | Yes (when API proxy is active) |
-| `model-routing.jsonl` | JSONL (`model-routing/v<AWF_VERSION>` schema) | Routing classification, selection, failure, and terminal request audit records; metadata only | Yes (when task-level routing is active) |
+| `model-routing.jsonl` | JSONL (`model-routing/v<AWF_VERSION>` schema) | Routing classification, selection, sub-agent classification and selection, failure, and terminal request audit records; metadata only | Yes (when task-level or sub-agent routing is active) |
 | `token-diag.jsonl` | JSONL (`token-diag/v<version>` schema) | Diagnostic events: model resolution steps, alias rewrites, token budget decisions | Only when `apiProxy.logging.debugTokens: true` |
 | `blocked-request-diag.jsonl` | JSONL (`blocked-request-diag/v<version>` schema) | Body-shape diagnostics for guard-blocked requests (AI credits, run limits, etc.) | Only when `apiProxy.diagnostics.captureBlockedRequests` is set |
 | `otel.jsonl` | JSONL (OpenTelemetry spans) | Distributed tracing spans; written as local fallback when no OTLP collector is configured | Only when OTEL is active and no collector endpoint set |
