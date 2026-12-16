@@ -5,12 +5,10 @@ ARG BUILD_TOOLS_IMAGE=awf-build-tools
 FROM python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd AS enclave-script
 LABEL io.github.awf.enclave.role="script"
 
+# Alpine 3.24 now ships the fixed SQLite release; accept newer stable revisions.
 RUN apk upgrade --no-cache \
-    && apk add --no-cache \
-         --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main \
-         sqlite-libs=3.54.1-r0 \
-    && test "$(python3 -c 'import sqlite3; print(sqlite3.sqlite_version)')" = 3.54.1 \
-    && python3 -c 'import json, pathlib, sys; sys.exit(0)' \
+    && apk add --no-cache "sqlite-libs>=3.54.1" \
+    && python3 -c 'import json, pathlib, sqlite3, sys; sys.exit(0 if sqlite3.sqlite_version_info >= (3, 54, 1) else f"SQLite {sqlite3.sqlite_version} is below 3.54.1")' \
     && test -x /usr/local/bin/python3 \
     && ln -s /usr/local/bin/python3 /usr/bin/python3 \
     && ! command -v sqlite3
@@ -114,15 +112,18 @@ RUN chmod 0555 /usr/local/bin/run-enclave-agent \
     && rm -rf /usr/local/bin/__pycache__ \
     && mkdir -p /agent /awf/seed /run/awf-enclave-github
 
+# Alpine 3.24's docker-cli is built with an affected Go standard library.
+FROM docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439 AS enclave-docker-cli
+
 FROM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392 AS enclave-mcp-server
 
+COPY --from=enclave-docker-cli /usr/local/bin/docker /usr/bin/docker
 COPY trust/ /opt/awf/trust/
 RUN apk add --no-cache openssl ca-certificates \
     && apk upgrade --no-cache \
-    && apk add --no-cache docker-cli \
     && sh /opt/awf/trust/install-system-trust.sh \
     && sh /opt/awf/trust/install-node-trust.sh \
-    && test -x /usr/bin/docker \
+    && /usr/bin/docker --version \
     && rm -rf /usr/local/lib/node_modules/npm \
     && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 

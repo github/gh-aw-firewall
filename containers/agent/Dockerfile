@@ -7,16 +7,16 @@
 # NOTE: ARG declared before first FROM is global and available in all FROM statements
 ARG BASE_IMAGE=default-base
 
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS gh-build
+FROM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS gh-build
 
-ENV GOTOOLCHAIN=go1.27.3
+ENV GOTOOLCHAIN=local
 
 ARG GH_VERSION=2.98.0
 ARG GH_SOURCE_SHA256=abada9e8b550547ac93f99250f3ad4d90ad623fa245cb54cb058f78030a6a5f6
 ARG GH_SOURCE_DATE_EPOCH=1787263311
 ARG GH_GRPC_VERSION=1.83.2
-ARG GH_X_CRYPTO_VERSION=0.57.0
-ARG GH_X_NET_VERSION=0.60.0
+ARG GH_X_CRYPTO_VERSION=0.60.0
+ARG GH_X_NET_VERSION=0.64.0
 ARG GH_KLAUSPOST_COMPRESS_VERSION=1.20.2
 RUN wget -q "https://github.com/cli/cli/archive/refs/tags/v${GH_VERSION}.tar.gz" -O /tmp/gh.tar.gz \
     && echo "${GH_SOURCE_SHA256}  /tmp/gh.tar.gz" | sha256sum -c - \
@@ -25,7 +25,7 @@ RUN wget -q "https://github.com/cli/cli/archive/refs/tags/v${GH_VERSION}.tar.gz"
     && go get "google.golang.org/grpc@v${GH_GRPC_VERSION}" "golang.org/x/crypto@v${GH_X_CRYPTO_VERSION}" "golang.org/x/net@v${GH_X_NET_VERSION}" "github.com/klauspost/compress@v${GH_KLAUSPOST_COMPRESS_VERSION}" \
     && CGO_ENABLED=0 GH_VERSION="${GH_VERSION}" SOURCE_DATE_EPOCH="${GH_SOURCE_DATE_EPOCH}" \
          go run ./script/build.go bin/gh \
-    && go version -m bin/gh | head -n 1 | grep -Eq ': go1\.27\.3$' \
+    && go version -m bin/gh | head -n 1 | grep -Eq ': go1\.27\.5$' \
     && go version -m bin/gh | awk -v version="v${GH_GRPC_VERSION}" \
          '$1 == "dep" && $2 == "google.golang.org/grpc" && $3 == version { found=1 } END { exit !found }' \
     && go version -m bin/gh | awk -v version="v${GH_X_CRYPTO_VERSION}" \
