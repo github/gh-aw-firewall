@@ -1,0 +1,20 @@
+--- a/src/client_side_request.cc
++++ b/src/client_side_request.cc
+@@ -1299,6 +1299,16 @@
+         return false;
+     }
+-
++
++    // A denied explicit CONNECT has not started TLS. Return the original
++    // HTTP refusal instead of acknowledging a tunnel to deliver a TLS error.
++    const auto &flags = http->request->flags;
++    if (error && error->httpStatus == Http::scForbidden &&
++            !flags.intercepted && !flags.interceptTproxy &&
++            !http->getConn()->switchedToHttps()) {
++        http->al->ssl.bumpMode = Ssl::bumpEnd; // SslBump does not apply; log -
++        return false;
++    }
++
+     if (error) {
+         debugs(85, 5, "SslBump applies. Force bump action on error " << errorTypeName(error->type));
+         http->sslBumpNeed(Ssl::bumpBump);

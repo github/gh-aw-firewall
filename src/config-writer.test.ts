@@ -15,6 +15,7 @@ import { validateAndPrepareWorkDir } from './config-writer-ownership';
 import { writeAuditArtifacts } from './config-writer-audit';
 import { generateDockerCompose, redactDockerComposeSecrets } from './compose-generator';
 import type { DockerComposeConfig } from './types';
+import { API_PROXY_PORTS } from './types';
 import { isOpenSslAvailable } from './ssl-bump';
 import { getRealUserHome, isNativeRootWithoutSudo } from './host-identity';
 import {
@@ -734,6 +735,7 @@ describe('writeConfigs', () => {
       expect(generatePolicyManifest).toHaveBeenCalledWith(
         expect.objectContaining({
           apiProxyIp: '172.30.0.30',
+          apiProxyPorts: Object.values(API_PROXY_PORTS),
         })
       );
     });

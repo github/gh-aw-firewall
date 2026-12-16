@@ -118,11 +118,8 @@ acl CONNECT method CONNECT
 # Access rules
 # Deny unsafe ports (only allow Safe_ports defined above)
 http_access deny !Safe_ports
-# Allow CONNECT to Safe_ports instead of just SSL_ports (443)
-# This is required because some HTTP clients (e.g., Node.js fetch) use CONNECT
-# method even for HTTP connections when going through a proxy.
-# See: gh-aw-firewall issue #189
-http_access deny CONNECT !Safe_ports
+# Reject non-TLS tunnels: their HTTP Host header is invisible to domain ACLs.
+http_access deny CONNECT !SSL_ports
 
 # Deny CONNECT to raw IP addresses (IPv4 and IPv6)
 # Prevents bypassing domain-based filtering via direct IP connections
@@ -281,12 +278,14 @@ acl allowed_https_only dstdomain .secure.example.com
 # Exact host and port ACLs for configured OTLP collectors
 acl otlp_endpoint_0_host dstdomain otel.example.com
 acl otlp_endpoint_0_port port 4318
+acl otlp_endpoint_0_sni ssl::server_name --client-requested otel.example.com
 acl otlp_endpoint_1_host dstdomain otel.example.com
 acl otlp_endpoint_1_port port 4317
 acl otlp_endpoint_2_host dstdomain otel-http.example.com
 acl otlp_endpoint_2_port port 80
 acl otlp_endpoint_3_host dstdomain otel-https.example.com
 acl otlp_endpoint_3_port port 443
+acl otlp_endpoint_3_sni ssl::server_name --client-requested otel-https.example.com
 acl from_cli_proxy src 172.30.0.50/32
 acl cli_proxy_artifact_storage dstdomain .blob.core.windows.net
 
@@ -320,7 +319,7 @@ http_port [::]:3128 ssl-bump cert=/var/run/squid/awf-sni-guard-cert.pem key=/var
 
 acl tls_sni_guard_step1 at_step SslBump1
 acl tls_sni_guard_step2 at_step SslBump2
-acl tls_sni_guard_port port 443
+acl tls_sni_guard_port port 443 4318
 acl tls_sni_guard_allowed ssl::server_name --client-requested .github.com
 acl tls_sni_guard_allowed ssl::server_name --client-requested .secure.example.com
 acl tls_sni_guard_allowed_regex ssl::server_name_regex --client-requested -i ^[a-zA-Z0-9.-]*\\.example\\.org$
@@ -344,6 +343,8 @@ ssl_bump splice tls_sni_guard_step1 tls_sni_guard_allowed_ip
 ssl_bump peek tls_sni_guard_step1
 ssl_bump terminate tls_sni_guard_step2 tls_sni_guard_blocked
 ssl_bump terminate tls_sni_guard_step2 tls_sni_guard_blocked_regex
+ssl_bump splice tls_sni_guard_step2 otlp_endpoint_0_host otlp_endpoint_0_port otlp_endpoint_0_sni
+ssl_bump splice tls_sni_guard_step2 otlp_endpoint_3_host otlp_endpoint_3_port otlp_endpoint_3_sni
 ssl_bump splice tls_sni_guard_step2 tls_sni_guard_allowed
 ssl_bump splice tls_sni_guard_step2 tls_sni_guard_allowed_regex
 ssl_bump terminate tls_sni_guard_step2
@@ -392,36 +393,46 @@ acl Safe_ports port 443         # HTTPS
 acl Safe_ports port 3000      # User-specified via --allow-host-ports
 acl Safe_ports port 8080-8082      # User-specified via --allow-host-ports
 acl CONNECT method CONNECT
+acl allow_api_proxy_ip dst -n 172.30.0.30
+acl from_api_proxy src 172.30.0.30/32
 acl Safe_ports port 10000     # AWF api-proxy sidecar
+acl api_proxy_connect_ports port 10000
 acl Safe_ports port 10001     # AWF api-proxy sidecar
+acl api_proxy_connect_ports port 10001
 acl Safe_ports port 10002     # AWF api-proxy sidecar
+acl api_proxy_connect_ports port 10002
 acl Safe_ports port 10003     # AWF api-proxy sidecar
+acl api_proxy_connect_ports port 10003
 acl Safe_ports port 4318     # OTLP collector endpoint
 acl Safe_ports port 4317     # OTLP collector endpoint
+acl SSL_ports port 4318     # HTTPS OTLP collector endpoint
+acl otlp_https_connect_ports port 4318
 
 # Access rules
 # Deny unsafe ports (only allow Safe_ports defined above)
 http_access deny !Safe_ports
-# Allow CONNECT to Safe_ports instead of just SSL_ports (443)
-# This is required because some HTTP clients (e.g., Node.js fetch) use CONNECT
-# method even for HTTP connections when going through a proxy.
-# See: gh-aw-firewall issue #189
-http_access deny CONNECT !Safe_ports
+http_access allow from_api_proxy CONNECT
+http_access deny CONNECT otlp_https_connect_ports blocked_domains
+http_access deny CONNECT otlp_https_connect_ports blocked_domains_regex
+http_access deny CONNECT otlp_https_connect_ports dlp_blocked
+http_access allow CONNECT otlp_endpoint_0_host otlp_endpoint_0_port
+# Preserve non-TLS CONNECT to the AWF API sidecar only on its configured ports.
+http_access allow CONNECT allow_api_proxy_ip api_proxy_connect_ports
+http_access deny CONNECT otlp_https_connect_ports
+# Reject non-TLS tunnels: their HTTP Host header is invisible to domain ACLs.
+http_access deny CONNECT !SSL_ports
 
 # Allow connections to the AWF api-proxy sidecar before raw-IP deny rules.
 # Some HTTP clients (e.g., Node.js fetch / undici ProxyAgent) route requests to
 # the api-proxy via HTTP_PROXY without honouring NO_PROXY for raw IP addresses,
 # causing them to arrive at Squid and be rejected by the raw-IP deny rule below.
 # This allow rule fires first for the known api-proxy IP.
-# -n matches literal IPs only, without resolving names before domain denial.
-acl allow_api_proxy_ip dst -n 172.30.0.30
 http_access allow allow_api_proxy_ip
 
 # Allow the api-proxy sidecar unrestricted outbound through Squid.
 # The sidecar must reach upstream API endpoints (e.g. api.anthropic.com for
 # WIF/OIDC token exchange) that may not be in the agent's allow-list.
 # The api-proxy is a trusted AWF component (not the agent threat model).
-acl from_api_proxy src 172.30.0.30/32
 http_access allow from_api_proxy
 
 # Allow explicitly whitelisted IP addresses before raw-IP deny rules.
@@ -447,7 +458,6 @@ http_access deny blocked_domains_regex
 # Protocol-specific domain access rules
 http_access allow !CONNECT allowed_http_only
 http_access allow CONNECT allowed_https_only
-http_access allow CONNECT otlp_endpoint_0_host otlp_endpoint_0_port
 http_access allow !CONNECT otlp_endpoint_1_host otlp_endpoint_1_port
 http_access allow !CONNECT otlp_endpoint_2_host otlp_endpoint_2_port
 http_access allow CONNECT otlp_endpoint_3_host otlp_endpoint_3_port
@@ -605,7 +615,6 @@ ssl_bump splice !tls_sni_guard_port
 # to be allowlisted. --client-requested prevents fallback to the CONNECT host
 # when the client omits SNI.
 ssl_bump peek tls_sni_guard_step1
-
 ssl_bump splice tls_sni_guard_step2 tls_sni_guard_allowed
 ssl_bump terminate tls_sni_guard_step2
 ssl_bump terminate all
@@ -626,11 +635,8 @@ acl CONNECT method CONNECT
 # Access rules
 # Deny unsafe ports (only allow Safe_ports defined above)
 http_access deny !Safe_ports
-# Allow CONNECT to Safe_ports instead of just SSL_ports (443)
-# This is required because some HTTP clients (e.g., Node.js fetch) use CONNECT
-# method even for HTTP connections when going through a proxy.
-# See: gh-aw-firewall issue #189
-http_access deny CONNECT !Safe_ports
+# Reject non-TLS tunnels: their HTTP Host header is invisible to domain ACLs.
+http_access deny CONNECT !SSL_ports
 
 # Deny CONNECT to raw IP addresses (IPv4 and IPv6)
 # Prevents bypassing domain-based filtering via direct IP connections
@@ -784,7 +790,6 @@ ssl_bump splice !tls_sni_guard_port
 # when the client omits SNI.
 ssl_bump peek tls_sni_guard_step1
 
-
 ssl_bump terminate tls_sni_guard_step2
 ssl_bump terminate all
 
@@ -804,11 +809,8 @@ acl CONNECT method CONNECT
 # Access rules
 # Deny unsafe ports (only allow Safe_ports defined above)
 http_access deny !Safe_ports
-# Allow CONNECT to Safe_ports instead of just SSL_ports (443)
-# This is required because some HTTP clients (e.g., Node.js fetch) use CONNECT
-# method even for HTTP connections when going through a proxy.
-# See: gh-aw-firewall issue #189
-http_access deny CONNECT !Safe_ports
+# Reject non-TLS tunnels: their HTTP Host header is invisible to domain ACLs.
+http_access deny CONNECT !SSL_ports
 
 # Deny CONNECT to raw IP addresses (IPv4 and IPv6)
 # Prevents bypassing domain-based filtering via direct IP connections

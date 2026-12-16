@@ -43,7 +43,17 @@ export function addTopologyPeerAllowRules(state: PolicyRuleState, topologyPeers?
   }
 }
 
-export function addPortSafetyRules(state: PolicyRuleState): void {
+export function addPortSafetyRules(
+  state: PolicyRuleState,
+  apiProxyIp?: string,
+  apiProxyPorts?: number[],
+  otlpEndpoints?: Array<{ hostname: string; port: number; protocol: 'http' | 'https' }>,
+  blockedDomains?: string[],
+  enableDlp?: boolean,
+): void {
+  const otlpHttpsPorts = [...new Set((otlpEndpoints ?? [])
+    .filter(endpoint => endpoint.protocol === 'https' && endpoint.port !== 443)
+    .map(endpoint => endpoint.port))];
   pushRule(state, {
     id: 'deny-unsafe-ports',
     action: 'deny',
@@ -52,13 +62,90 @@ export function addPortSafetyRules(state: PolicyRuleState): void {
     domains: [],
     description: 'Deny requests to ports not in Safe_ports ACL (only 80, 443, and user-specified ports allowed)',
   });
+  if (apiProxyIp) {
+    pushRule(state, {
+      id: 'allow-from-api-proxy-connect',
+      action: 'allow',
+      aclName: 'from_api_proxy CONNECT',
+      protocol: 'https',
+      domains: ['*'],
+      description: `Allow CONNECT requests from trusted API proxy ${apiProxyIp} on Safe_ports before non-TLS CONNECT is denied`,
+    });
+  }
+  if (otlpHttpsPorts.length > 0) {
+    const normalizedBlocked = (blockedDomains ?? []).map(
+      domain => domain.replace(/^https?:\/\//, '').replace(/\/$/, '')
+    );
+    const { plainDomains: blockedPlain, patterns: blockedPatterns } = parseDomainList(normalizedBlocked);
+    if (blockedPlain.length > 0) {
+      pushRule(state, {
+        id: 'deny-otlp-connect-blocked-plain',
+        action: 'deny',
+        aclName: 'CONNECT otlp_https_connect_ports blocked_domains',
+        protocol: 'https',
+        domains: blockedPlain.map(entry => formatDomainForSquid(entry.domain)),
+        description: 'Deny CONNECT to configured OTLP custom ports when the endpoint host is explicitly blocked',
+      });
+    }
+    if (blockedPatterns.length > 0) {
+      pushRule(state, {
+        id: 'deny-otlp-connect-blocked-regex',
+        action: 'deny',
+        aclName: 'CONNECT otlp_https_connect_ports blocked_domains_regex',
+        protocol: 'https',
+        domains: blockedPatterns.map(pattern => pattern.regex),
+        description: 'Deny CONNECT to configured OTLP custom ports when the endpoint host matches a blocked pattern',
+      });
+    }
+    if (enableDlp) {
+      pushRule(state, {
+        id: 'deny-otlp-connect-dlp',
+        action: 'deny',
+        aclName: 'CONNECT otlp_https_connect_ports dlp_blocked',
+        protocol: 'https',
+        domains: [],
+        description: 'Deny CONNECT to configured OTLP custom ports when DLP detects a credential pattern',
+      });
+    }
+  }
+  for (const [index, endpoint] of (otlpEndpoints ?? []).entries()) {
+    if (endpoint.protocol !== 'https' || endpoint.port === 443) continue;
+    pushRule(state, {
+      id: `allow-otlp-https-connect-${index}`,
+      action: 'allow',
+      aclName: `CONNECT otlp_endpoint_${index}_host otlp_endpoint_${index}_port`,
+      protocol: 'https',
+      domains: [endpoint.hostname],
+      description: `Allow TLS CONNECT only to configured OTLP endpoint ${endpoint.hostname}:${endpoint.port}, subject to SNI validation`,
+    });
+  }
+  if (apiProxyIp && apiProxyPorts?.length) {
+    pushRule(state, {
+      id: 'allow-api-proxy-connect',
+      action: 'allow',
+      aclName: 'CONNECT allow_api_proxy_ip api_proxy_connect_ports',
+      protocol: 'https',
+      domains: [apiProxyIp],
+      description: `Allow CONNECT to the API sidecar at ${apiProxyIp} on ports ${apiProxyPorts.join(', ')}`,
+    });
+  }
+  if (otlpHttpsPorts.length > 0) {
+    pushRule(state, {
+      id: 'deny-unconfigured-otlp-connect-ports',
+      action: 'deny',
+      aclName: 'CONNECT otlp_https_connect_ports',
+      protocol: 'https',
+      domains: [],
+      description: `Deny CONNECT to custom HTTPS OTLP ports ${otlpHttpsPorts.join(', ')} except configured host/port pairs`,
+    });
+  }
   pushRule(state, {
-    id: 'deny-connect-unsafe-ports',
+    id: 'deny-connect-non-tls-ports',
     action: 'deny',
-    aclName: 'CONNECT !Safe_ports',
+    aclName: 'CONNECT !SSL_ports',
     protocol: 'https',
     domains: [],
-    description: 'Deny CONNECT (HTTPS) to ports not in Safe_ports ACL',
+    description: 'Deny CONNECT to non-TLS ports so uninspected tunnels cannot bypass domain filtering',
   });
 }
 

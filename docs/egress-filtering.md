@@ -5,13 +5,16 @@
 **The domain allowlist, enforced against both CONNECT targets and TLS SNI, is
 the primary security control. Port restrictions are defense-in-depth.**
 
-## Why Squid Restricts CONNECT to Ports 80/443
+## Why Squid Restricts CONNECT Separately From HTTP
 
 The HTTP `CONNECT` method creates a blind TCP tunnel. From [Squid's official documentation](https://wiki.squid-cache.org/Features/HTTPS):
 
 > "It is important to notice that the protocols passed through CONNECT are not limited to the ones Squid normally handles. Quite literally **anything that uses a two-way TCP connection** can be passed through a CONNECT tunnel."
 
 This is why Squid's default ACL starts with `deny CONNECT !SSL_Ports`.
+When AWF's access policy denies an explicit CONNECT request, Squid returns the
+HTTP `403` before starting TLS inspection. Ordinary HTTP does not use CONNECT
+and is evaluated by the HTTP access policy.
 
 ## The Case Against Port Restrictions (Counter-Arguments)
 

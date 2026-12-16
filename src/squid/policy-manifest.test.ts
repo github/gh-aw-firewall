@@ -11,6 +11,42 @@ import { generatePolicyManifest } from './policy-manifest';
 describe('generatePolicyManifest - regex pattern rules', () => {
   const port = 3128;
 
+  it('records the scoped API sidecar CONNECT exception ahead of the non-TLS tunnel deny', () => {
+    const manifest = generatePolicyManifest({
+      domains: ['example.com'],
+      port,
+      apiProxyIp: '172.30.0.30',
+      apiProxyPorts: [10001],
+    });
+    const exception = manifest.rules.find(rule => rule.id === 'allow-api-proxy-connect')!;
+    const sourceException = manifest.rules.find(rule => rule.id === 'allow-from-api-proxy-connect')!;
+    const deny = manifest.rules.find(rule => rule.id === 'deny-connect-non-tls-ports')!;
+    expect(exception.domains).toEqual(['172.30.0.30']);
+    expect(sourceException.aclName).toBe('from_api_proxy CONNECT');
+    expect(sourceException.order).toBeLessThan(deny.order);
+    expect(exception.order).toBeLessThan(deny.order);
+  });
+
+  it('records custom HTTPS OTLP CONNECT admission with its exact host and port', () => {
+    const manifest = generatePolicyManifest({
+      domains: ['example.com'],
+      port,
+      blockedDomains: ['blocked.example.com'],
+      enableDlp: true,
+      otlpEndpoints: [{ hostname: 'otel.example.com', port: 4318, protocol: 'https' }],
+    });
+    const rule = manifest.rules.find(entry => entry.id === 'allow-otlp-https-connect-0')!;
+    const blockedGuard = manifest.rules.find(entry => entry.id === 'deny-otlp-connect-blocked-plain')!;
+    const dlpGuard = manifest.rules.find(entry => entry.id === 'deny-otlp-connect-dlp')!;
+    expect(rule.domains).toEqual(['otel.example.com']);
+    expect(rule.aclName).toBe('CONNECT otlp_endpoint_0_host otlp_endpoint_0_port');
+    expect(blockedGuard.order).toBeLessThan(rule.order);
+    expect(dlpGuard.order).toBeLessThan(rule.order);
+    expect(rule.order).toBeLessThan(
+      manifest.rules.find(entry => entry.id === 'deny-connect-non-tls-ports')!.order
+    );
+  });
+
   describe('deny-blocked-regex rule', () => {
     it('should emit deny-blocked-regex rule when blockedDomains contains wildcard patterns', () => {
       const manifest = generatePolicyManifest({

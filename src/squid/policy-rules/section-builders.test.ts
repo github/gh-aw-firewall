@@ -21,7 +21,8 @@ describe('addPortSafetyRules', () => {
     addPortSafetyRules(state);
     expect(state.rules).toHaveLength(2);
     expect(state.rules[0].id).toBe('deny-unsafe-ports');
-    expect(state.rules[1].id).toBe('deny-connect-unsafe-ports');
+    expect(state.rules[1].id).toBe('deny-connect-non-tls-ports');
+    expect(state.rules[1].aclName).toBe('CONNECT !SSL_ports');
   });
 
   it('sets sequential order values', () => {
@@ -38,11 +39,59 @@ describe('addPortSafetyRules', () => {
     expect(state.rules[0].protocol).toBe('both');
   });
 
-  it('deny-connect-unsafe-ports has action deny and protocol https', () => {
+  it('deny-connect-non-tls-ports has action deny and protocol https', () => {
     const state = makeState();
     addPortSafetyRules(state);
     expect(state.rules[1].action).toBe('deny');
     expect(state.rules[1].protocol).toBe('https');
+  });
+
+  it('allows API sidecar CONNECT only at its configured destination before denying other non-TLS tunnels', () => {
+    const state = makeState();
+    addPortSafetyRules(state, '172.30.0.30', [10001]);
+    expect(state.rules.map(rule => rule.id)).toEqual([
+      'deny-unsafe-ports', 'allow-from-api-proxy-connect', 'allow-api-proxy-connect', 'deny-connect-non-tls-ports',
+    ]);
+    expect(state.rules[1].domains).toEqual(['*']);
+    expect(state.rules[1].aclName).toBe('from_api_proxy CONNECT');
+    expect(state.rules[2].domains).toEqual(['172.30.0.30']);
+    expect(state.rules[2].aclName).toBe('CONNECT allow_api_proxy_ip api_proxy_connect_ports');
+  });
+
+  it('records custom HTTPS OTLP CONNECT admission before the non-TLS tunnel deny', () => {
+    const state = makeState();
+    addPortSafetyRules(state, undefined, undefined, [
+      { hostname: 'otel.example.com', port: 4318, protocol: 'https' },
+      { hostname: 'otel-http.example.com', port: 4317, protocol: 'http' },
+    ]);
+    expect(state.rules.map(rule => rule.id)).toEqual([
+      'deny-unsafe-ports',
+      'allow-otlp-https-connect-0',
+      'deny-unconfigured-otlp-connect-ports',
+      'deny-connect-non-tls-ports',
+    ]);
+    expect(state.rules[1].domains).toEqual(['otel.example.com']);
+    expect(state.rules[1].aclName).toBe('CONNECT otlp_endpoint_0_host otlp_endpoint_0_port');
+    expect(state.rules[2].id).toBe('deny-unconfigured-otlp-connect-ports');
+  });
+
+  it('keeps blocked-domain and DLP guards ahead of custom OTLP CONNECT admission', () => {
+    const state = makeState();
+    addPortSafetyRules(
+      state,
+      undefined,
+      undefined,
+      [{ hostname: 'otel.example.com', port: 4318, protocol: 'https' }],
+      ['blocked.example.com'],
+      true,
+    );
+    const orderOf = (id: string) => state.rules.find(rule => rule.id === id)!.order;
+    expect(orderOf('deny-otlp-connect-blocked-plain')).toBeLessThan(
+      orderOf('allow-otlp-https-connect-0')
+    );
+    expect(orderOf('deny-otlp-connect-dlp')).toBeLessThan(
+      orderOf('allow-otlp-https-connect-0')
+    );
   });
 });
 
