@@ -1986,7 +1986,7 @@ classification uses balanced mode.
 
 ### Model-routing audit log
 
-When task-level routing is active, the sidecar always writes
+When task-level or sub-agent routing is active, the sidecar always writes
 `model-routing.jsonl` under `AWF_TOKEN_LOG_DIR` (default
 `/var/log/api-proxy`), alongside `token-usage.jsonl`. This audit log does not
 require `AWF_DEBUG_TOKENS`. AWF preserves it with the other API-proxy logs
