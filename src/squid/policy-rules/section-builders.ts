@@ -43,7 +43,7 @@ export function addTopologyPeerAllowRules(state: PolicyRuleState, topologyPeers?
   }
 }
 
-export function addPortSafetyRules(state: PolicyRuleState): void {
+export function addPortSafetyRules(state: PolicyRuleState, apiProxyIp?: string, apiProxyPorts?: number[]): void {
   pushRule(state, {
     id: 'deny-unsafe-ports',
     action: 'deny',
@@ -52,13 +52,23 @@ export function addPortSafetyRules(state: PolicyRuleState): void {
     domains: [],
     description: 'Deny requests to ports not in Safe_ports ACL (only 80, 443, and user-specified ports allowed)',
   });
+  if (apiProxyIp && apiProxyPorts?.length) {
+    pushRule(state, {
+      id: 'allow-api-proxy-connect',
+      action: 'allow',
+      aclName: 'CONNECT allow_api_proxy_ip api_proxy_connect_ports',
+      protocol: 'https',
+      domains: [apiProxyIp],
+      description: `Allow CONNECT to the API sidecar at ${apiProxyIp} on ports ${apiProxyPorts.join(', ')}`,
+    });
+  }
   pushRule(state, {
-    id: 'deny-connect-unsafe-ports',
+    id: 'deny-connect-non-tls-ports',
     action: 'deny',
-    aclName: 'CONNECT !Safe_ports',
+    aclName: 'CONNECT !SSL_ports',
     protocol: 'https',
     domains: [],
-    description: 'Deny CONNECT (HTTPS) to ports not in Safe_ports ACL',
+    description: 'Deny CONNECT to non-TLS ports so uninspected tunnels cannot bypass domain filtering',
   });
 }
 

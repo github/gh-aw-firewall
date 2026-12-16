@@ -21,7 +21,8 @@ describe('addPortSafetyRules', () => {
     addPortSafetyRules(state);
     expect(state.rules).toHaveLength(2);
     expect(state.rules[0].id).toBe('deny-unsafe-ports');
-    expect(state.rules[1].id).toBe('deny-connect-unsafe-ports');
+    expect(state.rules[1].id).toBe('deny-connect-non-tls-ports');
+    expect(state.rules[1].aclName).toBe('CONNECT !SSL_ports');
   });
 
   it('sets sequential order values', () => {
@@ -38,11 +39,21 @@ describe('addPortSafetyRules', () => {
     expect(state.rules[0].protocol).toBe('both');
   });
 
-  it('deny-connect-unsafe-ports has action deny and protocol https', () => {
+  it('deny-connect-non-tls-ports has action deny and protocol https', () => {
     const state = makeState();
     addPortSafetyRules(state);
     expect(state.rules[1].action).toBe('deny');
     expect(state.rules[1].protocol).toBe('https');
+  });
+
+  it('allows API sidecar CONNECT only at its configured destination before denying other non-TLS tunnels', () => {
+    const state = makeState();
+    addPortSafetyRules(state, '172.30.0.30', [10001]);
+    expect(state.rules.map(rule => rule.id)).toEqual([
+      'deny-unsafe-ports', 'allow-api-proxy-connect', 'deny-connect-non-tls-ports',
+    ]);
+    expect(state.rules[1].domains).toEqual(['172.30.0.30']);
+    expect(state.rules[1].aclName).toBe('CONNECT allow_api_proxy_ip api_proxy_connect_ports');
   });
 });
 

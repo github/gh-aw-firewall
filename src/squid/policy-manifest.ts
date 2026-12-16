@@ -87,7 +87,7 @@ export function generatePolicyManifest(config: SquidConfig): PolicyManifest {
       });
     }
   }
-  addPortSafetyRules(state);
+  addPortSafetyRules(state, apiProxyIp, config.apiProxyPorts);
   addApiProxyAllowRules(state, apiProxyIp);
   addAllowedIpRules(state, domains);
   addRawIpBlockRules(state);

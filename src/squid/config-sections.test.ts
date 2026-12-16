@@ -231,6 +231,20 @@ describe('buildConfigSections', () => {
       expect(portAclsAndRules).toContain('acl Safe_ports port 10002');
     });
 
+    it('does not exempt non-TLS CONNECT to an external host when API ports are configured', () => {
+      const { portAclsAndRules } = buildWithDefaults({
+        apiProxyIp: '172.30.0.30',
+        apiProxyPorts: [10001, 10002],
+        enableHostAccess: true,
+        allowHostPorts: '8080',
+      });
+      expect(portAclsAndRules).toContain('acl api_proxy_connect_ports port 10001');
+      expect(portAclsAndRules).toContain('acl api_proxy_connect_ports port 10002');
+      expect(portAclsAndRules).toContain('http_access allow CONNECT allow_api_proxy_ip api_proxy_connect_ports');
+      expect(portAclsAndRules).toContain('http_access deny CONNECT !SSL_ports');
+      expect(portAclsAndRules).not.toContain('http_access allow CONNECT api_proxy_connect_ports');
+    });
+
     it('does not add user ports when enableHostAccess is false', () => {
       const { portAclsAndRules } = buildWithDefaults({
         enableHostAccess: false,
@@ -272,8 +286,8 @@ describe('buildConfigSections', () => {
     });
 
     it('matches only literal api-proxy IPs without resolving unlisted hostnames', () => {
-      const { apiProxySection } = buildWithDefaults({ apiProxyIp: '172.30.0.30' });
-      expect(apiProxySection).toMatch(/^acl allow_api_proxy_ip dst -n 172\.30\.0\.30$/m);
+      const { apiProxySection, portAclsAndRules } = buildWithDefaults({ apiProxyIp: '172.30.0.30' });
+      expect(portAclsAndRules).toMatch(/^acl allow_api_proxy_ip dst -n 172\.30\.0\.30$/m);
       expect(apiProxySection).toContain('acl from_api_proxy src 172.30.0.30/32');
     });
   });

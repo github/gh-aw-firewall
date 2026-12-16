@@ -120,7 +120,8 @@ function generatePortAclsAndRules(
   enableHostAccess?: boolean,
   allowHostPorts?: string,
   apiProxyPorts?: number[],
-  otlpEndpoints?: SquidConfig['otlpEndpoints']
+  otlpEndpoints?: SquidConfig['otlpEndpoints'],
+  apiProxyIp?: string,
 ): string {
   let portAclsSection = `# Port ACLs
 acl SSL_ports port 443
@@ -137,10 +138,17 @@ acl Safe_ports port 443         # HTTPS`;
 
   portAclsSection += `\nacl CONNECT method CONNECT`;
 
+  if (apiProxyIp) {
+    portAclsSection += `\nacl allow_api_proxy_ip dst -n ${apiProxyIp}`;
+  }
+
   if (apiProxyPorts && apiProxyPorts.length > 0) {
     for (const proxyPort of apiProxyPorts) {
       validateApiProxyPort(proxyPort);
       portAclsSection += `\nacl Safe_ports port ${proxyPort}     # AWF api-proxy sidecar`;
+      if (apiProxyIp) {
+        portAclsSection += `\nacl api_proxy_connect_ports port ${proxyPort}`;
+      }
     }
   }
 
@@ -156,11 +164,8 @@ acl Safe_ports port 443         # HTTPS`;
 # Access rules
 # Deny unsafe ports (only allow Safe_ports defined above)
 http_access deny !Safe_ports
-# Allow CONNECT to Safe_ports instead of just SSL_ports (443)
-# This is required because some HTTP clients (e.g., Node.js fetch) use CONNECT
-# method even for HTTP connections when going through a proxy.
-# See: gh-aw-firewall issue #189
-http_access deny CONNECT !Safe_ports`;
+${apiProxyIp && apiProxyPorts?.length ? '# Allow non-TLS CONNECT only to the AWF API sidecar on its configured ports.\nhttp_access allow CONNECT allow_api_proxy_ip api_proxy_connect_ports\n' : ''}# Reject non-TLS tunnels: their HTTP Host header is invisible to domain ACLs.
+http_access deny CONNECT !SSL_ports`;
 }
 
 function generateApiProxySection(apiProxyIp?: string): string {
@@ -170,8 +175,6 @@ function generateApiProxySection(apiProxyIp?: string): string {
 # the api-proxy via HTTP_PROXY without honouring NO_PROXY for raw IP addresses,
 # causing them to arrive at Squid and be rejected by the raw-IP deny rule below.
 # This allow rule fires first for the known api-proxy IP.
-# -n matches literal IPs only, without resolving names before domain denial.
-acl allow_api_proxy_ip dst -n ${apiProxyIp}
 http_access allow allow_api_proxy_ip
 
 # Allow the api-proxy sidecar unrestricted outbound through Squid.
@@ -326,7 +329,7 @@ function generateConfigSections(options: {
     cliProxyIp,
     brokerTlsSection: options.brokerTlsSection,
   });
-  const portAclsAndRules = generatePortAclsAndRules(enableHostAccess, allowHostPorts, apiProxyPorts, otlpEndpoints);
+  const portAclsAndRules = generatePortAclsAndRules(enableHostAccess, allowHostPorts, apiProxyPorts, otlpEndpoints, apiProxyIp);
   const apiProxySection = generateApiProxySection(apiProxyIp);
   const allowedIpSection = generateAllowedIpSection(domains ?? []);
   const topologyPeersSection = generateTopologyPeersSection(topologyPeers);

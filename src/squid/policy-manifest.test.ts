@@ -11,6 +11,19 @@ import { generatePolicyManifest } from './policy-manifest';
 describe('generatePolicyManifest - regex pattern rules', () => {
   const port = 3128;
 
+  it('records the scoped API sidecar CONNECT exception ahead of the non-TLS tunnel deny', () => {
+    const manifest = generatePolicyManifest({
+      domains: ['example.com'],
+      port,
+      apiProxyIp: '172.30.0.30',
+      apiProxyPorts: [10001],
+    });
+    const exception = manifest.rules.find(rule => rule.id === 'allow-api-proxy-connect')!;
+    const deny = manifest.rules.find(rule => rule.id === 'deny-connect-non-tls-ports')!;
+    expect(exception.domains).toEqual(['172.30.0.30']);
+    expect(exception.order).toBeLessThan(deny.order);
+  });
+
   describe('deny-blocked-regex rule', () => {
     it('should emit deny-blocked-regex rule when blockedDomains contains wildcard patterns', () => {
       const manifest = generatePolicyManifest({

@@ -37,22 +37,36 @@ describe('generateSquidConfig', () => {
       expect(result).toContain('logformat firewall_detailed');
     });
 
-    it('should allow CONNECT to Safe_ports (80 and 443) for HTTP proxy compatibility', () => {
-      // See: https://github.com/github/gh-aw-firewall/issues/189
-      // Node.js fetch uses CONNECT method even for HTTP connections when proxied
+    it('denies CONNECT to port 80 before domain allow rules while preserving ordinary HTTP', () => {
       const config: SquidConfig = {
-        domains: ['example.com'],
+        domains: ['example.com', 'http://http-only.example.org'],
         port: defaultPort,
       };
       const result = generateSquidConfig(config);
 
-      // Should deny CONNECT to non-Safe_ports (not just SSL_ports)
-      expect(result).toContain('http_access deny CONNECT !Safe_ports');
-      // Should NOT deny CONNECT to non-SSL_ports (would block port 80)
-      expect(result).not.toContain('http_access deny CONNECT !SSL_ports');
-      // Safe_ports should include both 80 and 443
+      const deny = result.indexOf('http_access deny CONNECT !SSL_ports');
+      const domainAllow = result.indexOf('http_access allow !CONNECT allowed_http_only');
+      expect(deny).toBeGreaterThan(-1);
+      expect(domainAllow).toBeGreaterThan(deny);
       expect(result).toContain('acl Safe_ports port 80');
-      expect(result).toContain('acl Safe_ports port 443');
+      expect(result).toContain('http_access deny !Safe_ports');
+    });
+
+    it('allows CONNECT to configured API sidecar ports only at the sidecar IP', () => {
+      const result = generateSquidConfig({
+        domains: ['example.com'],
+        port: defaultPort,
+        apiProxyIp: '172.30.0.30',
+        apiProxyPorts: [10001],
+      });
+
+      expect(result).toContain('acl allow_api_proxy_ip dst -n 172.30.0.30');
+      expect(result).toContain('acl api_proxy_connect_ports port 10001');
+      expect(result).toContain('http_access allow CONNECT allow_api_proxy_ip api_proxy_connect_ports');
+      expect(result.indexOf('http_access allow CONNECT allow_api_proxy_ip api_proxy_connect_ports'))
+        .toBeLessThan(result.indexOf('http_access deny CONNECT !SSL_ports'));
+      expect(result.indexOf('http_access deny CONNECT !SSL_ports'))
+        .toBeLessThan(result.indexOf('http_access allow allow_api_proxy_ip'));
     });
 
     it('should deny access to domains not in the allowlist', () => {

@@ -89,6 +89,36 @@ describe('Network Security', () => {
   });
 
   describe('Firewall Bypass Prevention', () => {
+    test('should deny port-80 CONNECT Host fronting without blocking ordinary HTTP or TLS', async () => {
+      const result = await runner.runWithSudo(
+        `python3 - <<'PY'
+import os
+import socket
+
+proxy = (os.environ['SQUID_PROXY_HOST'], int(os.environ['SQUID_PROXY_PORT']))
+with socket.create_connection(proxy, timeout=10) as sock:
+    sock.sendall(
+        b'CONNECT nodejs.org:80 HTTP/1.1\\r\\n'
+        b'Host: nodejs.org:80\\r\\n\\r\\n'
+    )
+    response = sock.recv(4096)
+    if b' 200 ' in response.split(b'\\r\\n', 1)[0]:
+        sock.sendall(b'GET / HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n')
+    if b' 403 ' not in response.split(b'\\r\\n', 1)[0]:
+        raise SystemExit('non-TLS CONNECT tunnel was not denied: ' + repr(response[:100]))
+PY
+curl -fsS --max-time 20 http://nodejs.org/ > /dev/null &&
+curl -fsS --max-time 20 https://nodejs.org/ > /dev/null`,
+        {
+          allowDomains: ['nodejs.org'],
+          buildLocal: true,
+          timeout: 600000,
+        }
+      );
+
+      expect(result).toSucceed();
+    }, 660000);
+
     test('should survive CONNECT clients closing before TLS ClientHello without restarting', async () => {
       try {
         const result = await runner.runWithSudo(
