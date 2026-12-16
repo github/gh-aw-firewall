@@ -15,6 +15,7 @@ coverage/
 /.ch-unified-*/
 /.nvx-test-temp/
 /.awf-nvx-process-*/
+/.awf-root-test-*/
 /awf-enclave-private-*/
 *.swp
 *.swo

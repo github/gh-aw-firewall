@@ -1,1 +1,0 @@
-/home/runner/work/gh-aw-firewall/gh-aw-firewall/.awf-root-test-mlTXno/external-enclave-helper/runner.js
