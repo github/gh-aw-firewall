@@ -6,8 +6,11 @@ configure_chromium_config() {
   # Crashpad uses the default config home even with a temporary user-data-dir.
   local PATH=/usr/bin:/bin
   if [ -z "${CHROME_CONFIG_HOME:-}" ]; then
-    CHROME_CONFIG_HOME="$(mktemp -d /tmp/awf-chromium.XXXXXX)" || return 1
-    export CHROME_CONFIG_HOME
+    # An unwritable /tmp must not prevent non-browser commands from starting.
+    local default_home
+    default_home="$(mktemp -d /tmp/awf-chromium.XXXXXX 2>/dev/null)" || return 0
+    export CHROME_CONFIG_HOME="${default_home}"
+    return 0
   fi
 
   local probe
