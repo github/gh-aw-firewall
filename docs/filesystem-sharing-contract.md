@@ -62,7 +62,12 @@ When a writable bind contains a protected path, its first child on that path is
 overlaid read-only so an agent cannot rename an intermediate install parent.
 If that child is a missing intermediate directory, AWF creates it on the host
 before mounting it read-only. For example, reserving `~/.docker` for
-`~/.docker/cli-plugins` leaves `~/.cache` writable. If creation fails, the
+`~/.docker/cli-plugins` leaves `~/.cache` writable. Reservations require Linux
+and a bind owned by the invoking user (the original user under `sudo`).
+AWF does not reserve directories inside an explicit `--home`, where creating
+`.docker` would violate credential validation on later runs. Overlapping
+workspace or custom binds use the read-only fallback instead.
+If creation fails, the
 child is a symlink, or the missing child is itself the protected path (possibly
 a file), the containing bind becomes read-only instead.
 AWF warns with the protected path and downgraded bind: sibling tool data can lose

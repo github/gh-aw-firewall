@@ -7,6 +7,7 @@ import { logger } from '../../logger';
 
 describe('host executable mount protection', () => {
   let root: string;
+  const childProcess = jest.requireActual<typeof import('child_process')>('child_process');
   const protect = (volumes: string[], paths: string[]) =>
     protectHostExecutables(volumes, paths, identityLocalSourceResolver);
 
@@ -19,7 +20,10 @@ describe('host executable mount protection', () => {
     fs.writeFileSync(path.join(root, '.local/lib/awf/awf-bundle.js'), 'bundle');
   });
 
-  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+  afterEach(() => {
+    jest.restoreAllMocks();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
 
   it('protects wrapper, bundle and interpreter lookup while retaining unrelated writable caches', () => {
     const volumes = ['.local/bin', '.local/lib', '.cargo', '.cache']
@@ -165,8 +169,34 @@ describe('host executable mount protection', () => {
       `${workspace}:/workspace:rw`,
     ], [`${root}/.cache/tools/bin`]);
     expect(result).toContain(`${root}/.cache:/cache:ro`);
-    expect(result).toContain(`${workspace}:/workspace:rw`);
-    expect(result).toContain(`${workspace}/tools:/workspace/tools:ro`);
+    const narrow = exists || process.platform === 'linux';
+    expect(result).toContain(`${workspace}:/workspace:${narrow ? 'rw' : 'ro'}`);
+    if (narrow) expect(result).toContain(`${workspace}/tools:/workspace/tools:ro`);
+  });
+
+  it('fails closed without creating directories when reservation fails', () => {
+    const mkdir = jest.spyOn(childProcess, 'execFileSync').mockImplementation(() => {
+      throw new Error('permission denied');
+    });
+    expect(protect([`${root}:/home:rw`], [`${root}/.docker/cli-plugins`])).toEqual([
+      `${root}:/home:ro`,
+    ]);
+    if (process.platform === 'linux') expect(mkdir).toHaveBeenCalled();
+    expect(fs.existsSync(`${root}/.docker`)).toBe(false);
+  });
+
+  it('does not leave root-owned reservations in a group-writable sudo workspace', () => {
+    fs.chmodSync(root, 0o770);
+    jest.spyOn(process, 'getuid').mockReturnValue(0);
+    jest.replaceProperty(process, 'env', { ...process.env, SUDO_UID: '1001', SUDO_GID: '1001' });
+    const stat = fs.statSync(root);
+    jest.spyOn(jest.requireActual<typeof fs>('fs'), 'fstatSync').mockReturnValue(Object.assign(stat, { uid: 0 }));
+    const mkdir = jest.spyOn(childProcess, 'execFileSync');
+    expect(protect([`${root}:/workspace:rw`], [`${root}/.docker/cli-plugins`])).toEqual([
+      `${root}:/workspace:ro`,
+    ]);
+    expect(mkdir).not.toHaveBeenCalled();
+    expect(fs.existsSync(`${root}/.docker`)).toBe(false);
   });
 
   it('uses runner provenance for translated daemon paths and fails closed if it is unavailable', () => {

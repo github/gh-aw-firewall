@@ -6,7 +6,7 @@ import { getAgentHostPath, TRUSTED_HOST_PATH } from '../../host-path';
 import { readGitHubPathEntries } from '../../github-env';
 import { LocalSourceResolver, parseMount } from './mount-topology';
 import { logger } from '../../logger';
-import { openArtifactDirectory } from '../../resolved-config-artifact';
+import { openArtifactDirectory, resolveArtifactOwner } from '../../resolved-config-artifact';
 import { executableAliases } from './executable-aliases';
 
 function within(root: string, candidate: string): boolean {
@@ -152,6 +152,7 @@ function reserveExecutableParent(source: string, child: string): boolean {
       // Anchor creation to the bind and create as its owner, never chown a
       // path another process could have substituted after mkdir.
       const { uid, gid } = fs.fstatSync(fd);
+      if (uid !== resolveArtifactOwner().uid) return false;
       execFileSync('/bin/mkdir', ['-m', '700', '--', child], {
         cwd: `/proc/self/fd/${fd}`,
         ...(process.getuid?.() === 0 ? { uid, gid } : {}),
@@ -176,7 +177,9 @@ export function protectHostExecutables(
   volumes: string[],
   protectedRoots: string[],
   resolveSource: LocalSourceResolver,
+  reservationExcludedRoots: string[] = [],
 ): string[] {
+  const excludedRoots = reservationExcludedRoots.map(root => realPath(path.resolve(root)));
   const resolvedRoots = [...new Set(protectedRoots.flatMap(root => {
     const lexical = path.resolve(root);
     return [lexical, realPath(lexical, true)];
@@ -219,6 +222,7 @@ export function protectHostExecutables(
         const code = (error as NodeJS.ErrnoException).code;
         if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
         safeChild = code === 'ENOENT' && root !== path.join(source, child) &&
+          !excludedRoots.some(excluded => within(excluded, path.join(source, child))) &&
           reserveExecutableParent(source, child);
       }
       if (!safeChild) {

@@ -12,6 +12,7 @@ describe('host executable root discovery', () => {
   let home: string;
   let project: string;
   let savedEnv: NodeJS.ProcessEnv;
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
 
   const file = (relative: string, content = ''): string => {
     const target = path.join(root, relative);
@@ -44,6 +45,7 @@ describe('host executable root discovery', () => {
   });
 
   afterEach(() => {
+    Object.defineProperty(process, 'platform', originalPlatform);
     process.env = savedEnv;
     jest.restoreAllMocks();
     fs.rmSync(root, { recursive: true, force: true });
@@ -68,10 +70,16 @@ describe('host executable root discovery', () => {
     ]));
   });
 
-  it('keeps a fresh HOME writable while pinning missing executable parents through DinD', () => {
+  it.each([...new Set<NodeJS.Platform>([process.platform, 'darwin'])])('protects a fresh HOME through DinD on %s', platform => {
+    Object.defineProperty(process, 'platform', { value: platform });
     const volumes = protectHostExecutables(
       ['/daemon/home:/host/home:rw'], discover(), () => home,
     );
+    if (platform !== 'linux') {
+      expect(volumes).toContain('/daemon/home:/host/home:ro');
+      expect(fs.readdirSync(home)).toEqual([]);
+      return;
+    }
     expect(volumes).toEqual(expect.arrayContaining([
       '/daemon/home:/host/home:rw',
       '/daemon/home/.docker:/host/home/.docker:ro',
@@ -79,6 +87,11 @@ describe('host executable root discovery', () => {
     ]));
     expect(fs.readdirSync(`${home}/.docker`)).toEqual([]);
     expect(fs.readdirSync(`${home}/.local`)).toEqual([]);
+    for (const child of ['.docker', '.local']) {
+      const stat = fs.statSync(path.join(home, child));
+      expect(stat.uid).toBe(fs.statSync(home).uid);
+      expect(stat.mode & 0o777).toBe(0o700);
+    }
   });
 
   it('protects an explicit shell launcher outside the entrypoint and PATH directories', () => {

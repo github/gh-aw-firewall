@@ -165,6 +165,9 @@ export function buildAgentVolumes(params: AgentVolumesParams): string[] {
     topologyVolumes,
     hostExecutableRoots([effectiveHome, runnerHome], projectRoot),
     topologySourceResolver,
+    // Reservations such as .docker would make a previously valid --home fail
+    // credential validation on subsequent runs. Keep those binds fail-closed.
+    config.homeDir === undefined ? [] : [effectiveHome],
   );
   const prunedVolumes = pruneUnmountableCredentialOverlays(protectedVolumes, topologySourceResolver);
 

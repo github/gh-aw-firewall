@@ -13,6 +13,7 @@ import { withEnv } from './services/service-test-setup.test-utils';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { resolveAgentHome } from './agent-home';
 
 // Mocks must remain per-file because jest.mock() is hoisted before imports.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -206,11 +207,11 @@ describe('generateDockerCompose: host-gateway IP passthrough (AWF_HOST_GATEWAY_I
 });
 
 describe('generateDockerCompose: sysroot-stage service (runner.topology = arc-dind)', () => {
-  it.each([true, false])('retains executable protections and credential masks through sysroot filters (writable home=%s)', (writableHome) => {
+  it.each([true, false])('retains executable protections and credential masks through sysroot filters (.docker exists=%s)', (dockerExists) => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-install-home-'));
     try {
       fs.mkdirSync(path.join(home, '.local/lib/awf'), { recursive: true });
-      if (writableHome) fs.mkdirSync(path.join(home, '.docker'));
+      if (dockerExists) fs.mkdirSync(path.join(home, '.docker'));
       fs.mkdirSync(path.join(home, '.config/gh'), { recursive: true });
       fs.writeFileSync(path.join(home, '.config/gh/hosts.yml'), 'fixture');
       jest.spyOn(hostIdentity, 'getRealUserHome').mockReturnValue(home);
@@ -223,12 +224,36 @@ describe('generateDockerCompose: sysroot-stage service (runner.topology = arc-di
         effectiveHome: home,
         prepareNestedMountpoints: () => [],
       }).services.agent;
-      expect(agent.volumes).toContain(`/daemon${home}:/host${home}:${writableHome ? 'rw' : 'ro'}`);
+      const narrow = dockerExists || process.platform === 'linux';
+      expect(agent.volumes).toContain(`/daemon${home}:/host${home}:${narrow ? 'rw' : 'ro'}`);
       expect(agent.volumes).toContain(`/daemon${home}/.local:/host${home}/.local:ro`);
-      if (writableHome) {
+      if (narrow) {
         expect(agent.volumes).toContain(`/daemon${home}/.docker:/host${home}/.docker:ro`);
       }
       expect(agent.volumes).toContain(`/dev/null:/host${home}/.config/gh/hosts.yml:ro`);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it.each(['workspace', 'custom bind'])('keeps an explicit --home reusable when exposed as a %s', exposure => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-reusable-home-'));
+    try {
+      const config = {
+        ...mockConfig,
+        homeDir: home,
+        ...(exposure === 'custom bind' ? { volumeMounts: [`${home}:${home}:rw`] } : {}),
+      };
+      expect(resolveAgentHome(config)).toBe(fs.realpathSync(home));
+      withEnv({ GITHUB_WORKSPACE: exposure === 'workspace' ? home : process.cwd() }, () => {
+        const agent = generateDockerCompose(config, mockNetworkConfig, undefined, undefined, {
+          effectiveHome: home,
+          prepareNestedMountpoints: () => [],
+        }).services.agent;
+        expect(agent.volumes).toContain(`${home}:/host${home}:ro`);
+      });
+      expect(fs.existsSync(path.join(home, '.docker'))).toBe(false);
+      expect(resolveAgentHome(config)).toBe(fs.realpathSync(home));
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }
