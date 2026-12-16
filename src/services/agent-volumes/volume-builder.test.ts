@@ -54,6 +54,28 @@ describe('buildAgentVolumes source provenance', () => {
     return { volumes, resolve, credentialResolver };
   }
 
+  it('emits one read-only mount for paired plain and /host-prefixed targets', () => {
+    const source = '/home/runner/work/_temp/gh-aw';
+    const spec = `${source}:/host${source}:ro`;
+    const { volumes } = build('', false, [`${source}:${source}:ro`, spec]);
+
+    expect(volumes.filter(volume => volume.startsWith(`${source}:`))).toEqual([spec]);
+  });
+
+  it('keeps the last custom override and its runner-local source', () => {
+    const { volumes } = build('/daemon', false, [
+      '/runner/old:/workspace:rw',
+      '/runner/share:/data:ro',
+      '/runner/new:/host/workspace:ro',
+    ]);
+
+    const winner = '/daemon/runner/new:/host/workspace:ro';
+    expect(volumes.filter(volume => volume.includes(':/host/workspace:'))).toEqual([winner]);
+    const localRoots = jest.mocked(writePolicy.applyFilesystemWritePolicy).mock.calls[0][3]!;
+    expect(localRoots.get(winner)).toBe('/runner/new');
+    expect(localRoots.get('/daemon/runner/share:/host/data:ro')).toBe('/runner/share');
+  });
+
   it.each([false, true])('normalizes trailing-slash custom provenance (filtered=%s)', (filtered) => {
     const { resolve, credentialResolver } = build('/daemon', filtered, ['/runner/share/:/data:rw']);
 
