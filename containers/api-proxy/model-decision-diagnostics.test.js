@@ -87,6 +87,7 @@ test('real management handler preserves every legacy field and calls state gette
     time_steering: { enabled: false }, runs: { total: 2 }, cache_misses: { total: 3 },
     permission_denied: { total: 4 }, model_api_mapping: getModelApiMappingReflect(),
     routing: null,
+    baseline_pricing: true,
     model_selector: { endpoint: '/select-model', method: 'POST', supported_providers: [], router_backed: false },
     model_catalogue: getCatalogueLoader().reflect(),
   });

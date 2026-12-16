@@ -1,7 +1,7 @@
 'use strict';
 
 const { computeTokenBudgetUsage } = require('./token-budget-log');
-const { resetAiCreditsGuardForTests } = require('./guards/ai-credits-guard');
+const { resetAiCreditsGuardForTests, getAiCreditsReflectState, getAiCreditsBlockState } = require('./guards/ai-credits-guard');
 const { resetModelPricingCatalogForTests } = require('./model-pricing-catalog');
 const { resetProviderPricingOverlaysForTests } = require('./provider-pricing-overlays');
 const { mergeBudgetFields } = require('./token-tracker-shared');
@@ -30,7 +30,7 @@ describe('promotion metadata propagation', () => {
     effectivePriceTier: 'default',
   };
 
-  function computeWithGuardResult(guardResult, logRequest) {
+  function computeWithGuardResult(guardResult, logRequest, baseline) {
     let result;
     jest.isolateModules(() => {
       const guard = require('./guards/ai-credits-guard');
@@ -38,7 +38,7 @@ describe('promotion metadata propagation', () => {
       try {
         const { computeTokenBudgetUsage: compute } = require('./token-budget-log');
         result = compute(
-          { logRequest, requestId: 'req-promotion', provider: 'openai' },
+          { logRequest, requestId: 'req-promotion', provider: 'openai', baseline },
           { input_tokens: 1000, output_tokens: 500 },
           'promotional-model',
         );
@@ -48,6 +48,15 @@ describe('promotion metadata propagation', () => {
     });
     return result;
   }
+
+  it('reports a verified baseline even when the actual request is unpriced', () => {
+    const logRequest = jest.fn();
+    const baseline = { provider: 'openai', model: 'gpt-6.1-sol' };
+    expect(computeWithGuardResult(null, logRequest, baseline)).toEqual({
+      baseline_model: baseline.model, baseline_ai_credits: 0.7,
+    });
+    expect(logRequest).not.toHaveBeenCalled();
+  });
 
   it.each([
     ['active', promotion, 1],
@@ -362,6 +371,96 @@ describe('curated prices for default-model traffic', () => {
       provider: record.provider,
     }, record, record.model);
   }
+
+  it.each([
+    [{ ...recordB, provider: 'copilot', model: 'gpt-5.6-luna', input_tokens_include_cache: true }, 'gpt-6.2-sol'],
+    [recordB, 'gpt-6.1-sol'],
+    [recordA, 'claude-sonnet-5-5'],
+  ])('quotes $provider usage on the baseline without changing real accounting', (record, model) => {
+    process.env.AWF_MAX_AI_CREDITS = '1';
+    const reference = computeForRecord({ ...record, model });
+    expect(reference.ai_credits_fallback_pricing_used).toBe(false);
+    resetAiCreditsGuardForTests();
+    const actual = computeForRecord(record);
+    const state = getAiCreditsReflectState();
+    const block = getAiCreditsBlockState();
+    const used = process.env.AWF_AI_CREDITS_USED;
+    resetAiCreditsGuardForTests();
+
+    const { provider } = record;
+    const result = computeTokenBudgetUsage({
+      logRequest, provider, requestId: 'request-1', baseline: { provider, model },
+    }, record, record.model);
+    expect(result).toEqual({ ...actual, baseline_model: model, baseline_ai_credits: reference.ai_credits_this_response });
+    expect(getAiCreditsReflectState()).toEqual(state);
+    expect(getAiCreditsBlockState()).toEqual(block);
+    expect(process.env.AWF_AI_CREDITS_USED).toBe(used);
+  });
+
+  it('quotes each response at its own tier, not the cumulative spend', () => {
+    const baseline = { provider: 'openai', model: 'gpt-6.1-sol' };
+    const context = { logRequest, provider: 'openai', baseline };
+    const quote = input => computeTokenBudgetUsage(context,
+      { input_tokens: input, output_tokens: 10_000 }, recordB.model).baseline_ai_credits;
+    expect(quote(272_000)).toBe(64.4);
+    expect(quote(300_000)).toBe(135);
+  });
+
+  it('keeps inferred cache reads in actual charges but requires an explicit rate to quote them', () => {
+    const baseline = { provider: 'openai', model: recordB.model };
+    const context = { logRequest, provider: 'openai', baseline };
+    const cost = { input: '0.000001', output: '0.000002' };
+    process.env.AWF_API_PROXY_PROVIDERS = JSON.stringify({ openai: { models: { [baseline.model]: { cost } } } });
+    const usage = { input_tokens: 1000, cache_read_tokens: 1000, output_tokens: 0 };
+    const result = computeTokenBudgetUsage(context, usage, baseline.model);
+    expect(result.ai_credits_this_response).toBe(0.01);
+    expect(result).not.toHaveProperty('baseline_model');
+    expect(result).not.toHaveProperty('baseline_ai_credits');
+    expect(computeTokenBudgetUsage(context, { ...usage, cache_read_tokens: 0 }, baseline.model))
+      .toMatchObject({ ai_credits_this_response: 0.1, baseline_ai_credits: 0.1 });
+  });
+
+  it('honors explicit cache and reasoning prices, not unavailable write rates', () => {
+    const baseline = { provider: 'openai', model: 'gpt-6.1-sol' };
+    const context = { logRequest, provider: 'openai', baseline };
+    const record = { ...recordB, cache_write_tokens: 123, reasoning_tokens: 300 };
+    const cost = { input: '0.000001', output: '0.000002', reasoning: '0.000005', cache_read: '0.0000001' };
+    const setCost = rates => {
+      process.env.AWF_API_PROXY_PROVIDERS = JSON.stringify({ openai: { models: { [baseline.model]: { cost: rates } } } });
+    };
+    setCost(cost);
+    const unpriced = computeTokenBudgetUsage(context, record, record.model);
+    expect(unpriced).not.toHaveProperty('baseline_ai_credits');
+    expect(unpriced).not.toHaveProperty('baseline_model');
+    setCost({ ...cost, cache_write: '0' });
+    const reference = computeForRecord({ ...record, model: baseline.model });
+    expect(reference.ai_credits_pricing_source).toBe('operator');
+    expect(computeTokenBudgetUsage(context, record, record.model).baseline_ai_credits)
+      .toBe(reference.ai_credits_this_response);
+  });
+
+  it.each([
+    ['classifier', 'gpt-6.1-sol', { purpose: 'routing_classification' }],
+    ['different provider', 'gpt-6.1-sol', { provider: 'copilot' }],
+    ['missing tariff', 'no-such-price', {}],
+    ['failed resolver', 'broken-price', { runtimeCatalog: { openai: [{ id: 'broken-price', pricingError: true }] } }],
+  ])('omits only the comparison for %s', (_, model, options) => {
+    const context = { logRequest, provider: 'openai', ...options };
+    const actual = computeTokenBudgetUsage(context, recordB, recordB.model);
+    const state = getAiCreditsReflectState();
+    resetAiCreditsGuardForTests();
+    const baseline = { provider: 'openai', model };
+    expect(computeTokenBudgetUsage({ ...context, baseline }, recordB, recordB.model)).toEqual(actual);
+    expect(getAiCreditsReflectState()).toEqual(state);
+  });
+
+  it('does not use a configured generic zero as a model price', () => {
+    process.env.AWF_DEFAULT_AI_CREDITS_PRICING = JSON.stringify({ input: '0', output: '0' });
+    const baseline = { provider: 'openai', model: 'no-such-price' };
+    const result = computeTokenBudgetUsage({ logRequest, provider: 'openai', baseline }, recordB, recordB.model);
+    expect(result).not.toHaveProperty('baseline_ai_credits');
+    expect(result).not.toHaveProperty('baseline_model');
+  });
 
   it('prices record A (anthropic claude-sonnet-5) at the published Sonnet 5 price', () => {
     expect(computeForRecord(recordA)).toMatchObject({

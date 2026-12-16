@@ -40,7 +40,14 @@ function createAiCreditsAccounting({
     if (!Number.isSafeInteger(totalInputForTier)) throw new Error('pricing_invalid_token_count');
     const pricingResolution = resolveModelPricing(model, state, provider, totalInputForTier, options);
     if (!pricingResolution) return null;
-    if (options.catalogue &&
+    if (options.verifiedOnly) {
+      // A verified no-separate-charge rate is present, unlike an unavailable rate.
+      const missing = field => !Object.hasOwn(pricingResolution.pricing, field) ||
+        pricingResolution.componentSources[field]?.unavailable;
+      if (pricingResolution.estimate || (cacheReadTokens > 0 && missing('cachedInput')) ||
+          (cacheWriteTokens > 0 && missing('cacheWrite'))) return null;
+    }
+    if (!options.quiet && options.catalogue &&
         !['operator', 'shared_catalog', 'provider', 'central_feed', 'endpoint_policy'].includes(pricingResolution.source)) {
       logRequest('info', 'central_feed_pricing_fallback', {
         provider, model: sanitizeForLog(model), revision: options.catalogue.revision,
@@ -88,6 +95,7 @@ function createAiCreditsAccounting({
 
     const charge = (tokens, field) => {
       if (!Number.isSafeInteger(tokens) || tokens < 0) throw new Error('pricing_invalid_token_count');
+      if (options.verifiedOnly && tokens === 0) return exact.ZERO;
       const price = exact.rate(pricing, field);
       if (price === null) return exact.ZERO;
       const credits = exact.divide(exact.multiply(exact.decimal(tokens), price), exact.decimal(CREDIT_DENOMINATOR));
@@ -129,6 +137,20 @@ function createAiCreditsAccounting({
         pricingResolution.source === 'dynamic_selector_fallback',
       dynamicSelector: pricingResolution.dynamicSelector || dynamicSelector?.name || null,
     };
+  }
+
+  function estimateBaselineCredits(usage, model, provider, options) {
+    try {
+      const calc = calculateAiCredits(usage, model, getState(), provider, {
+        ...options, quiet: true, verifiedOnly: true, allowMedianEstimate: false,
+      });
+      if (!calc || calc.usedFallbackPricing) return null;
+      return roundCredits(calc.totalCredits);
+    } catch {
+      // A comparison must never latch an accounting failure or lose the actual charge.
+      logRequest('warn', 'baseline_pricing_unavailable', { provider, reason: 'calculation_failed' });
+      return null;
+    }
   }
 
   function applyAiCreditsUsage(normalizedUsage, model, provider = undefined, options = {}) {
@@ -217,7 +239,7 @@ function createAiCreditsAccounting({
     };
   }
 
-  return { calculateAiCredits, applyAiCreditsUsage };
+  return { calculateAiCredits, applyAiCreditsUsage, estimateBaselineCredits };
 }
 
 module.exports = { createAiCreditsAccounting };

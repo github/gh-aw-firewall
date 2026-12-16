@@ -218,6 +218,7 @@ function createReflectEndpoints({
       permission_denied: getPermissionDeniedUsage(),
       model_api_mapping: getModelApiMappingReflect(),
       routing: getRoutingState(),
+      baseline_pricing: true,
       model_selector: {
         endpoint: '/select-model',
         method: 'POST',

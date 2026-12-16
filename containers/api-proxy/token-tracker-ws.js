@@ -19,6 +19,7 @@ const {
   auditTrack,
 } = require('./token-persistence');
 const { warnCacheReadRollupMismatch, mergeBudgetFields } = require('./token-tracker-shared');
+const { hasCompleteModelUsage } = require('./token-usage-extraction');
 
 /**
  * Parse WebSocket frames from a buffer (server→client direction, unmasked).
@@ -155,6 +156,8 @@ function trackWebSocketTokenUsage(upstreamSocket, opts) {
   let finalized = false;
   let frameCount = 0;
   let textMessageCount = 0;
+  let previousBoundary;
+  let multipleResponses = false;
   let observedCacheReadTokens = 0;
 
   // Accumulates payloads from fragmented WebSocket text messages across frames
@@ -198,7 +201,17 @@ function trackWebSocketTokenUsage(upstreamSocket, opts) {
 
     for (const text of messages) {
       textMessageCount++;
-      const { usage, model } = extractUsageFromSseLine(text);
+      const { usage, model, responseBoundary } = extractUsageFromSseLine(text);
+      if (responseBoundary) {
+        if (previousBoundary) {
+          // Without IDs, only a start followed by a finish is unambiguous.
+          const sameResponse = previousBoundary.id && responseBoundary.id
+            ? previousBoundary.id === responseBoundary.id
+            : previousBoundary.start && !responseBoundary.start;
+          if (!sameResponse) multipleResponses = true;
+        }
+        previousBoundary = responseBoundary;
+      }
       if (model && !streamingModel) streamingModel = model;
       if (usage) {
         const normalizedLineUsage = normalizeUsage(usage);
@@ -242,9 +255,10 @@ function trackWebSocketTokenUsage(upstreamSocket, opts) {
     const duration = Date.now() - startTime;
     const normalized = normalizeUsage(streamingUsage);
     if (!normalized) return;
-    if (observedCacheReadTokens > 0 && normalized.cache_read_tokens === 0) {
-      warnCacheReadRollupMismatch({ logRequest, diag, requestId, provider, model: streamingModel, observedCacheReadTokens, normalizedCacheReadTokens: normalized.cache_read_tokens, streaming: true, transport: 'websocket' });
-    }
+    const cacheMismatch = warnCacheReadRollupMismatch({
+      logRequest, diag, requestId, provider, model: streamingModel, observedCacheReadTokens,
+      normalizedCacheReadTokens: normalized.cache_read_tokens, streaming: true, transport: 'websocket',
+    });
     const resolvedModel = streamingModel || requestModel || 'unknown';
     let budgetResult;
     if (typeof onUsage === 'function') {
@@ -269,8 +283,8 @@ function trackWebSocketTokenUsage(upstreamSocket, opts) {
       caller,
     });
 
-    // Include AI credit budget fields when computed
-    mergeBudgetFields(record, budgetResult);
+    // The existing connection rollup cannot attribute a quote to multiple responses.
+    mergeBudgetFields(record, budgetResult, !multipleResponses && !cacheMismatch && hasCompleteModelUsage(streamingUsage));
 
     writeTokenUsage(record);
 

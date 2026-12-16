@@ -75,6 +75,10 @@ test.each([
   ['partial', { input_tokens: 10 }, true],
 ])('%s usage preserves enforcement, metrics, persistence, and span ordering', (_, usage, missing) => {
   const opts = makeOpts({ requestModel: 'request-model' });
+  opts.onUsage.mockReturnValue({
+    ai_credits_this_response: 0.1, ai_credits_total: 0.2,
+    baseline_model: 'gpt-6.1-sol', baseline_ai_credits: 0,
+  });
   finalizeHttpTracking(makeState({ streamingUsage: usage }), { statusCode: 200 }, opts);
 
   expect(opts.onUsage).toHaveBeenCalledTimes(1);
@@ -89,6 +93,13 @@ test.each([
   expectBefore(writeTokenUsage, opts.onSpanEnd);
   expect(opts.onSpanEnd).toHaveBeenCalledTimes(1);
   expect(opts.onSpanEnd).toHaveBeenCalledWith(200);
+  const record = writeTokenUsage.mock.calls[0][0];
+  if (missing) {
+    expect(record).not.toHaveProperty('baseline_model');
+    expect(record).not.toHaveProperty('baseline_ai_credits');
+  } else {
+    expect(record).toMatchObject({ baseline_model: 'gpt-6.1-sol', baseline_ai_credits: 0 });
+  }
   expect(writeTokenUsage).toHaveBeenCalledWith(expect.objectContaining({
     model: 'request-model',
     ai_credits_this_response: 0.1,
@@ -185,6 +196,9 @@ test('throwing budget observers do not suppress metrics, persistence, or span co
 
 test('cache-read rollup warning is emitted before accounting', () => {
   const opts = makeOpts();
+  opts.onUsage.mockReturnValue({
+    ai_credits_this_response: 0.1, baseline_model: 'gpt-6.1-sol', baseline_ai_credits: 0.2,
+  });
   finalizeHttpTracking(makeState({
     streamingUsage: { input_tokens: 10, output_tokens: 5 },
     observedCacheReadTokens: 50,
@@ -193,6 +207,11 @@ test('cache-read rollup warning is emitted before accounting', () => {
     expect.objectContaining({ observed_cache_read_tokens: 50, rolled_up_cache_read_tokens: 0 }));
   const warningOrder = diag.mock.invocationCallOrder[diag.mock.calls.findIndex(([event]) => event === 'CACHE_READ_ROLLUP_MISMATCH')];
   expect(warningOrder).toBeLessThan(opts.onUsage.mock.invocationCallOrder[0]);
+  expect(opts.onUsageMissing).not.toHaveBeenCalled();
+  const record = writeTokenUsage.mock.calls[0][0];
+  expect(record.ai_credits_this_response).toBe(0.1);
+  expect(record).not.toHaveProperty('baseline_model');
+  expect(record).not.toHaveProperty('baseline_ai_credits');
 });
 
 test('span callback exceptions retain their propagation behavior', () => {

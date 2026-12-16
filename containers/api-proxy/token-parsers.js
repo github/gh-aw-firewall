@@ -422,7 +422,7 @@ function extractUsageFromJson(body) {
  *   - Final chunk: { usage: { prompt_tokens, completion_tokens, total_tokens, prompt_tokens_details: { cached_tokens } } }
  *
  * @param {string} line - A single SSE data line (without "data: " prefix)
- * @returns {{ usage: object|null, model: string|null }}
+ * @returns {{ usage: object|null, model: string|null, responseBoundary?: { start: boolean, id?: string } }}
  */
 function extractUsageFromSseLine(line) {
   if (!line || line === '[DONE]') return { usage: null, model: null };
@@ -432,6 +432,9 @@ function extractUsageFromSseLine(line) {
     const result = { usage: null, model: json.model || null };
 
     // Anthropic message_start: usage is inside message object
+    if (json.type === 'message_start' || json.type === 'response.created') {
+      result.responseBoundary = { start: true, id: json.message?.id ?? json.response?.id };
+    }
     if (json.type === 'message_start' && json.message && json.message.usage) {
       result.usage = buildAnthropicMessageStartUsage(json.message.usage);
       result.model = (json.message && json.message.model) || result.model;
@@ -445,8 +448,9 @@ function extractUsageFromSseLine(line) {
     }
 
     // OpenAI Responses API: usage in response object on completion events
-    if ((json.type === 'response.completed' || json.type === 'response.done' || json.type === 'response.incomplete')
-      && json.response && json.response.usage && typeof json.response.usage === 'object') {
+    const completed = json.type === 'response.completed' || json.type === 'response.done' || json.type === 'response.incomplete';
+    if (completed) result.responseBoundary = { start: false, id: json.response?.id };
+    if (completed && json.response && json.response.usage && typeof json.response.usage === 'object') {
       result.usage = buildResponseCompletionUsage(json.response.usage);
       result.model = json.response.model || result.model;
       return result;
@@ -454,6 +458,7 @@ function extractUsageFromSseLine(line) {
 
     // OpenAI/Copilot: usage at top level in final chunk
     if (json.usage && typeof json.usage === 'object') {
+      result.responseBoundary ??= { start: false, id: json.id };
       result.usage = buildStreamingFinalChunkUsage(json.usage);
       result.usage = mergeCopilotBreakdown(result.usage, json);
       return result;

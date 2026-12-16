@@ -54,7 +54,7 @@ const {
   acknowledgeAiCreditSteeringWarning,
   claimAiCreditSteeringWarning,
 } = createAiCreditsSteering({ getState, getAiCreditsConfig, throwAccountingFailure });
-const { applyAiCreditsUsage } = createAiCreditsAccounting({
+const { applyAiCreditsUsage, estimateBaselineCredits } = createAiCreditsAccounting({
   getState, getAiCreditsConfig, resolveModelPricing, getDynamicSelectorDescriptor,
   throwAccountingFailure, updateAiCreditSteeringThresholds,
 });
@@ -93,6 +93,7 @@ function resetAiCreditsGuardForTests() {
 module.exports = {
   HARD_CAP_AI_CREDITS,
   applyAiCreditsUsage,
+  estimateBaselineCredits,
   getAiCreditsReflectState,
   getAiCreditsBlockState,
   buildAiCreditsLimitError,

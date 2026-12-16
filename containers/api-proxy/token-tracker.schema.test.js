@@ -23,7 +23,7 @@ const {
   TOKEN_USAGE_SCHEMA,
 } = require('./token-persistence');
 const { EventEmitter } = require('events');
-const { buildAnthropicUsageFrames } = require('./test-helpers/websocket-frame-helpers');
+const { buildAnthropicUsageFrames, buildFrame, buildHttpUpgradeHeader } = require('./test-helpers/websocket-frame-helpers');
 
 afterAll(async () => {
   await closeLogStream();
@@ -51,6 +51,18 @@ describe('validateTokenUsageRecord', () => {
 
   test('accepts a valid record', () => {
     expect(validateTokenUsageRecord(validRecord)).toBe(true);
+  });
+
+  test('published schema permits legacy records and priced zero but rejects partial baseline evidence', () => {
+    const Ajv = require('ajv/dist/2020');
+    const validate = new Ajv({ strict: false, validateFormats: false })
+      .compile(require('../../schemas/token-usage.schema.json'));
+    const pair = { baseline_model: 'claude-sonnet-5-5', baseline_ai_credits: 0 };
+    expect(validate(validRecord)).toBe(true);
+    expect(validate({ ...validRecord, ...pair })).toBe(true);
+    expect(validate({ ...validRecord, baseline_model: pair.baseline_model })).toBe(false);
+    expect(validate({ ...validRecord, baseline_ai_credits: 0 })).toBe(false);
+    expect(validate({ ...validRecord, ...pair, baseline_ai_credits: -1 })).toBe(false);
   });
 
   test('accepts a record with optional response_bytes', () => {
@@ -742,6 +754,7 @@ describe('token-usage JSONL record schema field', () => {
       metrics: null,
       onUsage: () => ({
         ai_credits_this_response: 0.02,
+        baseline_model: 'claude-sonnet-5-5', baseline_ai_credits: 0.123456,
         ai_credits_total: 0.08,
         ai_credits_pricing_catalog_id: 'github/gh-aw/model-pricing',
         ai_credits_pricing_catalog_version: 'sha256:test-ws-catalog',
@@ -761,6 +774,7 @@ describe('token-usage JSONL record schema field', () => {
       expect(parsed).toMatchObject({
         request_id: 'budget-fields-ws',
         ai_credits_this_response: 0.02,
+        baseline_model: 'claude-sonnet-5-5', baseline_ai_credits: 0.123456,
         ai_credits_total: 0.08,
         ai_credits_pricing_catalog_id: 'github/gh-aw/model-pricing',
         ai_credits_pricing_catalog_version: 'sha256:test-ws-catalog',
@@ -769,6 +783,38 @@ describe('token-usage JSONL record schema field', () => {
       expect(validateTokenUsageRecord(parsed)).toBe(true);
       done();
     }, 20);
+  });
+
+  test.each([
+    ['response.completed', 'b', { input_tokens: 5, output_tokens: 2 }, false],
+    ['response.incomplete', 'b', { input_tokens: 5 }, false],
+    ['response.created', 'b', undefined, false],
+    ['response.done', 'a', { input_tokens: 10, output_tokens: 4 }, true],
+    ['response.completed', undefined, { input_tokens: 5, output_tokens: 2 }, false],
+  ])('prices only single-response WebSocket rollups: %s (%s)', (type, id, usage, priced) => {
+    const socket = new EventEmitter();
+    const requestId = `multiple-${type}`;
+    const onUsage = jest.fn(() => ({
+      ai_credits_this_response: 0.02, baseline_model: 'gpt-6.1-sol', baseline_ai_credits: 0.03,
+    }));
+    trackWebSocketTokenUsage(socket, { requestId, provider: 'openai', path: '/responses', startTime: Date.now(), onUsage });
+    socket.emit('data', buildHttpUpgradeHeader());
+    socket.emit('data', buildFrame(JSON.stringify({ type: 'response.created', response: { id: 'a' } })));
+    socket.emit('data', buildFrame(JSON.stringify({
+      type: 'response.completed', response: { id: 'a', usage: { input_tokens: 10, output_tokens: 4 } },
+    })));
+    socket.emit('data', buildFrame(JSON.stringify({ type, response: { id, usage } })));
+    socket.emit('close');
+    expect(onUsage).toHaveBeenCalledTimes(1);
+    const records = mockStream.writtenRecords.filter(r => r.request_id === requestId && r.event === 'token_usage');
+    expect(records).toHaveLength(1);
+    expect(records[0].ai_credits_this_response).toBe(0.02);
+    if (priced) {
+      expect(records[0]).toMatchObject({ baseline_model: 'gpt-6.1-sol', baseline_ai_credits: 0.03 });
+    } else {
+      expect(records[0]).not.toHaveProperty('baseline_model');
+      expect(records[0]).not.toHaveProperty('baseline_ai_credits');
+    }
   });
 
   test('trackWebSocketTokenUsage path omits optional budget fields when onUsage returns undefined', (done) => {

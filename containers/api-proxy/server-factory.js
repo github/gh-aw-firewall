@@ -267,6 +267,7 @@ function createProviderServer(adapter, deps) {
       return;
     }
 
+    deps.captureBaseline?.(req);
     if (catalogueReady) await catalogueReady;
     if (req.destroyed) return;
     attachCaller(req, adapter);
@@ -300,6 +301,7 @@ function createProviderServer(adapter, deps) {
 
   server.on('upgrade', async (req, socket, head) => {
     pinRequestEligibility(req);
+    deps.captureBaseline?.(req, true);
     if (catalogueReady) await catalogueReady;
     if (socket.destroyed) return;
     attachCaller(req, adapter);

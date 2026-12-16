@@ -48,7 +48,7 @@ function setupTokenTracking(proxyRes, body, {
       const budgetResult = computeTokenBudgetUsage({
         logRequest, requestId, provider, purpose, catalogue: req.awfCatalogue,
         runtimeCatalog: req.awfRuntimePricing, endpoint, upstreamPath,
-        githubCopilotBackend,
+        githubCopilotBackend, baseline: req.awfBaseline,
       }, normalizedUsage, model);
       otel.setBudgetAttributes(span, budgetResult);
       return budgetResult;

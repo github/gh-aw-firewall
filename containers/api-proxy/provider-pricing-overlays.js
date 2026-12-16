@@ -44,11 +44,14 @@ function normalizeCostRates(cost) {
   });
 }
 
-function normalizeCost(cost) {
+function normalizeCost(cost, verifiedOnly) {
   const defaultTier = normalizeCostRates(cost);
   if (!defaultTier) return null;
-  const defaultMetadata = cost.cache_write === undefined
-    ? { unavailableComponents: ['cacheWrite'] } : {};
+  const unavailableComponents = [];
+  // The inferred 10% cache-read rate is valid for existing accounting, not verified comparisons.
+  if (verifiedOnly && cost.cache_read === undefined) unavailableComponents.push('cachedInput');
+  if (cost.cache_write === undefined) unavailableComponents.push('cacheWrite');
+  const defaultMetadata = unavailableComponents.length ? { unavailableComponents } : {};
   if (!Object.hasOwn(cost, 'long_context')) return { default: defaultTier, defaultMetadata };
 
   const rawLongContext = cost.long_context;
@@ -113,7 +116,7 @@ function getProviderPricingFact(provider, model, options = {}) {
       if (configuredCanonical === canonical) break;
     }
   }
-  const normalized = normalizeCost(match?.entry?.cost);
+  const normalized = normalizeCost(match?.entry?.cost, options.verifiedOnly);
   if (!normalized) return null;
   return {
     source: 'operator', ...normalized, threshold: normalized.longContext?.threshold,
