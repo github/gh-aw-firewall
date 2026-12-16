@@ -109,8 +109,15 @@ with socket.create_connection(proxy, timeout=10) as sock:
 PY
 status=$?
 if [ "$status" -ne 0 ]; then exit "$status"; fi
-curl -fsS --max-time 20 http://nodejs.org/ > /dev/null &&
-curl -fsS --max-time 20 https://nodejs.org/ > /dev/null`,
+# Use the same explicit proxy path as the CONNECT check.
+status=0
+for scheme in http https; do
+  curl -fsS --max-time 20 --noproxy '' --proxy "$HTTP_PROXY" "$scheme://nodejs.org/" > /dev/null || {
+    echo "$scheme request through Squid failed" >&2
+    status=1
+  }
+done
+exit "$status"`,
         {
           allowDomains: ['nodejs.org'],
           skipPull: true,
