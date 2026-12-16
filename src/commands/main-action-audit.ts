@@ -93,7 +93,7 @@ export function persistConfigAuditArtifact(
           return target ? [target] : [];
         });
       }
-      const runnerBackedMounts = config.volumeMounts?.filter((_, index) => {
+      const runnerBackedMounts = localCustomMounts.filter((_, index) => {
         const mount = customMounts[index];
         if (!retained.has(mount)) return false;
         const target = mount.split(':')[1];
