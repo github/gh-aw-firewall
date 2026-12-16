@@ -72,10 +72,7 @@ Use the GitHub MCP tools to list commits on the default branch (`main`) since
 the starting point. Filter to commits that modify any of the source files listed
 in the mapping table above.
 
-If no relevant commits are found, write the current HEAD SHA to
-`/tmp/gh-aw/repo-memory/default/schema-sync-state.json` and directly invoke the
-`safeoutputs.noop` MCP tool with a concise summary. Do not simulate this safe
-output with `bash`, `printf`, or a final text response.
+If no relevant commits are found, skip to step 5 to save state and finish with a noop.
 
 ### 3. Analyze changes
 
@@ -95,24 +92,29 @@ Use the `edit` tool to update the affected schema/spec files. Follow these rules
 - **schemas/README.md**: Only update if the schema structure or versioning approach changed.
 - **Do NOT bump `$id` URLs** — those are updated at release time only.
 
-### 5. Create a PR (if changes were made)
-
-If any files were updated, use the `create-pull-request` safe output with:
-- Title: `"docs: sync schemas and specs with source changes"`
-- Body: A summary of what changed and which commits triggered the update.
-- Branch: `docs/schema-sync-<date>` where date is `YYYY-MM-DD`
-
-If no schema/spec updates are needed (source changes didn't affect the contract),
-directly invoke the `safeoutputs.noop` MCP tool with a concise summary. Do not
-simulate this safe output with `bash`, `printf`, or a final text response.
-
-### 6. Save state
+### 5. Save state
 
 Write the HEAD commit SHA to `/tmp/gh-aw/repo-memory/default/schema-sync-state.json`
 using filesystem-safe timestamp format `YYYY-MM-DD-HH-MM-SS` (no colons, no `T`, no `Z`):
 ```json
 { "last_commit_sha": "<HEAD SHA>", "updated": "YYYY-MM-DD-HH-MM-SS" }
 ```
+
+### 6. Choose exactly one terminal safe output
+
+If you updated schema/spec files, directly invoke `safeoutputs.create_pull_request` with:
+- Title: `"docs: sync schemas and specs with source changes"`
+- Body: A summary of what changed and which commits triggered the update.
+- Branch: `docs/schema-sync-<date>` where date is `YYYY-MM-DD`
+
+If there were no relevant commits or no schema/spec updates were needed,
+directly invoke the `safeoutputs.noop` MCP tool with a concise summary. Do not
+simulate this safe output with `bash`, `printf`, or a final text response.
+
+After either success call, stop immediately. Do not send another safe output.
+Use `safeoutputs.report_incomplete` only for a genuine blocker that prevents
+completion. Never call it as a placeholder, in parallel with a success call,
+or to confirm success.
 
 ## Important Notes
 
