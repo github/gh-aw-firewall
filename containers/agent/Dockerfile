@@ -41,6 +41,10 @@ RUN apk add --no-cache curl \
     && /tmp/cli-${GH_VERSION}/bin/gh --version
 
 FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS default-base
+RUN set -eux; \
+    source=/etc/apt/sources.list.d/ubuntu.sources; \
+    test -f "$source"; \
+    sed -i -e '/^By-Hash:/d' -e '/^Types:/a By-Hash: force' "$source"
 
 # Chroot libraries must target the oldest supported runner, not BASE_IMAGE.
 # Never bundle libc or its loader: those belong to the runner's runtime.

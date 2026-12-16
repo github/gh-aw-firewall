@@ -9,6 +9,10 @@ FROM ${BUILD_TOOLS_IMAGE} AS build-tools
 FROM ${ENCLAVE_AGENT_IMAGE} AS copilot-runtime
 
 FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS guest-base
+RUN set -eux; \
+    source=/etc/apt/sources.list.d/ubuntu.sources; \
+    test -f "$source"; \
+    sed -i -e '/^By-Hash:/d' -e '/^Types:/a By-Hash: force' "$source"
 RUN apt-get -o Acquire::Retries=3 -o Acquire::By-Hash=force -o APT::Update::Error-Mode=any update \
     && apt-get install -y --no-install-recommends \
       ca-certificates python3 bash coreutils findutils grep sed gawk \

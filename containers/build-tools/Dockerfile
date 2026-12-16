@@ -63,6 +63,12 @@ FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5
 LABEL org.opencontainers.image.source="https://github.com/github/gh-aw-firewall"
 LABEL org.opencontainers.image.description="Build-tools sysroot for ARC/DinD agent containers"
 
+# The source's By-Hash field can override Acquire::By-Hash on the command line.
+RUN set -eux; \
+    source=/etc/apt/sources.list.d/ubuntu.sources; \
+    test -f "$source"; \
+    sed -i -e '/^By-Hash:/d' -e '/^Types:/a By-Hash: force' "$source"
+
 # Install build essentials and system libraries.
 # This mirrors the packages available on GitHub-hosted runner VMs
 # (see actions/runner-images toolset-2204.json) minus language runtimes.

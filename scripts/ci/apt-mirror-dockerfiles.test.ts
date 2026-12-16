@@ -13,6 +13,10 @@ const instructions = (source: string) => source
 describe.each(['build-tools', 'agent'])('%s standard Ubuntu mirrors', image => {
   const dockerfile = read(image);
 
+  it('forces by-hash in the Ubuntu deb822 source stanza', () => {
+    expect(dockerfile).toContain("sed -i -e '/^By-Hash:/d' -e '/^Types:/a By-Hash: force'");
+  });
+
   it('retains the base image archive/security sources instead of DNS-only Azure selection', () => {
     expect(dockerfile).not.toContain('azure.archive.ubuntu.com');
     expect(dockerfile).not.toContain('getent hosts');
@@ -33,6 +37,7 @@ describe.each(['build-tools', 'agent'])('%s standard Ubuntu mirrors', image => {
 
 it('forces immutable by-hash indexes for every Cloud Hypervisor guest Ubuntu update', () => {
   const dockerfile = read('cloud-hypervisor');
+  expect(dockerfile).toContain("sed -i -e '/^By-Hash:/d' -e '/^Types:/a By-Hash: force'");
   const updates = dockerfile.match(/apt-get [^;]*?\bupdate/g) ?? [];
   expect(updates).toHaveLength(3);
   for (const command of updates) {
