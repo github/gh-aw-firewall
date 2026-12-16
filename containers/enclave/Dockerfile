@@ -5,10 +5,13 @@ ARG BUILD_TOOLS_IMAGE=awf-build-tools
 FROM python:3.15.2-alpine3.24@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd AS enclave-script
 LABEL io.github.awf.enclave.role="script"
 
-# Alpine 3.24 now ships the fixed SQLite release; accept newer stable revisions.
+# Grype still flags the stable SQLite package. Require the fixed upstream
+# release from Edge without pinning a rolling repository's package revision.
 RUN apk upgrade --no-cache \
-    && apk add --no-cache "sqlite-libs>=3.54.1" \
-    && python3 -c 'import json, pathlib, sqlite3, sys; sys.exit(0 if sqlite3.sqlite_version_info >= (3, 54, 1) else f"SQLite {sqlite3.sqlite_version} is below 3.54.1")' \
+    && apk add --no-cache \
+         --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main \
+         "sqlite-libs>=3.55.0" \
+    && python3 -c 'import json, pathlib, sqlite3, sys; sys.exit(0 if sqlite3.sqlite_version_info >= (3, 55, 0) else f"SQLite {sqlite3.sqlite_version} is below 3.55.0")' \
     && test -x /usr/local/bin/python3 \
     && ln -s /usr/local/bin/python3 /usr/bin/python3 \
     && ! command -v sqlite3
