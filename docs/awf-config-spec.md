@@ -94,7 +94,7 @@ following top-level properties. All are OPTIONAL:
 | `logging` | object | Logging and diagnostics |
 | `rateLimiting` | object | Egress rate limiting |
 | `platform` | object | GitHub platform deployment type declaration |
-| `enclaves` | array | Repository executors or a standalone HTTP server (see §14) |
+| `enclaves` | array | Repository executors, a standalone HTTP server, or a Testcontainers broker (see §14) |
 | `enclaveDebugPublic` | boolean | Runtime-neutral public-only enclave diagnostic retention; defaults on only for eligible, positively verified scopes (see [public enclave debugging](cloud-hypervisor-foundation.md#public-fixture-enclave-debugging)) |
 
 Property-level constraints, types, and descriptions are defined
@@ -471,6 +471,15 @@ points, configured limit, and remaining budget.
 - `enclaves[].server.runtime` → *(config-only; no CLI equivalent; must match the primary sandbox backend, see §14.1b)*
 - `enclaves[].server.receipts` → *(config-only; no CLI equivalent, see §14.1b)*
 - `enclaves[].server.limits` → *(config-only; no CLI equivalent; keys `memory_limit`, `cpu_limit`, `pids_limit`, `tmpfs_limit`, `max_requests`, `max_request_bytes`, `max_response_bytes`, `requests_per_second`, `request_timeout_ms`, see §14.1b)*
+- `enclaves[].testcontainers` → *(config-only; no CLI equivalent; on-demand Testcontainers broker enclave, must be the only `enclaves` entry, see §14)*
+- `enclaves[].testcontainers.runtime` → *(config-only; no CLI equivalent; only `docker` (default) is implemented; `cloud-hypervisor` is accepted by the schema but rejected at preflight, see §14)*
+- `enclaves[].testcontainers.allowed_registries` → *(config-only; no CLI equivalent; registries permitted for image pulls, see §14)*
+- `enclaves[].testcontainers.allowed_images` → *(config-only; no CLI equivalent; image allowlist patterns, see §14)*
+- `enclaves[].testcontainers.network` → *(config-only; no CLI equivalent; only `internal`, see §14)*
+- `enclaves[].testcontainers.ryuk` → *(config-only; no CLI equivalent; `scoped-broker` (default) or `disabled`, see §14)*
+- `enclaves[].testcontainers.workspace_mounts` → *(config-only; no CLI equivalent; `none`, `readonly` (default), or `readwrite`, see §14)*
+- `enclaves[].testcontainers.receipts` → *(config-only; no CLI equivalent, see §14)*
+- `enclaves[].testcontainers.limits` → *(config-only; no CLI equivalent; keys `max_containers`, `max_total_containers`, `memory_limit`, `total_memory_limit`, `cpu_limit`, `pids_limit`, `tmpfs_limit`, `max_ports`, `pull_timeout`, see §14)*
 
 When `container.dockerHostPathPrefix` points at a daemon-visible shared `/tmp` path, the implementation stages the invoking CLI binary together with `/etc/passwd`, `/etc/group`, and the generated chroot `/etc/hosts` under that shared path so chroot mode can bootstrap on split-filesystem ARC/DinD hosts.
 
@@ -3593,7 +3602,7 @@ Each record follows the `blocked-request-diag/v<version>` schema:
 
 ## 14. Unified Enclaves
 
-The optional top-level `enclaves` array selects either repository execution or a standalone HTTP server (§14.1b). Both use one AWF-owned `enclave-mcp-server` behind compiler-launched `gh-aw-mcpg`. Static repository entries declare a `script` or `agent` executor, a non-empty `repos` list, and entry-level controls including `timeout`, `runtime`, `image`, resource limits, and disclosure limits. AWF stages immutable repository seeds on the host and maintains one shared per-repository ledger for the run.
+The optional top-level `enclaves` array selects either repository execution, a standalone HTTP server (§14.1b), or an on-demand Testcontainers broker (`enclaves[].testcontainers`, which must be the only entry). Repository and server entries use one AWF-owned `enclave-mcp-server` behind compiler-launched `gh-aw-mcpg`. Static repository entries declare a `script` or `agent` executor, a non-empty `repos` list, and entry-level controls including `timeout`, `runtime`, `image`, resource limits, and disclosure limits. AWF stages immutable repository seeds on the host and maintains one shared per-repository ledger for the run.
 
 Dynamic repository-policy entries (`dynamic` in place of `repos` on an `agent`
 entry, per `docs/adr/0001-agent-enclaves.md`) select one canonical repository at

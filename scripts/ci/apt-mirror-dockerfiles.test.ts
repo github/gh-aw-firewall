@@ -13,20 +13,45 @@ const instructions = (source: string) => source
 describe.each(['build-tools', 'agent'])('%s standard Ubuntu mirrors', image => {
   const dockerfile = read(image);
 
+  it('retries complete index updates after mirror synchronization failures', () => {
+    expect(dockerfile).toContain('for attempt in 1 2 3');
+    expect(dockerfile).toContain('sleep 5');
+  });
+
+  it('forces by-hash in the Ubuntu deb822 source stanza', () => {
+    expect(dockerfile).toContain("sed -i -e '/^By-Hash:/d' -e '/^Types:/a By-Hash: force'");
+  });
+
   it('retains the base image archive/security sources instead of DNS-only Azure selection', () => {
     expect(dockerfile).not.toContain('azure.archive.ubuntu.com');
     expect(dockerfile).not.toContain('getent hosts');
     expect(dockerfile).not.toMatch(/sed .*sources|force_archive_mirror/);
   });
 
-  it('retries fetches and rejects incomplete package indexes in every Ubuntu stage', () => {
+  it('prefers by-hash XZ indexes, retries fetches and rejects incomplete indexes in every Ubuntu stage', () => {
     const updates = dockerfile.match(/apt-get [^;]*?\bupdate/g) ?? [];
     expect(updates).toHaveLength(image === 'agent' ? 3 : 1);
     for (const command of updates) {
       expect(command).toContain('Acquire::Retries=3');
+      expect(command).toContain('Acquire::By-Hash=force');
+      expect(command).toContain('Acquire::CompressionTypes::Order=xz');
       expect(command).toContain('APT::Update::Error-Mode=any');
     }
   });
+});
+
+it('forces immutable by-hash indexes for every Cloud Hypervisor guest Ubuntu update', () => {
+  const dockerfile = read('cloud-hypervisor');
+  expect(dockerfile).toContain("sed -i -e '/^By-Hash:/d' -e '/^Types:/a By-Hash: force'");
+  expect(dockerfile).toContain('for attempt in 1 2 3');
+  expect(dockerfile).toContain('sleep 5');
+  const updates = dockerfile.match(/apt-get [^;]*?\bupdate/g) ?? [];
+  expect(updates).toHaveLength(3);
+  for (const command of updates) {
+    expect(command).toContain('Acquire::Retries=3');
+    expect(command).toContain('Acquire::By-Hash=force');
+    expect(command).toContain('APT::Update::Error-Mode=any');
+  }
 });
 
 const agentInstructions = instructions(read('agent'));
@@ -69,12 +94,20 @@ describe.each(cases)('$stage apt failure handling', ({ instruction, stop, packag
       expect(instruction.indexOf(stop)).toBeGreaterThan(0);
       const script = instruction.slice('RUN '.length, instruction.indexOf(stop));
       const result = spawnSync('bash', ['-eu', '-c', `
+UPDATE_ATTEMPTS=0
 apt-get() {
   printf 'apt-get %s\\n' "$*"
+  case " $* " in
+    *" update "*)
+      UPDATE_ATTEMPTS=$((UPDATE_ATTEMPTS + 1))
+      if [ "$FAILURE" = update ] && [ "$UPDATE_ATTEMPTS" -le "\${UPDATE_FAILS:-99}" ]; then return 100; fi
+      ;;
+  esac
   case " $* " in
     *" $FAILURE "*) return 100 ;;
   esac
 }
+sleep() { :; }
 cat() { printf 'libasound2 libudev1\\n'; }
 apt-cache() { return 100; }
 ${script} printf 'apt-complete\\n'
@@ -84,7 +117,7 @@ ${script} printf 'apt-complete\\n'
         env: { PATH: process.env.PATH, FAILURE: failure },
       });
       expect(result.error).toBeUndefined();
-      expect(result.status).toBe(failure === 'success' ? 0 : 100);
+      expect(result.status).toBe(failure === 'success' ? 0 : failure === 'update' ? 1 : 100);
       expect(result.stdout).toContain('APT::Update::Error-Mode=any update');
       expect(result.stdout.includes('apt-complete')).toBe(failure === 'success');
       if (failure === 'success') {
@@ -94,4 +127,34 @@ ${script} printf 'apt-complete\\n'
       }
     },
   );
+
+  it('recovers when the first index update hits a transient mirror mismatch', () => {
+    const result = spawnSync('bash', ['-eu', '-c', `
+UPDATE_ATTEMPTS=0
+apt-get() {
+  printf 'apt-get %s\\n' "$*"
+  case " $* " in
+    *" update "*)
+      UPDATE_ATTEMPTS=$((UPDATE_ATTEMPTS + 1))
+      if [ "$UPDATE_ATTEMPTS" -le "$UPDATE_FAILS" ]; then return 100; fi
+      ;;
+    *" install "*|*" upgrade "*)
+      return 0
+      ;;
+  esac
+}
+sleep() { :; }
+cat() { printf 'libasound2 libudev1\\n'; }
+apt-cache() { return 100; }
+${instruction.slice('RUN '.length, instruction.indexOf(stop))} printf 'apt-complete\\n'
+`], {
+      encoding: 'utf8',
+      timeout: 5000,
+      env: { PATH: process.env.PATH, UPDATE_FAILS: '1' },
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(result.stdout.match(/apt-get .* update/g)).toHaveLength(2);
+    expect(result.stdout).toContain('apt-complete');
+  });
 });
