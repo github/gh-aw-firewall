@@ -45,6 +45,18 @@ describe('agent Chromium configuration', () => {
     expect(privateDirectories[0]).not.toBe(privateDirectories[1]);
   });
 
+  it('runs the command without a Chrome override when private /tmp is unwritable', () => {
+    const result = spawnSync('/bin/bash', ['-ec', [
+      'source containers/agent/lib/agent-config.sh',
+      'unset CHROME_CONFIG_HOME',
+      'mktemp() { return 1; }',
+      'configure_chromium_config || exit 1',
+      'printf "started:%s" "${CHROME_CONFIG_HOME-unset}"',
+    ].join('\n')], { cwd: path.resolve(__dirname, '..'), encoding: 'utf8' });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe('started:unset');
+  });
+
   it('preserves explicit Chrome configuration, including spaces and shell metacharacters', () => {
     const root = path.join(directory, 'chrome $state;data');
     const result = configure({ CHROME_CONFIG_HOME: root, XDG_CONFIG_HOME: '/nonexistent/xdg' });
