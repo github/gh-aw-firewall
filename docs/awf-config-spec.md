@@ -472,7 +472,7 @@ points, configured limit, and remaining budget.
 - `enclaves[].server.receipts` → *(config-only; no CLI equivalent, see §14.1b)*
 - `enclaves[].server.limits` → *(config-only; no CLI equivalent; keys `memory_limit`, `cpu_limit`, `pids_limit`, `tmpfs_limit`, `max_requests`, `max_request_bytes`, `max_response_bytes`, `requests_per_second`, `request_timeout_ms`, see §14.1b)*
 - `enclaves[].testcontainers` → *(config-only; no CLI equivalent; on-demand Testcontainers broker enclave, must be the only `enclaves` entry, see §14)*
-- `enclaves[].testcontainers.runtime` → *(config-only; no CLI equivalent; `docker` (default) or `cloud-hypervisor`, see §14)*
+- `enclaves[].testcontainers.runtime` → *(config-only; no CLI equivalent; only `docker` (default) is implemented; `cloud-hypervisor` is accepted by the schema but rejected at preflight, see §14)*
 - `enclaves[].testcontainers.allowed_registries` → *(config-only; no CLI equivalent; registries permitted for image pulls, see §14)*
 - `enclaves[].testcontainers.allowed_images` → *(config-only; no CLI equivalent; image allowlist patterns, see §14)*
 - `enclaves[].testcontainers.network` → *(config-only; no CLI equivalent; only `internal`, see §14)*
