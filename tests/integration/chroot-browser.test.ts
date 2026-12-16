@@ -30,7 +30,7 @@ describe('Browser launch with chroot-staged libraries', () => {
       touch "$CHROME_CONFIG_HOME/write-probe"
       rm "$CHROME_CONFIG_HOME/write-probe"
       if touch "$HOME/.config/write-probe" 2>/dev/null; then exit 1; fi
-      if mkdir -p "$HOME/.config/composer/vendor/bin" 2>/dev/null; then exit 1; fi
+      if mkdir "$HOME/.config/composer" 2>/dev/null; then exit 1; fi
       ${maskAudioLibraryPath ? 'test -n "${LD_LIBRARY_PATH:-}"' : ''}
       getconf GNU_LIBC_VERSION
       gio version
@@ -42,7 +42,9 @@ describe('Browser launch with chroot-staged libraries', () => {
       skipPull: true,
       logLevel: 'debug',
       timeout: 120000,
-      env: { PATH: `${configHome}/composer/vendor/bin:${process.env.PATH}` },
+      // Protect a missing direct child so AWF cannot reserve an intermediate
+      // directory and leave the rest of the config bind writable.
+      env: { PATH: `${configHome}/composer:${process.env.PATH}` },
       cliEnv: { CHROME_CONFIG_HOME: '' },
       // Mask the payload's /usr path while leaving the runner's /lib alias
       // available; fallback staging must not replace that native library.
@@ -58,6 +60,6 @@ describe('Browser launch with chroot-staged libraries', () => {
     expect(result.stdout).toMatch(/libasound\.so\.2 => \/(?:usr\/)?lib\//);
     expect(result.stdout).toMatch(/libc\.so\.6 => \/(?:usr\/)?lib\//);
     expect(result.stdout).toContain('<title>awf-browser-abi</title>');
-    expect(result.stderr).toMatch(/Protecting host executable path .*composer\/vendor\/bin.*read-only/);
+    expect(result.stderr).toMatch(/Protecting host executable path .*\/composer makes bind .*read-only/);
   }, 180000);
 });

@@ -121,7 +121,7 @@ diagnostic rather than silently falling back. For example, use
 mount access. Host executable/install paths remain read-only, including a
 covering home `.config` bind when a protected child cannot be mounted safely.
 Other tools needing writable sibling state must use their own narrowly scoped
-runtime-state settings; the read-only covering-bind fallback is not relaxed.
+runtime-state settings if AWF cannot [reserve the protected subtree](filesystem-sharing-contract.md).
 This entrypoint default does not establish support for sbx, NVX, or Cloud
 Hypervisor browser configuration.
 

@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -5,6 +6,7 @@ import { getAgentHostPath, TRUSTED_HOST_PATH } from '../../host-path';
 import { readGitHubPathEntries } from '../../github-env';
 import { LocalSourceResolver, parseMount } from './mount-topology';
 import { logger } from '../../logger';
+import { openArtifactDirectory, resolveArtifactOwner } from '../../resolved-config-artifact';
 import { executableAliases } from './executable-aliases';
 
 function within(root: string, candidate: string): boolean {
@@ -143,16 +145,41 @@ export function hostExecutableRoots(homes: string[], projectRoot: string): strin
   return [...new Set([...roots, ...canonicalRoots, ...links])];
 }
 
+function reserveExecutableParent(source: string, child: string): boolean {
+  try {
+    const fd = openArtifactDirectory(source);
+    try {
+      // Anchor creation to the bind and create as its owner, never chown a
+      // path another process could have substituted after mkdir.
+      const { uid, gid } = fs.fstatSync(fd);
+      if (uid !== resolveArtifactOwner().uid) return false;
+      execFileSync('/bin/mkdir', ['-m', '700', '--', child], {
+        cwd: `/proc/self/fd/${fd}`,
+        ...(process.getuid?.() === 0 ? { uid, gid } : {}),
+        env: {},
+        stdio: 'ignore',
+      });
+      return fs.lstatSync(`/proc/self/fd/${fd}/${child}`).isDirectory();
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Protect every source alias, not just its usual /host destination. Mount the
  * first child read-only so a writable ancestor cannot rename an install parent
- * and replace it. A missing or symlinked child instead makes the whole bind ro.
+ * and replace it. Only intermediate children are known to be directories.
  */
 export function protectHostExecutables(
   volumes: string[],
   protectedRoots: string[],
   resolveSource: LocalSourceResolver,
+  reservationExcludedRoots: string[] = [],
 ): string[] {
+  const excludedRoots = reservationExcludedRoots.map(root => realPath(path.resolve(root)));
   const resolvedRoots = [...new Set(protectedRoots.flatMap(root => {
     const lexical = path.resolve(root);
     return [lexical, realPath(lexical, true)];
@@ -188,15 +215,17 @@ export function protectHostExecutables(
     }
     for (const [child, root] of children) {
       const localChild = path.join(localSource, child);
-      let stat: fs.Stats;
+      let safeChild: boolean;
       try {
-        stat = fs.lstatSync(localChild);
+        safeChild = !fs.lstatSync(localChild).isSymbolicLink();
       } catch (error) {
-        if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
-        logger.warn(`Protecting host executable path ${root} makes bind ${mount.source}:${mount.target} read-only; sibling tool data may no longer be writable.`);
-        return `${mount.source}:${mount.target}:ro`;
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
+        safeChild = code === 'ENOENT' && root !== path.join(source, child) &&
+          !excludedRoots.some(excluded => within(excluded, path.join(source, child))) &&
+          reserveExecutableParent(source, child);
       }
-      if (stat.isSymbolicLink()) {
+      if (!safeChild) {
         logger.warn(`Protecting host executable path ${root} makes bind ${mount.source}:${mount.target} read-only; sibling tool data may no longer be writable.`);
         return `${mount.source}:${mount.target}:ro`;
       }
