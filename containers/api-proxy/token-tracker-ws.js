@@ -19,6 +19,7 @@ const {
   auditTrack,
 } = require('./token-persistence');
 const { warnCacheReadRollupMismatch, mergeBudgetFields } = require('./token-tracker-shared');
+const { hasCompleteModelUsage } = require('./token-usage-extraction');
 
 /**
  * Parse WebSocket frames from a buffer (server→client direction, unmasked).
@@ -270,7 +271,7 @@ function trackWebSocketTokenUsage(upstreamSocket, opts) {
     });
 
     // Include AI credit budget fields when computed
-    mergeBudgetFields(record, budgetResult);
+    mergeBudgetFields(record, budgetResult, hasCompleteModelUsage(streamingUsage));
 
     writeTokenUsage(record);
 

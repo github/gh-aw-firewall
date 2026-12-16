@@ -1,5 +1,6 @@
 const {
   applyAiCreditsUsage,
+  estimateBaselineCredits,
   getAiCreditsReflectState,
   getAiCreditsBlockState,
   resetAiCreditsGuardForTests,
@@ -206,6 +207,8 @@ describe('AI credit time-bound promotions', () => {
       [Date.parse(endsAt) + 1, 1.27, false],
     ])('uses inclusive start and exclusive expiry at %s', (time, total, applied) => {
       installPromotion();
+      expect(estimateBaselineCredits(tokens, 'promotion-model', PROVIDER_COPILOT,
+        { catalogue: null, now: () => time })).toBe(total);
       expect(chargePromotion(time)).toMatchObject({
         aiCreditsThisResponse: total, pricingPromotion: { active: applied, applied },
       });
@@ -214,6 +217,8 @@ describe('AI credit time-bound promotions', () => {
     it.each([[0, 1.27, false], [100, 0, true], [12.5, 1.11125, true]])(
       'accounts exactly for a %s percent discount', (percent, total, applied) => {
         installPromotion({ percent });
+        expect(estimateBaselineCredits(tokens, 'promotion-model', PROVIDER_COPILOT,
+          { catalogue: null, now: () => activeTime })).toBe(total);
         const usage = chargePromotion();
         expect(usage.aiCreditsThisResponse).toBe(total);
         expect(usage.pricingPromotion.applied).toBe(applied);

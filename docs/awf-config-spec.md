@@ -2067,6 +2067,19 @@ optional fields:
 
 These fields are only present when AI-credit accounting is active.
 
+When a caller [registers a baseline model](./api-proxy-sidecar.md#baseline-pricing-post-baseline-pricing),
+the same record MAY also include the following pair:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `baseline_model` | string | Concrete comparison model on the record's provider |
+| `baseline_ai_credits` | number | Estimated cost of this response's observed usage on that model, rounded to six decimal places |
+
+The proxy MUST omit both fields for routing classifier calls, other providers,
+incomplete usage, or missing or unverified model prices. Zero is a valid priced
+estimate. The estimate MUST NOT contribute to actual or cumulative credits,
+budget enforcement, steering, or model selection.
+
 ## 11. Max-Runs Enforcement
 
 *This section is normative.*

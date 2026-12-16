@@ -19,7 +19,7 @@ describe('standalone management modules', () => {
     expect(Object.keys(management).sort()).toEqual(['buildRoutingModelMetadata', 'createManagementHandlers']);
     expect(management.buildRoutingModelMetadata).toBe(buildRoutingModelMetadata);
     expect(Object.keys(management.createManagementHandlers({})).sort()).toEqual([
-      'handleManagementEndpoint', 'healthResponse', 'reflectEndpoints',
+      'captureBaseline', 'handleManagementEndpoint', 'healthResponse', 'reflectEndpoints',
     ]);
   });
 
@@ -87,7 +87,59 @@ describe('standalone management modules', () => {
         supported_reasoning_efforts: null, supported_endpoints: ['responses'],
       }],
     });
-    expect(reflection).toMatchObject({ time_steering: null, routing: null, model_aliases: null });
+    expect(reflection).toMatchObject({ time_steering: null, routing: null, model_aliases: null, baseline_pricing: true });
+  });
+
+  it.each([
+    ['copilot', 'gpt-6.2-sol', '/chat/completions'],
+    ['openai', 'gpt-6.1-sol', '/v1/responses?stream=true'],
+    ['anthropic', 'claude-sonnet-5-5', '/messages'],
+  ])('registers one live %s baseline without changing the selected model', async (provider, model, url) => {
+    const selection = Object.freeze({ provider, model: 'routed' });
+    const handlers = management.createManagementHandlers({
+      getRoutingState: () => ({ status: 'selected', selection }),
+      getCachedModels: () => ({ [provider]: [model, 'routed', 'denied', 'auto'], other: [model] }),
+      modelPolicy: { disallowedModels: ['denied'] },
+    });
+    async function post(body) {
+      const req = Object.assign(new PassThrough(), { method: 'POST', url: '/baseline-pricing' });
+      const res = response();
+      const finished = new Promise(resolve => res.end.mockImplementation(resolve));
+      expect(handlers.handleManagementEndpoint(req, res)).toBe(true);
+      req.end(JSON.stringify(body));
+      await finished;
+      return res.writeHead.mock.calls[0][0];
+    }
+
+    handlers.captureBaseline({ method: 'GET', url: '/models' });
+    handlers.captureBaseline({ method: 'POST', url, awfRequestContext: { purpose: 'routing_classification' } });
+    for (const body of [{ provider, model, cost: 0 }, { provider, model, input_tokens: 1 },
+      { provider: 'other', model }, { provider, model: 'absent' }, { provider, model: 'denied' },
+      { provider, model: 'auto' }]) {
+      expect(await post(body)).toBe(400);
+    }
+    expect(await post({ provider, model })).toBe(204);
+    expect(await post({ provider, model: 'routed' })).toBe(409);
+    const req = { method: 'POST', url };
+    handlers.captureBaseline(req);
+    expect(req.awfBaseline).toEqual({ provider, model });
+    expect(await post({ provider, model })).toBe(409);
+  });
+
+  it.each([false, true])('closes registration before an in-flight request completes (upgrade=%s)', async upgrade => {
+    const handlers = management.createManagementHandlers({
+      getRoutingState: () => ({ selection: { provider: 'openai' } }),
+      getCachedModels: () => ({ openai: ['gpt-6.1-sol'] }),
+    });
+    const req = Object.assign(new PassThrough(), { method: 'POST', url: '/baseline-pricing' });
+    const res = response();
+    const finished = new Promise(resolve => res.end.mockImplementation(resolve));
+    handlers.handleManagementEndpoint(req, res);
+    req.write('{"provider":"openai",');
+    handlers.captureBaseline({ method: upgrade ? 'GET' : 'POST', url: '/responses' }, upgrade);
+    req.end('"model":"gpt-6.1-sol"}');
+    await finished;
+    expect(res.writeHead).toHaveBeenCalledWith(409, expect.any(Object));
   });
 
   it('selects with only selection dependencies', async () => {

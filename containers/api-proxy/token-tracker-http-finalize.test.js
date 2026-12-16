@@ -75,6 +75,10 @@ test.each([
   ['partial', { input_tokens: 10 }, true],
 ])('%s usage preserves enforcement, metrics, persistence, and span ordering', (_, usage, missing) => {
   const opts = makeOpts({ requestModel: 'request-model' });
+  opts.onUsage.mockReturnValue({
+    ai_credits_this_response: 0.1, ai_credits_total: 0.2,
+    baseline_model: 'gpt-6.1-sol', baseline_ai_credits: 0,
+  });
   finalizeHttpTracking(makeState({ streamingUsage: usage }), { statusCode: 200 }, opts);
 
   expect(opts.onUsage).toHaveBeenCalledTimes(1);
@@ -89,6 +93,13 @@ test.each([
   expectBefore(writeTokenUsage, opts.onSpanEnd);
   expect(opts.onSpanEnd).toHaveBeenCalledTimes(1);
   expect(opts.onSpanEnd).toHaveBeenCalledWith(200);
+  const record = writeTokenUsage.mock.calls[0][0];
+  if (missing) {
+    expect(record).not.toHaveProperty('baseline_model');
+    expect(record).not.toHaveProperty('baseline_ai_credits');
+  } else {
+    expect(record).toMatchObject({ baseline_model: 'gpt-6.1-sol', baseline_ai_credits: 0 });
+  }
   expect(writeTokenUsage).toHaveBeenCalledWith(expect.objectContaining({
     model: 'request-model',
     ai_credits_this_response: 0.1,

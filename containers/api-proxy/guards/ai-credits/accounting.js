@@ -40,7 +40,13 @@ function createAiCreditsAccounting({
     if (!Number.isSafeInteger(totalInputForTier)) throw new Error('pricing_invalid_token_count');
     const pricingResolution = resolveModelPricing(model, state, provider, totalInputForTier, options);
     if (!pricingResolution) return null;
-    if (options.catalogue &&
+    if (options.verifiedOnly) {
+      // An unavailable component is not the same as a verified no-charge rate.
+      // Only cacheWrite can be unavailable on an otherwise valid tariff.
+      if (pricingResolution.estimate || pricingResolution.usedFallbackPricing ||
+          (cacheWriteTokens > 0 && pricingResolution.componentSources.cacheWrite?.unavailable)) return null;
+    }
+    if (!options.quiet && options.catalogue &&
         !['operator', 'shared_catalog', 'provider', 'central_feed', 'endpoint_policy'].includes(pricingResolution.source)) {
       logRequest('info', 'central_feed_pricing_fallback', {
         provider, model: sanitizeForLog(model), revision: options.catalogue.revision,
@@ -131,6 +137,20 @@ function createAiCreditsAccounting({
     };
   }
 
+  function estimateBaselineCredits(usage, model, provider, options) {
+    try {
+      const calc = calculateAiCredits(usage, model, getState(), provider, {
+        ...options, quiet: true, verifiedOnly: true, allowMedianEstimate: false,
+      });
+      if (!calc || calc.usedFallbackPricing) return null;
+      return roundCredits(calc.totalCredits);
+    } catch {
+      // A comparison must never latch an accounting failure or lose the actual charge.
+      logRequest('warn', 'baseline_pricing_unavailable', { provider, reason: 'calculation_failed' });
+      return null;
+    }
+  }
+
   function applyAiCreditsUsage(normalizedUsage, model, provider = undefined, options = {}) {
     try {
       return applyExactAiCreditsUsage(normalizedUsage, model, provider, options);
@@ -217,7 +237,7 @@ function createAiCreditsAccounting({
     };
   }
 
-  return { calculateAiCredits, applyAiCreditsUsage };
+  return { calculateAiCredits, applyAiCreditsUsage, estimateBaselineCredits };
 }
 
 module.exports = { createAiCreditsAccounting };

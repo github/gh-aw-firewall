@@ -38,7 +38,7 @@ describe('AI credits facade state ownership', () => {
 
   it('preserves the public exports', () => {
     const functions = [
-      'applyAiCreditsUsage', 'getAiCreditsReflectState', 'getAiCreditsBlockState',
+      'applyAiCreditsUsage', 'estimateBaselineCredits', 'getAiCreditsReflectState', 'getAiCreditsBlockState',
       'buildAiCreditsLimitError', 'getPendingAiCreditSteeringWarning',
       'hasCrossedAiCreditSteeringThreshold', 'acknowledgeAiCreditSteeringWarning',
       'claimAiCreditSteeringWarning', 'checkModelPricing', 'isRecognizedDynamicSelector',

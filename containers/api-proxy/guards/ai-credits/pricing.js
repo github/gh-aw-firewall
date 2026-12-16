@@ -155,6 +155,7 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
         } : null;
       },
       configuredDefault: () => {
+        if (options.verifiedOnly) return null;
         const { defaultPricing } = getAiCreditsConfig();
         return defaultPricing ? { source: 'configured_default', default: defaultPricing } : null;
       },

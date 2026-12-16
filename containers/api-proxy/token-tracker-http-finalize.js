@@ -47,11 +47,12 @@ function notifyObserver(callback, ...args) {
  * @param {object|null} params.billingInfo
  * @param {string|null} params.initiatorSent
  * @param {object|undefined} params.budgetResult
+ * @param {boolean} params.completeUsage
  * @param {{ type: string, threshold: number }|undefined} [params.steering]
  * @param {object|null} [params.caller] - Parsed x-awf-caller (req.awfCaller)
  * @param {object|undefined} [params.modelFallback] - Ordered-fallback details when the request was served by a fallback model
  */
-function buildAndWriteTokenRecord(normalized, { requestId, provider, model, reqPath, pathSource, status, streaming, duration, responseBytes, billingInfo, initiatorSent, budgetResult, purpose, caller, steering, modelFallback, requestedEndpoint, upstreamEndpoint, isDecisionEndpoint }) {
+function buildAndWriteTokenRecord(normalized, { requestId, provider, model, reqPath, pathSource, status, streaming, duration, responseBytes, billingInfo, initiatorSent, budgetResult, completeUsage, purpose, caller, steering, modelFallback, requestedEndpoint, upstreamEndpoint, isDecisionEndpoint }) {
   const record = buildTokenUsageRecord(normalized, {
     requestId,
     provider,
@@ -78,7 +79,7 @@ function buildAndWriteTokenRecord(normalized, { requestId, provider, model, reqP
   if (modelFallback) record.model_fallback = modelFallback;
 
   // Include AI credit budget fields when computed
-  mergeBudgetFields(record, budgetResult);
+  mergeBudgetFields(record, budgetResult, completeUsage);
 
   // Write to JSONL log file
   writeTokenUsage(record);
@@ -148,7 +149,8 @@ function recordUsage(state, proxyRes, opts, usage, normalized, model, duration) 
     warnCacheReadRollupMismatch({ logRequest, diag, requestId, provider, model, observedCacheReadTokens: state.observedCacheReadTokens, normalizedCacheReadTokens: normalized.cache_read_tokens, streaming });
   }
 
-  if (!hasCompleteModelUsage(usage)) {
+  const completeUsage = hasCompleteModelUsage(usage);
+  if (!completeUsage) {
     notifyObserver(() => opts.onUsageMissing?.());
   }
   const budgetResult = typeof onUsage === 'function'
@@ -172,6 +174,7 @@ function recordUsage(state, proxyRes, opts, usage, normalized, model, duration) 
     billingInfo,
     initiatorSent,
     budgetResult,
+    completeUsage,
     purpose,
     caller,
     steering,

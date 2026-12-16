@@ -1631,6 +1631,32 @@ artifact uses this projection rather than inferring routing capabilities from
 Live `GET /models` responses are separate from these snapshots: the proxy forwards
 the upstream model list, including its full `capabilities` objects, unchanged.
 
+### Baseline pricing (`POST /baseline-pricing`)
+
+If `GET /reflect` advertises `baseline_pricing: true`, a launcher can register
+the model it would have used without routing. After main routing selects a
+provider and before the first non-classifier inference, send just the provider
+and model to the sandbox-local management port (10000):
+
+```http
+POST /baseline-pricing HTTP/1.1
+Content-Type: application/json
+
+{"provider":"copilot","model":"gpt-6.2-sol"}
+```
+
+The proxy returns `204` for an allowed, concrete ID in the selected provider's
+live inventory (`copilot`, `openai`, or `anthropic`). It rejects invalid input
+with `400` and conflicting or late choices with `409`. The choice is shared
+across connections. Registration is optional; an older proxy or a failed
+registration need not prevent launch.
+
+For example, if Copilot serves `gpt-5.6-luna`, the proxy also prices that
+response's usage on `gpt-6.2-sol` without another inference call. It writes
+[`baseline_model` and `baseline_ai_credits`](./awf-config-spec.md#1034-token-usage-jsonl-schema-extensions)
+alongside actual usage when a model-specific price is available. This neither
+selects a model nor charges the estimate. Omission means unavailable, not free.
+
 ### Model selection endpoint (`POST /select-model`)
 
 The management port (10000) exposes a sandbox-local, read-only `POST /select-model` endpoint backed by the same static-admission, preflight, and deterministic coding-tier fallback core used by `apiProxy.routing` fallback. Non-routed callers can query it at startup to choose a model and endpoint, with or without negotiating a reasoning effort, without starting the router container. When `awf-router` is configured for the run (`model_selector.router_backed: true` on `GET /reflect`), requests with an explicit routing `objective` (`"auto"`, `"economy"`, `"balanced"`, or `"robust"`) also rank the same tool-capable eligible candidate pool through `awf-router`'s read-only `POST /route` endpoint before falling back by coding tier.

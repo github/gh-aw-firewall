@@ -214,7 +214,7 @@ function buildModelsSnapshot() {
 
 let pricingCatalogueReady = null;
 
-const { healthResponse, reflectEndpoints, handleManagementEndpoint } = createManagementHandlers({
+const { healthResponse, reflectEndpoints, handleManagementEndpoint, captureBaseline } = createManagementHandlers({
   getAdapters: () => registeredAdapters,
   getCachedModels: () => cachedModels,
   getRuntimeModelMetadata: () => getRuntimeCatalogSnapshot(),
@@ -260,6 +260,7 @@ function createProviderServer(adapter, catalogueReady) {
   if (catalogueReady && !pricingCatalogueReady) pricingCatalogueReady = catalogueReady;
   return createProviderServerFactory(adapter, {
     handleManagementEndpoint,
+    captureBaseline,
     reflectEndpoints,
     checkRateLimit,
     proxyRequest: modelDecisionObservation.wrapProxyRequest(proxyRequest),

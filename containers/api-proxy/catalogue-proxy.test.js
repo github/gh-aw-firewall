@@ -108,6 +108,7 @@ test('actual upstream usage callback retains request revision across refresh and
   try {
     await loader.start();
     const req = { url: '/chat/completions', awfCatalogue: loader.capture(), awfRuntimePricing: {} };
+    req.awfBaseline = { provider: 'copilot', model: current.models[0].identity.rawId };
     let tracking;
     const otel = { setTokenAttributes: jest.fn(), setBudgetAttributes: jest.fn(), endSpan: jest.fn() };
     setupTokenTracking({}, Buffer.from(JSON.stringify({ model: current.models[0].identity.rawId })), {
@@ -118,8 +119,9 @@ test('actual upstream usage callback retains request revision across refresh and
     const oldRevision = current.revision;
     current = snapshot('4');
     await loader.refresh();
-    const usage = tracking.onUsage({ input_tokens: 1_000_000 }, current.models[0].identity.rawId);
+    const usage = tracking.onUsage({ input_tokens: 1_000_000, output_tokens: 0 }, current.models[0].identity.rawId);
     expect(usage).toMatchObject({
+      baseline_model: req.awfBaseline.model, baseline_ai_credits: 200,
       ai_credits_this_response: 200, ai_credits_pricing_source: 'central_feed',
       ai_credits_pricing_catalog_version: oldRevision,
     });
@@ -148,6 +150,7 @@ test('real WebSocket usage callback retains captured feed revision without extra
     const req = {
       url: '/responses?model=opaque', headers: {},
       awfCatalogue: pinned, awfRuntimePricing: {},
+      awfBaseline: { provider: 'copilot', model: pinned.snapshot.models[0].identity.rawId },
     };
     const socket = () => Object.assign(new EventEmitter(), {
       write: jest.fn(), pipe: jest.fn(destination => destination), destroy: jest.fn(), writable: true,
@@ -169,10 +172,11 @@ test('real WebSocket usage callback retains captured feed revision without extra
     await loader.refresh();
     const beforeUsageRequests = getBytes.mock.calls.length;
     const usage = trackWebSocketTokenUsage.mock.calls[0][1].onUsage(
-      { input_tokens: 1000000 }, pinned.snapshot.models[0].identity.rawId,
+      { input_tokens: 1000000, output_tokens: 0 }, pinned.snapshot.models[0].identity.rawId,
     );
     expect(usage).toMatchObject({
       ai_credits_this_response: 200, ai_credits_total: 200,
+      baseline_model: req.awfBaseline.model, baseline_ai_credits: 200,
       ai_credits_pricing_source: 'central_feed',
       ai_credits_pricing_catalog_version: pinned.revision,
     });

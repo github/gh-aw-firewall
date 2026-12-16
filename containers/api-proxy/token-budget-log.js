@@ -1,6 +1,6 @@
 'use strict';
 
-const { applyAiCreditsUsage } = require('./guards/ai-credits-guard');
+const { applyAiCreditsUsage, estimateBaselineCredits } = require('./guards/ai-credits-guard');
 const { applyMaxCacheMissesUsage } = require('./guards/max-cache-misses-guard');
 
 /**
@@ -17,13 +17,19 @@ const { applyMaxCacheMissesUsage } = require('./guards/max-cache-misses-guard');
  * @returns {object|undefined} Budget fields for JSONL persistence, or undefined if neither guard is active.
  */
 function computeTokenBudgetUsage(context, normalizedUsage, model) {
-  const { logRequest, requestId, provider, purpose } = context;
+  const { logRequest, requestId, provider, purpose, baseline } = context;
   const options = Object.hasOwn(context, 'catalogue') ? { catalogue: context.catalogue } : {};
   if (context.runtimeCatalog) options.runtimeCatalog = context.runtimeCatalog;
   if (context.endpoint) options.endpoint = context.endpoint;
   if (context.upstreamPath) options.upstreamPath = context.upstreamPath;
   if (context.githubCopilotBackend !== undefined) options.githubCopilotBackend = context.githubCopilotBackend;
   if (purpose) options.purpose = purpose;
+  const compare = baseline && baseline.provider === provider && purpose !== 'routing_classification';
+  if (compare) {
+    // Both calculations must see the same side of a promotion boundary.
+    const now = Date.now();
+    options.now = () => now;
+  }
   const aiCreditsUsage = applyAiCreditsUsage(normalizedUsage, model, provider, options);
   if (purpose !== 'routing_classification') applyMaxCacheMissesUsage(normalizedUsage);
   if (aiCreditsUsage) {
@@ -79,6 +85,13 @@ function computeTokenBudgetUsage(context, normalizedUsage, model) {
     }
     if (aiCreditsUsage.pricingPromotion) {
       budgetFields.ai_credits_pricing_promotion = aiCreditsUsage.pricingPromotion;
+    }
+  }
+  if (compare) {
+    const credits = estimateBaselineCredits(normalizedUsage, baseline.model, provider, options);
+    if (credits !== null) {
+      budgetFields.baseline_model = baseline.model;
+      budgetFields.baseline_ai_credits = credits;
     }
   }
   return Object.keys(budgetFields).length > 0 ? budgetFields : undefined;

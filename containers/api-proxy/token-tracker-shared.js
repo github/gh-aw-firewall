@@ -25,8 +25,12 @@ function warnCacheReadRollupMismatch({ logRequest, diag, requestId, provider, mo
  * Merge AI-credit budget result fields
  * onto a token usage log record.
  */
-function mergeBudgetFields(record, budgetResult) {
+function mergeBudgetFields(record, budgetResult, completeUsage) {
   if (!budgetResult) return;
+  if (completeUsage && budgetResult.baseline_ai_credits != null) {
+    record.baseline_model = budgetResult.baseline_model;
+    record.baseline_ai_credits = budgetResult.baseline_ai_credits;
+  }
   if (budgetResult.ai_credits_this_response != null) {
     record.ai_credits_this_response = budgetResult.ai_credits_this_response;
   }

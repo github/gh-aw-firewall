@@ -21,6 +21,10 @@
     "duration_ms"
   ],
   "additionalProperties": true,
+  "dependentRequired": {
+    "baseline_model": ["baseline_ai_credits"],
+    "baseline_ai_credits": ["baseline_model"]
+  },
   "properties": {
     "_schema": {
       "type": "string",
@@ -572,6 +576,16 @@
     "ai_credits_pricing_tier": {
       "type": "string",
       "description": "Pricing tier applied when resolving cost for this model (e.g. 'default', 'conservative'). Present only when apiProxy.maxAiCredits is configured."
+    },
+    "baseline_model": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Concrete comparison model on this request's provider, registered before inference."
+    },
+    "baseline_ai_credits": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Estimated credits for this response's usage on baseline_model, rounded to six decimal places. Never charged or accumulated. Zero is a priced estimate."
     },
     "ai_credits_this_response": {
       "type": "number",

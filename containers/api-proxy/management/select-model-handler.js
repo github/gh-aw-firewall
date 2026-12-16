@@ -137,6 +137,16 @@ function readBoundedJsonBody(req, maxBytes, timeoutMs) {
   });
 }
 
+function writeRequestError(req, res, error) {
+  const shouldClose = error.statusCode === 413 || error.statusCode === 408;
+  if (shouldClose && typeof res.once === 'function') {
+    res.once('finish', () => req.socket?.destroy());
+  }
+  writeJson(res, error.statusCode, {
+    error: { type: error.type, message: error.message },
+  }, shouldClose ? { Connection: 'close' } : {});
+}
+
 function createSelectModelHandler({
   getAdapters,
   getCachedModels,
@@ -211,21 +221,7 @@ function createSelectModelHandler({
       }
     } catch (error) {
       if (error instanceof ManagementRequestError || error instanceof SelectModelValidationError) {
-        const shouldClose = error.statusCode === 413 || error.statusCode === 408;
-        if (shouldClose && typeof res.once === 'function') {
-          res.once('finish', () => req.socket?.destroy());
-        }
-        writeJson(
-          res,
-          error.statusCode,
-          {
-            error: {
-              type: error.type,
-              message: error.message,
-            },
-          },
-          shouldClose ? { Connection: 'close' } : {},
-        );
+        writeRequestError(req, res, error);
         return;
       }
       logRequest('error', 'model_selection_error', {
@@ -245,4 +241,4 @@ function createSelectModelHandler({
   };
 }
 
-module.exports = { createSelectModelHandler, writeJson };
+module.exports = { createSelectModelHandler, writeJson, readBoundedJsonBody, ManagementRequestError, writeRequestError };

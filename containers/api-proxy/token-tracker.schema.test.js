@@ -53,6 +53,18 @@ describe('validateTokenUsageRecord', () => {
     expect(validateTokenUsageRecord(validRecord)).toBe(true);
   });
 
+  test('published schema permits legacy records and priced zero but rejects partial baseline evidence', () => {
+    const Ajv = require('ajv/dist/2020');
+    const validate = new Ajv({ strict: false, validateFormats: false })
+      .compile(require('../../schemas/token-usage.schema.json'));
+    const pair = { baseline_model: 'claude-sonnet-5-5', baseline_ai_credits: 0 };
+    expect(validate(validRecord)).toBe(true);
+    expect(validate({ ...validRecord, ...pair })).toBe(true);
+    expect(validate({ ...validRecord, baseline_model: pair.baseline_model })).toBe(false);
+    expect(validate({ ...validRecord, baseline_ai_credits: 0 })).toBe(false);
+    expect(validate({ ...validRecord, ...pair, baseline_ai_credits: -1 })).toBe(false);
+  });
+
   test('accepts a record with optional response_bytes', () => {
     expect(validateTokenUsageRecord({ ...validRecord, response_bytes: 512 })).toBe(true);
   });
@@ -742,6 +754,7 @@ describe('token-usage JSONL record schema field', () => {
       metrics: null,
       onUsage: () => ({
         ai_credits_this_response: 0.02,
+        baseline_model: 'claude-sonnet-5-5', baseline_ai_credits: 0.123456,
         ai_credits_total: 0.08,
         ai_credits_pricing_catalog_id: 'github/gh-aw/model-pricing',
         ai_credits_pricing_catalog_version: 'sha256:test-ws-catalog',
@@ -761,6 +774,7 @@ describe('token-usage JSONL record schema field', () => {
       expect(parsed).toMatchObject({
         request_id: 'budget-fields-ws',
         ai_credits_this_response: 0.02,
+        baseline_model: 'claude-sonnet-5-5', baseline_ai_credits: 0.123456,
         ai_credits_total: 0.08,
         ai_credits_pricing_catalog_id: 'github/gh-aw/model-pricing',
         ai_credits_pricing_catalog_version: 'sha256:test-ws-catalog',

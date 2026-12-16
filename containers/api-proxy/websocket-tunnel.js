@@ -199,7 +199,7 @@ function createWebSocketTunnel({
           onUsage: (normalizedUsage, model) =>
             computeTokenBudgetUsage({
               logRequest, requestId, provider, catalogue: req.awfCatalogue,
-              runtimeCatalog: req.awfRuntimePricing,
+              runtimeCatalog: req.awfRuntimePricing, baseline: req.awfBaseline,
             }, normalizedUsage, model),
         });
 

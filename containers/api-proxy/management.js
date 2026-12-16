@@ -8,7 +8,7 @@
  *   2. /metrics — raw metrics snapshot
  *   3. /reflect — list all proxy endpoints with their models cache
  *   4. POST /select-model — bounded, read-only tier-fallback model selection
- *   5. handleManagementEndpoint — route the above on the designated management port
+ *   5. POST /baseline-pricing — register a comparison model before inference
  *
  * All functions are returned by createManagementHandlers(), which accepts
  * getter callbacks for the shared server state (adapters, models cache, etc.)
@@ -19,6 +19,7 @@ const metrics = require('./metrics');
 const { createHealthResponse } = require('./management/health');
 const { buildRoutingModelMetadata, createReflectEndpoints } = require('./management/reflection');
 const { createSelectModelHandler, writeJson } = require('./management/select-model-handler');
+const { createBaselinePricing } = require('./management/baseline-pricing');
 
 /**
  * @typedef {object} ManagementDeps
@@ -46,10 +47,8 @@ const { createSelectModelHandler, writeJson } = require('./management/select-mod
 /**
  * Create management endpoint handler functions bound to the given server state.
  *
- * Returns: { healthResponse, reflectEndpoints, handleManagementEndpoint }
- *
  * @param {ManagementDeps} deps
- * @returns {{ healthResponse: Function, reflectEndpoints: Function, handleManagementEndpoint: Function }}
+ * @returns {{ healthResponse: Function, reflectEndpoints: Function, handleManagementEndpoint: Function, captureBaseline: Function }}
  */
 function createManagementHandlers(deps) {
   const {
@@ -60,6 +59,7 @@ function createManagementHandlers(deps) {
     modelPolicy = null,
   } = deps;
   const getPrivateRoutingModelMetadata = getRoutingModelMetadata || getRuntimeModelMetadata;
+  const baseline = createBaselinePricing(deps);
   const selectorRouterClient = typeof deps.routerClient?.route === 'function' ? deps.routerClient : null;
   const healthResponse = createHealthResponse({
     getAdapters,
@@ -110,7 +110,7 @@ function createManagementHandlers(deps) {
   });
 
   /**
-   * Handle management endpoints on port 10000 (/health, /metrics, /reflect, POST /select-model).
+   * Handle management endpoints on port 10000.
    * Returns true if the request was handled, false otherwise.
    *
    * @param {import('http').IncomingMessage} req
@@ -146,23 +146,24 @@ function createManagementHandlers(deps) {
       res.end(JSON.stringify(reflection));
       return true;
     }
-    if (req.url === '/select-model') {
+    if (req.url === '/select-model' || req.url === '/baseline-pricing') {
       if (req.method !== 'POST') {
         writeJson(res, 405, {
           error: {
             type: 'method_not_allowed',
-            message: 'Use POST /select-model',
+            message: `Use POST ${req.url}`,
           },
         }, { Allow: 'POST' });
         return true;
       }
-      void handleSelectModel(req, res);
+      const handle = req.url === '/select-model' ? handleSelectModel : baseline.handle;
+      void handle(req, res);
       return true;
     }
     return false;
   }
 
-  return { healthResponse, reflectEndpoints, handleManagementEndpoint };
+  return { healthResponse, reflectEndpoints, handleManagementEndpoint, captureBaseline: baseline.capture };
 }
 
 module.exports = { buildRoutingModelMetadata, createManagementHandlers };
