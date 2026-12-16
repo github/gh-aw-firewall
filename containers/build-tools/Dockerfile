@@ -76,7 +76,14 @@ RUN set -eux; \
 # not establish Azure mirror throughput, and apt timeouts do not bound slow transfers.
 # Force immutable by-hash URLs to avoid mutable archive mirror indexes.
 RUN set -eux; \
-    apt-get -o Acquire::Retries=3 -o Acquire::By-Hash=force -o Acquire::CompressionTypes::Order=xz -o APT::Update::Error-Mode=any update && \
+    apt_update_retry() { \
+      for attempt in 1 2 3; do \
+        if apt-get -o Acquire::Retries=3 -o Acquire::By-Hash=force -o Acquire::CompressionTypes::Order=xz -o APT::Update::Error-Mode=any update; then return 0; fi; \
+        if [ "$attempt" -eq 3 ]; then return 1; fi; \
+        sleep 5; \
+      done; \
+    }; \
+    apt_update_retry && \
     apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
       # Build toolchain
       build-essential gcc g++ make cmake autoconf automake libtool \
