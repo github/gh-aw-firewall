@@ -9,6 +9,7 @@ import { TestcontainersPortProxy } from './testcontainers-port-proxy';
 import {
   isImageAllowed,
   parseImageReference,
+  TESTCONTAINERS_ENCLAVE_LABEL,
   TESTCONTAINERS_RUN_LABEL,
   TestcontainersBroker,
 } from './testcontainers-broker';
@@ -155,6 +156,8 @@ describe('TestcontainersBroker policy & port proxy', () => {
   let echoPort: number;
   const fakeContainers = new Map<string, any>();
   let lastCreateBody: any;
+  let lastNetworkCreateBody: any;
+  let lastVolumeCreateBody: any;
   let lastListQuery = '';
 
   beforeEach(async () => {
@@ -163,6 +166,8 @@ describe('TestcontainersBroker policy & port proxy', () => {
     brokerSocket = path.join(tmpDir, 'broker.sock');
     fakeContainers.clear();
     lastCreateBody = undefined;
+    lastNetworkCreateBody = undefined;
+    lastVolumeCreateBody = undefined;
     lastListQuery = '';
 
     // Add a foreign container (e.g. awf-squid) that the agent must never see or touch
@@ -217,6 +222,21 @@ describe('TestcontainersBroker policy & port proxy', () => {
             },
           });
           send(201, { Id: id, Warnings: [] });
+          return;
+        }
+        if (req.method === 'POST' && apiPath === '/networks/create') {
+          lastNetworkCreateBody = body;
+          send(201, { Id: 'owned-network-id', Warning: '' });
+          return;
+        }
+        if (req.method === 'POST' && apiPath === '/volumes/create') {
+          lastVolumeCreateBody = body;
+          send(201, { Name: 'owned-volume', Driver: body.Driver });
+          return;
+        }
+        if (req.method === 'GET' && ['/networks', '/volumes', '/events'].includes(apiPath)) {
+          lastListQuery = url.search;
+          send(200, {});
           return;
         }
         if (req.method === 'GET' && apiPath === '/containers/json') {
@@ -330,6 +350,78 @@ describe('TestcontainersBroker policy & port proxy', () => {
     const listed = await requestUnix(brokerSocket, 'GET', '/v1.45/containers/json');
     expect(listed.status).toBe(200);
     expect(decodeURIComponent(lastListQuery)).toContain(`${TESTCONTAINERS_RUN_LABEL}=run-123`);
+  });
+
+  it.each(['/networks', '/volumes', '/events'])('preserves and scopes %s filters', async (endpoint) => {
+    for (const filters of [
+      { label: ['existing=value'], name: ['example'] },
+      { label: { 'existing=value': true }, name: { example: true } },
+    ]) {
+      const query = new URLSearchParams({ filters: JSON.stringify(filters), since: '123' });
+      const response = await requestUnix(brokerSocket, 'GET', `/v1.45${endpoint}?${query}`);
+      expect(response.status).toBe(200);
+      const forwarded = new URLSearchParams(lastListQuery);
+      expect(forwarded.get('since')).toBe('123');
+      expect(JSON.parse(forwarded.get('filters')!)).toEqual({
+        ...filters,
+        label: Array.isArray(filters.label)
+          ? ['existing=value', `${TESTCONTAINERS_RUN_LABEL}=run-123`]
+          : { 'existing=value': true, [`${TESTCONTAINERS_RUN_LABEL}=run-123`]: true },
+      });
+    }
+  });
+
+  it('creates an internal run-owned network usable by name and ID', async () => {
+    const network = await requestUnix(brokerSocket, 'POST', '/v1.45/networks/create', {
+      Name: 'owned-network',
+      Internal: false,
+      Labels: { custom: 'value', [TESTCONTAINERS_RUN_LABEL]: 'foreign' },
+    });
+    expect(network.status).toBe(201);
+    expect(lastNetworkCreateBody).toMatchObject({
+      Name: 'owned-network',
+      Internal: true,
+      Labels: { custom: 'value', [TESTCONTAINERS_RUN_LABEL]: 'run-123', [TESTCONTAINERS_ENCLAVE_LABEL]: 'testcontainers' },
+    });
+    for (const networkMode of ['owned-network', network.data.Id]) {
+      const container = await requestUnix(brokerSocket, 'POST', '/v1.45/containers/create', {
+        Image: 'postgres:16-alpine',
+        HostConfig: { NetworkMode: networkMode },
+      });
+      expect(container.status).toBe(201);
+      expect(lastCreateBody.HostConfig.NetworkMode).toBe(networkMode);
+    }
+  });
+
+  it('allows created volumes in both mount formats and rejects foreign volumes', async () => {
+    const volume = await requestUnix(brokerSocket, 'POST', '/v1.45/volumes/create', {
+      Labels: { custom: 'value', [TESTCONTAINERS_RUN_LABEL]: 'foreign' },
+    });
+    expect(volume.status).toBe(201);
+    expect(lastVolumeCreateBody).toMatchObject({
+      Driver: 'local',
+      Labels: { custom: 'value', [TESTCONTAINERS_RUN_LABEL]: 'run-123', [TESTCONTAINERS_ENCLAVE_LABEL]: 'testcontainers' },
+    });
+    for (const hostConfig of [
+      { Binds: ['foreign-volume:/data'] },
+      { Mounts: [{ Type: 'volume', Source: 'foreign-volume', Target: '/data' }] },
+    ]) {
+      const rejected = await requestUnix(brokerSocket, 'POST', '/v1.45/containers/create', {
+        Image: 'postgres:16-alpine', HostConfig: hostConfig,
+      });
+      expect(rejected.status).toBe(403);
+      expect(lastCreateBody).toBeUndefined();
+    }
+    for (const hostConfig of [
+      { Binds: [`${volume.data.Name}:/data`] },
+      { Mounts: [{ Type: 'volume', Source: volume.data.Name, Target: '/data' }] },
+    ]) {
+      const container = await requestUnix(brokerSocket, 'POST', '/v1.45/containers/create', {
+        Image: 'postgres:16-alpine', HostConfig: hostConfig,
+      });
+      expect(container.status).toBe(201);
+      expect(lastCreateBody.HostConfig).toMatchObject(hostConfig);
+    }
   });
 
   it('rewrites Ryuk docker.sock bind to the scoped broker socket, strips host ports, and proxies TCP traffic', async () => {
