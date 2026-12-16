@@ -2076,7 +2076,8 @@ the same record MAY also include the following pair:
 | `baseline_ai_credits` | number | Estimated cost of this response's observed usage on that model, rounded to six decimal places |
 
 The proxy MUST omit both fields for routing classifier calls, other providers,
-incomplete usage, or missing or unverified model prices. Zero is a valid priced
+incomplete or ambiguous usage (including multiple responses on one WebSocket
+record), or missing or unverified rates for used tokens. Zero is a valid priced
 estimate. The estimate MUST NOT contribute to actual or cumulative credits,
 budget enforcement, steering, or model selection.
 

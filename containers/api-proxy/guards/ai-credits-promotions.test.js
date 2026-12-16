@@ -267,9 +267,22 @@ describe('AI credit time-bound promotions', () => {
       expect(usage).not.toHaveProperty('pricingPromotion');
     });
 
+    it('requires live cache rates only for the cache tokens actually used', () => {
+      installPromotion({ partial: true });
+      const quote = usage => estimateBaselineCredits(usage, 'promotion-model', PROVIDER_COPILOT,
+        { catalogue: null, now: () => activeTime });
+      const uncached = { input_tokens: 1000, output_tokens: 1000 };
+      expect(quote(uncached)).toBe(0.5);
+      expect(quote({ ...uncached, cache_read_tokens: 1 })).toBeNull();
+      expect(quote({ ...uncached, cache_write_tokens: 1 })).toBeNull();
+      expect(getAiCreditsReflectState().total).toBe(0);
+    });
+
     it('never discounts fallback cache components of a partial provider tariff', () => {
       installPromotion({ partial: true, model: 'claude-sonnet-4-6' });
       const usage = chargePromotion(activeTime, tokens, 'claude-sonnet-4-6');
+      expect(estimateBaselineCredits(tokens, 'claude-sonnet-4-6', PROVIDER_COPILOT,
+        { catalogue: null, now: () => activeTime })).toBe(usage.aiCreditsThisResponse);
       expect(usage).toMatchObject({
         inputCreditsThisResponse: 0.1, outputCreditsThisResponse: 0.4,
         cachedInputCreditsThisResponse: 0.03, cacheWriteCreditsThisResponse: 0.375,

@@ -10,7 +10,7 @@ const { resolveApiKey, deriveCopilotApiTarget, isGithubCopilotCatalogTarget } = 
 const { getProviderPricingFact } = require('../../provider-pricing-overlays');
 const { getConfiguredPricingFact } = require('../../model-pricing-catalog');
 const { PROVIDER_COPILOT, PROVIDER_OPENAI } = require('../../provider-names');
-const { resolvePricing } = require('../../catalogue-contract/pricing-resolution');
+const { resolvePricing, selectPricingFact } = require('../../catalogue-contract/pricing-resolution');
 const { resolveModelIdentity } = require('../../model-identity');
 const { lookupExactModelEndpoints } = require('../../model-api-mapping');
 const { getDecisionProtocol, SYSTEM_ONE_PATH } = require('../../proxy-utils');
@@ -175,6 +175,14 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
       capture.githubCopilotBackend = options.githubCopilotBackend ??
         isGithubCopilotCatalogTarget(deriveCopilotApiTarget(process.env));
       resolution = resolvePricing(capture);
+      // A live tariff may lack cache rates. Only use it on its own when the
+      // resolver exhausted model-specific sources, never ahead of a complete price.
+      if (options.verifiedOnly && !resolution.result && resolution.missingModelPricing && capture.runtimeFact) {
+        const live = selectPricingFact(capture.runtimeFact, inputTokens);
+        const componentSources = Object.fromEntries(Object.keys(live.pricing)
+          .map(field => [field, { source: live.source }]));
+        return { ...live, componentSources };
+      }
     } catch {
       if (!options.quiet) state.pricingFailure = true;
       logRequest('error', 'pricing_resolution_error', {

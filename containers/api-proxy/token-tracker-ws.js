@@ -156,6 +156,7 @@ function trackWebSocketTokenUsage(upstreamSocket, opts) {
   let finalized = false;
   let frameCount = 0;
   let textMessageCount = 0;
+  let responseCount = 0;
   let observedCacheReadTokens = 0;
 
   // Accumulates payloads from fragmented WebSocket text messages across frames
@@ -199,7 +200,8 @@ function trackWebSocketTokenUsage(upstreamSocket, opts) {
 
     for (const text of messages) {
       textMessageCount++;
-      const { usage, model } = extractUsageFromSseLine(text);
+      const { usage, model, responseBoundary } = extractUsageFromSseLine(text);
+      if (responseBoundary) responseCount++;
       if (model && !streamingModel) streamingModel = model;
       if (usage) {
         const normalizedLineUsage = normalizeUsage(usage);
@@ -270,8 +272,8 @@ function trackWebSocketTokenUsage(upstreamSocket, opts) {
       caller,
     });
 
-    // Include AI credit budget fields when computed
-    mergeBudgetFields(record, budgetResult, hasCompleteModelUsage(streamingUsage));
+    // The existing connection rollup cannot attribute a quote to multiple responses.
+    mergeBudgetFields(record, budgetResult, responseCount <= 1 && hasCompleteModelUsage(streamingUsage));
 
     writeTokenUsage(record);
 

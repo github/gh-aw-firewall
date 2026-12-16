@@ -41,10 +41,11 @@ function createAiCreditsAccounting({
     const pricingResolution = resolveModelPricing(model, state, provider, totalInputForTier, options);
     if (!pricingResolution) return null;
     if (options.verifiedOnly) {
-      // An unavailable component is not the same as a verified no-charge rate.
-      // Only cacheWrite can be unavailable on an otherwise valid tariff.
-      if (pricingResolution.estimate || pricingResolution.usedFallbackPricing ||
-          (cacheWriteTokens > 0 && pricingResolution.componentSources.cacheWrite?.unavailable)) return null;
+      // A verified no-separate-charge rate is present, unlike an unavailable rate.
+      const missing = field => !Object.hasOwn(pricingResolution.pricing, field) ||
+        pricingResolution.componentSources[field]?.unavailable;
+      if (pricingResolution.estimate || (cacheReadTokens > 0 && missing('cachedInput')) ||
+          (cacheWriteTokens > 0 && missing('cacheWrite'))) return null;
     }
     if (!options.quiet && options.catalogue &&
         !['operator', 'shared_catalog', 'provider', 'central_feed', 'endpoint_policy'].includes(pricingResolution.source)) {
@@ -94,6 +95,7 @@ function createAiCreditsAccounting({
 
     const charge = (tokens, field) => {
       if (!Number.isSafeInteger(tokens) || tokens < 0) throw new Error('pricing_invalid_token_count');
+      if (options.verifiedOnly && tokens === 0) return exact.ZERO;
       const price = exact.rate(pricing, field);
       if (price === null) return exact.ZERO;
       const credits = exact.divide(exact.multiply(exact.decimal(tokens), price), exact.decimal(CREDIT_DENOMINATOR));
