@@ -19,6 +19,7 @@ function makeTcConfig(overrides: Partial<EnclaveTestcontainersConfig> = {}): Enc
   return {
     enabled: true,
     runtime: 'docker',
+    builds: false,
     allowedRegistries: ['docker.io', 'ghcr.io'],
     network: 'internal',
     ryuk: 'scoped-broker',
@@ -92,6 +93,13 @@ describe('enclaves[].testcontainers schema, parser & preflight', () => {
       enclaves: parsed,
     } as WrapperConfig);
     expect(errors).toEqual([]);
+  });
+
+  it.each(['docker', 'cloud-hypervisor'] as const)('fails closed when builds are requested on %s', (runtime) => {
+    const enclaves = normalizeEnclavesConfig([{ testcontainers: { runtime, builds: true } }]);
+    expect(enclaves?.testcontainers?.builds).toBe(true);
+    const errors = validateEnclavesConfig({ enclaves, workDir: '/tmp/awf-tc-test' } as WrapperConfig);
+    expect(errors).toContainEqual(expect.stringMatching(/testcontainers\.builds.*isolate build cache/));
   });
 
   it('rejects testcontainers combined with enableDind or another enclave entry', () => {

@@ -62,6 +62,7 @@ function normalizeTestcontainers({ testcontainers, timeout }: RawEnclaveTestcont
     testcontainers: {
       enabled: true,
       runtime: testcontainers.runtime ?? 'docker',
+      builds: testcontainers.builds ?? false,
       ...(testcontainers.allowed_registries !== undefined && {
         allowedRegistries: [...testcontainers.allowed_registries],
       }),
