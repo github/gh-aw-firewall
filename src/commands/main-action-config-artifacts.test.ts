@@ -224,6 +224,30 @@ describe('createMainAction', () => {
       },
     );
 
+    it.each(['/host', '/tmp/gh-aw', '/tmp'])(
+      'publishes deduplicated ARC/DinD mount sources with prefix %s',
+      (dockerHostPathPrefix) => {
+        const config = {
+          ...MAIN_ACTION_STUB_CONFIG,
+          runnerTopology: 'arc-dind' as const,
+          dockerHostPathPrefix,
+          volumeMounts: [
+            '/home/runner/old:/tmp/agent-logs:ro',
+            '/home/runner/new:/host/tmp/agent-logs:rw',
+            '/home/runner/other:/tmp/other-logs:rw',
+          ],
+        };
+
+        testHelpers.persistConfigAuditArtifact(config, {});
+        const calls = jest.mocked(publishEarlyResolvedConfig).mock.calls;
+        const runnerPrefix = dockerHostPathPrefix === '/tmp' ? '/tmp' : '';
+        expect(JSON.parse(calls[calls.length - 1][0]).runnerMountPaths).toEqual([
+          { sandboxPath: '/tmp/agent-logs', runnerPath: `${runnerPrefix}/home/runner/new` },
+          { sandboxPath: '/tmp/other-logs', runnerPath: `${runnerPrefix}/home/runner/other` },
+        ]);
+      },
+    );
+
     it('does not publish explicit mounts removed by the ARC sysroot filter', () => {
       const source = '/home/runner/_work/_temp/gh-aw/sandbox/agent/logs';
       const target = '/tmp/gh-aw/sandbox/agent/logs';
