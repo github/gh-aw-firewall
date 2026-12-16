@@ -18,7 +18,11 @@ ARG GH_GRPC_VERSION=1.83.2
 ARG GH_X_CRYPTO_VERSION=0.60.0
 ARG GH_X_NET_VERSION=0.64.0
 ARG GH_KLAUSPOST_COMPRESS_VERSION=1.20.2
-RUN wget -q "https://github.com/cli/cli/archive/refs/tags/v${GH_VERSION}.tar.gz" -O /tmp/gh.tar.gz \
+RUN apk add --no-cache curl \
+    && curl -fsSL --retry 3 --retry-all-errors --retry-max-time 120 \
+         --connect-timeout 15 --max-time 60 \
+         "https://github.com/cli/cli/archive/refs/tags/v${GH_VERSION}.tar.gz" \
+         -o /tmp/gh.tar.gz \
     && echo "${GH_SOURCE_SHA256}  /tmp/gh.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/gh.tar.gz -C /tmp \
     && cd "/tmp/cli-${GH_VERSION}" \
@@ -42,10 +46,10 @@ FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5
 # Never bundle libc or its loader: those belong to the runner's runtime.
 FROM ubuntu:22.04@sha256:0a9887931b0e38af2e3487ed39e29436b0535c4f3f52e57745baaf79d1898956 AS browser-libs
 
-# Prefer XZ indexes, which Ubuntu publishes at immutable by-hash URLs.
+# Force immutable by-hash URLs to avoid mutable archive mirror indexes.
 RUN set -eux; \
     BROWSER_PKGS="libasound2 libatk-bridge2.0-0 libatk1.0-0 libatspi2.0-0 libcairo2 libcups2 libdbus-1-3 libdrm2 libexpat1 libgbm1 libglib2.0-0 libnspr4 libnss3 libpango-1.0-0 libpangocairo-1.0-0 libudev1 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 libxrender1 libxshmfence1 fonts-liberation"; \
-    apt-get -o Acquire::Retries=3 -o Acquire::CompressionTypes::Order=xz -o APT::Update::Error-Mode=any update && \
+    apt-get -o Acquire::Retries=3 -o Acquire::By-Hash=force -o Acquire::CompressionTypes::Order=xz -o APT::Update::Error-Mode=any update && \
     apt-get -o Acquire::Retries=3 install -y --no-install-recommends $BROWSER_PKGS && \
     apt-get -o Acquire::Retries=3 upgrade -y --no-install-recommends && \
     # Include dependencies already in the base image (e.g. libpcre3), not just
@@ -71,7 +75,7 @@ FROM ${BASE_IMAGE} AS one-shot-token-build
 COPY one-shot-token/one-shot-token.c /tmp/one-shot-token.c
 # Use the base image's standard archive/security mirrors, not DNS-only Azure selection.
 RUN set -eux; \
-    apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \
+    apt-get -o Acquire::Retries=3 -o Acquire::By-Hash=force -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \
       -o Acquire::CompressionTypes::Order=xz -o APT::Update::Error-Mode=any update && \
     apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \
       install -y --no-install-recommends gcc libc6-dev binutils && \
@@ -93,7 +97,7 @@ COPY --from=browser-libs /usr/local/share/awf/ /usr/local/share/awf/
 # Retain the base image's mirrors; apt retries fetch failures and rejects partial indexes.
 RUN set -eux; \
     apt_update_retry() { \
-      apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \
+      apt-get -o Acquire::Retries=3 -o Acquire::By-Hash=force -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \
         -o Acquire::CompressionTypes::Order=xz -o APT::Update::Error-Mode=any update; \
     }; \
     apt_install_retry() { \

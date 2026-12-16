@@ -36,7 +36,11 @@ ARG GH_GRPC_VERSION=1.83.2
 ARG GH_X_CRYPTO_VERSION=0.60.0
 ARG GH_X_NET_VERSION=0.64.0
 ARG GH_KLAUSPOST_COMPRESS_VERSION=1.20.2
-RUN wget -q "https://github.com/cli/cli/archive/refs/tags/v${GH_VERSION}.tar.gz" -O /tmp/gh.tar.gz \
+RUN apk add --no-cache curl \
+    && curl -fsSL --retry 3 --retry-all-errors --retry-max-time 120 \
+         --connect-timeout 15 --max-time 60 \
+         "https://github.com/cli/cli/archive/refs/tags/v${GH_VERSION}.tar.gz" \
+         -o /tmp/gh.tar.gz \
     && echo "${GH_SOURCE_SHA256}  /tmp/gh.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/gh.tar.gz -C /tmp \
     && cd "/tmp/cli-${GH_VERSION}" \
@@ -64,9 +68,9 @@ LABEL org.opencontainers.image.description="Build-tools sysroot for ARC/DinD age
 # (see actions/runner-images toolset-2204.json) minus language runtimes.
 # Keep Ubuntu's standard archive/security mirrors: DNS reachability alone does
 # not establish Azure mirror throughput, and apt timeouts do not bound slow transfers.
-# Prefer XZ indexes, which Ubuntu publishes at immutable by-hash URLs.
+# Force immutable by-hash URLs to avoid mutable archive mirror indexes.
 RUN set -eux; \
-    apt-get -o Acquire::Retries=3 -o Acquire::CompressionTypes::Order=xz -o APT::Update::Error-Mode=any update && \
+    apt-get -o Acquire::Retries=3 -o Acquire::By-Hash=force -o Acquire::CompressionTypes::Order=xz -o APT::Update::Error-Mode=any update && \
     apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
       # Build toolchain
       build-essential gcc g++ make cmake autoconf automake libtool \

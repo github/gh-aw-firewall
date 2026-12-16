@@ -24,10 +24,22 @@ describe.each(['build-tools', 'agent'])('%s standard Ubuntu mirrors', image => {
     expect(updates).toHaveLength(image === 'agent' ? 3 : 1);
     for (const command of updates) {
       expect(command).toContain('Acquire::Retries=3');
+      expect(command).toContain('Acquire::By-Hash=force');
       expect(command).toContain('Acquire::CompressionTypes::Order=xz');
       expect(command).toContain('APT::Update::Error-Mode=any');
     }
   });
+});
+
+it('forces immutable by-hash indexes for every Cloud Hypervisor guest Ubuntu update', () => {
+  const dockerfile = read('cloud-hypervisor');
+  const updates = dockerfile.match(/apt-get [^;]*?\bupdate/g) ?? [];
+  expect(updates).toHaveLength(3);
+  for (const command of updates) {
+    expect(command).toContain('Acquire::Retries=3');
+    expect(command).toContain('Acquire::By-Hash=force');
+    expect(command).toContain('APT::Update::Error-Mode=any');
+  }
 });
 
 const agentInstructions = instructions(read('agent'));
