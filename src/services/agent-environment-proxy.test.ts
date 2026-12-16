@@ -36,8 +36,16 @@ describe('agent environment: proxy settings', () => {
 
     // Yarn 4 (undici), Corepack, and some Node.js HTTP clients only check lowercase
     expect(env.https_proxy).toBe(env.HTTPS_PROXY);
-    // http_proxy is intentionally NOT set - see comment in docker-manager.ts
+    // Standard mode relies on DNAT for plain HTTP from curl.
     expect(env.http_proxy).toBeUndefined();
+  });
+
+  it('sets lowercase http_proxy for curl and wget when network isolation disables DNAT', () => {
+    const result = generateDockerCompose({ ...mockConfig, networkIsolation: true }, mockNetworkConfig);
+    const env = result.services.agent.environment as Record<string, string>;
+
+    expect(env.http_proxy).toBe(`http://${mockNetworkConfig.squidIp}:3128`);
+    expect(env.http_proxy).toBe(env.HTTP_PROXY);
   });
 
   it('should set NODE_EXTRA_CA_CERTS when SSL Bump is enabled', () => {

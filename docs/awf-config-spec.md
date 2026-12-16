@@ -558,6 +558,7 @@ container regardless of user configuration. Values from `--env-all` and
 | Variable | Value | Purpose |
 |----------|-------|---------|
 | `HTTP_PROXY` | `http://<squid-ip>:3128` | Squid forward proxy for HTTP |
+| `http_proxy` | `http://<squid-ip>:3128` | Lowercase HTTP alias for network-isolated Compose agents |
 | `HTTPS_PROXY` | `http://<squid-ip>:3128` | Squid forward proxy for HTTPS |
 | `https_proxy` | `http://<squid-ip>:3128` | Lowercase alias (Yarn 4, undici, Corepack) |
 | `NO_PROXY` | `localhost,127.0.0.1,::1,...` | Loopback and container IPs bypassing Squid |
@@ -566,10 +567,10 @@ container regardless of user configuration. Values from `--env-all` and
 | `PATH` | *(container default)* | MUST use the container's PATH, not the host's |
 | `HOME` | *(host user's home, or `--home` override)* | Derived via `sudo`-aware detection unless `--home <path>` selects the agent home |
 
-> **Note:** Lowercase `http_proxy` is intentionally NOT set. Certain curl
-> builds on Ubuntu 22.04 ignore uppercase `HTTP_PROXY` for HTTP URLs
-> (httpoxy mitigation), causing HTTP traffic to fall through to iptables
-> DNAT interception — the intended defense-in-depth behavior.
+> **Note:** curl and wget ignore uppercase `HTTP_PROXY` for plain HTTP.
+> Standard Compose agents leave `http_proxy` unset and rely on iptables
+> DNAT. With `networkIsolation: true`, there is no DNAT fallback, so AWF
+> sets `http_proxy` to the same Squid URL as `HTTP_PROXY`.
 
 ### 8.3 Excluded Variables
 

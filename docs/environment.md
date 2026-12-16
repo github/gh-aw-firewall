@@ -187,7 +187,7 @@ credentials.
 Variables from `--env` flags override other environment values, except the home
 identity selected by `--home`.
 
-**Proxy variables set automatically:** `HTTP_PROXY`, `HTTPS_PROXY`, and `https_proxy` are always set to point to the Squid proxy (`http://172.30.0.10:3128`). Note that lowercase `http_proxy` is intentionally **not** set — some curl builds on Ubuntu 22.04 ignore uppercase `HTTP_PROXY` for HTTP URLs (httpoxy mitigation), so HTTP traffic falls through to iptables DNAT interception instead. iptables DNAT serves as a defense-in-depth fallback for both HTTP and HTTPS.
+**Proxy variables set automatically:** `HTTP_PROXY`, `HTTPS_PROXY`, and `https_proxy` always point to Squid (`http://172.30.0.10:3128` by default). curl and wget ignore uppercase `HTTP_PROXY` for plain HTTP. Standard Compose agents leave `http_proxy` unset and rely on iptables DNAT. Network-isolated Compose agents have no DNAT fallback, so AWF also sets `http_proxy` to the same Squid URL.
 
 ## Security Warning: `--env-all`
 
@@ -449,6 +449,7 @@ The following environment variables are set internally by the firewall and used 
 | Variable | Description | Example |
 |----------|-------------|---------|
 | `HTTP_PROXY` | Squid forward proxy for HTTP traffic | `http://172.30.0.10:3128` |
+| `http_proxy` | Lowercase HTTP alias for network-isolated Compose agents | `http://172.30.0.10:3128` |
 | `HTTPS_PROXY` | Squid forward proxy for HTTPS traffic (explicit CONNECT) | `http://172.30.0.10:3128` |
 | `https_proxy` | Lowercase alias for tools that only check lowercase (e.g., Yarn 4, undici) | `http://172.30.0.10:3128` |
 | `SQUID_PROXY_HOST` | Squid proxy hostname (for tools needing host separately) | `squid-proxy` |
