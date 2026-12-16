@@ -705,6 +705,10 @@ container:
 
 ### `--mount` and read-only vs. writable output paths
 
+For Docker Compose, `/data` and `/host/data` name the same chroot destination.
+If multiple `--mount` entries target that destination, the last one sets both
+the source and the access mode.
+
 A `--mount <host_path>:<container_path>[:ro|rw]` entry only grants the access
 level given for **that specific mount**. Mounting a directory `:ro` so a tool
 can read staged inputs from it does **not** make a subdirectory of that same

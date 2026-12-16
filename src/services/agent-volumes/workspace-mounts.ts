@@ -7,6 +7,7 @@ import { applyHostPathPrefixToVolumes, isSharedDockerHostPathPrefix } from '../h
 import { hiddenHostRoots, mountedChrootRoots } from '../agent-path-policy';
 import { getRealUserHome } from '../../host-identity';
 import { getAgentHostPath } from '../../host-path';
+import { parseMount } from './mount-topology';
 import {
   extractCommandBinaryName,
   shouldUseDockerHostStaging,
@@ -237,7 +238,9 @@ export function buildCustomVolumeMounts(
     { translateAlreadyPrefixedPaths: !isSharedDockerHostPathPrefix(dockerHostPathPrefix) },
   );
 
-  return translatedMounts.map((mount, index) => {
+  // Last target wins in both daemon and runner-local lists. Keep targetless entries by index.
+  const byTarget = new Map<string | number, string>();
+  translatedMounts.forEach((mount, index) => {
     const parts = mount.split(':');
     if (parts.length >= 2) {
       const hostPath = parts[0];
@@ -254,9 +257,10 @@ export function buildCustomVolumeMounts(
         ? `${hostPath}:${chrootContainerPath}:${mode}`
         : `${hostPath}:${chrootContainerPath}`;
       debug(`Adding custom volume mount: ${volumeMounts[index]} -> ${transformedMount} (chroot-adjusted)`);
-      return transformedMount;
+      byTarget.set(parseMount(transformedMount)?.target ?? index, transformedMount);
+    } else {
+      byTarget.set(index, mount);
     }
-
-    return mount;
   });
+  return [...byTarget.values()];
 }
