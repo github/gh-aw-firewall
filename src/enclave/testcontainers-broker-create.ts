@@ -68,6 +68,18 @@ export async function handleContainerCreate(
     return;
   }
 
+  // Enforce memory cap & aggregate memory budget
+  const maxMem = parseDockerSizeBytes(ctx.opts.config.memoryLimit);
+  const totalMemBudget = parseDockerSizeBytes(ctx.opts.config.totalMemoryLimit);
+  const requestedMem = typeof hostConfig.Memory === 'number' && hostConfig.Memory > 0
+    ? Math.min(hostConfig.Memory, maxMem)
+    : maxMem;
+  const currentMem = [...ctx.liveContainers.values()].reduce((acc, c) => acc + c.memoryBytes, 0);
+  if (totalMemBudget > 0 && currentMem + requestedMem > totalMemBudget) {
+    ctx.upstream.deny(res, `aggregate memory limit (${ctx.opts.config.totalMemoryLimit}) exceeded`, 429);
+    return;
+  }
+
   // Pin the checked image so a concurrent retag cannot change the run label.
   const createUrl = new URL(rawUrl, 'http://localhost');
   const platform = createUrl.searchParams.get('platform');
@@ -93,18 +105,6 @@ export async function handleContainerCreate(
     return;
   }
   body.Image = checkedImage.Id;
-
-  // Enforce memory cap & aggregate memory budget
-  const maxMem = parseDockerSizeBytes(ctx.opts.config.memoryLimit);
-  const totalMemBudget = parseDockerSizeBytes(ctx.opts.config.totalMemoryLimit);
-  const requestedMem = typeof hostConfig.Memory === 'number' && hostConfig.Memory > 0
-    ? Math.min(hostConfig.Memory, maxMem)
-    : maxMem;
-  const currentMem = [...ctx.liveContainers.values()].reduce((acc, c) => acc + c.memoryBytes, 0);
-  if (totalMemBudget > 0 && currentMem + requestedMem > totalMemBudget) {
-    ctx.upstream.deny(res, `aggregate memory limit (${ctx.opts.config.totalMemoryLimit}) exceeded`, 429);
-    return;
-  }
 
   // Collect exposed ports before stripping host PortBindings
   const exposedPortKeys = new Set<string>([
