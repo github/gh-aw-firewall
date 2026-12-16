@@ -41,10 +41,6 @@ RUN apk add --no-cache curl \
     && /tmp/cli-${GH_VERSION}/bin/gh --version
 
 FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS default-base
-RUN set -eux; \
-    source=/etc/apt/sources.list.d/ubuntu.sources; \
-    test -f "$source"; \
-    sed -i -e '/^By-Hash:/d' -e '/^Types:/a By-Hash: force' "$source"
 
 # Chroot libraries must target the oldest supported runner, not BASE_IMAGE.
 # Never bundle libc or its loader: those belong to the runner's runtime.
@@ -79,6 +75,11 @@ FROM ${BASE_IMAGE} AS one-shot-token-build
 COPY one-shot-token/one-shot-token.c /tmp/one-shot-token.c
 # Use the base image's standard archive/security mirrors, not DNS-only Azure selection.
 RUN set -eux; \
+    source=/etc/apt/sources.list.d/ubuntu.sources; \
+    if [ -f "$source" ]; then \
+      sed -i -e '/^By-Hash:/d' -e '/^Types:/a By-Hash: force' "$source"; \
+    fi
+RUN set -eux; \
     apt-get -o Acquire::Retries=3 -o Acquire::By-Hash=force -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \
       -o Acquire::CompressionTypes::Order=xz -o APT::Update::Error-Mode=any update && \
     apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 \
@@ -93,6 +94,13 @@ FROM ${BASE_IMAGE}
 ARG NPM_CONFIG_REGISTRY=https://packagefeedproxy.microsoft.io/npm/
 
 COPY --from=browser-libs /usr/local/share/awf/ /usr/local/share/awf/
+
+# Force by-hash on the selected base image's sources before updating its indexes.
+RUN set -eux; \
+    source=/etc/apt/sources.list.d/ubuntu.sources; \
+    if [ -f "$source" ]; then \
+      sed -i -e '/^By-Hash:/d' -e '/^Types:/a By-Hash: force' "$source"; \
+    fi
 
 # Install required and runner-parity packages, apply security upgrades, then install
 # Node.js 22.23.2 and npm 12.2.1. Keeping apt work in one layer avoids repeatedly
