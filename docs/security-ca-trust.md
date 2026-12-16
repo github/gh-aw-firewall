@@ -49,7 +49,7 @@ build contexts. The enclave and Cloud Hypervisor images use `containers/`.
   distrusted stores fail startup rather than silently restoring host trust.
 - The CLI proxy's dynamically combined gateway CA bundle is also filtered.
   The API proxy's private upstream CA mount is preserved and filtered by Node.
-- All image-built `gh` binaries use Go 1.27.3 (CVE-2026-111943 fix), with a build
+- All image-built `gh` binaries use Go 1.27.5 (includes the CVE-2026-111943 fix), with a build
   assertion on the **compiled binary's toolchain metadata**, in addition to
   existing source checksums and module-version assertions.
 - Release binaries/bundles and checksums/container metadata receive build
