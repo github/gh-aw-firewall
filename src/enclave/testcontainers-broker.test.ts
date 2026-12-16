@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as net from 'net';
@@ -45,14 +46,14 @@ function requestUnix(
   reqPath: string,
   body?: unknown,
 ): Promise<{ status: number; data: any }> {
-  const payload = body !== undefined ? JSON.stringify(body) : undefined;
+  const payload = Buffer.isBuffer(body) ? body : body !== undefined ? JSON.stringify(body) : undefined;
   return new Promise((resolve, reject) => {
     const req = http.request({
       socketPath,
       method,
       path: reqPath,
       headers: payload !== undefined
-        ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) }
+        ? { 'content-type': Buffer.isBuffer(body) ? 'application/x-tar' : 'application/json', 'content-length': Buffer.byteLength(payload) }
         : {},
     }, (res) => {
       const chunks: Buffer[] = [];
@@ -164,6 +165,8 @@ describe('TestcontainersBroker policy & port proxy', () => {
   const fakeContainers = new Map<string, any>();
   let lastCreateBody: any;
   let lastListQuery = '';
+  const foreignId = `sha256:${'a'.repeat(64)}`;
+  const dependencyId = `sha256:${'b'.repeat(64)}`;
 
   beforeEach(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-tc-broker-test-'));
@@ -196,7 +199,7 @@ describe('TestcontainersBroker policy & port proxy', () => {
       req.on('data', (c: Buffer) => chunks.push(c));
       req.on('end', () => {
         const raw = Buffer.concat(chunks).toString('utf8');
-        const body = raw ? JSON.parse(raw) : {};
+        const body = raw && req.headers['content-type'] === 'application/json' ? JSON.parse(raw) : {};
         const send = (status: number, data: unknown) => {
           const out = JSON.stringify(data);
           res.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(out) });
@@ -207,6 +210,22 @@ describe('TestcontainersBroker policy & port proxy', () => {
           res.writeHead(200);
           res.end(req.method === 'HEAD' ? undefined : 'OK');
           return;
+        }
+        const foreignLabels = { [TESTCONTAINERS_RUN_LABEL]: 'other-run' };
+        if (apiPath === '/images/json') {
+          return send(200, [
+            { RepoTags: ['foreign:latest'], Labels: foreignLabels },
+            { RepoTags: ['postgres:16-alpine'], Labels: null },
+          ]);
+        }
+        const imageMatch = /^\/images\/(.+)\/json$/.exec(apiPath);
+        if (imageMatch) {
+          const name = decodeURIComponent(imageMatch[1]);
+          const foreign = name === 'foreign:latest' || name === foreignId;
+          return send(200, {
+            Id: foreign ? foreignId : dependencyId,
+            Config: { Labels: foreign ? foreignLabels : null },
+          });
         }
         const execCreateMatch = /^\/containers\/([^/]+)\/exec$/.exec(apiPath);
         if (req.method === 'POST' && execCreateMatch) {
@@ -302,6 +321,70 @@ describe('TestcontainersBroker policy & port proxy', () => {
     await new Promise<void>((resolve) => fakeUpstream.close(() => resolve()));
     await new Promise<void>((resolve) => echoServer.close(() => resolve()));
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('refuses even session-less builds before forwarding a context or creating cache', async () => {
+    const upstream = jest.fn();
+    fakeUpstream.on('request', upstream);
+    fs.writeFileSync(path.join(tmpDir, 'app'), 'app');
+    for (const dockerfile of [
+      'FROM scratch\nCOPY app /app',
+      'FROM evil.example/app',
+      'FROM postgres:16-alpine',
+      'ARG BASE\nFROM $BASE',
+      'FROM scratch\nCOPY --from=foreign:latest /app /app',
+      'FROM alpine\nRUN --mount=from=foreign:latest true',
+      'FROM alpine\nRUN wget https://example.com',
+      'FROM alpine\nRUN --network=host true',
+      'FROM alpine\nRUN --mount=type=secret true',
+      'FROM alpine\nRUN --mount=type=ssh true',
+      '# syntax=example.com/frontend\nFROM scratch',
+    ]) {
+      fs.writeFileSync(path.join(tmpDir, 'Dockerfile'), `${dockerfile}\n`);
+      const tar = execFileSync('tar', ['-cf', '-', 'Dockerfile', 'app'], { cwd: tmpDir });
+      const result = await requestUnix(brokerSocket, 'POST', '/v1.45/build?networkmode=none&t=app', tar);
+      expect(result.status).toBe(403);
+      expect(result.data.message).toMatch(/isolated per-run builder/);
+    }
+    fs.symlinkSync('../outside', path.join(tmpDir, 'escape'));
+    const tar = execFileSync('tar', ['-cf', '-', 'Dockerfile', 'escape'], { cwd: tmpDir });
+    expect((await requestUnix(brokerSocket, 'POST', '/build', tar)).status).toBe(403);
+    for (const endpoint of ['/build?remote=https://example.com', '/build?allow=network.host',
+      '/build?allow=security.insecure', '/session', '/grpc', '/build/prune']) {
+      expect((await requestUnix(brokerSocket, 'POST', endpoint)).status).toBe(403);
+    }
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it('leaves no daemon build or cache to clean up when cancelled mid-upload', async () => {
+    const upstream = jest.fn();
+    fakeUpstream.on('request', upstream);
+    const socket = net.connect(brokerSocket);
+    const response = new Promise<string>((resolve, reject) => {
+      socket.once('data', (chunk) => resolve(chunk.toString()));
+      socket.once('error', reject);
+    });
+    socket.write('POST /build HTTP/1.1\r\nHost: docker\r\nContent-Length: 1024\r\n\r\npartial');
+    expect(await response).toContain('403 Forbidden');
+    await broker.stop();
+    socket.destroy();
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it('hides foreign images by tag and ID and pins ordinary dependencies at create', async () => {
+    const list = await requestUnix(brokerSocket, 'GET', '/images/json');
+    expect(list.data).toEqual([{ RepoTags: ['postgres:16-alpine'], Labels: null }]);
+    for (const name of ['foreign:latest', foreignId]) {
+      expect((await requestUnix(brokerSocket, 'GET', `/images/${name}/json`)).status).toBe(404);
+      expect((await requestUnix(brokerSocket, 'DELETE', `/images/${name}`)).status).toBe(403);
+      expect((await requestUnix(brokerSocket, 'POST', '/containers/create', { Image: name })).status).toBe(404);
+    }
+    const ambiguous = { Image: 'postgres:16-alpine', image: 'foreign:latest' };
+    expect((await requestUnix(brokerSocket, 'POST', '/containers/create', ambiguous)).status).toBe(403);
+    expect(lastCreateBody).toBeUndefined();
+    const created = await requestUnix(brokerSocket, 'POST', '/containers/create', { Image: 'postgres:16-alpine' });
+    expect(created.status).toBe(201);
+    expect(lastCreateBody.Image).toBe(dependencyId);
   });
 
   it('denies privileged containers, host root mounts, host networking, and unlisted registries', async () => {

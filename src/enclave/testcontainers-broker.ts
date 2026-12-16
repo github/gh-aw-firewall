@@ -392,6 +392,17 @@ export class TestcontainersBroker {
     return { owned: true, inspect: res.data };
   }
 
+  private async inspectVisibleImage(name: string, res: http.ServerResponse) {
+    const up = await this.callUpstreamJson('GET', `/images/${encodeURIComponent(name)}/json`);
+    const owner = up.data?.Config?.Labels?.[TESTCONTAINERS_RUN_LABEL];
+    if (up.status !== 200 || !up.data?.Config || typeof up.data.Id !== 'string'
+      || (owner !== undefined && owner !== this.opts.runId)) {
+      this.sendJson(res, 404, { message: `No such image: ${name}` });
+      return;
+    }
+    return up.data;
+  }
+
   private injectRunLabelFilter(url: URL): string {
     let filters: Record<string, unknown> = {};
     const existing = url.searchParams.get('filters');
@@ -465,6 +476,11 @@ export class TestcontainersBroker {
       return;
     }
 
+    if (apiPath === '/build' || apiPath === '/session' || apiPath === '/grpc') {
+      this.deny(res, 'image builds and BuildKit sessions require an isolated per-run builder');
+      return;
+    }
+
     // 2. Images: pull & inspect
     if (method === 'POST' && apiPath === '/images/create') {
       const fromImage = parsedUrl.searchParams.get('fromImage') ?? '';
@@ -488,7 +504,8 @@ export class TestcontainersBroker {
         return;
       }
       const filtered = up.data.filter((img: any) =>
-        Array.isArray(img.RepoTags) && img.RepoTags.some((t: string) =>
+        img.Labels?.[TESTCONTAINERS_RUN_LABEL] === undefined
+        && Array.isArray(img.RepoTags) && img.RepoTags.some((t: string) =>
           isImageAllowed(t, this.opts.config, this.opts.defaultAllowedRegistries).allowed,
         ),
       );
@@ -505,7 +522,8 @@ export class TestcontainersBroker {
           return;
         }
       }
-      this.pipeUpstream(req, res, rawUrl);
+      const image = await this.inspectVisibleImage(name, res);
+      if (image) this.sendJson(res, 200, image);
       return;
     }
 
@@ -705,6 +723,10 @@ export class TestcontainersBroker {
   ): Promise<void> {
     const body = await this.readJsonBody(req);
     const image: string = body.Image ?? '';
+    if (Object.keys(body).some((key) => key !== 'Image' && key.toLowerCase() === 'image')) {
+      this.deny(res, 'ambiguous image field');
+      return;
+    }
     const verdict = isImageAllowed(image, this.opts.config, this.opts.defaultAllowedRegistries);
     if (!verdict.allowed) {
       this.deny(res, verdict.reason!);
@@ -766,6 +788,11 @@ export class TestcontainersBroker {
       this.deny(res, bindError);
       return;
     }
+
+    // Pin the checked image so a concurrent retag cannot change the run label.
+    const inspected = await this.inspectVisibleImage(image, res);
+    if (!inspected) return;
+    body.Image = inspected.Id;
 
     // Enforce memory cap & aggregate memory budget
     const maxMem = parseDockerSizeBytes(this.opts.config.memoryLimit);
