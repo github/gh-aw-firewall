@@ -3,6 +3,14 @@ import { URL } from 'url';
 
 const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
 
+function parseResponse(raw: string): unknown {
+  try {
+    return raw.length > 0 ? JSON.parse(raw) : undefined;
+  } catch {
+    return raw;
+  }
+}
+
 export function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
   const payload = JSON.stringify(body);
   res.writeHead(status, {
@@ -70,13 +78,7 @@ export class DockerUpstream {
         res.on('data', (chunk: Buffer) => chunks.push(chunk));
         res.on('end', () => {
           const raw = Buffer.concat(chunks).toString('utf8');
-          let data: any = undefined;
-          try {
-            data = raw.length > 0 ? JSON.parse(raw) : undefined;
-          } catch {
-            data = raw;
-          }
-          resolve({ status: res.statusCode ?? 500, headers: res.headers, data, raw });
+          resolve({ status: res.statusCode ?? 500, headers: res.headers, data: parseResponse(raw), raw });
         });
       });
       upstream.setTimeout(timeoutMs, () => upstream.destroy(new Error('Upstream Docker timeout')));
@@ -124,7 +126,6 @@ export class DockerUpstream {
     }
     req.pipe(upstream);
   }
-
 }
 
 export async function readJsonBody(req: http.IncomingMessage): Promise<any> {
