@@ -100,8 +100,11 @@ different sandbox temp directory, set `TMPDIR` explicitly with `--env-file`
 or `--env`; that path must exist and be writable inside the sandbox.
 
 **Chromium configuration (Compose Docker/chroot and gVisor):** Unless a nonempty
-`CHROME_CONFIG_HOME` is supplied, the entrypoint creates a unique mode-`0700`
-directory at `/tmp/awf-chromium.*` as the command user. This is sandbox-private
+`CHROME_CONFIG_HOME` is supplied, the entrypoint tries to create a unique mode-`0700`
+directory at `/tmp/awf-chromium.*` as the command user. If creation fails, the
+command still starts without an AWF override. If Chromium needs writable storage
+on such a runner, set `CHROME_CONFIG_HOME` explicitly as described below.
+The default directory uses sandbox-private
 tmpfs storage, removed when the container stops, not host `/tmp`. Chromium's
 Crashpad database uses this default config root even when Playwright supplies a
 temporary `--user-data-dir`. No host Chrome configuration or credentials are
