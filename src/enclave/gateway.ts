@@ -35,7 +35,12 @@ export async function shutdownEnclaveGateway(
   config: WrapperConfig,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
-  if (!config.enclaves?.enabled || config.keepContainers) return;
+  const executors = config.enclaves?.executors;
+  if (
+    !config.enclaves?.enabled
+    || config.keepContainers
+    || (!executors?.script?.enabled && !executors?.agent?.enabled && !config.enclaves.server?.enabled)
+  ) return;
   const contract = resolveEnclaveGatewayContract(config, env);
   const drainTimeoutSeconds = ENCLAVE_MCP_OPERATION_TIMEOUT_SECONDS;
   const stopResult = await execa(

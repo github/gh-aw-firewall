@@ -18,6 +18,7 @@ import {
 import { isStandaloneCloudHypervisorServer, validateRunSandboxBackend } from './run-backend';
 import { validateEnclaveExecutors, type ValidateEnclavesOptions } from './preflight-executors';
 import { validateEnclaveServer } from './preflight-server';
+import { validateEnclaveTestcontainers } from './preflight-testcontainers';
 
 export {
   DYNAMIC_ENCLAVE_EXECUTION_UNSUPPORTED_REASON,
@@ -95,12 +96,21 @@ export function validateEnclavesStructure(
     );
   }
 
+  if (enclaves.server !== undefined && enclaves.testcontainers !== undefined) {
+    errors.push('enclaves[].server and enclaves[].testcontainers are mutually exclusive');
+  }
   if (enclaves.server !== undefined) {
     const { script, agent } = enclaves.executors;
     if (script.enabled || agent.enabled || enclaves.privateRepos.length || agent.repos.length || agent.dynamic) {
       errors.push('enclaves[].server is mutually exclusive with repository enclaves');
     }
     validateEnclaveServer(enclaves.server, errors);
+  } else if (enclaves.testcontainers !== undefined) {
+    const { script, agent } = enclaves.executors;
+    if (script.enabled || agent.enabled || enclaves.privateRepos.length || agent.repos.length || agent.dynamic) {
+      errors.push('enclaves[].testcontainers is mutually exclusive with repository enclaves');
+    }
+    validateEnclaveTestcontainers(enclaves.testcontainers, errors);
   } else {
     validateRepositoryList(enclaves, errors);
     validateEnclaveExecutors(config, enclaves, options, errors);

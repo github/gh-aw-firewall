@@ -44,6 +44,15 @@ const states = new WeakMap<WrapperConfig, {
   publish?: (progress: EnclaveStartupProgress) => void;
 }>();
 
+const MCP_STARTUP_CHECKS = new Set([
+  'startup/gateway-attachment', 'startup/gateway-ready', 'enclave-storage/capability-staging',
+]);
+
+function isStartupCheckSatisfied(config: WrapperConfig, id: string, result: CheckResult): boolean {
+  return result === 'passed' || (result === 'not-required'
+    && (!MCP_STARTUP_CHECKS.has(id) || config.enclaves?.testcontainers?.enabled === true));
+}
+
 export function initializeEnclaveStartupProgress(
   config: WrapperConfig,
   publish?: (progress: EnclaveStartupProgress) => void,
@@ -106,7 +115,7 @@ export function updateEnclaveStartupProgress(
     state.progress.startupChecks = {
       schemaVersion: 1,
       ready: checks['startup/readiness']?.[0] === 'passed'
-        && Object.values(checks).every(([result]) => result === 'passed' || result === 'not-required'),
+        && Object.entries(checks).every(([id, [result]]) => isStartupCheckSatisfied(config, id, result)),
       checks,
     };
   }
@@ -126,7 +135,7 @@ export function assertEnclaveStartupChecklistComplete(
       ? readiness !== 'attempted'
       : readiness !== 'passed' || !checklist.ready)
     || Object.entries(checklist.checks).some(([id, [result]]) =>
-      id !== 'startup/readiness' && result !== 'passed' && result !== 'not-required')
+      id !== 'startup/readiness' && !isStartupCheckSatisfied(config, id, result))
   ) {
     throw new Error('Enclave startup checklist has incomplete required checks; primary agent will not start');
   }

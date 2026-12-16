@@ -288,9 +288,10 @@ export const schema = {
   "optionalChecks": [
     "enclave-network/gateway-identity", "enclave-network/gateway-ready",
     "storage-verification/sealed-snapshot",
+    "startup/gateway-attachment", "startup/gateway-ready",
     "startup/github-attachment", "startup/github-ready", "startup/delegation",
     "enclave-runtime/script-runtime", "enclave-runtime/agent-runtime", "enclave-runtime/host-service",
-    "enclave-storage/seed-catalog", "enclave-storage/github-identity", "enclave-storage/delegation-custody",
+    "enclave-storage/seed-catalog", "enclave-storage/capability-staging", "enclave-storage/github-identity", "enclave-storage/delegation-custody",
     "artifact-snapshot/manifest-copy", "artifact-snapshot/manifest-mode",
     "artifact-snapshot/bundle-copy", "artifact-snapshot/bundle-mode",
     "artifact-snapshot/sbom-copy", "artifact-snapshot/sbom-mode",

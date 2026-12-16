@@ -21,6 +21,10 @@ export function createWorkflowContext(
   }
   const checks = new HostPreflightReporter('startup', config.enclaves?.enabled
     ? (hostPreflight) => updateEnclaveStartupProgress(config, { hostPreflight }) : undefined);
+  if (config.enclaves?.testcontainers?.enabled) {
+    checks.notRequired('gateway-attachment');
+    checks.notRequired('gateway-ready');
+  }
   if (!isEnclaveAgentGithubRouteEnabled(config.enclaves?.executors.agent)) {
     checks.notRequired('github-attachment');
     checks.notRequired('github-ready');
@@ -62,7 +66,13 @@ export async function stageEnclaves(context: WorkflowContext): Promise<void> {
     if (!dependencies.prepareEnclaves) {
       throw new Error('Enclaves are enabled but no staging implementation was provided to runMainWorkflow');
     }
-    logger.info(config.enclaves.server ? 'Starting HTTP server enclave...' : 'Staging enclave repository seeds...');
+    logger.info(
+      config.enclaves.server
+        ? 'Starting HTTP server enclave...'
+        : config.enclaves.testcontainers
+          ? 'Starting Testcontainers enclave...'
+          : 'Staging enclave repository seeds...',
+    );
     updateEnclaveStartupProgress(config, { stage: 'enclave-preflight' });
     await checks.check('enclave-preparation', () => dependencies.prepareEnclaves!(config));
   }

@@ -4,6 +4,10 @@ import type { WorkflowContext } from './context';
 
 export async function attachEnclaveGateways(context: WorkflowContext): Promise<void> {
   const { config, dependencies, checks, options: { logger } } = context;
+  if (config.enclaves?.testcontainers?.enabled) {
+    await checks.check('readiness', () => assertEnclaveStartupChecklistComplete(config, true));
+    return;
+  }
   if (!dependencies.connectEnclaveGateway || !dependencies.assertEnclaveGatewayReady) {
     throw new Error('Enclaves require an exclusive MCP gateway readiness implementation');
   }

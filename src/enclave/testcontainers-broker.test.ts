@@ -1,0 +1,437 @@
+import * as fs from 'fs';
+import * as http from 'http';
+import * as net from 'net';
+import * as os from 'os';
+import * as path from 'path';
+import { normalizeEnclavesConfig } from '../parsers/enclave-parser';
+import { validateEnclavesConfig } from './preflight';
+import { TestcontainersPortProxy } from './testcontainers-port-proxy';
+import {
+  isImageAllowed,
+  parseImageReference,
+  TESTCONTAINERS_RUN_LABEL,
+  TestcontainersBroker,
+} from './testcontainers-broker';
+import type { EnclaveTestcontainersConfig } from '../types/enclave-options';
+import type { WrapperConfig } from '../types';
+
+function makeTcConfig(overrides: Partial<EnclaveTestcontainersConfig> = {}): EnclaveTestcontainersConfig {
+  return {
+    enabled: true,
+    runtime: 'docker',
+    allowedRegistries: ['docker.io', 'ghcr.io'],
+    network: 'internal',
+    ryuk: 'scoped-broker',
+    workspaceMounts: 'readonly',
+    timeout: 600,
+    receipts: false,
+    maxContainers: 2,
+    maxTotalContainers: 4,
+    memoryLimit: '512m',
+    totalMemoryLimit: '1g',
+    cpuLimit: '1',
+    pidsLimit: 128,
+    tmpfsLimit: '64m',
+    maxPorts: 8,
+    pullTimeout: 60,
+    ...overrides,
+  };
+}
+
+function requestUnix(
+  socketPath: string,
+  method: string,
+  reqPath: string,
+  body?: unknown,
+): Promise<{ status: number; data: any }> {
+  const payload = body !== undefined ? JSON.stringify(body) : undefined;
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      socketPath,
+      method,
+      path: reqPath,
+      headers: payload !== undefined
+        ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) }
+        : {},
+    }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        let data: any = raw;
+        try {
+          data = raw ? JSON.parse(raw) : undefined;
+        } catch {
+          // keep raw
+        }
+        resolve({ status: res.statusCode ?? 0, data });
+      });
+    });
+    req.on('error', reject);
+    if (payload !== undefined) req.write(payload);
+    req.end();
+  });
+}
+
+describe('enclaves[].testcontainers schema, parser & preflight', () => {
+  it('normalizes defaults and passes preflight validation for docker primary', () => {
+    const parsed = normalizeEnclavesConfig([{ testcontainers: {} }], { primaryRuntime: 'docker' });
+    expect(parsed?.enabled).toBe(true);
+    expect(parsed?.testcontainers).toMatchObject({
+      enabled: true,
+      runtime: 'docker',
+      network: 'internal',
+      ryuk: 'scoped-broker',
+      workspaceMounts: 'readonly',
+      maxContainers: 8,
+    });
+    const errors = validateEnclavesConfig({
+      allowedDomains: ['docker.io'],
+      agentCommand: 'go test ./...',
+      workDir: '/tmp/awf-tc-test',
+      enclaves: parsed,
+    } as WrapperConfig);
+    expect(errors).toEqual([]);
+  });
+
+  it('rejects testcontainers combined with enableDind or another enclave entry', () => {
+    expect(() => normalizeEnclavesConfig([
+      { testcontainers: {} },
+      { script: {}, repos: [{ repo: 'org/repo', sensitivity: 'internal' }] },
+    ])).toThrow(/only enclave entry/);
+
+    const parsed = normalizeEnclavesConfig([{ testcontainers: {} }]);
+    const errors = validateEnclavesConfig({
+      allowedDomains: ['docker.io'],
+      agentCommand: 'go test ./...',
+      workDir: '/tmp/awf-tc-test',
+      enableDind: true,
+      enclaves: parsed,
+    } as WrapperConfig);
+    expect(errors.some((e) => e.includes('enableDind'))).toBe(true);
+  });
+});
+
+describe('image reference & allowlist matching', () => {
+  it('normalizes implicit docker hub images and enforces allowed_registries / allowed_images', () => {
+    expect(parseImageReference('postgres:16-alpine')).toEqual({
+      registry: 'docker.io',
+      repo: 'library/postgres',
+      full: 'docker.io/library/postgres:16-alpine',
+    });
+    const tc = makeTcConfig();
+    expect(isImageAllowed('postgres:16-alpine', tc, []).allowed).toBe(true);
+    expect(isImageAllowed('ghcr.io/org/app:1.0', tc, []).allowed).toBe(true);
+    expect(isImageAllowed('quay.io/org/app:1.0', tc, []).allowed).toBe(false);
+
+    const pinned = makeTcConfig({ allowedImages: ['postgres:16-alpine', 'testcontainers/ryuk:*'] });
+    expect(isImageAllowed('postgres:16-alpine', pinned, []).allowed).toBe(true);
+    expect(isImageAllowed('testcontainers/ryuk:0.11.0', pinned, []).allowed).toBe(true);
+    expect(isImageAllowed('redis:7-alpine', pinned, []).allowed).toBe(false);
+  });
+
+  it.each([
+    ['ghcr.io/org/*tool*:1.*', 'ghcr.io/org/tool:1.0', true],
+    ['ghcr.io/org/*tool*:1.*', 'ghcr.io/org/apps/toolkit:1.2', true],
+    ['docker.io/library/postgres:16.*-alpine', 'postgres:16.5-alpine', true],
+    ['ghcr.io/org/*:1.0', 'ghcr.io/org/tool:1.01', false],
+    ['ghcr.io/org/*:1.0', 'quay.io/org/tool:1.0', false],
+    ['ghcr.io/org/tool*ol:1.0', 'ghcr.io/org/tool:1.0', false],
+    ['ghcr.io/org/*:1.0', 'ghcrxio/org/tool:1.0', false],
+  ])('matches image glob %s against the whole reference %s: %s', (pattern, image, allowed) => {
+    const config = makeTcConfig({ allowedImages: [pattern] });
+    expect(isImageAllowed(image, config, []).allowed).toBe(allowed);
+  });
+});
+
+describe('TestcontainersBroker policy & port proxy', () => {
+  let tmpDir: string;
+  let fakeUpstream: http.Server;
+  let upstreamSocket: string;
+  let brokerSocket: string;
+  let broker: TestcontainersBroker;
+  let portProxy: TestcontainersPortProxy;
+  let echoServer: net.Server;
+  let echoPort: number;
+  const fakeContainers = new Map<string, any>();
+  let lastCreateBody: any;
+  let lastListQuery = '';
+
+  beforeEach(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-tc-broker-test-'));
+    upstreamSocket = path.join(tmpDir, 'upstream.sock');
+    brokerSocket = path.join(tmpDir, 'broker.sock');
+    fakeContainers.clear();
+    lastCreateBody = undefined;
+    lastListQuery = '';
+
+    // Add a foreign container (e.g. awf-squid) that the agent must never see or touch
+    fakeContainers.set('foreign-squid-id', {
+      Id: 'foreign-squid-id',
+      Config: { Labels: {} },
+      NetworkSettings: { Networks: {}, Ports: {} },
+    });
+
+    // Local TCP echo server to prove TestcontainersPortProxy forwards real traffic
+    echoServer = net.createServer((sock) => sock.pipe(sock));
+    echoPort = await new Promise<number>((resolve) => {
+      echoServer.listen(0, '127.0.0.1', () => {
+        resolve((echoServer.address() as net.AddressInfo).port);
+      });
+    });
+
+    let seq = 0;
+    fakeUpstream = http.createServer((req, res) => {
+      const url = new URL(req.url || '/', 'http://localhost');
+      const apiPath = url.pathname.replace(/^\/v\d+\.\d+(?=\/)/, '');
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        const body = raw ? JSON.parse(raw) : {};
+        const send = (status: number, data: unknown) => {
+          const out = JSON.stringify(data);
+          res.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(out) });
+          res.end(out);
+        };
+
+        if ((req.method === 'GET' || req.method === 'HEAD') && apiPath === '/_ping') {
+          res.writeHead(200);
+          res.end(req.method === 'HEAD' ? undefined : 'OK');
+          return;
+        }
+        const execCreateMatch = /^\/containers\/([^/]+)\/exec$/.exec(apiPath);
+        if (req.method === 'POST' && execCreateMatch) {
+          send(201, { Id: `exec-${execCreateMatch[1]}` });
+          return;
+        }
+        if (req.method === 'POST' && apiPath === '/containers/create') {
+          lastCreateBody = body;
+          const id = `tc-container-${++seq}`;
+          fakeContainers.set(id, {
+            Id: id,
+            Config: { Labels: body.Labels ?? {} },
+            NetworkSettings: {
+              Networks: { 'awf-tc-testrun': { IPAddress: '127.0.0.1' } },
+              Ports: {},
+            },
+          });
+          send(201, { Id: id, Warnings: [] });
+          return;
+        }
+        if (req.method === 'GET' && apiPath === '/containers/json') {
+          lastListQuery = url.search;
+          send(200, [...fakeContainers.values()].filter((c) => c.Config.Labels[TESTCONTAINERS_RUN_LABEL] === 'run-123'));
+          return;
+        }
+        const inspectMatch = /^\/containers\/([^/]+)\/json$/.exec(apiPath);
+        if (req.method === 'GET' && inspectMatch) {
+          const c = fakeContainers.get(inspectMatch[1]);
+          if (!c) return send(404, { message: 'not found' });
+          return send(200, c);
+        }
+        const startMatch = /^\/containers\/([^/]+)\/start$/.exec(apiPath);
+        if (req.method === 'POST' && startMatch) {
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+        const delMatch = /^\/containers\/([^/]+)$/.exec(apiPath);
+        if (req.method === 'DELETE' && delMatch) {
+          fakeContainers.delete(delMatch[1]);
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+        send(404, { message: `unhandled ${req.method} ${apiPath}` });
+      });
+    });
+
+    await new Promise<void>((resolve) => fakeUpstream.listen(upstreamSocket, resolve));
+    fakeUpstream.on('upgrade', (req, socket, head) => {
+      const contentLen = Number.parseInt(req.headers['content-length'] ?? '0', 10) || 0;
+      const chunks: Buffer[] = head.length > 0 ? [head] : [];
+      let received = head.length;
+      const finish = () => {
+        const payload = Buffer.concat(chunks).toString('utf8');
+        socket.write(
+          'HTTP/1.1 101 UPGRADED\r\n'
+          + 'Content-Type: application/vnd.docker.raw-stream\r\n'
+          + 'Connection: Upgrade\r\n'
+          + 'Upgrade: tcp\r\n\r\n'
+          + `ECHO:${payload}`,
+        );
+        socket.end();
+      };
+      if (received >= contentLen) {
+        finish();
+        return;
+      }
+      req.on('data', (chunk: Buffer) => {
+        chunks.push(chunk);
+        received += chunk.length;
+        if (received >= contentLen) finish();
+      });
+    });
+
+    portProxy = new TestcontainersPortProxy('127.0.0.1', 8);
+    broker = new TestcontainersBroker({
+      runId: 'run-123',
+      config: makeTcConfig(),
+      upstreamEndpoint: `unix://${upstreamSocket}`,
+      socketPath: brokerSocket,
+      networkName: 'awf-tc-testrun',
+      workspaceDir: tmpDir,
+      defaultAllowedRegistries: ['docker.io'],
+      portProxy,
+    });
+    await broker.start();
+  });
+
+  afterEach(async () => {
+    await broker.stop();
+    await portProxy.close();
+    await new Promise<void>((resolve) => fakeUpstream.close(() => resolve()));
+    await new Promise<void>((resolve) => echoServer.close(() => resolve()));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('denies privileged containers, host root mounts, host networking, and unlisted registries', async () => {
+    const priv = await requestUnix(brokerSocket, 'POST', '/v1.45/containers/create', {
+      Image: 'postgres:16-alpine',
+      HostConfig: { Privileged: true },
+    });
+    expect(priv.status).toBe(403);
+
+    const hostMount = await requestUnix(brokerSocket, 'POST', '/v1.45/containers/create', {
+      Image: 'postgres:16-alpine',
+      HostConfig: { Binds: ['/:/guest:ro'] },
+    });
+    expect(hostMount.status).toBe(403);
+
+    const hostNet = await requestUnix(brokerSocket, 'POST', '/v1.45/containers/create', {
+      Image: 'postgres:16-alpine',
+      HostConfig: { NetworkMode: 'host' },
+    });
+    expect(hostNet.status).toBe(403);
+
+    const badPull = await requestUnix(brokerSocket, 'POST', '/v1.45/images/create?fromImage=evil.example/img&tag=latest');
+    expect(badPull.status).toBe(403);
+  });
+
+  it('isolates foreign containers and filters /containers/json by awf.enclave.run', async () => {
+    const inspectForeign = await requestUnix(brokerSocket, 'GET', '/v1.45/containers/foreign-squid-id/json');
+    expect(inspectForeign.status).toBe(404);
+
+    const delForeign = await requestUnix(brokerSocket, 'DELETE', '/v1.45/containers/foreign-squid-id?force=1');
+    expect(delForeign.status).toBe(404);
+    expect(fakeContainers.has('foreign-squid-id')).toBe(true);
+
+    const listed = await requestUnix(brokerSocket, 'GET', '/v1.45/containers/json');
+    expect(listed.status).toBe(200);
+    expect(decodeURIComponent(lastListQuery)).toContain(`${TESTCONTAINERS_RUN_LABEL}=run-123`);
+  });
+
+  it('rewrites Ryuk docker.sock bind to the scoped broker socket, strips host ports, and proxies TCP traffic', async () => {
+    const ryukRes = await requestUnix(brokerSocket, 'POST', '/v1.45/containers/create', {
+      Image: 'testcontainers/ryuk:0.11.0',
+      ExposedPorts: { [`${echoPort}/tcp`]: {} },
+      HostConfig: {
+        Binds: ['/var/run/docker.sock:/var/run/docker.sock:rw'],
+        PortBindings: { [`${echoPort}/tcp`]: [{ HostIp: '0.0.0.0', HostPort: '' }] },
+      },
+    });
+    expect(ryukRes.status).toBe(201);
+    expect(lastCreateBody.HostConfig.Binds).toEqual([`${brokerSocket}:/var/run/docker.sock:rw`]);
+    expect(lastCreateBody.HostConfig.NetworkMode).toBe('awf-tc-testrun');
+    expect(lastCreateBody.HostConfig.PortBindings).toEqual({});
+    expect(lastCreateBody.Labels[TESTCONTAINERS_RUN_LABEL]).toBe('run-123');
+
+    const startRes = await requestUnix(brokerSocket, 'POST', `/v1.45/containers/${ryukRes.data.Id}/start`);
+    expect(startRes.status).toBe(204);
+
+    const inspectRes = await requestUnix(brokerSocket, 'GET', `/v1.45/containers/${ryukRes.data.Id}/json`);
+    expect(inspectRes.status).toBe(200);
+    const mapped = inspectRes.data.NetworkSettings.Ports[`${echoPort}/tcp`][0];
+    expect(mapped.HostIp).toBe('127.0.0.1');
+    const hostPort = Number(mapped.HostPort);
+    expect(hostPort).toBeGreaterThan(0);
+
+    // Send real bytes through the allocated proxy port to the echo server
+    const echoed = await new Promise<string>((resolve, reject) => {
+      const sock = net.connect({ host: '127.0.0.1', port: hostPort }, () => sock.write('hello-tc'));
+      sock.once('data', (chunk) => {
+        sock.destroy();
+        resolve(chunk.toString('utf8'));
+      });
+      sock.on('error', reject);
+    });
+    expect(echoed).toBe('hello-tc');
+  });
+
+  it('enforces concurrent container quota (maxContainers)', async () => {
+    const c1 = await requestUnix(brokerSocket, 'POST', '/v1.45/containers/create', { Image: 'postgres:16-alpine' });
+    const c2 = await requestUnix(brokerSocket, 'POST', '/v1.45/containers/create', { Image: 'postgres:16-alpine' });
+    const c3 = await requestUnix(brokerSocket, 'POST', '/v1.45/containers/create', { Image: 'postgres:16-alpine' });
+    expect(c1.status).toBe(201);
+    expect(c2.status).toBe(201);
+    expect(c3.status).toBe(429);
+
+    // Deleting one frees a slot
+    await requestUnix(brokerSocket, 'DELETE', `/v1.45/containers/${c1.data.Id}?force=1`);
+    const c4 = await requestUnix(brokerSocket, 'POST', '/v1.45/containers/create', { Image: 'postgres:16-alpine' });
+    expect(c4.status).toBe(201);
+  });
+
+  it('allows HEAD /_ping, strips foreign NetworkingConfig endpoints, preserves map-format filters, and forwards upgrade bodies', async () => {
+    const headPing = await requestUnix(brokerSocket, 'HEAD', '/_ping');
+    expect(headPing.status).toBe(200);
+
+    const created = await requestUnix(brokerSocket, 'POST', '/v1.45/containers/create', {
+      Image: 'postgres:16-alpine',
+      NetworkingConfig: { EndpointsConfig: { default: {} } },
+    });
+    expect(created.status).toBe(201);
+    expect(lastCreateBody.NetworkingConfig).toEqual({
+      EndpointsConfig: { 'awf-tc-testrun': {} },
+    });
+
+    const filters = encodeURIComponent(
+      JSON.stringify({ status: { running: true }, label: { 'org.testcontainers.ryuk=true': true } }),
+    );
+    const listed = await requestUnix(brokerSocket, 'GET', `/v1.45/containers/json?filters=${filters}`);
+    expect(listed.status).toBe(200);
+    const parsedFilters = JSON.parse(new URL(`http://localhost/containers/json${lastListQuery}`).searchParams.get('filters')!);
+    expect(parsedFilters.label).toEqual({
+      'org.testcontainers.ryuk=true': true,
+      [`${TESTCONTAINERS_RUN_LABEL}=run-123`]: true,
+    });
+
+    const execCreated = await requestUnix(brokerSocket, 'POST', `/v1.45/containers/${created.data.Id}/exec`, {
+      Cmd: ['true'],
+    });
+    expect(execCreated.status).toBe(201);
+
+    // Send raw HTTP/1.1 POST /exec/{id}/start with Connection: Upgrade + Content-Length body
+    const execBody = JSON.stringify({ Detach: false, Tty: false });
+    const upgradedResponse = await new Promise<string>((resolve, reject) => {
+      const sock = net.connect(brokerSocket, () => {
+        sock.write(
+          `POST /v1.45/exec/${execCreated.data.Id}/start HTTP/1.1\r\n`
+          + 'Host: docker\r\n'
+          + 'Content-Type: application/json\r\n'
+          + `Content-Length: ${Buffer.byteLength(execBody)}\r\n`
+          + 'Connection: Upgrade\r\n'
+          + 'Upgrade: tcp\r\n\r\n'
+          + execBody,
+        );
+      });
+      const out: Buffer[] = [];
+      sock.on('data', (c) => out.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+      sock.on('end', () => resolve(Buffer.concat(out).toString('utf8')));
+      sock.on('error', reject);
+    });
+    expect(upgradedResponse).toContain('HTTP/1.1 101 UPGRADED');
+    expect(upgradedResponse).toContain(`ECHO:${execBody}`);
+  });
+});

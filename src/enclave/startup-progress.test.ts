@@ -114,8 +114,8 @@ describe('standard enclave startup checklist', () => {
     const wrapper = config();
     const startup = new HostPreflightReporter('startup', (hostPreflight) =>
       updateEnclaveStartupProgress(wrapper, { hostPreflight }));
-    expect(() => startup.notRequired('gateway-ready')).toThrow(
-      'Required startup check "startup/gateway-ready" cannot be skipped',
+    expect(() => startup.notRequired('network-enforcement')).toThrow(
+      'Required startup check "startup/network-enforcement" cannot be skipped',
     );
     startup.notRequired('github-attachment');
     startup.notRequired('github-ready');
@@ -129,6 +129,31 @@ describe('standard enclave startup checklist', () => {
     await startup.check('readiness', () => assertEnclaveStartupChecklistComplete(wrapper, true));
     expect(getEnclaveStartupProgress(wrapper)!.startupChecks!.ready).toBe(true);
     expect(() => assertEnclaveStartupChecklistComplete(wrapper)).not.toThrow();
+  });
+
+  it.each([
+    ['startup', 'gateway-attachment'],
+    ['startup', 'gateway-ready'],
+    ['enclave-storage', 'capability-staging'],
+  ] as const)('only permits skipping %s/%s for Testcontainers-only startup', async (scope, skipped) => {
+    for (const entry of [{ script: {}, repos: [] }, { testcontainers: {} }]) {
+      const wrapper = { ...config(), enclaves: normalizeEnclavesConfig([entry]) };
+      const publish = (hostPreflight: Parameters<typeof updateEnclaveStartupProgress>[1]['hostPreflight']) =>
+        updateEnclaveStartupProgress(wrapper, { hostPreflight });
+      const startup = new HostPreflightReporter('startup', publish);
+      const checks = scope === 'startup' ? startup : new HostPreflightReporter(scope, publish);
+      for (const reporter of new Set([startup, checks])) {
+        for (const id of Object.keys(schema.scopes[reporter.scope]) as HostPreflightCheck[]) {
+          if (id === skipped && reporter === checks) reporter.notRequired(id);
+          else if (id !== 'readiness') await reporter.check(id, () => undefined);
+        }
+      }
+
+      const readiness = startup.check('readiness', () => assertEnclaveStartupChecklistComplete(wrapper, true));
+      if (entry.testcontainers) await expect(readiness).resolves.toBeUndefined();
+      else await expect(readiness).rejects.toThrow(/incomplete required checks/);
+      expect(getEnclaveStartupProgress(wrapper)?.startupChecks?.ready).toBe(Boolean(entry.testcontainers));
+    }
   });
 
   it('rejects skipping the required enclave primary runtime check with its allowlisted scope and ID', () => {

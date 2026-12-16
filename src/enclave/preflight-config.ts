@@ -97,18 +97,21 @@ export function preflightEnclaveConfig(config: WrapperConfig, deps: PrepareEncla
     delegationHandoff,
     requireDelegationHandoff: dynamicDeclared,
   });
-  try {
-    const gateway = resolveEnclaveGatewayContract(config, env);
-    if (!config.networkIsolation) {
-      errors.push('enclaves require networkIsolation so the externally launched gateway is attachable');
+  const isTestcontainersOnly = enclaves.testcontainers?.enabled === true;
+  if (!isTestcontainersOnly) {
+    try {
+      const gateway = resolveEnclaveGatewayContract(config, env);
+      if (!config.networkIsolation) {
+        errors.push('enclaves require networkIsolation so the externally launched gateway is attachable');
+      }
+      if (!config.topologyAttach?.includes(gateway.containerName)) {
+        errors.push(
+          `enclaves require topologyAttach to include the trusted gateway container "${gateway.containerName}"`,
+        );
+      }
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : 'enclave gateway handoff is invalid');
     }
-    if (!config.topologyAttach?.includes(gateway.containerName)) {
-      errors.push(
-        `enclaves require topologyAttach to include the trusted gateway container "${gateway.containerName}"`,
-      );
-    }
-  } catch (error) {
-    errors.push(error instanceof Error ? error.message : 'enclave gateway handoff is invalid');
   }
   if (enclaves.executors.script.enabled && enclaves.executors.script.runtime === 'sbx') {
     errors.push('enclaves.executors.script.runtime "sbx" is not implemented and never falls back');

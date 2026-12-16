@@ -7,6 +7,7 @@ import {
   type RawEnclaveEntry,
   type RawEnclaveScriptEntry,
   type RawEnclaveServerEntry,
+  type RawEnclaveTestcontainersEntry,
   type RawEnclavesConfig,
 } from '../types/enclave-options';
 import { validateServerWritablePaths } from '../enclave/preflight-server';
@@ -45,6 +46,42 @@ function normalizeServer({ server, timeout }: RawEnclaveServerEntry): EnclavesCo
       maxResponseBytes: limits.max_response_bytes ?? 65536,
       requestsPerSecond: limits.requests_per_second ?? 10,
       requestTimeoutMs: limits.request_timeout_ms ?? 10000,
+    },
+  };
+}
+
+function normalizeTestcontainers({ testcontainers, timeout }: RawEnclaveTestcontainersEntry): EnclavesConfig {
+  const limits = testcontainers.limits ?? {};
+  return {
+    enabled: true,
+    privateRepos: [],
+    executors: {
+      script: { ...ENCLAVE_SCRIPT_EXECUTOR_DEFAULTS },
+      agent: { ...ENCLAVE_AGENT_EXECUTOR_DEFAULTS, repos: [] },
+    },
+    testcontainers: {
+      enabled: true,
+      runtime: testcontainers.runtime ?? 'docker',
+      ...(testcontainers.allowed_registries !== undefined && {
+        allowedRegistries: [...testcontainers.allowed_registries],
+      }),
+      ...(testcontainers.allowed_images !== undefined && {
+        allowedImages: [...testcontainers.allowed_images],
+      }),
+      network: testcontainers.network ?? 'internal',
+      ryuk: testcontainers.ryuk ?? 'scoped-broker',
+      workspaceMounts: testcontainers.workspace_mounts ?? 'readonly',
+      timeout: timeout ?? 1800,
+      receipts: testcontainers.receipts ?? true,
+      maxContainers: limits.max_containers ?? 8,
+      maxTotalContainers: limits.max_total_containers ?? 64,
+      memoryLimit: limits.memory_limit ?? '2g',
+      totalMemoryLimit: limits.total_memory_limit ?? '6g',
+      cpuLimit: limits.cpu_limit ?? '2',
+      pidsLimit: limits.pids_limit ?? 256,
+      tmpfsLimit: limits.tmpfs_limit ?? '256m',
+      maxPorts: limits.max_ports ?? 32,
+      pullTimeout: limits.pull_timeout ?? 120,
     },
   };
 }
@@ -125,6 +162,15 @@ export function normalizeEnclavesConfig(
     const errors = validateWithSchema({ enclaves: raw });
     if (errors.length) throw new Error(errors.join('; '));
     return validateSelection(normalizeServer(server), selection);
+  }
+  const testcontainers = raw.find(
+    (entry): entry is RawEnclaveTestcontainersEntry => 'testcontainers' in entry,
+  );
+  if (testcontainers) {
+    if (raw.length !== 1) throw new Error('enclaves[].testcontainers must be the only enclave entry');
+    const errors = validateWithSchema({ enclaves: raw });
+    if (errors.length) throw new Error(errors.join('; '));
+    return validateSelection(normalizeTestcontainers(testcontainers), selection);
   }
 
   let script: RawEnclaveScriptEntry | undefined;
