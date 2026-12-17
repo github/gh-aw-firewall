@@ -1,0 +1,274 @@
+import * as fs from 'fs';
+import * as http from 'http';
+import * as net from 'net';
+import * as os from 'os';
+import * as path from 'path';
+
+const {
+  buildChromiumLaunchOptions,
+  createBrowserRunnerApp,
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+} = require('../../containers/enclave/browser-runner/runner');
+
+type Handler = (...args: any[]) => any;
+
+function createMockPlaywrightSession(options: {
+  initialTitle?: string;
+  domText?: string;
+  emitDialogOnGoto?: { type: string; message: string };
+  delayMs?: number;
+} = {}) {
+  const listeners = new Map<string, Handler[]>();
+  const routedUrls: Array<{ url: string; outcome: 'continue' | 'abort' }> = [];
+  let currentUrl = 'about:blank';
+  let routeHandler: ((route: any) => Promise<void>) | undefined;
+  let closed = false;
+
+  const page = {
+    url: () => currentUrl,
+    title: async () => options.initialTitle ?? 'Mock SPA',
+    on(event: string, fn: Handler) {
+      const list = listeners.get(event) ?? [];
+      list.push(fn);
+      listeners.set(event, list);
+    },
+    async route(_pattern: string, fn: (route: any) => Promise<void>) {
+      routeHandler = fn;
+    },
+    async goto(url: string) {
+      if (options.delayMs) {
+        await new Promise((r) => setTimeout(r, options.delayMs));
+      }
+      currentUrl = url;
+      if (options.emitDialogOnGoto) {
+        let dismissed = false;
+        const dialog = {
+          type: () => options.emitDialogOnGoto!.type,
+          message: () => options.emitDialogOnGoto!.message,
+          dismiss: async () => { dismissed = true; },
+        };
+        for (const fn of listeners.get('dialog') ?? []) {
+          await fn(dialog);
+        }
+        expect(dismissed).toBe(true);
+      }
+    },
+    async click(_selector: string) { /* no-op */ },
+    async fill(_selector: string, _value: string) { /* no-op */ },
+    async waitForSelector(_selector: string) { /* no-op */ },
+    async waitForFunction(_fn: unknown, _arg: unknown) { /* no-op */ },
+    async evaluate(fn: any, arg?: any) {
+      const src = String(fn);
+      if (src.includes('localStorage')) {
+        return { local_storage_keys: ['auth_flag'], session_storage_keys: ['draft_id'] };
+      }
+      if (src.includes('textMatched')) {
+        const text = options.domText ?? 'hello world';
+        return {
+          exists: true,
+          textMatched: arg?.textContains === undefined ? true : text.includes(arg.textContains),
+        };
+      }
+      return options.domText ?? '<div>hello world</div>';
+    },
+    async screenshot() {
+      return Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    },
+  };
+
+  const context = {
+    cookies: async () => [
+      { name: 'session', value: 'TOP_SECRET_NEVER_EXPOSE', httpOnly: true, secure: true, sameSite: 'Strict', path: '/' },
+    ],
+    close: async () => { closed = true; },
+  };
+
+  return {
+    context,
+    page,
+    async testRoute(url: string) {
+      if (!routeHandler) throw new Error('route handler not registered');
+      await routeHandler({
+        request: () => ({ url: () => url }),
+        continue: async () => { routedUrls.push({ url, outcome: 'continue' }); },
+        abort: async () => { routedUrls.push({ url, outcome: 'abort' }); },
+      });
+      return routedUrls[routedUrls.length - 1];
+    },
+    emitConsoleError(text: string) {
+      for (const fn of listeners.get('console') ?? []) {
+        fn({ type: () => 'error', text: () => text });
+      }
+    },
+    emitPageError(err: Error) {
+      for (const fn of listeners.get('pageerror') ?? []) {
+        fn(err);
+      }
+    },
+    isClosed: () => closed,
+  };
+}
+
+describe('containers/enclave/browser-runner/runner.js', () => {
+  it('constructs mandatory proxy and loopback-bypass-override Chromium launch flags', () => {
+    const opts = buildChromiumLaunchOptions({
+      proxyUrl: 'http://127.0.0.1:3128',
+      executablePath: '/usr/bin/chromium',
+    });
+    expect(opts.headless).toBe(true);
+    expect(opts.executablePath).toBe('/usr/bin/chromium');
+    expect(opts.proxy).toEqual({ server: 'http://127.0.0.1:3128' });
+    expect(opts.args).toContain('--proxy-server=http://127.0.0.1:3128');
+    expect(opts.args).toContain('--proxy-bypass-list=<-loopback>');
+    expect(opts.args).toContain('--disable-extensions');
+    expect(opts.args).toContain('--disable-background-networking');
+    expect(opts.args).toContain('--no-first-run');
+  });
+
+  it('executes declarative steps over loopback HTTP, captures dialogs/errors, redacts storage, truncates DOM, and cleans up ephemeral profiles', async () => {
+    const baseProfileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-runner-prof-'));
+    const createdDirs: string[] = [];
+    let latestMock: ReturnType<typeof createMockPlaywrightSession> | undefined;
+
+    const app = createBrowserRunnerApp({
+      targetOrigin: 'http://127.0.0.1:8080',
+      proxyUrl: 'http://127.0.0.1:3128',
+      userDataDir: baseProfileDir,
+      createBrowserSession: async ({ userDataDir }: { userDataDir: string }) => {
+        fs.mkdirSync(userDataDir, { recursive: true });
+        createdDirs.push(userDataDir);
+        latestMock = createMockPlaywrightSession({
+          initialTitle: 'XSS Lab',
+          domText: 'X'.repeat(4096),
+          emitDialogOnGoto: { type: 'alert', message: 'xss-poc-1' },
+        });
+        return {
+          context: latestMock.context,
+          page: latestMock.page,
+          async close() {
+            await latestMock!.context.close();
+            fs.rmSync(userDataDir, { recursive: true, force: true });
+          },
+        };
+      },
+    });
+    const server = app.createHttpServer();
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as net.AddressInfo).port;
+
+    try {
+      const healthStatus = await new Promise<number>((resolve, reject) => {
+        http.get(`http://127.0.0.1:${port}/health`, (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        }).on('error', reject);
+      });
+      expect(healthStatus).toBe(204);
+
+      const postAction = (payload: unknown): Promise<{ status: number; json: any }> =>
+        new Promise((resolve, reject) => {
+          const body = JSON.stringify(payload);
+          const req = http.request({
+            host: '127.0.0.1',
+            port,
+            method: 'POST',
+            path: '/action',
+            headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) },
+          }, (res) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (c: Buffer) => chunks.push(c));
+            res.on('end', () => resolve({ status: res.statusCode ?? 0, json: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+          });
+          req.on('error', reject);
+          req.end(body);
+        });
+
+      const runRes = await postAction({
+        action: 'run',
+        include_storage: true,
+        include_screenshot: true,
+        steps: [
+          { action: 'goto', path: '/spa?q=1' },
+          { action: 'fill', selector: '#q', value: 'hello' },
+          { action: 'click', selector: '#go' },
+          { action: 'assert_dialog', type: 'alert', message_contains: 'xss-poc-1', min_count: 1 },
+          { action: 'snapshot', max_bytes: 512 },
+        ],
+      });
+
+      expect(runRes.status).toBe(200);
+      expect(runRes.json.status).toBe('ok');
+      expect(runRes.json.observation.path).toBe('/spa?q=1');
+      expect(runRes.json.observation.dialogs).toEqual([
+        { type: 'alert', message: 'xss-poc-1', url: '/spa?q=1' },
+      ]);
+      expect(runRes.json.observation.dom_truncated).toBe(true);
+      expect(Buffer.byteLength(runRes.json.observation.dom_snapshot, 'utf8')).toBeLessThanOrEqual(512);
+      expect(runRes.json.observation.storage_summary).toEqual({
+        cookies: [{ name: 'session', httpOnly: true, secure: true, sameSite: 'Strict', path: '/' }],
+        local_storage_keys: ['auth_flag'],
+        session_storage_keys: ['draft_id'],
+      });
+      expect(JSON.stringify(runRes.json)).not.toContain('TOP_SECRET_NEVER_EXPOSE');
+      expect(runRes.json.observation.screenshot.sha256).toMatch(/^[a-f0-9]{64}$/);
+
+      // Ephemeral profile directory was cleaned up after single-shot run.
+      expect(createdDirs).toHaveLength(1);
+      expect(fs.existsSync(createdDirs[0])).toBe(false);
+      expect(latestMock!.isClosed()).toBe(true);
+
+      // Verify defense-in-depth route interceptor allows target origin and aborts off-origin URLs.
+      const openRes = await postAction({ action: 'open', path: '/spa' });
+      expect(openRes.status).toBe(200);
+      expect(openRes.json.session_id).toMatch(/^sess_/);
+      expect(await latestMock!.testRoute('http://127.0.0.1:8080/api')).toEqual({
+        url: 'http://127.0.0.1:8080/api',
+        outcome: 'continue',
+      });
+      expect(await latestMock!.testRoute('https://evil.example/leak')).toEqual({
+        url: 'https://evil.example/leak',
+        outcome: 'abort',
+      });
+      latestMock!.emitConsoleError('console boom');
+      latestMock!.emitPageError(new Error('page boom'));
+      const stepRes = await postAction({
+        action: 'step',
+        session_id: openRes.json.session_id,
+        step: { action: 'snapshot' },
+      });
+      expect(stepRes.json.observation.console_errors).toEqual(['console boom']);
+      expect(stepRes.json.observation.page_errors).toEqual(['page boom']);
+
+      const closeRes = await postAction({ action: 'close', session_id: openRes.json.session_id });
+      expect(closeRes.json.status).toBe('ok');
+      expect(latestMock!.isClosed()).toBe(true);
+    } finally {
+      await app.shutdown();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      fs.rmSync(baseProfileDir, { recursive: true, force: true });
+    }
+  });
+
+  it('enforces total timeout deadline on slow browser steps', async () => {
+    const baseProfileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-runner-to-'));
+    const app = createBrowserRunnerApp({
+      targetOrigin: 'http://127.0.0.1:8080',
+      userDataDir: baseProfileDir,
+      createBrowserSession: async () => {
+        const mock = createMockPlaywrightSession({ delayMs: 400 });
+        return { context: mock.context, page: mock.page, close: async () => { await mock.context.close(); } };
+      },
+    });
+    try {
+      const result = await app.dispatchAction({
+        action: 'run',
+        timeout_ms: 100,
+        steps: [{ action: 'goto', path: '/slow' }],
+      });
+      expect(result.status).toBe('error');
+      expect(result.error).toContain('timed out');
+    } finally {
+      fs.rmSync(baseProfileDir, { recursive: true, force: true });
+    }
+  });
+});

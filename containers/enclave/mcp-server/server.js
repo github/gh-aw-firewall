@@ -18,6 +18,7 @@ const { probeStartupEnvironment } = require('./environment-probes');
 const { createStartupPlan, getExecutorBackend } = require('./startup-plan');
 const { configureExecutor } = require('./startup-executors');
 const { createServerHandler, serverTool, MAX_TRANSPORT_BYTES } = require('./server-http');
+const { createBrowserHandlers } = require('./server-browser');
 
 let startupReporter;
 
@@ -278,6 +279,11 @@ async function main() {
   if (serverConfig.serverSocket) {
     handlers[serverTool.name] = createServerHandler(serverConfig.serverSocket);
     executors.push('server');
+  }
+
+  if (serverConfig.browserSocket) {
+    Object.assign(handlers, createBrowserHandlers(serverConfig.browserSocket));
+    executors.push('browser');
   }
 
   const startupExecutorBackend = serverConfig.serverRuntime ?? getExecutorBackend(runners);

@@ -1524,8 +1524,20 @@ and data plane:
   (`src/enclave/browser-control-listener.ts`, exposed on
   `host-executor/browser.sock`) serializes browser actions, assigns an
   authoritative host `actionId` before forwarding each action to guest
-  `127.0.0.1:9223`, and returns the action response paired with all proxy
-  receipts recorded during that action.
+  `127.0.0.1:9223`, validates declarative steps and origin-relative paths,
+  sanitizes and bounds untrusted guest observations (`src/enclave/browser-contract.ts`),
+  and returns correlated `awf-enclave-http-receipt-v1` proxy receipts alongside
+  a host-signed `awf-enclave-browser-receipt-v1` attestation.
+- **Declarative MCP tools & guest runner:** When `server.browser` is enabled,
+  `enclave-mcp-server` receives `AWF_ENCLAVE_BROWSER_SOCKET=/run/awf-server/browser.sock`
+  and publishes `enclave_browser_run`, `enclave_browser_open`,
+  `enclave_browser_action`, and `enclave_browser_close` (`containers/enclave/mcp-server/server-browser.js`)
+  without exposing raw CDP, arbitrary JS evaluation, or external URLs. The
+  reference guest runner (`containers/enclave/browser-runner/runner.js`) listens
+  on `127.0.0.1:9223`, launches headless Chromium with
+  `--proxy-server=http://127.0.0.1:3128` and `--proxy-bypass-list=<-loopback>`
+  inside an ephemeral profile, auto-intercepts and dismisses dialogs, redacts
+  storage/cookie values, and enforces per-step and total timeouts.
 - **Guest → Host data plane (vsock port `5003`):** Guest PID 1 relays
   `127.0.0.1:3128` over `AF_VSOCK` `(CID=2, port=5003)` to the host Unix socket
   `${vsockSocketPath}_5003` bound before `vmBoot()` by `BrowserForwardProxy`

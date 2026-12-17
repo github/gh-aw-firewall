@@ -13,6 +13,7 @@ const PROBE_TARGETS = {
   'agent-id': ['/run/awf-enclave-mcp/github-agent-id', 'file', 'read'],
   'host-executor-socket': ['/run/awf-enclave-host-executor/executor.sock', 'socket', 'connect'],
   'server-socket': ['/run/awf-server/http.sock', 'socket', 'connect'],
+  'browser-socket': ['/run/awf-server/browser.sock', 'socket', 'connect'],
   'host-executor-capability': ['/run/awf-enclave-host-executor/capability', 'file', 'read'],
   'delegation-channel': ['/run/awf-enclave-delegation', 'directory', 'read'],
   'docker-socket': ['/var/run/docker.sock', 'socket', 'connect'],
@@ -105,6 +106,7 @@ function selectedProbeIds(environment) {
   );
   if (environment.AWF_ENCLAVE_SERVER_SOCKET) ids.push('server-socket');
   else if (environment.AWF_ENCLAVE_SEED_MAP_ENABLED !== 'false') ids.push('seed-map');
+  if (environment.AWF_ENCLAVE_BROWSER_SOCKET) ids.push('browser-socket');
   if (usesContainerExecutor) {
     ids.push('docker-socket', 'docker-executable');
     if (environment.AWF_ENCLAVE_SEED_MAP_ENABLED !== 'false') ids.push('seed-directory');

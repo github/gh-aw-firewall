@@ -181,10 +181,16 @@ function isSeedMapEnabled() {
 function loadServerConfig(files = fs) {
   const serverSocket = process.env.AWF_ENCLAVE_SERVER_SOCKET;
   const serverRuntime = serverSocket ? requireEnv('AWF_ENCLAVE_SERVER_RUNTIME') : undefined;
+  const browserSocket = process.env.AWF_ENCLAVE_BROWSER_SOCKET;
   if (serverSocket !== undefined && (serverSocket !== '/run/awf-server/http.sock'
       || !['docker', 'cloud-hypervisor'].includes(serverRuntime)
       || isScriptExecutorEnabled() || isAgentExecutorEnabled() || isDynamicAdmissionEnabled())) {
     throw new Error('Invalid server-only enclave configuration');
+  }
+  if (browserSocket !== undefined && (browserSocket !== '/run/awf-server/browser.sock'
+      || serverSocket !== '/run/awf-server/http.sock'
+      || serverRuntime !== 'cloud-hypervisor')) {
+    throw new Error('Invalid browser enclave configuration');
   }
   const primaryBackend = requireEnv('AWF_ENCLAVE_PRIMARY_BACKEND');
   if (!['docker', 'gvisor', 'sbx', 'cloud-hypervisor'].includes(primaryBackend)) {
@@ -199,6 +205,7 @@ function loadServerConfig(files = fs) {
     seedMapEnabled: isSeedMapEnabled(),
     serverSocket,
     serverRuntime,
+    browserSocket,
     runId: resolveRunId(),
     listenHost: process.env.AWF_ENCLAVE_LISTEN_HOST || '0.0.0.0',
     listenPort: MCP_PORT,
