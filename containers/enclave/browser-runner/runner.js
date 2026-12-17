@@ -429,7 +429,7 @@ function createBrowserRunnerApp(options = {}) {
     } catch {
       title = '';
     }
-    let dom = { text: '', truncated: false };
+    let dom;
     try {
       dom = await captureDomSnapshot(page, state.snapshotDepth, state.snapshotBytes);
     } catch {
