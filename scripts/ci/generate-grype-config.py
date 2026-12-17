@@ -5,10 +5,11 @@ import sys
 
 # npm 12.2.1 requires tar 7's Node stream API; tar 8.1.2 breaks npm pack
 # (pacote's source.once is not a function). Accept only the observed findings
-# in npm's own copy for one more week while waiting for a compatible npm release.
+# in npm's own copy until the expiry while waiting for a compatible npm release;
+# npm 12.2.3 still pins tar ^7.5.22 and tar 8.1.7 still breaks npm pack.
 # These vulnerabilities are not fixed or assumed unreachable; remove this
 # exception and rescan at the expiry.
-EXPIRES = datetime.datetime(2026, 12, 17, 18, tzinfo=datetime.timezone.utc)
+EXPIRES = datetime.datetime(2026, 12, 24, 18, tzinfo=datetime.timezone.utc)
 ADVISORIES = (
     "GHSA-343g-5v7x-x325",
     "GHSA-3wwj-8j6r-q339",
@@ -57,6 +58,6 @@ if __name__ == "__main__":
     output = render_config(config, now)
     pathlib.Path(sys.argv[2]).write_text(output, encoding="utf-8")
     if now < EXPIRES:
-        print("::warning::Temporary npm tar 7.5.22 Grype exceptions expire 2026-12-17 18:00 UTC")
+        print("::warning::Temporary npm tar 7.5.22 Grype exceptions expire 2026-12-24 18:00 UTC")
     else:
         print("::notice::Temporary npm tar exceptions expired; Grype will report the findings")
