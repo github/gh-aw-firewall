@@ -47,7 +47,21 @@ describe('upstream-retry', () => {
 
     expect(didRetry).toBe(true);
     expect(opts.onRetry).toHaveBeenCalledWith({ 'anthropic-beta': 'deprecated-value' });
+    expect(opts.parseModelEndpointBlockedFromBody).not.toHaveBeenCalled();
     expect(opts.res.writeHead).not.toHaveBeenCalled();
+  });
+
+  test('tries model fallback before retrying a transient model rejection', () => {
+    const opts = createBaseOptions();
+    const attempts = [];
+    opts.onModelFallback = () => { attempts.push('fallback'); return false; };
+    opts.onModelNotSupportedRetry = () => attempts.push('retry');
+    opts.parseModelNotSupportedFromBody.mockReturnValue(true);
+    const body = Buffer.from('{"error":{"message":"The requested model is not supported"}}');
+
+    expect(handle400WithRetry({ statusCode: 400, headers: {} }, {}, body, opts)).toBe(true);
+    expect(attempts).toEqual(['fallback', 'retry']);
+    expect(opts.res.end).not.toHaveBeenCalled();
   });
 
   test('logs model_unavailable and forwards response when retry is exhausted', () => {
@@ -159,6 +173,23 @@ describe('upstream-retry', () => {
       expect(handle400WithRetry({ statusCode: 400, headers: {} }, {}, endpointBlockedBody, opts)).toBe(false);
       expect(opts.onModelNotSupportedRetry).not.toHaveBeenCalled();
       expect(JSON.parse(opts.res.end.mock.calls[0][0]).error.code).toBe('model_endpoint_incompatible');
+    });
+
+    test('abandon preserves the translation error and diagnoses only the rewritten body', () => {
+      const opts = createBaseOptions();
+      opts.parseModelEndpointBlockedFromBody.mockReturnValue(true);
+      const error = Object.assign(new Error('Unsupported tool'), { code: 'unsupported_wire_api_feature' });
+      opts.onWireApiEndpointRetry = jest.fn(() => { throw error; });
+      opts.onModelFallback = jest.fn(() => true);
+
+      expect(handle400WithRetry({ statusCode: 400, headers: {} }, {}, endpointBlockedBody, opts)).toBe(true);
+      expect(opts.onModelFallback.mock.calls[0][0].abandon()).toBe(false);
+      expect(opts.onWireApiEndpointRetry).toHaveBeenCalledTimes(1);
+      expect(opts.onModelEndpointBlockedRetry).toHaveBeenCalledTimes(1);
+      const body = opts.res.end.mock.calls[0][0];
+      expect(JSON.parse(body).error).toMatchObject({ code: error.code, message: error.message });
+      expect(opts.parseModelNotSupportedFromBody).toHaveBeenCalledTimes(1);
+      expect(opts.parseModelNotSupportedFromBody).toHaveBeenCalledWith(body);
     });
 
     test('an asynchronous exhausted fallback retains the endpoint-blocked AWF envelope', () => {
