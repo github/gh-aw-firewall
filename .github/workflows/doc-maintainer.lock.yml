@@ -51,7 +51,7 @@
 name: "Documentation Maintainer"
 on:
   schedule:
-    - cron: "34 4 * * 3"  # Friendly format: weekly (scattered)
+    - cron: "21 16 * * 4"  # Friendly format: weekly (scattered)
   # skip-if-match: # Skip-if-match processed as search check in pre-activation job
   # max: 1
   # query: is:pr is:open in:title "[docs]"

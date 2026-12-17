@@ -59,7 +59,7 @@
 name: "Pelis Agent Factory Advisor"
 on:
   schedule:
-    - cron: "8 22 * * *"  # Friendly format: daily (scattered)
+    - cron: "37 20 * * *"  # Friendly format: daily (scattered)
   workflow_dispatch:
     inputs:
       aw_context:

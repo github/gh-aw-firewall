@@ -55,7 +55,7 @@
 name: "Test Quality Improver"
 on:
   schedule:
-    - cron: "25 12 * * *"  # Friendly format: daily (scattered)
+    - cron: "35 4 * * *"  # Friendly format: daily (scattered)
   # skip-if-match: # Skip-if-match processed as search check in pre-activation job
   # max: 1
   # query: "is:pr is:open \"gh-aw-workflow-id: test-quality-improver\" in:body"

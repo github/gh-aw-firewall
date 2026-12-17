@@ -54,7 +54,7 @@
 name: "Mount Documentation Maintainer"
 on:
   schedule:
-    - cron: "9 5 * * *"  # Friendly format: daily (scattered)
+    - cron: "41 21 * * *"  # Friendly format: daily (scattered)
   # skip-if-match: # Skip-if-match processed as search check in pre-activation job
   # max: 1
   # query: is:pr is:open in:title "[mount-docs]"

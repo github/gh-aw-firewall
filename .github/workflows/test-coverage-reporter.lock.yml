@@ -56,7 +56,7 @@
 name: "Test Coverage Reporter"
 on:
   schedule:
-    - cron: "25 4 * * *"  # Friendly format: daily (scattered)
+    - cron: "25 18 * * *"  # Friendly format: daily (scattered)
   workflow_dispatch:
     inputs:
       aw_context:

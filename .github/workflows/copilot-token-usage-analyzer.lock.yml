@@ -58,7 +58,7 @@
 name: "Daily Copilot Token Usage Analyzer"
 on:
   schedule:
-    - cron: "23 8 * * *"  # Friendly format: daily (scattered)
+    - cron: "9 8 * * *"  # Friendly format: daily (scattered)
   workflow_dispatch:
     inputs:
       aw_context:
