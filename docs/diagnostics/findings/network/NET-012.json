@@ -15,7 +15,7 @@
   ],
   "affects": {
     "runner": "any",
-    "runtime": "runc|chroot",
+    "runtime": "any",
     "provider": "any",
     "authMode": "any"
   },
