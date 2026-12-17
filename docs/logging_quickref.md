@@ -74,11 +74,16 @@ Each event uses a fixed name of the form
 `routing_classifier_anthropic_<reason>_stop_<stop_category>` tied to the
 proxy's `request_id` (projected as `requestId` in `firewall.event`) and HTTP
 `status`. Join `requestId` against `firewall.token_usage` / `token-usage.jsonl`
-(`purpose: "routing_classification"`) for token counts, reasoning tokens, model,
-and AI credits, and against OpenTelemetry spans (`awf.request_id`,
-`awf.reasoning`) for effort and timing. `proxy-events.jsonl` also retains
-`provider` and the canonical `model`, while `firewall.event` projects only
-`event`, `level`, `status`, and `requestId`.
+(`purpose: "routing_classification"`) for input, output, and cache token counts,
+latency (`duration_ms`), model, and AI credits, and against OpenTelemetry spans
+(`awf.request_id`) for timing and `awf.reasoning` (the reasoning token count
+string when reported by the provider, defaulting to `"0"` when unavailable, so
+`"0"` does not distinguish an unavailable reasoning count from measured zero
+reasoning). `token-usage.jsonl` persists `reasoning_tokens` only for Decisions
+endpoints, not `/v1/messages`; attempted classifier models and reasoning efforts
+are recorded in `model-routing.jsonl` (`stage: "classification"`).
+`proxy-events.jsonl` also retains `provider` and the canonical `model`, while
+`firewall.event` projects only `event`, `level`, `status`, and `requestId`.
 
 | `<reason>` | Meaning |
 |---|---|
