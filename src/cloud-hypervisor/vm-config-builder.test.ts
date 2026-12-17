@@ -1,5 +1,5 @@
 import type { MicrovmNetworkPlan } from '../microvm/network';
-import { createCloudHypervisorRunPaths } from './manager-types';
+import { createCloudHypervisorRunPaths, type CloudHypervisorEnclaveResourceProfile } from './manager-types';
 import { buildCloudHypervisorVmConfig } from './vm-config-builder';
 import { createCloudHypervisorOptions as config } from './test-fixtures.test-utils';
 import { createTestNetworkPlan } from './manager.test-utils';
@@ -70,10 +70,9 @@ describe('buildCloudHypervisorVmConfig', () => {
     ]));
   });
 
-  it.each(['script', 'agent'] as const)('applies only the closed %s enclave VM budget and boots its rootfs read-only', (role) => {
-    const resources = CLOUD_HYPERVISOR_ENCLAVE_RESOURCE_PROFILES[role];
-    const vmConfig = buildCloudHypervisorVmConfig({
-      config: config({ vcpuCount: 8, memoryMib: 4096, scratchMib: 512 }),
+  function buildEnclaveVm(resources: CloudHypervisorEnclaveResourceProfile, options = config()) {
+    return buildCloudHypervisorVmConfig({
+      config: options,
       paths,
       guestConfig: {
         exports: [{
@@ -89,6 +88,13 @@ describe('buildCloudHypervisorVmConfig', () => {
       },
       enclaveResources: resources,
     });
+  }
+
+  it.each(['script', 'agent'] as const)('applies only the closed %s enclave VM budget and boots its rootfs read-only', (role) => {
+    const vmConfig = buildEnclaveVm(
+      CLOUD_HYPERVISOR_ENCLAVE_RESOURCE_PROFILES[role],
+      config({ vcpuCount: 8, memoryMib: 4096, scratchMib: 512 }),
+    );
 
     expect(vmConfig.cpus).toEqual({ boot_vcpus: 1, max_vcpus: 1 });
     expect(vmConfig.memory.size).toBe(768 * 1024 * 1024);
@@ -103,23 +109,7 @@ describe('buildCloudHypervisorVmConfig', () => {
   it('rejects a caller-increased enclave VM budget', () => {
     const trusted = CLOUD_HYPERVISOR_ENCLAVE_RESOURCE_PROFILES.script;
     const resources = { ...trusted, memoryMiB: trusted.memoryMiB + 1 };
-    expect(() => buildCloudHypervisorVmConfig({
-      config: config(),
-      paths,
-      guestConfig: {
-        exports: [{
-          tag: 'enclave-seed',
-          source: '/seed',
-          target: '/input-seed',
-          mode: 'ro',
-        }],
-        supervisorBinaryPath: '/opt/awf-supervisor',
-        supervisorSha256: 'a'.repeat(64),
-        workspaceMount: null,
-        enclaveResources: resources,
-      },
-      enclaveResources: resources,
-    })).toThrow(/closed guest resource profile/);
+    expect(() => buildEnclaveVm(resources)).toThrow(/closed guest resource profile/);
   });
 
   it('boots the primary through trusted scratch init without requiring a new supervisor protocol', () => {
