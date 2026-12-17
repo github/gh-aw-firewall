@@ -1,0 +1,69 @@
+{
+  "$schema": "../../schema.json",
+  "id": "NET-012",
+  "boundary": "network",
+  "title": "Plain-HTTP curl or wget fails in a network-isolated Compose agent because lowercase http_proxy is unset",
+  "symptoms": [
+    "curl or wget plain HTTP request fails before reaching Squid in a network-isolated agent",
+    "No Squid access.log entry exists for the failing plain-HTTP request while HTTPS through HTTPS_PROXY works"
+  ],
+  "conditions": [
+    "networkIsolation is enabled for a Compose agent, so the iptables DNAT fallback for port 80 is absent",
+    "The client ignores uppercase HTTP_PROXY for plain HTTP (curl and wget on common Linux distributions)",
+    "Standard Compose agents intentionally leave http_proxy unset and rely on DNAT; an unset http_proxy there is expected, not this defect",
+    "Squid still applies the domain allowlist: a 403 from Squid for a non-allowlisted domain is NET-001, not this defect"
+  ],
+  "affects": {
+    "runner": "any",
+    "runtime": "any",
+    "provider": "any",
+    "authMode": "any"
+  },
+  "versions": {
+    "introduced": "unknown",
+    "fixed": "unknown"
+  },
+  "status": "fixed",
+  "rootCause": "curl and wget ignore uppercase HTTP_PROXY for plain HTTP, and network isolation has no DNAT fallback to redirect port 80 to Squid. The agent environment now sets lowercase http_proxy to the same Squid URL as HTTP_PROXY only when networkIsolation is enabled for a Compose agent; the standard mode and NO_PROXY handling are unchanged.",
+  "probe": {
+    "command": "grep -n 'http_proxy' src/services/agent-environment/proxy-environment.ts src/services/agent-environment-proxy.test.ts",
+    "expect": "Confirm the checked-out source assigns environment.http_proxy from HTTP_PROXY under networkIsolation for Compose agents and that standard mode asserts it undefined; do not dump the container environment or send traffic.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Use source containing the networkIsolation http_proxy alias. Do not add direct egress, disable network isolation or bypass Squid; keep the destination on the domain allowlist and keep NO_PROXY limited to topology peers. Release versions containing the change are unknown.",
+  "references": [
+    {
+      "kind": "pull-request",
+      "ref": "https://github.com/github/gh-aw-firewall/pull/13368",
+      "title": "Set lowercase http_proxy for network-isolated Compose agents"
+    },
+    {
+      "kind": "code",
+      "ref": "src/services/agent-environment/proxy-environment.ts",
+      "title": "networkIsolation branch sets environment.http_proxy = environment.HTTP_PROXY"
+    },
+    {
+      "kind": "test",
+      "ref": "src/services/agent-environment-proxy.test.ts",
+      "title": "Isolated agents receive http_proxy; standard agents leave it unset"
+    },
+    {
+      "kind": "doc",
+      "ref": "docs/environment.md",
+      "title": "Proxy variables set automatically"
+    },
+    {
+      "kind": "doc",
+      "ref": "docs/network-isolation-design.md",
+      "title": "Network-isolation topology"
+    }
+  ],
+  "related": [
+    "NET-001",
+    "NET-004",
+    "NET-009"
+  ],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-06-17"
+}
