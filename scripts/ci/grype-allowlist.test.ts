@@ -31,6 +31,7 @@ test('keeps current Grype exceptions scoped to the observed vulnerable package v
     'CVE-2026-107493',
     'GHSA-fc5q-39xc-vjpf',
     'GHSA-25mm-r35j-6hgm',
+    'CVE-2026-150246',
   ];
   const actual = config.ignore
     .filter(entry => vulnerabilities.includes(entry.vulnerability))
@@ -57,6 +58,8 @@ test('keeps current Grype exceptions scoped to the observed vulnerable package v
         .map(name => `${vulnerability}:${name}:${version}:apk`))),
     'GHSA-fc5q-39xc-vjpf:picomatch:4.0.5:npm',
     'GHSA-25mm-r35j-6hgm:tar:7.5.22:npm',
+    'CVE-2026-150246:passwd:1:4.17.4-2ubuntu3.2:deb',
+    'CVE-2026-150246:login.defs:1:4.17.4-2ubuntu3.2:deb',
   ].sort();
 
   expect(actual).toEqual(expected);
