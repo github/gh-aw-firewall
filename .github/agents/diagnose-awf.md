@@ -193,6 +193,10 @@ Reuse these instead of duplicating their commands:
 | AWF resources remain (network:awf-net). Lease retained | NET-011 | network | fixed |
 | docker compose down cannot remove awf-net because the network is still in use after the agent, detection and safe outputs succeeded | NET-011 | network | fixed |
 | An empty awf-net is left on a self-hosted runner after the MCP gateway container was stopped | NET-011 | network | fixed |
+| curl or wget plain HTTP request fails before reaching Squid in a network-isolated agent | NET-012 | network | fixed |
+| No Squid access.log entry exists for the failing plain-HTTP request while HTTPS through HTTPS_PROXY works | NET-012 | network | fixed |
+| CONNECT tunnel to a host on a non-443 port returns 403 from the proxy | NET-013 | network | workaround |
+| TCP_DENIED for a CONNECT request to a port outside the configured TLS ports | NET-013 | network | workaround |
 | 400 Bad Request: Authorization header is badly formatted | AUTH-001 | auth | fixed |
 | Copilot requests fail immediately against api.enterprise.githubcopilot.com or api.business.githubcopilot.com | AUTH-001 | auth | fixed |
 | api-proxy reports that no OIDC token could be minted | AUTH-002 | auth | workaround |
@@ -767,6 +771,34 @@ Reuse these instead of duplicating their commands:
 - **Related:** NET-007
 - **Provenance:** issue: awf-net left behind after topology-attached peers (closed) (https://github.com/github/gh-aw-firewall/issues/12107) · pull-request: Detach topology peers before network teardown (https://github.com/github/gh-aw-firewall/pull/12118) · code: stopContainers() disconnects peers before compose down and reclaims an empty network in finally (src/container-stop.ts) · code: disconnectTopologyContainers() and removeEmptyTopologyNetwork() (src/topology.ts) · test: Peer disconnect ordering, missing peers, compose-down failure and keep-containers cases (src/container-stop.test.ts) · test: Disconnect tolerance and empty-network-only removal (src/topology.test.ts) · doc: Network-isolation topology (docs/network-isolation-design.md)
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-11-26
+
+### NET-012 — Plain-HTTP curl or wget fails in a network-isolated Compose agent because lowercase http_proxy is unset
+
+- **Boundary:** network · **Status:** fixed
+- **Affects:** runner=any, runtime=any, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** curl or wget plain HTTP request fails before reaching Squid in a network-isolated agent · No Squid access.log entry exists for the failing plain-HTTP request while HTTPS through HTTPS_PROXY works
+- **Discriminating conditions:** networkIsolation is enabled for a Compose agent, so the iptables DNAT fallback for port 80 is absent · The client ignores uppercase HTTP_PROXY for plain HTTP (curl and wget on common Linux distributions) · Standard Compose agents intentionally leave http_proxy unset and rely on DNAT; an unset http_proxy there is expected, not this defect · Squid still applies the domain allowlist: a 403 from Squid for a non-allowlisted domain is NET-001, not this defect
+- **Root cause:** curl and wget ignore uppercase HTTP_PROXY for plain HTTP, and network isolation has no DNAT fallback to redirect port 80 to Squid. The agent environment now sets lowercase http_proxy to the same Squid URL as HTTP_PROXY only when networkIsolation is enabled for a Compose agent; the standard mode and NO_PROXY handling are unchanged.
+- **Safe probe:** `grep -n 'http_proxy' src/services/agent-environment/proxy-environment.ts src/services/agent-environment-proxy.test.ts` → Confirm the checked-out source assigns environment.http_proxy from HTTP_PROXY under networkIsolation for Compose agents and that standard mode asserts it undefined; do not dump the container environment or send traffic.
+- **Action:** Use source containing the networkIsolation http_proxy alias. Do not add direct egress, disable network isolation or bypass Squid; keep the destination on the domain allowlist and keep NO_PROXY limited to topology peers. Release versions containing the change are unknown.
+- **Related:** NET-001, NET-004, NET-009
+- **Provenance:** pull-request: Set lowercase http_proxy for network-isolated Compose agents (https://github.com/github/gh-aw-firewall/pull/13368) · code: networkIsolation branch sets environment.http_proxy = environment.HTTP_PROXY (src/services/agent-environment/proxy-environment.ts) · test: Isolated agents receive http_proxy; standard agents leave it unset (src/services/agent-environment-proxy.test.ts) · doc: Proxy variables set automatically (docs/environment.md) · doc: Network-isolation topology (docs/network-isolation-design.md)
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-06-17
+
+### NET-013 — CONNECT to a non-TLS port is denied by Squid
+
+- **Boundary:** network · **Status:** workaround
+- **Affects:** runner=any, runtime=any, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** CONNECT tunnel to a host on a non-443 port returns 403 from the proxy · TCP_DENIED for a CONNECT request to a port outside the configured TLS ports
+- **Discriminating conditions:** The client opens an explicit CONNECT tunnel through Squid to a port that is not 443 and not an exact configured HTTPS OTLP endpoint port · The destination is not the AWF API sidecar on one of its configured ports · Ordinary plain HTTP on allowed ports does not use CONNECT and is evaluated against the domain allowlist instead · A denial of a tunnel to an allowlisted domain on a non-TLS port is expected policy, not an allowlist or DNS defect
+- **Root cause:** Squid cannot inspect the Host header inside a non-TLS CONNECT tunnel, so domain ACLs cannot govern it. The generated policy denies CONNECT !SSL_ports after the scoped exceptions for the AWF API sidecar and exact HTTPS OTLP host and port pairs. This closes a gap where non-TLS tunnels previously followed a more permissive path than port-443 CONNECT.
+- **Safe probe:** `docker exec awf-squid awk '/TCP_DENIED/ && $6 == "CONNECT" { print $1, $3, $4, $6, $7, $8, $9 }' /var/log/squid/access.log | tail -20` → Shows denied CONNECT requests with their target host and port; a target port other than 443 and the configured sidecar or OTLP ports indicates this expected policy rather than a missing allowlist domain.
+- **Action:** Use HTTPS on port 443 to an allowlisted domain, or plain HTTP through the proxy where the service permits it, instead of a non-TLS tunnel. Do not add wildcards, open extra ports or bypass Squid. If a legitimate TLS service on a custom port is needed, request an exact host and port policy change from the maintainers.
+- **Related:** NET-001, NET-004
+- **Provenance:** pull-request: Close non-TLS CONNECT policy gap (https://github.com/github/gh-aw-firewall/pull/13333) · code: Scoped API sidecar and OTLP CONNECT exceptions precede http_access deny CONNECT !SSL_ports (src/squid/config-sections.ts) · code: deny-connect-non-tls-ports policy rule (src/squid/policy-rules/section-builders.ts) · test: Non-TLS CONNECT to an external host is not exempted when API ports are configured (src/squid/config-sections.test.ts) · test: Sidecar CONNECT exception is ordered before the non-TLS tunnel deny (src/squid/policy-manifest.test.ts) · doc: Why Squid restricts CONNECT separately from HTTP (docs/egress-filtering.md)
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-06-17
 
 ## Boundary: auth
 
