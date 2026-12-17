@@ -163,7 +163,8 @@ describe('BrowserControlBroker declarative /run and /session endpoints', () => {
   beforeAll(async () => {
     targetServer = http.createServer((req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html' });
-      res.end(`<title>SPA</title><div>${req.url}</div>`);
+      const safeUrl = sanitizeUntrustedText(req.url ?? '');
+      res.end(`<title>SPA</title><div>${safeUrl}</div>`);
     });
     await new Promise<void>((resolve) => targetServer.listen(0, '127.0.0.1', resolve));
     targetPort = (targetServer.address() as net.AddressInfo).port;
