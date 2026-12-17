@@ -90,6 +90,19 @@ describe('Cloud Hypervisor filesystem write enforcement translation', () => {
     expect(hasReadOnlyWorkspaceMountPlan(result.mountEnforcement)).toBe(true);
   });
 
+  function expectedAgentOverlayPlans() {
+    const agent = path.join(tmpGhAwSource, 'agent');
+    return [
+      { tag: 'workspace', writableOverlays: [] },
+      { tag: 'runner-tool-cache', writableOverlays: [] },
+      {
+        tag: 'tmp-gh-aw',
+        writableOverlays: [{ source: agent, destination: agent, kind: 'directory' }],
+        maskedPaths: expectedGhAwMasks(),
+      },
+    ];
+  }
+
   it('maps the motivating /tmp/gh-aw/agent policy to one selective overlay', () => {
     const result = planCloudHypervisorFilesystemWriteEnforcement(exports, ['/tmp/gh-aw/agent']);
 
@@ -100,19 +113,7 @@ describe('Cloud Hypervisor filesystem write enforcement translation', () => {
       // writable submount would inherit MNT_READONLY from its parent.
       { ...exports[2], mode: 'rw' },
     ]);
-    expect(result.mountEnforcement?.plans).toEqual([
-      { tag: 'workspace', writableOverlays: [] },
-      { tag: 'runner-tool-cache', writableOverlays: [] },
-      {
-        tag: 'tmp-gh-aw',
-        writableOverlays: [{
-          source: path.join(tmpGhAwSource, 'agent'),
-          destination: path.join(tmpGhAwSource, 'agent'),
-          kind: 'directory',
-        }],
-        maskedPaths: expectedGhAwMasks(),
-      },
-    ]);
+    expect(result.mountEnforcement?.plans).toEqual(expectedAgentOverlayPlans());
     // The motivating gh-aw failure was a write to /tmp/gh-aw/repo-memory, which
     // this policy leaves read-only; the boundary line is what makes that visible
     // before the guest reports a bare EROFS.
@@ -213,19 +214,7 @@ describe('Cloud Hypervisor filesystem write enforcement translation', () => {
     it('merges the mask into the existing tmp-gh-aw plan under a restrictive allowlist', () => {
       const result = planCloudHypervisorFilesystemWriteEnforcement(exports, ['/tmp/gh-aw/agent']);
 
-      expect(result.mountEnforcement?.plans).toEqual([
-        { tag: 'workspace', writableOverlays: [] },
-        { tag: 'runner-tool-cache', writableOverlays: [] },
-        {
-          tag: 'tmp-gh-aw',
-          writableOverlays: [{
-            source: path.join(tmpGhAwSource, 'agent'),
-            destination: path.join(tmpGhAwSource, 'agent'),
-            kind: 'directory',
-          }],
-          maskedPaths: expectedGhAwMasks(),
-        },
-      ]);
+      expect(result.mountEnforcement?.plans).toEqual(expectedAgentOverlayPlans());
     });
 
     it('still masks mcp-logs when /tmp/gh-aw is wholly allowed and would otherwise have no plan', () => {

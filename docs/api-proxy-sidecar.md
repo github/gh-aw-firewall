@@ -637,7 +637,7 @@ Encoding validation applies only when a response body is present. `HEAD`, `204`,
 
 Masking is a defense-in-depth layer for credentials the sidecar itself injected; it does not replace keeping keys out of the agent environment. A `502` with `Upstream response could not be safely inspected` is a masking failure, not a provider authentication error.
 
-Implementation: `containers/api-proxy/credential-protection.js`, `containers/api-proxy/credential-websocket.js`. Tests: `containers/api-proxy/credential-protection.test.js`, `containers/api-proxy/server.credential-isolation.test.js`.
+Implementation: `containers/api-proxy/credential-protection.js`, `containers/api-proxy/credential-websocket.js`, `containers/api-proxy/websocket-handshake.js`, `containers/api-proxy/websocket-frame-header.js`. Tests: `containers/api-proxy/credential-protection.test.js`, `containers/api-proxy/credential-websocket.test.js`, `containers/api-proxy/websocket-frame-header.test.js`, `containers/api-proxy/server.credential-isolation.test.js`.
 
 :::danger[Protect host credentials]
 API keys are stored in the sidecar container's environment and in the Docker Compose configuration on disk. Protect the host filesystem and configuration accordingly. Only non-sensitive key prefixes are logged for debugging.

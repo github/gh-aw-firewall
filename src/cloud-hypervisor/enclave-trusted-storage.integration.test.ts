@@ -198,8 +198,8 @@ const tools = {
     }, 180_000,
   );
 
-  it('allocates full release-sized verification images sequentially, then enforces the independent host cap', async () => {
-    const { run, plan } = await invocation('script');
+  async function mountVerificationStorage(role: 'script' | 'agent') {
+    const { run, plan } = await invocation(role);
     const journal = await HostExecutorResourceJournal.create(run, plan, hostExecutorVmRunId(plan));
     const storage = await prepareTrustedArtifactVerificationStorage(run, plan, journal, tools);
     const close = async () => {
@@ -207,6 +207,7 @@ const tools = {
       await journal.verifyDirectory();
       await fs.rm(plan.invocationHostDir, { recursive: true, force: true });
       await journal.complete();
+      cleanup.delete(close);
     };
     cleanup.add(close);
     await fs.mkdir(plan.invocationHostDir, { mode: 0o700 });
@@ -214,6 +215,11 @@ const tools = {
     const { writableStorageBytes: capacity, uid, gid } = ENCLAVE_ARTIFACT_VERIFICATION_STORAGE_PROFILE;
     await storage.dependencies.mountTmpfs!(plan.invocationHostDir, capacity, uid, gid, tools);
     await journal.captureMount();
+    return { plan, journal, storage, capacity, close };
+  }
+
+  it('allocates full release-sized verification images sequentially, then enforces the independent host cap', async () => {
+    const { plan, storage, capacity, close } = await mountVerificationStorage('script');
     await storage.dependencies.verifyStorage!(plan.invocationHostDir, capacity);
     const verification = path.join(storage.workDir, 'verification');
     await fs.mkdir(verification, { mode: 0o700 });
@@ -253,26 +259,11 @@ const tools = {
     expect((await fs.stat(verification)).dev).toBe((await fs.stat(plan.invocationHostDir)).dev);
     await storage.dependencies.verifyStorage!(plan.invocationHostDir, capacity);
     await close();
-    cleanup.delete(close);
     await expect(fs.lstat(storage.workDir)).rejects.toMatchObject({ code: 'ENOENT' });
   }, 120_000);
 
   it('seals a fully allocated primary runtime snapshot without using the agent invocation budget', async () => {
-    const { run, plan } = await invocation('agent');
-    const journal = await HostExecutorResourceJournal.create(run, plan, hostExecutorVmRunId(plan));
-    const storage = await prepareTrustedArtifactVerificationStorage(run, plan, journal, tools);
-    const close = async () => {
-      await storage.close();
-      await journal.verifyDirectory();
-      await fs.rm(plan.invocationHostDir, { recursive: true, force: true });
-      await journal.complete();
-    };
-    cleanup.add(close);
-    await fs.mkdir(plan.invocationHostDir, { mode: 0o700 });
-    await journal.captureDirectory();
-    const { writableStorageBytes: capacity, uid, gid } = ENCLAVE_ARTIFACT_VERIFICATION_STORAGE_PROFILE;
-    await storage.dependencies.mountTmpfs!(plan.invocationHostDir, capacity, uid, gid, tools);
-    await journal.captureMount();
+    const { plan, journal, storage, capacity, close } = await mountVerificationStorage('agent');
     await journal.prepareSnapshot();
     const rootfsBytes = 1536 * 1024 ** 2;
     const snapshot = await storage.dependencies.createArtifactSnapshot!({
@@ -315,7 +306,6 @@ const tools = {
     await expect(storage.dependencies.verifyStorage!(plan.invocationHostDir, profiles.agent.writableStorageBytes))
       .rejects.toThrow('escape');
     await close();
-    cleanup.delete(close);
     await expect(fs.lstat(storage.workDir)).rejects.toMatchObject({ code: 'ENOENT' });
   }, 120_000);
 

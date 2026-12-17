@@ -66,6 +66,7 @@ RUN npm ci --omit=dev \
 COPY server.js logging.js metrics.js rate-limiter.js rate-limiter-window.js \
      token-tracker.js token-persistence.js token-parsers.js \
      token-tracker-http.js token-tracker-ws.js token-tracker-shared.js \
+     websocket-frame-parser.js websocket-usage-accumulator.js \
      token-tracker-http-state.js token-usage-extraction.js token-tracker-http-finalize.js \
      model-alias-config.js model-policy.js model-parameters.js model-provider-filter.js \
      model-alias-pattern-expansion.js model-candidate-selection.js \
@@ -84,7 +85,7 @@ COPY server.js logging.js metrics.js rate-limiter.js rate-limiter-window.js \
      provider-pricing-overlays.js runtime-model-catalog.js catalogue-loader.js catalogue-source.js catalogue-cache.js catalogue-pricing.js \
      oidc-refresh-utils.js body-transform.js body-utils.js codex-compat.js wire-api-compat.js rate-limit.js websocket-proxy.js \
      anthropic-chat-compat.js cross-provider-fallback.js \
-     websocket-guards.js websocket-tunnel.js \
+     websocket-guards.js websocket-tunnel.js websocket-handshake.js websocket-frame-header.js \
      deprecated-header-tracker.js billing-headers.js upstream-response.js \
      upstream-response-buffering.js upstream-response-transforms.js \
      upstream-error-classification.js upstream-error-logging.js \

@@ -38,9 +38,24 @@ export function validateEnclaveDynamicPolicy(dynamic: EnclaveDynamicPolicy, erro
     errors.push('enclaves[].dynamic must be an object');
     return;
   }
+  validateDynamicExecutor(dynamic, errors);
+  validateDynamicSelectors(dynamic, errors);
+  validateDynamicSensitivity(dynamic, errors);
+  validateDynamicMaxRepositories(dynamic, errors);
+  validateDynamicGithubPolicy(dynamic, errors);
+  validateDynamicLimits(dynamic, errors);
+  validateDynamicQuotas(dynamic, errors);
+  validateDynamicAuditLabels(dynamic, errors);
+  validateDynamicExpiry(dynamic, errors);
+}
+
+function validateDynamicExecutor(dynamic: EnclaveDynamicPolicy, errors: string[]): void {
   if (dynamic.executor !== 'agent') {
     errors.push('enclaves[].dynamic.executor must be "agent"');
   }
+}
+
+function validateDynamicSelectors(dynamic: EnclaveDynamicPolicy, errors: string[]): void {
   const owners = dynamic.allowedOwners;
   const repositories = dynamic.allowedRepositories;
   if (!Array.isArray(owners) || !Array.isArray(repositories)) {
@@ -68,13 +83,22 @@ export function validateEnclaveDynamicPolicy(dynamic: EnclaveDynamicPolicy, erro
       }
     }
   }
+}
+
+function validateDynamicSensitivity(dynamic: EnclaveDynamicPolicy, errors: string[]): void {
   if (!ENCLAVE_SENSITIVITIES.includes(dynamic.sensitivity)) {
     errors.push(`enclaves[].dynamic.sensitivity "${dynamic.sensitivity}" is not supported`);
   }
+}
+
+function validateDynamicMaxRepositories(dynamic: EnclaveDynamicPolicy, errors: string[]): void {
   validatePositiveInteger('enclaves[].dynamic.maxRepositories', dynamic.maxRepositories, errors);
   if (dynamic.maxRepositories > MAX_DYNAMIC_REPOSITORIES) {
     errors.push(`enclaves[].dynamic.maxRepositories must be at most ${MAX_DYNAMIC_REPOSITORIES}`);
   }
+}
+
+function validateDynamicGithubPolicy(dynamic: EnclaveDynamicPolicy, errors: string[]): void {
   const githubPolicy = dynamic.githubPolicy;
   if (typeof githubPolicy !== 'object' || githubPolicy === null) {
     errors.push('enclaves[].dynamic.githubPolicy must be an object');
@@ -98,6 +122,9 @@ export function validateEnclaveDynamicPolicy(dynamic: EnclaveDynamicPolicy, erro
       );
     }
   }
+}
+
+function validateDynamicLimits(dynamic: EnclaveDynamicPolicy, errors: string[]): void {
   const limits = dynamic.limits;
   if (typeof limits !== 'object' || limits === null) {
     errors.push('enclaves[].dynamic.limits must be an object');
@@ -132,6 +159,9 @@ export function validateEnclaveDynamicPolicy(dynamic: EnclaveDynamicPolicy, erro
       errors,
     );
   }
+}
+
+function validateDynamicQuotas(dynamic: EnclaveDynamicPolicy, errors: string[]): void {
   const quotas = dynamic.quotas;
   if (typeof quotas !== 'object' || quotas === null) {
     errors.push('enclaves[].dynamic.quotas must be an object');
@@ -155,6 +185,9 @@ export function validateEnclaveDynamicPolicy(dynamic: EnclaveDynamicPolicy, erro
       errors,
     );
   }
+}
+
+function validateDynamicAuditLabels(dynamic: EnclaveDynamicPolicy, errors: string[]): void {
   const auditLabels = dynamic.auditLabels;
   if (!Array.isArray(auditLabels) || auditLabels.length === 0) {
     errors.push('enclaves[].dynamic.auditLabels must be a non-empty array of canonical audit labels');
@@ -174,6 +207,9 @@ export function validateEnclaveDynamicPolicy(dynamic: EnclaveDynamicPolicy, erro
       }
     }
   }
+}
+
+function validateDynamicExpiry(dynamic: EnclaveDynamicPolicy, errors: string[]): void {
   if (typeof dynamic.expiresAt !== 'string' || Number.isNaN(Date.parse(dynamic.expiresAt))) {
     errors.push('enclaves[].dynamic.expiresAt must be a valid ISO-8601 timestamp');
   } else if (Date.parse(dynamic.expiresAt) <= Date.now()) {
