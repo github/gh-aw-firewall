@@ -50,7 +50,8 @@ describe('auth doctor updater workflow config', () => {
     expect(source).toContain('reviewQueue.deferred');
     expect(source).toContain('without exceeding 10 total');
     expect(source).toContain('This smaller cap overrides the shared 50-candidate default');
-    expect(source).toContain('auth-relevant issues and pull requests updated since that date');
+    expect(source).toContain('auth-relevant pull requests updated since the scan date');
+    expect(source).not.toContain('`issue_read`');
     expect(source).toContain('Do not treat broad keyword-search results as a second exhaustive merged-PR intake.');
   });
 
@@ -124,6 +125,8 @@ describe('auth doctor updater workflow config', () => {
       git('commit', '--allow-empty', '-qm', 'base');
       const base = git('rev-parse', 'HEAD');
       for (let i = 0; i < 41; i++) fs.writeFileSync(path.join(directory, `file-${i}`), 'content');
+      fs.writeFileSync(path.join(directory, 'file-1'), 'line\n'.repeat(100));
+      fs.writeFileSync(path.join(directory, 'file-10'), 'x'.repeat(10000));
       git('add', '.');
       git('commit', '-qm', 'integrated');
       const snapshot = git('rev-parse', 'HEAD');
@@ -143,6 +146,15 @@ describe('auth doctor updater workflow config', () => {
       expect(rows[0]).toMatchObject({ ...firstTime[0], snapshot, status: 'ready', truncated: true });
       expect(rows[0].changes).toHaveLength(40);
       expect(rows[0].changes[0]).toBe('A\tfile-0');
+      const patch = (index: number) => path.join(directory, `auth-${snapshot}-${index}.patch`);
+      expect(fs.readFileSync(patch(1), 'utf8')).toContain('+content');
+      for (const index of [2, 3]) {
+        const preview = fs.readFileSync(patch(index), 'utf8');
+        expect(preview.trimEnd().split('\n').length).toBeLessThanOrEqual(40);
+        expect(Buffer.byteLength(preview)).toBeLessThanOrEqual(8192);
+        expect(preview).toMatch(/\[patch truncated\]\n$/);
+      }
+      expect(fs.readdirSync(directory).filter(file => file.endsWith('.patch'))).toHaveLength(40);
       expect(rows[1]).toMatchObject({ number: 2, status: 'shallow', changes: [] });
       expect(rows[2]).toMatchObject({ number: 3, status: 'needs-evidence', changes: [] });
     } finally {
@@ -157,6 +169,10 @@ describe('auth doctor updater workflow config', () => {
     expect(source).toContain('grep -nEi');
     expect(source).toContain('bounded surrounding sections');
     expect(source).toContain('at most 40 lines per call');
+    expect(source).toContain('Read only the files named in Step 1');
+    expect(source).toContain('Do not investigate model routing, subagent selection, tier selection, or router internals');
+    expect(source).toContain('auth-<merge_commit_sha>-<index>.patch');
+    expect(source).toContain('never run `git diff` for candidate evidence');
     expect(source).toContain('/tmp/gh-aw/cache-memory/auth-claims.json');
     expect(source).toContain('read `/tmp/gh-aw/agent/auth-evidence.jsonl` once');
     expect(source).toContain('Persist receipts after each attempted candidate');
@@ -168,15 +184,26 @@ describe('auth doctor updater workflow config', () => {
     expect(source).toContain('Untouched backlog alone does not require an incomplete result');
   });
 
-  it('loads only the GitHub tools needed for candidate evidence and supplemental issues', () => {
+  it('limits the compiled AWF router effort pool', () => {
+    const line = fs.readFileSync(lockPath, 'utf8').split('\n')
+      .find(row => row.endsWith('/awf-config.json"') && row.includes('supportedEfforts'))!;
+    const config = JSON.parse(line.slice(line.indexOf('{'), line.indexOf('" > "'))
+      .replace(/\\(["$])/g, '$1').replace('${GH_AW_MAX_AI_CREDITS}', '100'));
+    expect(config.apiProxy.routing).toMatchObject({
+      supportedEfforts: ['low', 'medium', 'high'],
+      allowNoEffort: false,
+    });
+  });
+
+  it('loads only the GitHub tools needed for candidate evidence and PR searches', () => {
     const source = fs.readFileSync(sourcePath, 'utf8');
     const config = yaml.load(source.split('---')[1]) as {
       model: string;
       tools: { github: { toolsets: string[]; allowed: string[] }; bash: boolean; edit: unknown };
     };
     expect(config.model).toBe('router');
-    expect(config.tools.github.toolsets).toEqual(['repos', 'issues', 'pull_requests']);
-    const allowed = ['pull_request_read', 'search_pull_requests', 'issue_read'];
+    expect(config.tools.github.toolsets).toEqual(['pull_requests']);
+    const allowed = ['pull_request_read', 'search_pull_requests'];
     expect(config.tools.github.allowed).toEqual(allowed);
     expect(config.tools.bash).toBe(true);
     expect(config.tools).toHaveProperty('edit');
