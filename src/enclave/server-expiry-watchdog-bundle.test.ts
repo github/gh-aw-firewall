@@ -1,13 +1,14 @@
 import { execFileSync } from 'child_process';
 import { once } from 'events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
 import { join } from 'path';
 import type { CloudHypervisorNonDockerHostToolPaths } from '../cloud-hypervisor/preflight';
 import { startExpiryWatchdog } from './server-expiry-watchdog';
 
 describe('packaged server expiry watchdog', () => {
   it('attempts browser cleanup first and retries both reapers after failures', async () => {
-    const directory = mkdtempSync(join(process.cwd(), '.awf-watchdog-'));
+    const directory = mkdtempSync(join(tmpdir(), 'awf-watchdog-'));
     const registryModule = join(directory, 'registry.js');
     const logPath = join(directory, 'reapers.log');
     const browserMarkerPath = join(directory, 'browser-failed');
@@ -56,6 +57,7 @@ module.exports = { DurableCloudHypervisorCleanupRegistry: Registry };
       let attempts: string[] = [];
       while (attempts.length < 4 && Date.now() < deadline) {
         await new Promise(resolve => setTimeout(resolve, 50));
+        if (!existsSync(logPath)) continue;
         attempts = readFileSync(logPath, 'utf8').trim().split('\n').filter(Boolean);
       }
       expect(attempts.slice(0, 4)).toEqual(['browser', 'server', 'browser', 'server']);

@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
 import fs from 'fs';
 import * as http from 'http';
+import * as os from 'os';
 import * as path from 'path';
 import { PassThrough } from 'stream';
 import { DurableCloudHypervisorCleanupRegistry } from '../cloud-hypervisor/cleanup-registry';
@@ -95,6 +96,11 @@ function startAbortedPost(socketPath: string): http.ClientRequest {
   return request;
 }
 
+function unixSocketTempRoot(): string {
+  const tmp = os.tmpdir();
+  return tmp.length <= 20 ? tmp : '/tmp';
+}
+
 describe('server enclave lifecycle', () => {
   let workDir: string;
   let paths: ReturnType<typeof resolveEnclavePaths>;
@@ -104,7 +110,7 @@ describe('server enclave lifecycle', () => {
   let previousDockerContext: string | undefined;
 
   beforeEach(() => {
-    workDir = fs.mkdtempSync(path.join(process.cwd(), '.awf-srv-'));
+    workDir = fs.mkdtempSync(path.join(unixSocketTempRoot(), 'awf-srv-'));
     paths = resolveEnclavePaths(workDir, workDir);
     fs.mkdirSync(paths.root, { recursive: true, mode: 0o700 });
     fs.mkdirSync(paths.hostExecutorDir, { recursive: true, mode: 0o700 });
