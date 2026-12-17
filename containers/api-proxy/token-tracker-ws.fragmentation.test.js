@@ -1,6 +1,6 @@
 'use strict';
 
-const { parseWebSocketFrames } = require('./token-tracker-ws');
+const { parseWebSocketFrames, WebSocketFrameParser } = require('./websocket-frame-parser');
 
 /**
  * Build a WebSocket frame buffer.
@@ -34,6 +34,22 @@ function buildFrame(payload, { fin = true, opcode = 1 } = {}) {
 
   return Buffer.concat([header, buf]);
 }
+
+test('buffers split upgrade headers and partial frames and counts complete messages', () => {
+  const parser = new WebSocketFrameParser();
+  const onResponse = jest.fn();
+  const header = Buffer.from('HTTP/1.1 101 Switching Protocols\r\n\r\n');
+  const frame = buildFrame('hello');
+  expect(parser.push(header.subarray(0, -1), onResponse)).toEqual([]);
+  expect(onResponse).not.toHaveBeenCalled();
+  expect(parser.push(Buffer.concat([header.subarray(-1), frame.subarray(0, 1)]), onResponse)).toEqual([]);
+  expect(parser.push(frame.subarray(1), onResponse)).toEqual(['hello']);
+  expect(onResponse).toHaveBeenCalledTimes(1);
+  expect(onResponse).toHaveBeenCalledWith(101);
+  expect(parser.headerBytes).toBe(header.length);
+  expect(parser.totalBytes).toBe(header.length + frame.length);
+  expect(parser.messageCount).toBe(1);
+});
 
 describe('parseWebSocketFrames', () => {
   describe('unfragmented messages', () => {
