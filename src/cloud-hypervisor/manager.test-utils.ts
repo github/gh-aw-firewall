@@ -54,6 +54,14 @@ function virtiofsdManagerMock(): VirtiofsdManager {
   } as unknown as VirtiofsdManager;
 }
 
+export function guestClientMock() {
+  return {
+    connect: jest.fn().mockResolvedValue(undefined),
+    shutdown: jest.fn().mockResolvedValue(undefined),
+    destroy: jest.fn(),
+  };
+}
+
 function processMock(): ExecaChildProcess<string> {
   const child = Promise.resolve({ exitCode: 0 }) as unknown as ExecaChildProcess<string>;
   Object.assign(child, {

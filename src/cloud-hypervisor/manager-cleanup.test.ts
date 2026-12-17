@@ -1,7 +1,6 @@
 import type { ExecaChildProcess } from 'execa';
 import type { MicrovmNetworkLifecycle } from '../microvm/network';
 import { createMicrovmNetworkPlan } from '../microvm/network';
-import type { MicrovmVsockClient } from '../microvm/vsock-client';
 import type { CloudHypervisorApiClient } from './api-client';
 import type { CloudHypervisorCgroup } from './launcher';
 import type { CloudHypervisorCleanupRegistry } from './cleanup-registry';
@@ -10,7 +9,7 @@ import { CloudHypervisorManager } from './manager';
 import { createCloudHypervisorRunPaths } from './manager-types';
 
 import {
-  virtiofsdManagerMock, config, processMock, networkConfig, guestConfig, cleanupHandleMock, vmmIdentityMock, dependencies,
+  virtiofsdManagerMock, config, processMock, guestClientMock, networkConfig, guestConfig, cleanupHandleMock, vmmIdentityMock, dependencies,
 } from './manager.test-utils';
 
   describe('stop and cleanup', () => {
@@ -183,30 +182,28 @@ import {
     expect(deps.createNetwork).not.toHaveBeenCalled();
   });
 
-  it('quiesces and stops virtiofsd while preserving the run directory and network in keep mode', async () => {
-    const child = processMock();
+  async function startGuestManager(runId: string, child = processMock()) {
     const virtiofsd = virtiofsdManagerMock();
-    const guestClient = {
-      connect: jest.fn().mockResolvedValue(undefined),
-      shutdown: jest.fn().mockResolvedValue(undefined),
-      destroy: jest.fn(),
-    } as unknown as MicrovmVsockClient;
     const deps = dependencies({
       launch: jest.fn().mockReturnValue(child),
       createVirtiofsdManager: jest.fn().mockReturnValue(virtiofsd),
-      createVsockClient: jest.fn().mockReturnValue(guestClient),
+      createVsockClient: jest.fn().mockReturnValue(guestClientMock()),
     });
     const manager = new CloudHypervisorManager(
       config(),
       '/tmp/awf',
       deps,
-      'keep',
+      runId,
       networkConfig(),
       guestConfig(),
     );
     await manager.start();
     await manager.startInstance();
+    return { manager, deps, virtiofsd };
+  }
 
+  it('quiesces and stops virtiofsd while preserving the run directory and network in keep mode', async () => {
+    const { manager, deps, virtiofsd } = await startGuestManager('keep');
     const namespace = manager.networkNamespace;
     expect(namespace).toBeDefined();
     await manager.stop({ preserve: true });
@@ -311,27 +308,7 @@ import {
         return true;
       }),
     });
-    const virtiofsd = virtiofsdManagerMock();
-    const guestClient = {
-      connect: jest.fn().mockResolvedValue(undefined),
-      shutdown: jest.fn().mockResolvedValue(undefined),
-      destroy: jest.fn(),
-    } as unknown as MicrovmVsockClient;
-    const deps = dependencies({
-      launch: jest.fn().mockReturnValue(child),
-      createVirtiofsdManager: jest.fn().mockReturnValue(virtiofsd),
-      createVsockClient: jest.fn().mockReturnValue(guestClient),
-    });
-    const manager = new CloudHypervisorManager(
-      config(),
-      '/tmp/awf',
-      deps,
-      'termination',
-      networkConfig(),
-      guestConfig(),
-    );
-    await manager.start();
-    await manager.startInstance();
+    const { manager, deps, virtiofsd } = await startGuestManager('termination', child);
 
     await expect(manager.stop()).rejects.toThrow(/stopped before network\/run-directory removal/);
     const lifecycle = (deps.createNetwork as jest.Mock).mock.results[0]
@@ -348,15 +325,10 @@ import {
 
   it('waits briefly for natural VM exit after guest shutdown before sending SIGTERM', async () => {
     const child = processMock();
-    const guestClient = {
-      connect: jest.fn().mockResolvedValue(undefined),
-      shutdown: jest.fn().mockResolvedValue(undefined),
-      destroy: jest.fn(),
-    } as unknown as MicrovmVsockClient;
     let sleepCalls = 0;
     const deps = dependencies({
       launch: jest.fn().mockReturnValue(child),
-      createVsockClient: jest.fn().mockReturnValue(guestClient),
+      createVsockClient: jest.fn().mockReturnValue(guestClientMock()),
       sleep: jest.fn(async () => {
         sleepCalls += 1;
         if (sleepCalls === 3) Object.assign(child, { exitCode: 0 });
