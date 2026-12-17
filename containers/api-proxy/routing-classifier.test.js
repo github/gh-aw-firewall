@@ -1,12 +1,15 @@
 'use strict';
 
 const {
+  ANTHROPIC_REJECTION_EVENTS,
   CLASSIFIER_OUTPUT_TOKENS,
   CLASSIFIER_REASONING_OUTPUT_TOKENS,
   buildClassifierRequest,
+  diagnoseAnthropicClassifierRejection,
   extractClassifierOutput,
   preflightClassifierRequest,
 } = require('./routing-classifier');
+const { validateClassifierOutput } = require('./routing-contract');
 const { corpusCase } = require('./fixtures/routing-corpus');
 
 describe('routing classifier', () => {
@@ -130,5 +133,123 @@ describe('routing classifier', () => {
       .toBe('label');
     expect(extractClassifierOutput('responses', { output: [{ content: [{ type: 'output_text', text: 'one' }, { type: 'output_text', text: 'two' }] }] }))
       .toBeNull();
+  });
+
+  describe('native Anthropic Messages validation and rejection diagnostics', () => {
+    const valid = {
+      labels: { task_type: 'fix', scope: 'local', task_complexity: 'easy' },
+      mode: 'economy',
+    };
+    const validJson = JSON.stringify(valid);
+
+    it.each([
+      ['thinking plus plain JSON', {
+        content: [{ type: 'thinking', thinking: 'private reasoning' }, { type: 'text', text: validJson }],
+        stop_reason: 'end_turn',
+      }],
+      ['redacted thinking plus fenced json block', {
+        content: [
+          { type: 'redacted_thinking', data: 'opaque' },
+          { type: 'text', text: `\`\`\`json\n${validJson}\n\`\`\`` },
+        ],
+        stop_reason: 'end_turn',
+      }],
+      ['thinking plus unlabelled code fence', {
+        content: [
+          { type: 'thinking', thinking: 'private reasoning' },
+          { type: 'text', text: `\`\`\`\n${validJson}\n\`\`\`` },
+        ],
+        stop_reason: 'end_turn',
+      }],
+      ['complete valid classification at max_tokens limit', {
+        content: [{ type: 'thinking', thinking: 'private reasoning' }, { type: 'text', text: validJson }],
+        stop_reason: 'max_tokens',
+        usage: { input_tokens: 2540, output_tokens: 2048 },
+      }],
+    ])('accepts %s and reports no rejection diagnostic', (_label, envelope) => {
+      const raw = Buffer.from(JSON.stringify(envelope), 'utf8');
+      const extracted = extractClassifierOutput('messages', raw);
+      expect(validateClassifierOutput(extracted)).toEqual(valid);
+      expect(diagnoseAnthropicClassifierRejection(raw)).toBeNull();
+    });
+
+    it.each([
+      ['thinking-only at provider-confirmed max_tokens', Buffer.from(JSON.stringify({
+        content: [{ type: 'thinking', thinking: 'private reasoning' }],
+        stop_reason: 'max_tokens',
+        usage: { input_tokens: 2540, output_tokens: 2048 },
+      })), ANTHROPIC_REJECTION_EVENTS.missing_text.max_tokens],
+      ['thinking-only at end_turn', Buffer.from(JSON.stringify({
+        content: [{ type: 'thinking', thinking: 'private reasoning' }],
+        stop_reason: 'end_turn',
+        usage: { input_tokens: 2540, output_tokens: 2048 },
+      })), ANTHROPIC_REJECTION_EVENTS.missing_text.other],
+      ['thinking-only with missing stop_reason and 2048 output tokens (no token-count guessing)', Buffer.from(JSON.stringify({
+        content: [{ type: 'thinking', thinking: 'private reasoning' }],
+        usage: { input_tokens: 2540, output_tokens: 2048 },
+      })), ANTHROPIC_REJECTION_EVENTS.missing_text.unknown],
+      ['thinking-only with null stop_reason', Buffer.from(JSON.stringify({
+        content: [{ type: 'thinking', thinking: 'private reasoning' }],
+        stop_reason: null,
+        usage: { input_tokens: 2540, output_tokens: 2048 },
+      })), ANTHROPIC_REJECTION_EVENTS.missing_text.unknown],
+      ['thinking-only with arbitrary provider stop_reason string', Buffer.from(JSON.stringify({
+        content: [{ type: 'thinking', thinking: 'private reasoning' }],
+        stop_reason: 'PRIVATE_PROVIDER_STOP',
+      })), ANTHROPIC_REJECTION_EVENTS.missing_text.unknown],
+      ['prototype-key stop_reason', Buffer.from(JSON.stringify({
+        content: [],
+        stop_reason: 'constructor',
+      })), ANTHROPIC_REJECTION_EVENTS.missing_text.unknown],
+      ['empty whitespace text block at max_tokens', Buffer.from(JSON.stringify({
+        content: [{ type: 'thinking', thinking: 'private reasoning' }, { type: 'text', text: '   \n' }],
+        stop_reason: 'max_tokens',
+      })), ANTHROPIC_REJECTION_EVENTS.missing_text.max_tokens],
+      ['non-object JSON envelope', Buffer.from('[]'), ANTHROPIC_REJECTION_EVENTS.missing_text.unknown],
+      ['multiple text blocks at end_turn', Buffer.from(JSON.stringify({
+        content: [
+          { type: 'thinking', thinking: 'private reasoning' },
+          { type: 'text', text: validJson },
+          { type: 'text', text: 'extra' },
+        ],
+        stop_reason: 'end_turn',
+      })), ANTHROPIC_REJECTION_EVENTS.ambiguous_text.other],
+      ['multiple text blocks at max_tokens', Buffer.from(JSON.stringify({
+        content: [{ type: 'text', text: '{' }, { type: 'text', text: '}' }],
+        stop_reason: 'max_tokens',
+      })), ANTHROPIC_REJECTION_EVENTS.ambiguous_text.max_tokens],
+      ['truncated JSON text block at max_tokens', Buffer.from(JSON.stringify({
+        content: [{ type: 'thinking', thinking: 'private reasoning' }, { type: 'text', text: '{"labels":{"task_type":"fix"' }],
+        stop_reason: 'max_tokens',
+      })), ANTHROPIC_REJECTION_EVENTS.malformed_json.max_tokens],
+      ['truncated fenced JSON text block at max_tokens', Buffer.from(JSON.stringify({
+        content: [{ type: 'text', text: '```json\n{"labels":' }],
+        stop_reason: 'max_tokens',
+      })), ANTHROPIC_REJECTION_EVENTS.malformed_json.max_tokens],
+      ['prose around fenced JSON at end_turn', Buffer.from(JSON.stringify({
+        content: [{ type: 'text', text: `Answer:\n\`\`\`json\n${validJson}\n\`\`\`` }],
+        stop_reason: 'end_turn',
+      })), ANTHROPIC_REJECTION_EVENTS.malformed_json.other],
+      ['truncated HTTP response JSON envelope', Buffer.from('{"content":[{"type":"text"'), ANTHROPIC_REJECTION_EVENTS.malformed_json.unknown],
+      ['complete JSON with invalid labels at end_turn', Buffer.from(JSON.stringify({
+        content: [{ type: 'text', text: JSON.stringify({ labels: { task_type: 'bogus', scope: 'local', task_complexity: 'easy' }, mode: 'economy' }) }],
+        stop_reason: 'end_turn',
+      })), ANTHROPIC_REJECTION_EVENTS.schema_rejected.other],
+      ['fenced JSON with extra field at refusal', Buffer.from(JSON.stringify({
+        content: [{ type: 'text', text: `\`\`\`json\n${JSON.stringify({ ...valid, extra: true })}\n\`\`\`` }],
+        stop_reason: 'refusal',
+      })), ANTHROPIC_REJECTION_EVENTS.schema_rejected.other],
+      ['schema rejection at max_tokens', Buffer.from(JSON.stringify({
+        content: [{ type: 'text', text: JSON.stringify({ labels: { task_type: 'bogus', scope: 'local', task_complexity: 'easy' }, mode: 'economy' }) }],
+        stop_reason: 'max_tokens',
+      })), ANTHROPIC_REJECTION_EVENTS.schema_rejected.max_tokens],
+      ['schema rejection with unknown stop_reason', Buffer.from(JSON.stringify({
+        content: [{ type: 'text', text: '[]' }],
+      })), ANTHROPIC_REJECTION_EVENTS.schema_rejected.unknown],
+    ])('rejects %s and maps to %s', (_label, raw, expectedEvent) => {
+      const extracted = extractClassifierOutput('messages', raw);
+      expect(extracted === null ? null : validateClassifierOutput(extracted)).toBeNull();
+      expect(diagnoseAnthropicClassifierRejection(raw)).toBe(expectedEvent);
+    });
   });
 });
