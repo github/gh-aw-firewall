@@ -97,9 +97,9 @@ describe('Protocol Support', () => {
   });
 
   describe('HTTP Connections', () => {
-    test('should handle HTTP requests (may redirect to HTTPS)', async () => {
-      // HTTP requests may fail due to redirects to HTTPS
-      // This is a known limitation documented in the project
+    test('should allow HTTP to allowed domain via http_proxy', async () => {
+      // Network-isolation mode sets lowercase http_proxy so plain HTTP from curl
+      // reaches Squid (github.com responds with a 301 redirect to HTTPS).
       const result = await runner.run(
         'curl -f http://github.com --max-time 10',
         {
@@ -109,7 +109,19 @@ describe('Protocol Support', () => {
         }
       );
 
-      // HTTP→HTTPS redirects may fail, this is expected behavior
+      expect(result).toSucceed();
+    }, 120000);
+
+    test('should block HTTP to non-allowed domain via http_proxy', async () => {
+      const result = await runner.run(
+        'curl -f http://example.com --max-time 5',
+        {
+          allowDomains: ['github.com'],
+          logLevel: 'debug',
+          timeout: 60000,
+        }
+      );
+
       expect(result).toFail();
     }, 120000);
   });
