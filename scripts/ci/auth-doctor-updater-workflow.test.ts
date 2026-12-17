@@ -124,6 +124,10 @@ describe('auth doctor updater workflow config', () => {
       git('config', 'user.email', 'test@example.org');
       git('commit', '--allow-empty', '-qm', 'base');
       const base = git('rev-parse', 'HEAD');
+      for (let i = 0; i < 40; i++) fs.writeFileSync(path.join(directory, `file-${i}`), 'old');
+      git('add', '.');
+      git('commit', '-qm', 'forty paths');
+      const fortyPaths = git('rev-parse', 'HEAD');
       for (let i = 0; i < 41; i++) fs.writeFileSync(path.join(directory, `file-${i}`), 'content');
       fs.writeFileSync(path.join(directory, 'file-1'), 'line\n'.repeat(100));
       fs.writeFileSync(path.join(directory, 'file-10'), 'x'.repeat(10000));
@@ -132,20 +136,20 @@ describe('auth doctor updater workflow config', () => {
       const snapshot = git('rev-parse', 'HEAD');
       fs.writeFileSync(path.join(directory, '.git/shallow'), `${base}\n`);
       const updated_at = '2026-12-01T00:00:00Z';
-      const firstTime = [1, 2, 3, 4, 5].map(number => ({
+      const firstTime = [1, 2, 3, 4, 5, 6].map(number => ({
         number, updated_at, title: 'Auth', html_url: `https://github.com/github/gh-aw-firewall/pull/${number}`,
       }));
-      const runtimeMergeMetadata = [snapshot, base, 'a'.repeat(40), '--invalid', snapshot, snapshot]
+      const runtimeMergeMetadata = [snapshot, base, 'a'.repeat(40), '--invalid', snapshot, fortyPaths]
         .map((merge_commit_sha, i) => ({ number: i + 1, updated_at: i === 4 ? 'stale' : updated_at, merge_commit_sha }));
       fs.writeFileSync(path.join(directory, 'auth-review.json'), JSON.stringify({
         reviewQueue: { firstTime, deferred: [] }, runtimeMergeMetadata,
       }));
       execFileSync('bash', ['-eo', 'pipefail', '-c', config.steps[1].run.replace(/\/tmp\/gh-aw\/agent/g, directory)], { cwd: directory });
       const rows = fs.readFileSync(path.join(directory, 'auth-evidence.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
-      expect(rows).toHaveLength(3);
+      expect(rows).toHaveLength(4);
       expect(rows[0]).toMatchObject({ ...firstTime[0], snapshot, status: 'ready', truncated: true });
       expect(rows[0].changes).toHaveLength(40);
-      expect(rows[0].changes[0]).toBe('A\tfile-0');
+      expect(rows[0].changes[0]).toBe('M\tfile-0');
       const patch = (index: number) => path.join(directory, `auth-${snapshot}-${index}.patch`);
       expect(fs.readFileSync(patch(1), 'utf8')).toContain('+content');
       for (const index of [2, 3]) {
@@ -154,9 +158,11 @@ describe('auth doctor updater workflow config', () => {
         expect(Buffer.byteLength(preview)).toBeLessThanOrEqual(8192);
         expect(preview).toMatch(/\[patch truncated\]\n$/);
       }
-      expect(fs.readdirSync(directory).filter(file => file.endsWith('.patch'))).toHaveLength(40);
+      expect(fs.readdirSync(directory).filter(file => file.endsWith('.patch'))).toHaveLength(80);
       expect(rows[1]).toMatchObject({ number: 2, status: 'shallow', changes: [] });
       expect(rows[2]).toMatchObject({ number: 3, status: 'needs-evidence', changes: [] });
+      expect(rows[3]).toMatchObject({ number: 6, status: 'ready', truncated: false });
+      expect(rows[3].changes).toHaveLength(40);
     } finally {
       fs.rmSync(directory, { recursive: true, force: true });
     }
@@ -173,6 +179,11 @@ describe('auth doctor updater workflow config', () => {
     expect(source).toContain('Do not investigate model routing, subagent selection, tier selection, or router internals');
     expect(source).toContain('auth-<merge_commit_sha>-<index>.patch');
     expect(source).toContain('never run `git diff` for candidate evidence');
+    expect(source).toContain('For `ready` with a `truncated` path list, only after successful metadata/body access and the matching checks above');
+    expect(source).toContain('replace any prior receipt for that exact `updated_at` with `human-review`');
+    expect(source).toContain('Report the path-list limit and human follow-up separately');
+    expect(source).toContain('Only for `ready` without a truncated path list');
+    expect(source).toContain('a missing or `[patch truncated]` preview leaves required evidence unclear, keep `needs-evidence`');
     expect(source).toContain('/tmp/gh-aw/cache-memory/auth-claims.json');
     expect(source).toContain('read `/tmp/gh-aw/agent/auth-evidence.jsonl` once');
     expect(source).toContain('Persist receipts after each attempted candidate');
