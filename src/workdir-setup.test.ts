@@ -1,5 +1,4 @@
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -15,65 +14,20 @@ const actualFs = jest.requireActual<typeof import('fs')>('fs');
 
 import { prepareWorkDirectories, workdirSetupTestHelpers } from './workdir-setup';
 import { resolveLogPaths } from './log-paths';
-import { getRealUserHome } from './host-identity';
+import { createWorkdirSetupFixture } from './workdir-setup.test-utils';
 import { getSafeHostGid } from './host-env';
 
-function setupWorkdirFixture({ cleanupChrootHome = true } = {}) {
-  let tempDir = '';
-
-  const buildConfig = (overrides: Record<string, unknown> = {}) => ({
-    workDir: tempDir,
-    sslBump: false,
-    allowedDomains: [] as string[],
-    agentCommand: 'echo test',
-    logLevel: 'info' as const,
-    keepContainers: false,
-    buildLocal: false,
-    imageRegistry: 'ghcr.io/github/gh-aw-firewall',
-    imageTag: 'latest',
-    ...overrides,
-  });
-
-  beforeEach(() => {
-    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'workdir-setup-test-'));
-    jest.clearAllMocks();
-    (fs.chownSync as unknown as jest.Mock).mockImplementation(() => undefined);
-    (fs.fchownSync as jest.Mock).mockReset();
-    // Restore chmodSync to its default passthrough (clearAllMocks doesn't reset implementations)
-    (fs.chmodSync as jest.Mock).mockImplementation(
-      (...args: Parameters<typeof actualFs.chmodSync>) => actualFs.chmodSync(...args),
-    );
-    (fs.mkdirSync as jest.Mock).mockImplementation(
-      (...args: Parameters<typeof actualFs.mkdirSync>) => actualFs.mkdirSync(...args),
-    );
-    (fs.accessSync as jest.Mock).mockImplementation(
-      (...args: Parameters<typeof actualFs.accessSync>) => actualFs.accessSync(...args),
-    );
-    (getRealUserHome as jest.Mock).mockReturnValue(tempDir);
-  });
-
-  afterEach(() => {
-    if (!tempDir) {
-      return;
-    }
-
-    fs.rmSync(tempDir, { recursive: true, force: true });
-    if (cleanupChrootHome) {
-      fs.rmSync(`${tempDir}-chroot-home`, { recursive: true, force: true });
-    }
-  });
-
-  return {
-    buildConfig,
-    get tempDir() {
-      return tempDir;
-    },
-  };
-}
-
 describe('prepareWorkDirectories', () => {
-  const fixture = setupWorkdirFixture();
+  const fixture = createWorkdirSetupFixture();
   const { buildConfig } = fixture;
+
+  it('keeps fixture overrides and domain changes local to each config', () => {
+    const config = buildConfig({ sslBump: true });
+    expect(config.sslBump).toBe(true);
+    config.allowedDomains.push('example.com');
+
+    expect(buildConfig()).toMatchObject({ workDir: fixture.tempDir, sslBump: false, allowedDomains: [] });
+  });
 
   describe('log/state directory setup', () => {
     it('creates agent logs directory', () => {
@@ -502,7 +456,7 @@ describe('prepareWorkDirectories', () => {
 });
 
 describe('prepareLogDirectories (sub-function)', () => {
-  const fixture = setupWorkdirFixture({ cleanupChrootHome: false });
+  const fixture = createWorkdirSetupFixture({ cleanupChrootHome: false });
   const { buildConfig } = fixture;
 
   it('creates all log directories without touching chroot home', () => {
@@ -569,7 +523,7 @@ describe('prepareLogDirectories (sub-function)', () => {
 });
 
 describe('prepareChrootHomeMounts (sub-function)', () => {
-  const fixture = setupWorkdirFixture();
+  const fixture = createWorkdirSetupFixture();
   const { buildConfig } = fixture;
 
   it('prepares tool sources only under the private home', () => {
@@ -742,7 +696,7 @@ describe('prepareChrootHomeMounts (sub-function)', () => {
 });
 
 describe('ensureDirectory EACCES diagnostic', () => {
-  const fixture = setupWorkdirFixture({ cleanupChrootHome: false });
+  const fixture = createWorkdirSetupFixture({ cleanupChrootHome: false });
 
   it('throws a diagnostic error naming the nearest existing ancestor as blocker', () => {
     const parentDir = path.join(fixture.tempDir, 'stale-parent');
