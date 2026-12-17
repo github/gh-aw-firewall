@@ -45,8 +45,11 @@ safe-outputs:
     github-token-for-extra-empty-commit: none
     fallback-as-issue: false
     allowed-files:
+      - "containers/api-proxy/*.js"
       - "containers/api-proxy/**/*.js"
+      - "containers/api-proxy/*.cjs"
       - "containers/api-proxy/**/*.cjs"
+      - "containers/api-proxy/*.d.ts"
       - "containers/api-proxy/**/*.d.ts"
       - "tsconfig.api-proxy.json"
       - "package.json"
