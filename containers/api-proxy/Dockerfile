@@ -66,6 +66,7 @@ RUN npm ci --omit=dev \
 COPY server.js logging.js metrics.js rate-limiter.js rate-limiter-window.js \
      token-tracker.js token-persistence.js token-parsers.js \
      token-tracker-http.js token-tracker-ws.js token-tracker-shared.js \
+     websocket-frame-parser.js websocket-usage-accumulator.js \
      token-tracker-http-state.js token-usage-extraction.js token-tracker-http-finalize.js \
      model-alias-config.js model-policy.js model-parameters.js model-provider-filter.js \
      model-alias-pattern-expansion.js model-candidate-selection.js \
