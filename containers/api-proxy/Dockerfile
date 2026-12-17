@@ -84,7 +84,7 @@ COPY server.js logging.js metrics.js rate-limiter.js rate-limiter-window.js \
      provider-pricing-overlays.js runtime-model-catalog.js catalogue-loader.js catalogue-source.js catalogue-cache.js catalogue-pricing.js \
      oidc-refresh-utils.js body-transform.js body-utils.js codex-compat.js wire-api-compat.js rate-limit.js websocket-proxy.js \
      anthropic-chat-compat.js cross-provider-fallback.js \
-     websocket-guards.js websocket-tunnel.js \
+     websocket-guards.js websocket-tunnel.js websocket-handshake.js websocket-frame-header.js \
      deprecated-header-tracker.js billing-headers.js upstream-response.js \
      upstream-response-buffering.js upstream-response-transforms.js \
      upstream-error-classification.js upstream-error-logging.js \
