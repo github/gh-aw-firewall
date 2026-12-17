@@ -75,6 +75,10 @@ const examples: Array<[SessionEvidenceKind, unknown, string]> = [
     trigger: 'hit', conversation: '0123456789ab',
   }, 'firewall.steering'],
   ['proxy', { event: 'TRACK_END', level: 'info', status: 200, rid: 'request-1' }, 'firewall.event'],
+  ['proxy', {
+    event: 'routing_classifier_anthropic_missing_text_stop_max_tokens',
+    level: 'warn', status: 200, request_id: 'request-1', provider: 'anthropic', model: 'anthropic/claude-sonnet-5',
+  }, 'firewall.event'],
   ['outcome', { status: 'completed', wire_model: 'gpt-5', effective_endpoint: '/responses', effort: null }, 'model_routing.outcome'],
   ['inventory', {
     endpoints: [{ provider: 'copilot', configured: true, models: ['gpt-5'], routing_models: [

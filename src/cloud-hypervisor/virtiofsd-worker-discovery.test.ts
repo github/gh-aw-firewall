@@ -189,23 +189,28 @@ describe('VirtiofsdManager', () => {
     expect(deps.sleep).not.toHaveBeenCalled();
   });
 
+  function dependenciesWithExitingWorker(code: string) {
+    const deps = dependencies();
+    const readFile = deps.readFile;
+    let discovery = 0;
+    let candidateStatReads = 0;
+    deps.readFile = jest.fn(async (filePath: string, encoding: BufferEncoding) => {
+      if (filePath.endsWith('/children')) {
+        discovery += 1;
+        return discovery === 1 ? '1099' : '1100';
+      }
+      if (filePath === '/proc/1099/stat' && ++candidateStatReads === 2) {
+        throw Object.assign(new Error('exited'), { code });
+      }
+      return readFile(filePath, encoding);
+    });
+    return deps;
+  }
+
   it.each(['ENOENT', 'ESRCH'])(
     'retries cgroup ENOENT when procfs confirms the candidate exited (%s)',
     async (code) => {
-      const deps = dependencies();
-      const readFile = deps.readFile;
-      let discovery = 0;
-      let candidateStatReads = 0;
-      deps.readFile = jest.fn(async (filePath: string, encoding: BufferEncoding) => {
-        if (filePath.endsWith('/children')) {
-          discovery += 1;
-          return discovery === 1 ? '1099' : '1100';
-        }
-        if (filePath === '/proc/1099/stat' && ++candidateStatReads === 2) {
-          throw Object.assign(new Error('exited'), { code });
-        }
-        return readFile(filePath, encoding);
-      });
+      const deps = dependenciesWithExitingWorker(code);
       const cgroup = {
         cgroupPath: '/sys/fs/cgroup/awf-cloud-hypervisor/test',
         assign: jest.fn()
@@ -243,20 +248,7 @@ describe('VirtiofsdManager', () => {
   it.each(['ENOENT', 'ESRCH'])(
     'retries when the assigned worker exits before identity revalidation (%s)',
     async (code) => {
-      const deps = dependencies();
-      const readFile = deps.readFile;
-      let discovery = 0;
-      let candidateStatReads = 0;
-      deps.readFile = jest.fn(async (filePath: string, encoding: BufferEncoding) => {
-        if (filePath.endsWith('/children')) {
-          discovery += 1;
-          return discovery === 1 ? '1099' : '1100';
-        }
-        if (filePath === '/proc/1099/stat' && ++candidateStatReads === 2) {
-          throw Object.assign(new Error('exited'), { code });
-        }
-        return readFile(filePath, encoding);
-      });
+      const deps = dependenciesWithExitingWorker(code);
 
       await expect(manager(deps).start([workspace])).resolves.toHaveLength(1);
       expect(deps.sleep).toHaveBeenCalled();

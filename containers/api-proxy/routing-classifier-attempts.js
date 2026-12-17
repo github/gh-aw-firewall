@@ -1,7 +1,11 @@
 'use strict';
 
+const { logRequest } = require('./logging');
 const { getModelReasoning } = require('./model-reasoning');
-const { extractClassifierOutput, preflightClassifierRequest } = require('./routing-classifier');
+const { isValidRequestId } = require('./request-headers');
+const {
+  diagnoseAnthropicClassifierRejection, extractClassifierOutput, preflightClassifierRequest,
+} = require('./routing-classifier');
 const { decodeDecisionResponse, logDecisionOutcome } = require('./routing-decision-classifier');
 const { validateClassifierOutput } = require('./routing-contract');
 const { createRoutingError, RoutingError } = require('./routing-errors');
@@ -12,6 +16,30 @@ const ROUTER_PHASE_RESERVE_MS = 5_000;
 const CLASSIFIER_ATTEMPT_TIMEOUT_MS = 30_000;
 const CLASSIFIER_MAX_ATTEMPTS = 2;
 const PURPOSE = 'routing_classification';
+
+function getResponseRequestId(headers) {
+  if (!headers || typeof headers !== 'object') return undefined;
+  const value = headers['x-request-id']
+    ?? Object.entries(headers).find(([name]) => name.toLowerCase() === 'x-request-id')?.[1];
+  return isValidRequestId(value) && /^[A-Za-z0-9]/.test(value) ? value : undefined;
+}
+
+function logAnthropicClassifierRejection(mapping, result) {
+  if (mapping.provider !== 'anthropic' || mapping.protocol !== 'messages') return;
+  try {
+    const event = diagnoseAnthropicClassifierRejection(result.body);
+    if (!event) return;
+    const requestId = getResponseRequestId(result.headers);
+    logRequest('warn', event, {
+      ...(requestId ? { request_id: requestId } : {}),
+      provider: 'anthropic',
+      model: mapping.choice.model,
+      status: result.statusCode,
+    });
+  } catch {
+    // Missing or failing diagnostics must not affect routing execution.
+  }
+}
 
 function computeRouterDeadline(now, deadline) {
   const remaining = Math.max(0, deadline - now);
@@ -130,6 +158,7 @@ async function runClassifierAttempts({
     } else {
       const rawOutput = extractClassifierOutput(mapping.protocol, result.body);
       classification = rawOutput === null ? null : validateClassifierOutput(rawOutput);
+      if (classification === null) logAnthropicClassifierRejection(mapping, result);
     }
     if (classification !== null) {
       successfulClassifier = { model: mapping.choice.model, effort: mapping.effort ?? null };

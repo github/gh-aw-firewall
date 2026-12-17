@@ -265,6 +265,17 @@ describe('standalone workflow patch domains', () => {
       .not.toContain('actions/cache/save@');
   });
 
+  it('restricts only Auth Doctor router efforts and preserves the restriction on repeated passes', () => {
+    const input = `printf '%s\\n' "{\\"routing\\":{\\"supportedEfforts\\":[\\"low\\",\\"xhigh\\"]}}" > "\${RUNNER_TEMP}/gh-aw/awf-config.json"`;
+    const workflow = context('/repo/auth-doctor-updater.lock.yml');
+    const output = configureCopilotToolsAndModel(input, workflow).content;
+    expect(output).toContain(String.raw`\"supportedEfforts\":[\"low\",\"medium\",\"high\"],\"allowNoEffort\":false`);
+    expect(configureCopilotToolsAndModel(output, workflow).content).toBe(output);
+    expect(configureCopilotToolsAndModel(input, context('/repo/weekly-package-boundaries.lock.yml')).content).toBe(input);
+    expect(() => configureCopilotToolsAndModel(input.replace('supportedEfforts', 'other'), workflow))
+      .toThrow('Missing Auth Doctor router effort list');
+  });
+
   it.each(['auth-doctor-updater', 'weekly-package-boundaries'])('filters %s runtime schemas from the manifest allowlist', workflowName => {
     const input = '# gh-aw-manifest: {"mcp_servers":[{"name":"github","tools":["issue_read","get_commit"]}]}\n' +
       '                  "GITHUB_TOOLSETS": "repos,issues,pull_requests"\n';

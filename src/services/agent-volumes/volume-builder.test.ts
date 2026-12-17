@@ -2,6 +2,7 @@ import { buildAgentVolumes } from './volume-builder';
 import { makeAgentVolumeConfig } from './agent-volumes.test-utils';
 import * as workspaceMounts from './workspace-mounts';
 import * as credentialHiding from './credential-hiding';
+import * as hostExecutables from './host-executables';
 import * as writePolicy from './filesystem-write-policy';
 import type { LocalSourceResolver } from './mount-topology';
 
@@ -19,7 +20,7 @@ jest.mock('./ssl-mounts', () => ({ buildSslMounts: () => [] }));
 jest.mock('./exposed-home-secrets', () => ({ buildExposedHomeSecretOverlays: () => [] }));
 jest.mock('./host-executables', () => ({
   hostExecutableRoots: () => [],
-  protectHostExecutables: (volumes: string[]) => volumes,
+  protectHostExecutables: jest.fn((volumes: string[]) => volumes),
 }));
 
 describe('buildAgentVolumes source provenance', () => {
@@ -51,8 +52,28 @@ describe('buildAgentVolumes source provenance', () => {
     const resolve = prepareNestedMountpoints.mock.calls[0][3] as LocalSourceResolver;
     const credentialResolver = jest.mocked(credentialHiding.buildCredentialHidingOverlays)
       .mock.calls[0][2]!;
-    return { volumes, resolve, credentialResolver };
+    return { volumes, resolve, credentialResolver, prepareNestedMountpoints };
   }
+
+  it('applies policy to masked mounts, then protects and prunes before preparation', () => {
+    const mask = '/dev/null:/host/workspace:ro';
+    jest.mocked(credentialHiding.buildCredentialHidingOverlays).mockReturnValue([mask, mask]);
+    jest.mocked(writePolicy.applyFilesystemWritePolicy).mockReturnValue(['/runner/tools:/host/tools:rw']);
+    const protectedMount = '/daemon/runner/tools:/host/tools:ro';
+    const protect = jest.mocked(hostExecutables.protectHostExecutables)
+      .mockReturnValueOnce([protectedMount, mask]);
+    const prune = jest.mocked(credentialHiding.pruneUnmountableCredentialOverlays);
+    prune.mockReturnValue([protectedMount]);
+
+    const { volumes, prepareNestedMountpoints } = build('/daemon', true, ['/runner/custom:/workspace:rw']);
+
+    expect(jest.mocked(writePolicy.applyFilesystemWritePolicy).mock.calls[0][0])
+      .toEqual(['/runner/hosts:/host/etc/hosts:ro', mask]);
+    expect(protect.mock.lastCall?.[0]).toEqual(['/daemon/runner/tools:/host/tools:rw']);
+    expect(prune.mock.calls[0][0]).toEqual([protectedMount, mask]);
+    expect(prepareNestedMountpoints.mock.calls[0][0]).toEqual([protectedMount]);
+    expect(volumes).toEqual([protectedMount]);
+  });
 
   it('emits one read-only mount for paired plain and /host-prefixed targets', () => {
     const source = '/home/runner/work/_temp/gh-aw';

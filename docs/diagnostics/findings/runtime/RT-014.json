@@ -1,0 +1,74 @@
+{
+  "$schema": "../../schema.json",
+  "id": "RT-014",
+  "boundary": "runtime",
+  "title": "Cloud Hypervisor server enclave startup failure crashes AWF with an unhandled vsock stream error",
+  "symptoms": [
+    "Node prints 'Unhandled error event' with 'Error: Server vsock transport failed' right after 'Starting HTTP server enclave...'",
+    "AWF exits abruptly during Cloud Hypervisor server enclave startup and the original startup or healthcheck error is not reported"
+  ],
+  "conditions": [
+    "enclaves[].server.runtime is cloud-hypervisor and the server VM fails to start or fails its initial healthcheck",
+    "Error cleanup in startServerVm sends the SHUTDOWN request over the vsock while the vsock socket is absent or already closed",
+    "Before the fix the connectServerVsock stream emitted an error event that no listener handled, because shutdown awaited only the settled promise"
+  ],
+  "affects": {
+    "runner": "any",
+    "runtime": "cloud-hypervisor",
+    "provider": "any",
+    "authMode": "any"
+  },
+  "versions": {
+    "introduced": "unknown",
+    "fixed": "unknown"
+  },
+  "status": "fixed",
+  "rootCause": "shutdownServerVsock in the server enclave stop path awaits settled without an error listener on the Duplex returned by connectServerVsock. When the vsock socket is missing, the socket error handler destroys the stream with an error, which Node emits as an unhandled error event and terminates the process before VMM and artifact cleanup finish, hiding the original startup failure. The fix registers a no-op error listener inside connectServerVsock so transport failures are observable only through settled, and startServerVm rethrows the original startup error while logging any cleanup failure that escapes stop. Shutdown failures themselves are suppressed in favor of the VMM shutdown fallback. The fix is on the default branch via #13264; the first release containing it is not verified here, and the underlying reason a given server VM failed to start is a separate cause.",
+  "probe": {
+    "command": "grep -nE \"Unhandled 'error' event|Server vsock transport failed|Server VM startup cleanup failed\" path/to/awf-stderr.log",
+    "expect": "Run against the saved AWF stderr or step log of the failing job. On affected source, 'Unhandled error event' with 'Server vsock transport failed' and a process exit with no further cleanup output indicates this finding. On fixed source the startup or healthcheck error is the reported failure. 'Server VM startup cleanup failed' appears only if a cleanup failure escapes stop; a secondary vsock shutdown failure alone is suppressed. Finding this text identifies only the masking defect, not why the server VM failed to start; investigate the first reported startup or healthcheck error separately. Read-only: it searches one log file for three fixed strings and does not start a VM, dump the environment or read credentials.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Use source containing the connectServerVsock error listener in src/enclave/server-vsock.ts and the guarded cleanup in src/enclave/server-cloud-hypervisor.ts. After upgrading, diagnose the first startup or healthcheck error that is now reported, using the Cloud Hypervisor preview configuration, matching server-capable guest artifacts and the host requirements in docs/cloud-hypervisor-foundation.md. Do not skip the shutdown step, add network access to the server enclave, or relax its isolation to avoid the failure. If the crash persists on fixed source, collect the redacted stack frames and the startup log before asserting a cause.",
+  "references": [
+    {
+      "kind": "issue",
+      "ref": "https://github.com/github/gh-aw-firewall/issues/13263",
+      "title": "Unhandled error event in Cloud Hypervisor server enclave vsock masks startup and healthcheck error"
+    },
+    {
+      "kind": "pull-request",
+      "ref": "https://github.com/github/gh-aw-firewall/pull/13264",
+      "title": "Prevent vsock shutdown errors from masking Cloud Hypervisor enclave startup failures"
+    },
+    {
+      "kind": "pull-request",
+      "ref": "https://github.com/github/gh-aw-firewall/pull/13175",
+      "title": "Run digest-pinned OCI server enclaves in networkless Cloud Hypervisor microVMs"
+    },
+    {
+      "kind": "code",
+      "ref": "src/enclave/server-vsock.ts",
+      "title": "connectServerVsock registers a no-op error listener; transport failures surface through settled"
+    },
+    {
+      "kind": "code",
+      "ref": "src/enclave/server-cloud-hypervisor.ts",
+      "title": "shutdownServerVsock and startServerVm cleanup that logs an escaping cleanup failure and rethrows the original error"
+    },
+    {
+      "kind": "test",
+      "ref": "src/enclave/server-vsock.test.ts",
+      "title": "Missing shutdown socket reports through settled alone without crashing"
+    },
+    {
+      "kind": "doc",
+      "ref": "docs/cloud-hypervisor-foundation.md",
+      "title": "Cloud Hypervisor preview prerequisites"
+    }
+  ],
+  "related": ["RT-002", "RT-004", "RT-013"],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-17"
+}

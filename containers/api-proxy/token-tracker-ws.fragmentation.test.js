@@ -1,6 +1,6 @@
 'use strict';
 
-const { parseWebSocketFrames } = require('./token-tracker-ws');
+const { parseWebSocketFrames, WebSocketFrameParser } = require('./websocket-frame-parser');
 
 /**
  * Build a WebSocket frame buffer.
@@ -34,6 +34,69 @@ function buildFrame(payload, { fin = true, opcode = 1 } = {}) {
 
   return Buffer.concat([header, buf]);
 }
+
+test('buffers split upgrade headers and partial frames and counts complete messages', () => {
+  const parser = new WebSocketFrameParser();
+  const onResponse = jest.fn();
+  const header = Buffer.from('HTTP/1.1 101 Switching Protocols\r\n\r\n');
+  const frame = buildFrame('hello');
+  expect(parser.push(header.subarray(0, -1), onResponse)).toEqual([]);
+  expect(onResponse).not.toHaveBeenCalled();
+  expect(parser.push(Buffer.concat([header.subarray(-1), frame.subarray(0, 1)]), onResponse)).toEqual([]);
+  expect(parser.push(frame.subarray(1), onResponse)).toEqual(['hello']);
+  expect(onResponse).toHaveBeenCalledTimes(1);
+  expect(onResponse).toHaveBeenCalledWith(101);
+  expect(parser.headerBytes).toBe(header.length);
+  expect(parser.totalBytes).toBe(header.length + frame.length);
+  expect(parser.messageCount).toBe(1);
+});
+
+test('recovers from overflow before the upgrade header is complete', () => {
+  const parser = new WebSocketFrameParser();
+  const onResponse = jest.fn();
+  const incompleteHeader = Buffer.alloc(1024 * 1024, 'a');
+  incompleteHeader.write('HTTP/1.1 101 Switching Protocols\r\n');
+  const overflow = Buffer.from('b');
+  const frame = buildFrame('after overflow');
+
+  expect(parser.push(incompleteHeader, onResponse)).toEqual([]);
+  expect(parser.push(overflow, onResponse)).toEqual([]);
+  expect(onResponse).not.toHaveBeenCalled();
+  expect(parser.headerBytes).toBe(0);
+  expect(parser.totalBytes).toBe(incompleteHeader.length + overflow.length);
+  expect(parser.messageCount).toBe(0);
+
+  expect(parser.push(frame, onResponse)).toEqual(['after overflow']);
+  expect(onResponse).not.toHaveBeenCalled();
+  expect(parser.headerBytes).toBe(0);
+  expect(parser.totalBytes).toBe(incompleteHeader.length + overflow.length + frame.length);
+  expect(parser.messageCount).toBe(1);
+});
+
+test('discards unfinished fragments on overflow and parses later frames', () => {
+  const parser = new WebSocketFrameParser();
+  const onResponse = jest.fn();
+  const header = Buffer.from('HTTP/1.1 101 Switching Protocols\r\n\r\n');
+  const before = buildFrame('before overflow');
+  const fragment = buildFrame('discarded', { fin: false });
+  const oversizedFrame = buildFrame('x'.repeat(1024 * 1024), { fin: false, opcode: 0 });
+  const continuation = buildFrame(' continuation', { opcode: 0 });
+  const after = buildFrame('after overflow');
+
+  expect(parser.push(Buffer.concat([header, before, fragment]), onResponse)).toEqual(['before overflow']);
+  expect(parser.push(oversizedFrame.subarray(0, 1024 * 1024), onResponse)).toEqual([]);
+  expect(parser.push(oversizedFrame.subarray(1024 * 1024), onResponse)).toEqual([]);
+  expect(parser.push(continuation, onResponse)).toEqual([]);
+  expect(parser.messageCount).toBe(1);
+  expect(parser.push(after, onResponse)).toEqual(['after overflow']);
+  expect(onResponse).toHaveBeenCalledTimes(1);
+  expect(onResponse).toHaveBeenCalledWith(101);
+  expect(parser.headerBytes).toBe(header.length);
+  expect(parser.totalBytes).toBe(
+    header.length + before.length + fragment.length + oversizedFrame.length + continuation.length + after.length,
+  );
+  expect(parser.messageCount).toBe(2);
+});
 
 describe('parseWebSocketFrames', () => {
   describe('unfragmented messages', () => {

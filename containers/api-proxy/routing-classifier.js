@@ -1,10 +1,36 @@
 'use strict';
 
+const { parseClassifierOutputJson, validateClassifierResult } = require('./routing-contract');
 const { createRoutingError } = require('./routing-errors');
 
 const CLASSIFIER_MESSAGE_OVERHEAD_TOKENS = 64;
 const CLASSIFIER_OUTPUT_TOKENS = 512;
 const CLASSIFIER_REASONING_OUTPUT_TOKENS = 2_048;
+const ANTHROPIC_NON_LIMIT_STOP_REASONS = new Set([
+  'end_turn', 'stop_sequence', 'tool_use', 'pause_turn', 'refusal', 'model_context_window_exceeded',
+]);
+const ANTHROPIC_REJECTION_EVENTS = Object.freeze({
+  missing_text: Object.freeze({
+    max_tokens: 'routing_classifier_anthropic_missing_text_stop_max_tokens',
+    other: 'routing_classifier_anthropic_missing_text_stop_other',
+    unknown: 'routing_classifier_anthropic_missing_text_stop_unknown',
+  }),
+  ambiguous_text: Object.freeze({
+    max_tokens: 'routing_classifier_anthropic_ambiguous_text_stop_max_tokens',
+    other: 'routing_classifier_anthropic_ambiguous_text_stop_other',
+    unknown: 'routing_classifier_anthropic_ambiguous_text_stop_unknown',
+  }),
+  malformed_json: Object.freeze({
+    max_tokens: 'routing_classifier_anthropic_malformed_json_stop_max_tokens',
+    other: 'routing_classifier_anthropic_malformed_json_stop_other',
+    unknown: 'routing_classifier_anthropic_malformed_json_stop_unknown',
+  }),
+  schema_rejected: Object.freeze({
+    max_tokens: 'routing_classifier_anthropic_schema_rejected_stop_max_tokens',
+    other: 'routing_classifier_anthropic_schema_rejected_stop_other',
+    unknown: 'routing_classifier_anthropic_schema_rejected_stop_unknown',
+  }),
+});
 
 function buildClassifierRequest(mapping, plan) {
   if (!mapping || typeof mapping.wireModel !== 'string' || !mapping.wireModel) {
@@ -84,6 +110,12 @@ function parseProviderEnvelope(raw) {
   }
 }
 
+function extractMessagesTextBlocks(response) {
+  return (Array.isArray(response.content) ? response.content : [])
+    .filter(item => item?.type === 'text' && typeof item.text === 'string')
+    .map(item => item.text);
+}
+
 function extractClassifierOutput(protocol, raw) {
   const response = parseProviderEnvelope(raw);
   if (!response) return null;
@@ -103,15 +135,44 @@ function extractClassifierOutput(protocol, raw) {
     return outputTexts.length === 1 ? outputTexts[0] : null;
   }
   if (protocol === 'messages') {
-    const text = (Array.isArray(response.content) ? response.content : [])
-      .filter(item => item?.type === 'text' && typeof item.text === 'string')
-      .map(item => item.text);
+    const text = extractMessagesTextBlocks(response);
     return text.length === 1 ? text[0] : null;
   }
   return null;
 }
 
+function classifyAnthropicStopReason(response) {
+  const stopReason = response?.stop_reason;
+  if (stopReason === 'max_tokens') return 'max_tokens';
+  if (typeof stopReason === 'string' && ANTHROPIC_NON_LIMIT_STOP_REASONS.has(stopReason)) return 'other';
+  return 'unknown';
+}
+
+function diagnoseAnthropicClassifierRejection(raw) {
+  let parsed;
+  try {
+    const text = Buffer.isBuffer(raw) ? raw.toString('utf8') : raw;
+    parsed = typeof text === 'string' ? JSON.parse(text) : text;
+  } catch {
+    return ANTHROPIC_REJECTION_EVENTS.malformed_json.unknown;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return ANTHROPIC_REJECTION_EVENTS.missing_text.unknown;
+  }
+  const stopCategory = classifyAnthropicStopReason(parsed);
+  const texts = extractMessagesTextBlocks(parsed);
+  if (texts.length === 0) return ANTHROPIC_REJECTION_EVENTS.missing_text[stopCategory];
+  if (texts.length > 1) return ANTHROPIC_REJECTION_EVENTS.ambiguous_text[stopCategory];
+  if (texts[0].trim() === '') return ANTHROPIC_REJECTION_EVENTS.missing_text[stopCategory];
+  const json = parseClassifierOutputJson(texts[0]);
+  if (!json.ok) return ANTHROPIC_REJECTION_EVENTS.malformed_json[stopCategory];
+  if (validateClassifierResult(json.value) !== null) return null;
+  return ANTHROPIC_REJECTION_EVENTS.schema_rejected[stopCategory];
+}
+
 module.exports = {
+  ANTHROPIC_REJECTION_EVENTS,
   CLASSIFIER_MESSAGE_OVERHEAD_TOKENS, CLASSIFIER_OUTPUT_TOKENS, CLASSIFIER_REASONING_OUTPUT_TOKENS,
-  buildClassifierRequest, extractClassifierOutput, parseProviderEnvelope, preflightClassifierRequest,
+  buildClassifierRequest, diagnoseAnthropicClassifierRejection, extractClassifierOutput,
+  parseProviderEnvelope, preflightClassifierRequest,
 };

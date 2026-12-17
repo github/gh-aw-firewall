@@ -271,6 +271,20 @@ describe('normalizeSessionEvidence', () => {
       type: 'firewall.event',
       data: { event: 'private_steering_failure', level: 'warn', status: 500, requestId: '12' },
     }]);
+    expect(normalizeSessionEvidence('proxy', {
+      timestamp, event: 'routing_classifier_anthropic_missing_text_stop_max_tokens',
+      level: 'warn', status: 200, request_id: requestId,
+      provider: 'anthropic', model: 'anthropic/claude-sonnet-5',
+    })).toEqual([{
+      type: 'firewall.event',
+      timestamp,
+      data: {
+        event: 'routing_classifier_anthropic_missing_text_stop_max_tokens',
+        level: 'warn',
+        status: 200,
+        requestId,
+      },
+    }]);
     expect(normalizeSessionEvidence('proxy', { event: 'token_usage', input_tokens: 0 })[0].type)
       .toBe('firewall.token_usage');
     expect(normalizeSessionEvidence('proxy', { event: 'model_routing', stage: 'request' })[0].type)

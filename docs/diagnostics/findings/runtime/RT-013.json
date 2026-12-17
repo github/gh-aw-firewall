@@ -46,6 +46,11 @@
       "title": "Add opt-in Cloud Hypervisor support for self-hosted runners"
     },
     {
+      "kind": "pull-request",
+      "ref": "https://github.com/github/gh-aw-firewall/pull/13094",
+      "title": "Support self-hosted runners equally for NVX and Cloud Hypervisor (shared host profile; no Docker fallback)"
+    },
+    {
       "kind": "code",
       "ref": "src/microvm/self-hosted-runner.ts",
       "title": "Self-hosted host checks, rootful Docker security options and local Docker socket resolution"
@@ -93,7 +98,8 @@
   ],
   "related": [
     "RT-001",
-    "RT-008"
+    "RT-008",
+    "D17"
   ],
   "owner": "@github/gh-aw-firewall-maintainers",
   "reviewBy": "2027-03-15"

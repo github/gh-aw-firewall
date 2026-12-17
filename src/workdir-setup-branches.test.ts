@@ -24,31 +24,17 @@ jest.mock('./host-identity', () => require('./test-helpers/fs-mock-factory.test-
 
 import { workdirSetupTestHelpers, prepareWorkDirectories } from './workdir-setup';
 import { resolveLogPaths } from './log-paths';
-import { getRealUserHome } from './host-identity';
-
-function makeTempDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'workdir-branch-test-'));
-}
+import { createWorkdirSetupFixture } from './workdir-setup.test-utils';
 
 describe('workdir-setup – ensureDirectory symlink/non-directory error branches', () => {
-  let tempDir: string;
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-    (fs.chownSync as unknown as jest.Mock).mockImplementation(() => undefined);
-    tempDir = makeTempDir();
-  });
-
-  afterEach(() => {
-    fs.rmSync(tempDir, { recursive: true, force: true });
-  });
+  const fixture = createWorkdirSetupFixture({ cleanupChrootHome: false });
 
   it('throws when a symlink exists where a directory is expected (line 24)', () => {
     // Create a real target and a symlink pointing to it, then pass the symlink path
     // to ensureDirectory so it triggers the "Refusing to use symlink" error.
-    const realTarget = path.join(tempDir, 'real-target');
+    const realTarget = path.join(fixture.tempDir, 'real-target');
     fs.mkdirSync(realTarget);
-    const symlinkPath = path.join(tempDir, 'my-symlink');
+    const symlinkPath = path.join(fixture.tempDir, 'my-symlink');
     fs.symlinkSync(realTarget, symlinkPath);
 
     expect(() => workdirSetupTestHelpers.ensureDirectory(symlinkPath)).toThrow(
@@ -57,7 +43,7 @@ describe('workdir-setup – ensureDirectory symlink/non-directory error branches
   });
 
   it('calls onCreate callback when a new directory is created', () => {
-    const newDir = path.join(tempDir, 'fresh-dir');
+    const newDir = path.join(fixture.tempDir, 'fresh-dir');
     const onCreate = jest.fn();
 
     workdirSetupTestHelpers.ensureDirectory(newDir, { onCreate });
@@ -67,7 +53,7 @@ describe('workdir-setup – ensureDirectory symlink/non-directory error branches
   });
 
   it('calls onExists callback when the directory already exists', () => {
-    const existingDir = path.join(tempDir, 'existing-dir');
+    const existingDir = path.join(fixture.tempDir, 'existing-dir');
     fs.mkdirSync(existingDir);
     const onExists = jest.fn();
 
@@ -77,7 +63,7 @@ describe('workdir-setup – ensureDirectory symlink/non-directory error branches
   });
 
   it('calls onAfterEnsure callback regardless of creation state', () => {
-    const dirPath = path.join(tempDir, 'after-ensure-dir');
+    const dirPath = path.join(fixture.tempDir, 'after-ensure-dir');
     const onAfterEnsure = jest.fn();
 
     workdirSetupTestHelpers.ensureDirectory(dirPath, { onAfterEnsure });
@@ -87,22 +73,12 @@ describe('workdir-setup – ensureDirectory symlink/non-directory error branches
 });
 
 describe('workdir-setup – assertRealDirectory error branches', () => {
-  let tempDir: string;
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-    (fs.chownSync as unknown as jest.Mock).mockImplementation(() => undefined);
-    tempDir = makeTempDir();
-  });
-
-  afterEach(() => {
-    fs.rmSync(tempDir, { recursive: true, force: true });
-  });
+  const fixture = createWorkdirSetupFixture({ cleanupChrootHome: false });
 
   it('throws when assertRealDirectory receives a symlink path (line 45)', () => {
-    const realTarget = path.join(tempDir, 'real-dir');
+    const realTarget = path.join(fixture.tempDir, 'real-dir');
     fs.mkdirSync(realTarget);
-    const symlinkPath = path.join(tempDir, 'link-to-dir');
+    const symlinkPath = path.join(fixture.tempDir, 'link-to-dir');
     fs.symlinkSync(realTarget, symlinkPath);
 
     expect(() => workdirSetupTestHelpers.assertRealDirectory(symlinkPath)).toThrow(
@@ -111,7 +87,7 @@ describe('workdir-setup – assertRealDirectory error branches', () => {
   });
 
   it('throws when assertRealDirectory receives a file path (line 50)', () => {
-    const filePath = path.join(tempDir, 'plain-file.txt');
+    const filePath = path.join(fixture.tempDir, 'plain-file.txt');
     fs.writeFileSync(filePath, 'content');
 
     expect(() => workdirSetupTestHelpers.assertRealDirectory(filePath)).toThrow(
@@ -121,21 +97,11 @@ describe('workdir-setup – assertRealDirectory error branches', () => {
 });
 
 describe('workdir-setup – createMissingOwnedDirectorySegments non-directory segment (line 76)', () => {
-  let tempDir: string;
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-    (fs.chownSync as unknown as jest.Mock).mockImplementation(() => undefined);
-    tempDir = makeTempDir();
-  });
-
-  afterEach(() => {
-    fs.rmSync(tempDir, { recursive: true, force: true });
-  });
+  const fixture = createWorkdirSetupFixture({ cleanupChrootHome: false });
 
   it('throws when a path segment is a regular file rather than a directory', () => {
     // Create a file at an intermediate path segment so the loop hits a non-dir.
-    const fileSegment = path.join(tempDir, 'file-segment');
+    const fileSegment = path.join(fixture.tempDir, 'file-segment');
     fs.writeFileSync(fileSegment, 'I am a file');
     // Now request a child path through that file segment.
     const childPath = path.join(fileSegment, 'child');
@@ -149,11 +115,11 @@ describe('workdir-setup – createMissingOwnedDirectorySegments non-directory se
     // A freshly created directory already belongs to the caller, so chowning it
     // back to the same owner changes nothing -- but macOS still denies that
     // syscall to non-root, which used to abort mountpoint preparation.
-    const created = path.join(tempDir, 'nested', 'mountpoint');
+    const created = path.join(fixture.tempDir, 'nested', 'mountpoint');
     // Read the ownership the platform actually assigns to a new directory here
     // rather than assuming the caller's ids: BSD (macOS) gives a new directory
     // its parent's gid, so under /tmp that is wheel, not the caller's group.
-    const probe = path.join(tempDir, 'ownership-probe');
+    const probe = path.join(fixture.tempDir, 'ownership-probe');
     fs.mkdirSync(probe);
     const { uid, gid } = fs.statSync(probe);
 
@@ -164,7 +130,7 @@ describe('workdir-setup – createMissingOwnedDirectorySegments non-directory se
   });
 
   it('still chowns when a privileged caller must change owner', () => {
-    const created = path.join(tempDir, 'other-owner');
+    const created = path.join(fixture.tempDir, 'other-owner');
     const foreignUid = (process.getuid?.() ?? 0) + 1;
     const getuid = jest.spyOn(process, 'getuid').mockReturnValue(0);
 
@@ -181,7 +147,7 @@ describe('workdir-setup – createMissingOwnedDirectorySegments non-directory se
     // getSafeHostGid can map the caller onto a different gid (macOS maps a
     // system gid into the regular range). Unprivileged AWF cannot grant a
     // directory away, so this must not abort mountpoint preparation.
-    const created = path.join(tempDir, 'unprivileged');
+    const created = path.join(fixture.tempDir, 'unprivileged');
     const foreignGid = (process.getgid?.() ?? 0) + 1000;
     const getuid = jest.spyOn(process, 'getuid').mockReturnValue(501);
     (fs.chownSync as unknown as jest.Mock).mockImplementation(() => {
@@ -200,7 +166,7 @@ describe('workdir-setup – createMissingOwnedDirectorySegments non-directory se
   });
 
   it('still propagates a chown failure that is not a privilege limit', () => {
-    const created = path.join(tempDir, 'broken');
+    const created = path.join(fixture.tempDir, 'broken');
     (fs.chownSync as unknown as jest.Mock).mockImplementation(() => {
       const error = new Error('EIO') as NodeJS.ErrnoException;
       error.code = 'EIO';
@@ -213,7 +179,7 @@ describe('workdir-setup – createMissingOwnedDirectorySegments non-directory se
   });
 
   it('still propagates an EPERM chown when running privileged', () => {
-    const created = path.join(tempDir, 'privileged-eperm');
+    const created = path.join(fixture.tempDir, 'privileged-eperm');
     const getuid = jest.spyOn(process, 'getuid').mockReturnValue(0);
     (fs.chownSync as unknown as jest.Mock).mockImplementation(() => {
       const error = new Error('EPERM') as NodeJS.ErrnoException;
@@ -232,37 +198,13 @@ describe('workdir-setup – createMissingOwnedDirectorySegments non-directory se
 });
 
 describe('workdir-setup – prepareLogDirectories mcp-logs already-exists branch (lines 194-195)', () => {
-  let tempDir: string;
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-    (fs.chownSync as unknown as jest.Mock).mockImplementation(() => undefined);
-    tempDir = makeTempDir();
-    (getRealUserHome as jest.Mock).mockReturnValue(tempDir);
-  });
-
-  afterEach(() => {
-    fs.rmSync(tempDir, { recursive: true, force: true });
-    fs.rmSync(`${tempDir}-chroot-home`, { recursive: true, force: true });
-  });
+  const { buildConfig } = createWorkdirSetupFixture();
 
   it('calls chmodSync on /tmp/gh-aw/mcp-logs when directory already exists (else branch)', () => {
     // Pre-create the mcp-logs directory so ensureDirectory returns false
     // and the "Fix permissions" else branch is taken.
     const mcpLogsDir = '/tmp/gh-aw/mcp-logs';
     fs.mkdirSync(mcpLogsDir, { recursive: true });
-
-    const buildConfig = () => ({
-      workDir: tempDir,
-      sslBump: false,
-      allowedDomains: [] as string[],
-      agentCommand: 'echo test',
-      logLevel: 'info' as const,
-      keepContainers: false,
-      buildLocal: false,
-      imageRegistry: 'ghcr.io/github/gh-aw-firewall',
-      imageTag: 'latest',
-    });
 
     const config = buildConfig();
     const logPaths = resolveLogPaths(config);
@@ -275,36 +217,11 @@ describe('workdir-setup – prepareLogDirectories mcp-logs already-exists branch
 });
 
 describe('workdir-setup – prepareChrootHomeMounts runnerToolCachePath outside home (line 262)', () => {
-  let tempDir: string;
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-    (fs.chownSync as unknown as jest.Mock).mockImplementation(() => undefined);
-    tempDir = makeTempDir();
-    (getRealUserHome as jest.Mock).mockReturnValue(tempDir);
-  });
-
-  afterEach(() => {
-    fs.rmSync(tempDir, { recursive: true, force: true });
-    fs.rmSync(`${tempDir}-chroot-home`, { recursive: true, force: true });
-  });
+  const { buildConfig } = createWorkdirSetupFixture();
 
   it('logs a warning and skips creation when runnerToolCachePath is outside effectiveHome', () => {
     // A path that does not start with tempDir (our mocked effectiveHome)
     const outsidePath = path.join(os.tmpdir(), `outside-home-${Date.now()}`);
-
-    const buildConfig = (overrides: Record<string, unknown> = {}) => ({
-      workDir: tempDir,
-      sslBump: false,
-      allowedDomains: [] as string[],
-      agentCommand: 'echo test',
-      logLevel: 'info' as const,
-      keepContainers: false,
-      buildLocal: false,
-      imageRegistry: 'ghcr.io/github/gh-aw-firewall',
-      imageTag: 'latest',
-      ...overrides,
-    });
 
     // Path does not exist yet, so the `!fs.existsSync` branch is entered,
     // but since it is outside effectiveHome, the warning branch (line 262) fires.

@@ -1,10 +1,10 @@
 'use strict';
 
 const { Transform } = require('stream');
-const { STATUS_CODES } = require('http');
 const { maskCredentialPrefix } = require('./credential-protection');
+const { createHandshakeReader } = require('./websocket-handshake');
+const { decodeFrameHeader, frameHeaderLength } = require('./websocket-frame-header');
 
-const MAX_HANDSHAKE_BYTES = 16 * 1024;
 const MAX_PENDING_FRAMING_BYTES = 64 * 1024;
 
 /**
@@ -12,12 +12,7 @@ const MAX_PENDING_FRAMING_BYTES = 64 * 1024;
  * Only a possible credential suffix (plus bounded intervening framing/control
  * bytes) is retained, never an entire model message.
  */
-function createWebSocketCredentialTransform(req) {
-  let handshake = Buffer.alloc(0);
-  let upgraded = false;
-  let rejected = false;
-  let header = Buffer.alloc(0);
-  let frame = null;
+function createPayloadQueue(req) {
   const pending = [];
   let framingBytes = 0;
 
@@ -53,62 +48,61 @@ function createWebSocketCredentialTransform(req) {
     framingBytes += bytes.length;
   }
 
+  function addPayload(bytes) {
+    if (bytes.length) pending.push({ bytes, payload: true });
+  }
+
+  return { addFraming, addPayload, flushPayload };
+}
+
+function finishControl(stream, req, frame, addFraming) {
+  const control = Buffer.concat(frame.control);
+  if (frame.opcode === 9) {
+    stream.emit('ping', control);
+    return;
+  }
+  // Preserve the two-byte close status; only the reason is text.
+  const start = frame.opcode === 8 ? Math.min(2, control.length) : 0;
+  maskCredentialPrefix(req, control.subarray(start), true);
+  addFraming(control);
+}
+
+function createWebSocketCredentialTransform(req) {
+  const { addFraming, addPayload, flushPayload } = createPayloadQueue(req);
+  let readHandshake = createHandshakeReader();
+  let rejected = false;
+  let header = Buffer.alloc(0);
+  let frame = null;
+
   return new Transform({
     transform(chunk, _encoding, callback) {
       try {
         let input = chunk;
         if (rejected) return callback();
-        if (!upgraded) {
-          handshake = Buffer.concat([handshake, input]);
-          const end = handshake.indexOf('\r\n\r\n');
-          if (end === -1) {
-            if (handshake.length > MAX_HANDSHAKE_BYTES) throw new Error('Upstream WebSocket handshake limit exceeded');
-            return callback();
-          }
-          if (end + 4 > MAX_HANDSHAKE_BYTES) throw new Error('Upstream WebSocket handshake limit exceeded');
-          const text = handshake.subarray(0, end + 4).toString('latin1');
-          const status = /^HTTP\/1\.[01] ([1-5][0-9]{2})(?: |\r)/.exec(text);
-          if (!status) throw new Error('Invalid upstream WebSocket handshake');
-          if (status[1] !== '101') {
-            // Rejected upgrades may carry compressed or chunked diagnostics.
-            // Preserve the status, but never tunnel their opaque error bodies.
-            const code = Number(status[1]);
-            this.push(`HTTP/1.1 ${code} ${STATUS_CODES[code] || 'Upstream Error'}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+        if (readHandshake) {
+          const result = readHandshake(input);
+          if (!result) return callback();
+          readHandshake = null;
+          if (result.rejection) {
+            this.push(result.rejection);
             rejected = true;
-            handshake = Buffer.alloc(0);
             this.emit('upgradeRejected');
             return callback();
           }
-          if (/\r\nsec-websocket-extensions\s*:/i.test(text)) {
-            throw new Error('Unrequested upstream WebSocket extension');
-          }
-          maskCredentialPrefix(req, handshake.subarray(0, end + 4), true);
-          this.push(handshake.subarray(0, end + 4));
-          input = handshake.subarray(end + 4);
-          handshake = Buffer.alloc(0);
-          upgraded = true;
+          maskCredentialPrefix(req, result.headers, true);
+          this.push(result.headers);
+          input = result.remaining;
         }
 
         while (input.length) {
           if (!frame) {
             // Frame headers are at most ten bytes in the unmasked server direction.
-            const needed = header.length < 2 ? 2 : (header[1] & 0x7f) === 126 ? 4 : (header[1] & 0x7f) === 127 ? 10 : 2;
-            const take = Math.min(needed - header.length, input.length);
+            const take = Math.min(frameHeaderLength(header) - header.length, input.length);
             header = Buffer.concat([header, input.subarray(0, take)]);
             input = input.subarray(take);
-            if (header.length < 2) continue;
-            const size = header[1] & 0x7f;
-            const headerLength = size === 126 ? 4 : size === 127 ? 10 : 2;
-            if (header.length < headerLength) continue;
-            const opcode = header[0] & 0x0f;
-            const fin = (header[0] & 0x80) !== 0;
-            if ((header[0] & 0x70) || (header[1] & 0x80) || ![0, 1, 2, 8, 9, 10].includes(opcode)) {
-              throw new Error('Unsupported upstream WebSocket frame');
-            }
-            const length = size === 127 ? Number(header.readBigUInt64BE(2)) : size === 126 ? header.readUInt16BE(2) : size;
-            if (!Number.isSafeInteger(length) || (opcode >= 8 && (!fin || length > 125))) {
-              throw new Error('Invalid upstream WebSocket frame length');
-            }
+            const decoded = decodeFrameHeader(header);
+            if (!decoded) continue;
+            const { opcode, fin, length } = decoded;
             frame = { remaining: length, fin, opcode, control: [] };
             if (opcode === 8) flushPayload(this, true);
             if (opcode !== 9) addFraming(header);
@@ -119,19 +113,9 @@ function createWebSocketCredentialTransform(req) {
           input = input.subarray(take);
           frame.remaining -= take;
           if (frame.opcode >= 8) frame.control.push(bytes);
-          else if (bytes.length) pending.push({ bytes, payload: true });
+          else addPayload(bytes);
           if (frame.remaining === 0) {
-            if (frame.opcode >= 8) {
-              const control = Buffer.concat(frame.control);
-              if (frame.opcode === 9) {
-                this.emit('ping', control);
-              } else {
-                // Preserve the two-byte close status; only the reason is text.
-                const start = frame.opcode === 8 ? Math.min(2, control.length) : 0;
-                maskCredentialPrefix(req, control.subarray(start), true);
-                addFraming(control);
-              }
-            }
+            if (frame.opcode >= 8) finishControl(this, req, frame, addFraming);
             const final = frame.fin && frame.opcode < 8;
             flushPayload(this, final);
             frame = null;
@@ -145,7 +129,7 @@ function createWebSocketCredentialTransform(req) {
       }
     },
     flush(callback) {
-      if (!rejected && (!upgraded || header.length || frame)) {
+      if (readHandshake || header.length || frame) {
         callback(new Error('Truncated upstream WebSocket response'));
         return;
       }
