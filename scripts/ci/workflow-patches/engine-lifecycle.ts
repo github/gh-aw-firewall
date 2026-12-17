@@ -122,6 +122,19 @@ export function gateEngineLifecycle(content: string): TransformResult {
 
 export function configureCopilotToolsAndModel(content: string, { workflowPath }: PatchContext): TransformResult {
   const messages: string[] = [];
+  // gh-aw emits the driver's full effort list but has no router effort frontmatter.
+  if (/(?:^|[/\\])auth-doctor-updater\.lock\.yml$/.test(workflowPath)) {
+    const efforts = String.raw`\"supportedEfforts\":[\"low\",\"medium\",\"high\"],\"allowNoEffort\":false`;
+    content = content.split('\n').map(line => {
+      if (!line.includes("printf '%s\\n'") || !line.endsWith('/awf-config.json"') || line.includes(efforts)) {
+        return line;
+      }
+      const updated = line.replace(/\\"supportedEfforts\\":\[[^\]]*\](?:,\\"allowNoEffort\\":(?:true|false))?/, efforts);
+      if (updated === line) throw new Error('Missing Auth Doctor router effort list');
+      messages.push('  Restricted Auth Doctor router efforts to low, medium and high');
+      return updated;
+    }).join('\n');
+  }
   if (/(?:^|[/\\])(?:auth-doctor-updater|weekly-package-boundaries)\.lock\.yml$/.test(workflowPath) && content.includes('"GITHUB_TOOLSETS":')) {
     const manifestLine = content.split('\n').find(line => line.startsWith('# gh-aw-manifest: '));
     const manifest = manifestLine && JSON.parse(manifestLine.slice('# gh-aw-manifest: '.length));
