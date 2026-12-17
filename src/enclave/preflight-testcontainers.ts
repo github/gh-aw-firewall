@@ -18,6 +18,9 @@ export function validateEnclaveTestcontainers(config: EnclaveTestcontainersConfi
   if (config.runtime !== 'docker') {
     errors.push(`${path}.runtime "${config.runtime}" is not implemented yet; use "docker"`);
   }
+  if (config.builds !== undefined && config.builds !== false) {
+    errors.push(`${path}.builds requires a disposable per-run builder; the runner's Docker daemon cannot isolate build cache. Set builds to false.`);
+  }
   if (!tc.network.enum.includes(config.network)) errors.push(`${path}.network is not supported`);
   if (!tc.ryuk.enum.includes(config.ryuk)) errors.push(`${path}.ryuk is not supported`);
   if (!tc.workspace_mounts.enum.includes(config.workspaceMounts)) {

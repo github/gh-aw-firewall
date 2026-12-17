@@ -473,6 +473,7 @@ points, configured limit, and remaining budget.
 - `enclaves[].server.limits` → *(config-only; no CLI equivalent; keys `memory_limit`, `cpu_limit`, `pids_limit`, `tmpfs_limit`, `max_requests`, `max_request_bytes`, `max_response_bytes`, `requests_per_second`, `request_timeout_ms`, see §14.1b)*
 - `enclaves[].testcontainers` → *(config-only; no CLI equivalent; on-demand Testcontainers broker enclave, must be the only `enclaves` entry, see §14)*
 - `enclaves[].testcontainers.runtime` → *(config-only; no CLI equivalent; only `docker` (default) is implemented; `cloud-hypervisor` is accepted by the schema but rejected at preflight, see §14)*
+- `enclaves[].testcontainers.builds` → *(boolean, default `false`; `true` fails preflight on both runtimes, see §14.1c)*
 - `enclaves[].testcontainers.allowed_registries` → *(config-only; no CLI equivalent; registries permitted for image pulls, see §14)*
 - `enclaves[].testcontainers.allowed_images` → *(config-only; no CLI equivalent; image allowlist patterns, see §14)*
 - `enclaves[].testcontainers.network` → *(config-only; no CLI equivalent; only `internal`, see §14)*
@@ -4034,6 +4035,29 @@ method, status and SHA-256 hashes of the initial request and final response.
 The request hash includes the forwarded target and any explicit `bodyEncoding`.
 The MCP server records these receipts as `server-http-receipt` events in
 `enclave-host-executor.jsonl`, without the bodies or headers.
+
+### 14.1c Testcontainers image builds
+
+Leave `enclaves[].testcontainers.builds` unset or `false` to start dependencies
+from allowed images. Setting it to `true` requests an isolated builder. **No
+current Testcontainers runtime provides one**, so AWF rejects the configuration
+before starting the broker rather than silently running without build support.
+
+- **`docker`** uses the runner's daemon. Even a session-less build with
+  `networkmode=none` cannot guarantee per-run cache isolation or cleanup.
+  AWF does not start a privileged buildx builder or prune shared cache.
+  The broker refuses `/build`, `/session`, and `/grpc` before forwarding
+  any context. No Dockerfile instructions are supported, including a
+  `FROM scratch` and `COPY` build without `RUN`.
+- **`cloud-hypervisor`** is not implemented for Testcontainers. Selecting it
+  does not provision a guest Docker daemon. No Dockerfile instructions,
+  BuildKit sessions, or buildx features are available. Sessions would require
+  a disposable per-run daemon and enforcement of the build limits.
+
+The broker omits images labelled `awf.enclave.run` from image listings.
+It refuses inspection and container creation for images labelled with another
+run's ID, even through an allowed tag. Container creation uses the inspected
+image ID. Image deletion is not exposed through the broker.
 
 ### 14.2 MCP-only tool surface
 

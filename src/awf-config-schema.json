@@ -1954,6 +1954,11 @@
                 ],
                 "default": "docker"
               },
+              "builds": {
+                "type": "boolean",
+                "default": false,
+                "description": "Request scoped image builds. Preflight rejects true until a disposable per-run builder with isolated cache is available."
+              },
               "allowed_registries": {
                 "type": "array",
                 "maxItems": 32,

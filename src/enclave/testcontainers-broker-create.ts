@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
 import type { BrokerContext } from './testcontainers-broker';
-import { readJsonBody } from './testcontainers-broker-upstream';
+import { readJsonBody, sendJson } from './testcontainers-broker-upstream';
 import {
   isImageAllowed, isRyukImage, isSensitiveWorkspacePath, parseDockerSizeBytes,
   TESTCONTAINERS_ENCLAVE_LABEL, TESTCONTAINERS_RUN_LABEL,
@@ -25,6 +25,10 @@ export async function handleContainerCreate(
 ): Promise<void> {
   const body = await readJsonBody(req);
   const image: string = body.Image ?? '';
+  if (Object.keys(body).some((key) => key !== 'Image' && key.toLowerCase() === 'image')) {
+    ctx.upstream.deny(res, 'ambiguous image field');
+    return;
+  }
   const verdict = isImageAllowed(image, ctx.opts.config, ctx.opts.defaultAllowedRegistries);
   if (!verdict.allowed) {
     ctx.upstream.deny(res, verdict.reason!);
@@ -75,6 +79,32 @@ export async function handleContainerCreate(
     ctx.upstream.deny(res, `aggregate memory limit (${ctx.opts.config.totalMemoryLimit}) exceeded`, 429);
     return;
   }
+
+  // Pin the checked image so a concurrent retag cannot change the run label.
+  const createUrl = new URL(rawUrl, 'http://localhost');
+  const platform = createUrl.searchParams.get('platform');
+  const parts = platform ? platform.split('/') : [];
+  if (parts.length > 3 || parts.some((part) => !part)) {
+    sendJson(res, 400, { message: 'Invalid image platform' });
+    return;
+  }
+  const version = /^\/v\d+\.\d+(?=\/)/.exec(createUrl.pathname)?.[0] ?? '';
+  const inspectUrl = new URL(`${version}/images/${encodeURIComponent(image)}/json`, 'http://localhost');
+  if (parts.length) {
+    const [os, architecture, variant] = parts;
+    inspectUrl.searchParams.set('platform', JSON.stringify({ os, architecture, variant }));
+  }
+  const inspected = await ctx.inspectVisibleImage(image, `${inspectUrl.pathname}${inspectUrl.search}`, res);
+  if (!inspected) return;
+  const checkedImage = inspected.data;
+  if (!/^sha256:[a-f0-9]{64}$/.test(checkedImage.Id)
+    || (parts.length > 0 && checkedImage.Os !== parts[0])
+    || (parts.length > 1 && checkedImage.Architecture !== parts[1])
+    || (parts.length > 2 && checkedImage.Variant !== parts[2])) {
+    sendJson(res, 404, { message: `No such image: ${image}` });
+    return;
+  }
+  body.Image = checkedImage.Id;
 
   // Collect exposed ports before stripping host PortBindings
   const exposedPortKeys = new Set<string>([

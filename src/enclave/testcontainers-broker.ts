@@ -73,6 +73,22 @@ class BrokerContext {
     }
     return { owned: true, inspect: res.data };
   }
+
+  async inspectVisibleImage(name: string, targetPath: string, res: http.ServerResponse) {
+    const up = await this.upstream.callUpstreamJson('GET', targetPath);
+    if (up.status !== 200) {
+      res.writeHead(up.status, up.headers);
+      res.end(up.raw);
+      return;
+    }
+    const owner = up.data?.Config?.Labels?.[TESTCONTAINERS_RUN_LABEL];
+    if (!up.data?.Config || typeof up.data.Id !== 'string'
+      || (owner !== undefined && owner !== this.opts.runId)) {
+      sendJson(res, 404, { message: `No such image: ${name}` });
+      return;
+    }
+    return up;
+  }
 }
 
 export type { BrokerContext };

@@ -245,6 +245,7 @@ export interface EnclaveServerExecutorConfig {
 export interface EnclaveTestcontainersConfig {
   enabled: true;
   runtime: 'docker' | 'cloud-hypervisor';
+  builds?: boolean;
   /** Registries permitted for image pulls (defaults to registries in network.allowed when omitted). */
   allowedRegistries?: string[];
   /** Optional image allowlist patterns (exact, repo:*, or @sha256:...). */
@@ -358,6 +359,7 @@ export interface RawEnclaveServerEntry {
 export interface RawEnclaveTestcontainersEntry {
   testcontainers: {
     runtime?: EnclaveTestcontainersConfig['runtime'];
+    builds?: boolean;
     allowed_registries?: string[];
     allowed_images?: string[];
     network?: EnclaveTestcontainersConfig['network'];

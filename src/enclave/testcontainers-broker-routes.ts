@@ -69,6 +69,11 @@ export async function handleRequest(ctx: BrokerContext, req: http.IncomingMessag
     return;
   }
 
+  if (apiPath === '/build' || apiPath === '/session' || apiPath === '/grpc') {
+    ctx.upstream.deny(res, 'image builds and BuildKit sessions require an isolated per-run builder');
+    return;
+  }
+
   const route = { ctx, req, res, method, rawUrl, parsedUrl, apiPath };
   switch (apiPath.split('/', 2)[1]) {
     case 'images': return handleImages(route);
@@ -138,7 +143,8 @@ async function handleImages(route: Route): Promise<void> {
       return;
     }
     const filtered = up.data.filter((img: any) =>
-      Array.isArray(img.RepoTags) && img.RepoTags.some((t: string) =>
+      img.Labels?.[TESTCONTAINERS_RUN_LABEL] === undefined
+      && Array.isArray(img.RepoTags) && img.RepoTags.some((t: string) =>
         isImageAllowed(t, ctx.opts.config, ctx.opts.defaultAllowedRegistries).allowed,
       ),
     );
@@ -155,7 +161,11 @@ async function handleImages(route: Route): Promise<void> {
         return;
       }
     }
-    ctx.upstream.pipeUpstream(req, res, rawUrl);
+    const image = await ctx.inspectVisibleImage(name, rawUrl, res);
+    if (image) {
+      res.writeHead(image.status, image.headers);
+      res.end(image.raw);
+    }
     return;
   }
 
