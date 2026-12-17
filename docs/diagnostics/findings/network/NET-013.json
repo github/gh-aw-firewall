@@ -1,0 +1,73 @@
+{
+  "$schema": "../../schema.json",
+  "id": "NET-013",
+  "boundary": "network",
+  "title": "CONNECT to a non-TLS port is denied by Squid",
+  "symptoms": [
+    "CONNECT tunnel to a host on a non-443 port returns 403 from the proxy",
+    "TCP_DENIED for a CONNECT request to a port outside the configured TLS ports"
+  ],
+  "conditions": [
+    "The client opens an explicit CONNECT tunnel through Squid to a port that is not 443 and not an exact configured HTTPS OTLP endpoint port",
+    "The destination is not the AWF API sidecar on one of its configured ports",
+    "Ordinary plain HTTP on allowed ports does not use CONNECT and is evaluated against the domain allowlist instead",
+    "A denial of a tunnel to an allowlisted domain on a non-TLS port is expected policy, not an allowlist or DNS defect"
+  ],
+  "affects": {
+    "runner": "any",
+    "runtime": "any",
+    "provider": "any",
+    "authMode": "any"
+  },
+  "versions": {
+    "introduced": "unknown",
+    "fixed": "unknown"
+  },
+  "status": "workaround",
+  "rootCause": "Squid cannot inspect the Host header inside a non-TLS CONNECT tunnel, so domain ACLs cannot govern it. The generated policy denies CONNECT !SSL_ports after the scoped exceptions for the AWF API sidecar and exact HTTPS OTLP host and port pairs. This closes a gap where non-TLS tunnels previously followed a more permissive path than port-443 CONNECT.",
+  "probe": {
+    "command": "docker exec awf-squid awk '/TCP_DENIED/ && $6 == \"CONNECT\" { print $1, $3, $4, $6, $7, $8 }' /var/log/squid/access.log | tail -20",
+    "expect": "Shows denied CONNECT requests with their target host and port; a target port other than 443 and the configured sidecar or OTLP ports indicates this expected policy rather than a missing allowlist domain.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Use HTTPS on port 443 to an allowlisted domain, or plain HTTP through the proxy where the service permits it, instead of a non-TLS tunnel. Do not add wildcards, open extra ports or bypass Squid. If a legitimate TLS service on a custom port is needed, request an exact host and port policy change from the maintainers.",
+  "references": [
+    {
+      "kind": "pull-request",
+      "ref": "https://github.com/github/gh-aw-firewall/pull/13333",
+      "title": "Close non-TLS CONNECT policy gap"
+    },
+    {
+      "kind": "code",
+      "ref": "src/squid/config-sections.ts",
+      "title": "Scoped API sidecar and OTLP CONNECT exceptions precede http_access deny CONNECT !SSL_ports"
+    },
+    {
+      "kind": "code",
+      "ref": "src/squid/policy-rules/section-builders.ts",
+      "title": "deny-connect-non-tls-ports policy rule"
+    },
+    {
+      "kind": "test",
+      "ref": "src/squid/config-sections.test.ts",
+      "title": "Non-TLS CONNECT to an external host is not exempted when API ports are configured"
+    },
+    {
+      "kind": "test",
+      "ref": "src/squid/policy-manifest.test.ts",
+      "title": "Sidecar CONNECT exception is ordered before the non-TLS tunnel deny"
+    },
+    {
+      "kind": "doc",
+      "ref": "docs/egress-filtering.md",
+      "title": "Why Squid restricts CONNECT separately from HTTP"
+    }
+  ],
+  "related": [
+    "NET-001",
+    "NET-004"
+  ],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-06-17"
+}
