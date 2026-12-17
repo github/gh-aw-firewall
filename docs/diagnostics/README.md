@@ -218,6 +218,20 @@ probes are unchanged. Backing tests: `src/enclave/gateway.test.ts`,
 PRs was not reviewed in this run because PR-content reads were
 integrity-filtered; it remains pending in the `diagnosis-intake` artifact.
 
+### Review snapshot: 2026-12-17 (network)
+
+Reviewed against default-branch source revision `754d1a9`. Added NET-012
+(merged [#13368](https://github.com/github/gh-aw-firewall/pull/13368), lowercase
+`http_proxy` for network-isolated Compose agents, backed by
+`src/services/agent-environment/proxy-environment.ts` and
+`src/services/agent-environment-proxy.test.ts`) and NET-013 (merged
+[#13333](https://github.com/github/gh-aw-firewall/pull/13333), non-TLS CONNECT
+deny with scoped API sidecar and HTTPS OTLP exceptions, backed by
+`src/squid/config-sections.ts`, `src/squid/config-sections.test.ts` and
+`src/squid/policy-manifest.test.ts`). Fixed release versions remain `unknown`.
+Both records are due for evidence review on 2027-06-17. Existing NET-001 to
+NET-011 had no overdue `reviewBy`.
+
 ### Review snapshot: 2026-12-10 (network)
 
 Reviewed against default-branch source revision
@@ -317,6 +331,8 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | NET-009 | network | Network-isolation egress fails with HIER_NONE after the host accepts Tailscale routes | workaround | [`findings/network/NET-009.json`](./findings/network/NET-009.json) |
 | NET-010 | network | Domain allowlist entry rejected before startup | workaround | [`findings/network/NET-010.json`](./findings/network/NET-010.json) |
 | NET-011 | network | awf-net remains after teardown because a topology-attached peer is still connected | fixed | [`findings/network/NET-011.json`](./findings/network/NET-011.json) |
+| NET-012 | network | Plain-HTTP curl or wget fails in a network-isolated Compose agent because lowercase http_proxy is unset | fixed | [`findings/network/NET-012.json`](./findings/network/NET-012.json) |
+| NET-013 | network | CONNECT to a non-TLS port is denied by Squid | workaround | [`findings/network/NET-013.json`](./findings/network/NET-013.json) |
 | AUTH-001 | auth | Enterprise or Business Copilot target rejects the Authorization header prefix | fixed | [`findings/auth/AUTH-001.json`](./findings/auth/AUTH-001.json) |
 | AUTH-002 | auth | API-proxy OIDC mode is configured but the Actions token request variables are missing | workaround | [`findings/auth/AUTH-002.json`](./findings/auth/AUTH-002.json) |
 | AUTH-003 | auth | gh-aw-launched HTTP MCP GitHub server fails the OIDC boundary check | workaround | [`findings/auth/AUTH-003.json`](./findings/auth/AUTH-003.json) |
@@ -461,6 +477,10 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | AWF resources remain (network:awf-net). Lease retained | NET-011 | network | fixed |
 | docker compose down cannot remove awf-net because the network is still in use after the agent, detection and safe outputs succeeded | NET-011 | network | fixed |
 | An empty awf-net is left on a self-hosted runner after the MCP gateway container was stopped | NET-011 | network | fixed |
+| curl or wget plain HTTP request fails before reaching Squid in a network-isolated agent | NET-012 | network | fixed |
+| No Squid access.log entry exists for the failing plain-HTTP request while HTTPS through HTTPS_PROXY works | NET-012 | network | fixed |
+| CONNECT tunnel to a host on a non-443 port returns 403 from the proxy | NET-013 | network | workaround |
+| TCP_DENIED for a CONNECT request to a port outside the configured TLS ports | NET-013 | network | workaround |
 | 400 Bad Request: Authorization header is badly formatted | AUTH-001 | auth | fixed |
 | Copilot requests fail immediately against api.enterprise.githubcopilot.com or api.business.githubcopilot.com | AUTH-001 | auth | fixed |
 | api-proxy reports that no OIDC token could be minted | AUTH-002 | auth | workaround |
