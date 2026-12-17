@@ -347,18 +347,21 @@ function validateClassifyResponse(response, offeredChoices) {
   return response;
 }
 
-function validateClassifierOutput(raw) {
-  let parsed;
+function parseClassifierOutputJson(raw) {
   try {
     const text = Buffer.isBuffer(raw) ? raw.toString('utf8') : raw;
     const fenced = typeof text === 'string'
       ? text.trim().match(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/)
       : null;
-    parsed = JSON.parse(fenced ? fenced[1] : text);
+    return { ok: true, value: JSON.parse(fenced ? fenced[1] : text) };
   } catch {
-    return null;
+    return { ok: false, value: null };
   }
-  return validateClassifierResult(parsed);
+}
+
+function validateClassifierOutput(raw) {
+  const parsed = parseClassifierOutputJson(raw);
+  return parsed.ok ? validateClassifierResult(parsed.value) : null;
 }
 
 function validateClassifierResult(value) {
@@ -406,6 +409,7 @@ module.exports = {
   assertPlanningRequestSize,
   getSerializedByteLength,
   isValidSubagentRole,
+  parseClassifierOutputJson,
   toRouteCandidates,
   validateCapabilities,
   validateClassifierOutput,

@@ -61,6 +61,45 @@ native evidence when available and otherwise fall back to their legacy parsers;
 they must not
 ingest both representations of the same observations.
 
+#### Native Anthropic Classifier Rejection Diagnostics
+
+When a native Anthropic (`provider: "anthropic"`, `/v1/messages`) routing
+classifier attempt returns HTTP 2xx and the classifier validator rejects the
+response, `model-routing.jsonl` keeps `degraded_reason: "invalid_classifier_output"`
+and the proxy emits one protected `warn` event to `proxy-events.jsonl` (mode
+`0600`) that projects unchanged into `awf-session-<unique-run-id>.jsonl` as a
+`firewall.event` record.
+
+Each event uses a fixed name of the form
+`routing_classifier_anthropic_<reason>_stop_<stop_category>` tied to the
+proxy's `request_id` (projected as `requestId` in `firewall.event`) and HTTP
+`status`. Join `requestId` against `firewall.token_usage` / `token-usage.jsonl`
+(`purpose: "routing_classification"`) for token counts, reasoning tokens, model,
+and AI credits, and against OpenTelemetry spans (`awf.request_id`,
+`awf.reasoning`) for effort and timing. `proxy-events.jsonl` also retains
+`provider` and the canonical `model`, while `firewall.event` projects only
+`event`, `level`, `status`, and `requestId`.
+
+| `<reason>` | Meaning |
+|---|---|
+| `missing_text` | No `type: "text"` block in `content` (such as a thinking-only reply), a single empty or whitespace-only text block, or a non-object JSON envelope. |
+| `ambiguous_text` | More than one `type: "text"` block in `content`. |
+| `malformed_json` | Unparseable JSON response body, truncated JSON, or a text block that does not parse as plain JSON or a supported fenced JSON block. |
+| `schema_rejected` | Parsed JSON failed the classifier output schema (`labels` or `mode`). |
+
+| `<stop_category>` | Meaning |
+|---|---|
+| `max_tokens` | Provider explicitly reported `stop_reason: "max_tokens"` (provider-confirmed output limit). |
+| `other` | Provider explicitly reported another recognized Anthropic stop reason (`end_turn`, `stop_sequence`, `tool_use`, `pause_turn`, `refusal`, or `model_context_window_exceeded`). |
+| `unknown` | `stop_reason` was absent, `null`, unrecognized, or the response envelope was not parseable JSON. |
+
+**Limits and privacy:**
+
+- Only native Anthropic Messages classification rejections emit these events. Valid responses (including a complete, valid classification whose `stop_reason` is `"max_tokens"`), non-2xx/availability/timeout failures, and other providers (including Copilot Claude Messages) are unchanged and emit no rejection event.
+- Output limits are never inferred from output or reasoning token counts; missing or unrecognized `stop_reason` values always report `unknown`.
+- Prompts, response bodies, reasoning content, arbitrary provider strings, and parser error messages are never logged. The diagnostic does not retain which schema field failed.
+- Emission is best-effort: missing request IDs or log write failures never affect validation, retry count, metering, or degraded selection.
+
 ### View Logs in Real-Time
 
 ```bash
