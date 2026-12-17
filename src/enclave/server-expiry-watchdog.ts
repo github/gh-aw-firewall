@@ -45,6 +45,7 @@ export async function startExpiryWatchdog(
   target: DockerTarget,
   registryModule: string,
   tools?: CloudHypervisorNonDockerHostToolPaths,
+  browserRunId?: string,
 ): Promise<ChildProcess> {
   const seconds = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
   const watchdogScript = `
@@ -58,6 +59,7 @@ const expiresAt = process.argv[6];
 const owner = Number(process.argv[7]);
 const tools = process.argv[8] && JSON.parse(process.argv[8]);
 let registry = tools && new (require(process.argv[9]).DurableCloudHypervisorCleanupRegistry)();
+const browserRunId = process.argv[10] || '';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 (async () => {
   process.stdout.write('READY');
@@ -73,10 +75,15 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     }
     if (registry && Date.now() >= Number(expiresAt)) {
       try {
-        const found = await registry.reapExpiredServerRun(
+        const serverFound = await registry.reapExpiredServerRun(
           runId, Number(expiresAt), tools.ip, tools.umount, tools,
         );
-        if (!found) registry = undefined;
+        const browserFound = browserRunId
+          ? await registry.reapExpiredBrowserRun(
+              browserRunId, Number(expiresAt), tools.ip, tools.umount, tools,
+            )
+          : false;
+        if (!serverFound && !browserFound) registry = undefined;
       } catch {}
     } else if (registry && process.ppid !== owner) {
       try {
@@ -121,7 +128,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     target.endpoint,
     runId,
     String(expiresAt),
-    ...(tools ? [String(process.pid), JSON.stringify(tools), registryModule] : []),
+    ...(tools ? [String(process.pid), JSON.stringify(tools), registryModule, ...(browserRunId ? [browserRunId] : [])] : []),
   ], {
     detached: true,
     env: watchdogEnv(target),

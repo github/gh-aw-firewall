@@ -19,6 +19,12 @@ func TestReadServerConfig(t *testing.T) {
 		valid  bool
 	}{
 		{`,"writablePaths":["/state/data"]}`, true},
+		{`,"shmBytes":67108864,"proxyPort":3128,"hostProxyVsockPort":5003}`, true},
+		{`,"proxyPort":3128}`, false},
+		{`,"hostProxyVsockPort":5003}`, false},
+		{`,"proxyPort":8080,"hostProxyVsockPort":5003}`, false},
+		{`,"proxyPort":3128,"hostProxyVsockPort":80}`, false},
+		{`,"proxyPort":3128,"hostProxyVsockPort":70000}`, false},
 		{`,"writablePaths":["/state/../etc"]}`, false},
 		{`,"writablePaths":["/dev/mem"]}`, false},
 		{`,"env":["PATH"]}`, false},
@@ -194,5 +200,74 @@ func TestServerBridgeStopsReadingAfterEarlyResponse(t *testing.T) {
 	}
 	if body, err := io.ReadAll(host); err != nil || string(body) != "early response" {
 		t.Fatalf("response: %q %v", body, err)
+	}
+}
+
+func TestRelayBrowserProxyForwardsBidirectionalTraffic(t *testing.T) {
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	var dialedPort uint32
+	hostSideCh := make(chan *os.File, 1)
+	dial := func(port uint32) (*os.File, error) {
+		dialedPort = port
+		fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+		if err != nil {
+			return nil, err
+		}
+		hostSideCh <- os.NewFile(uintptr(fds[0]), "host-proxy")
+		return os.NewFile(uintptr(fds[1]), "guest-vsock"), nil
+	}
+
+	relayDone := make(chan error, 1)
+	go func() { relayDone <- relayBrowserProxy(listener, 5003, dial) }()
+
+	client, err := net.DialTCP("tcp4", nil, listener.Addr().(*net.TCPAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	const request = "GET http://127.0.0.1:8080/health HTTP/1.1\r\nHost: 127.0.0.1:8080\r\n\r\n"
+	if _, err := io.WriteString(client, request); err != nil {
+		t.Fatal(err)
+	}
+	client.CloseWrite()
+
+	var hostSide *os.File
+	select {
+	case hostSide = <-hostSideCh:
+		defer hostSide.Close()
+	case <-time.After(3 * time.Second):
+		t.Fatal("proxy relay did not dial host vsock")
+	}
+	if dialedPort != 5003 {
+		t.Fatalf("dialed port = %d, want 5003", dialedPort)
+	}
+	gotReq, err := io.ReadAll(hostSide)
+	if err != nil || string(gotReq) != request {
+		t.Fatalf("forwarded request = %q (%v), want %q", gotReq, err, request)
+	}
+	const response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+	if _, err := hostSide.WriteString(response); err != nil {
+		t.Fatal(err)
+	}
+	hostSide.Close()
+
+	gotResp, err := io.ReadAll(client)
+	if err != nil || string(gotResp) != response {
+		t.Fatalf("forwarded response = %q (%v), want %q", gotResp, err, response)
+	}
+	listener.Close()
+	select {
+	case err := <-relayDone:
+		if err != nil {
+			t.Fatalf("relayBrowserProxy returned error: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("relayBrowserProxy did not exit after listener close")
 	}
 }

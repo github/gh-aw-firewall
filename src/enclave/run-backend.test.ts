@@ -76,4 +76,28 @@ describe('run sandbox backend', () => {
     ]);
     expect(validateRunSandboxBackend('custom', normalizeEnclavesConfig([])!)).toEqual([]);
   });
+
+  it('validates paired server + browser enclave backend consistency with no Docker fallback', () => {
+    const enclaves = normalizeEnclavesConfig([{
+      server: {
+        runtime: 'cloud-hypervisor',
+        image: `ghcr.io/example/app@sha256:${'a'.repeat(64)}`,
+        port: 8080,
+        healthcheck: '/health',
+        browser: {
+          image: `ghcr.io/example/browser@sha256:${'b'.repeat(64)}`,
+        },
+      },
+    }])!;
+    expect(validateRunSandboxBackend('cloud-hypervisor', enclaves)).toEqual([]);
+    expect(validateRunSandboxBackend(undefined, enclaves)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('server backend "cloud-hypervisor"'),
+        expect.stringContaining('browser backend "cloud-hypervisor"'),
+      ]),
+    );
+    expect(validateRunSandboxBackend('gvisor', enclaves)).toEqual(
+      expect.arrayContaining([expect.stringContaining('browser backend "cloud-hypervisor"')]),
+    );
+  });
 });

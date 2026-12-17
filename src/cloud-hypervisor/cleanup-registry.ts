@@ -83,6 +83,13 @@ export interface CloudHypervisorCleanupRegistry {
     umountPath: string,
     vmmTools?: CloudHypervisorVmmIdentityToolPaths,
   ): Promise<boolean>;
+  reapExpiredBrowserRun?(
+    runId: string,
+    expiresAt: number,
+    ipPath: string,
+    umountPath: string,
+    vmmTools?: CloudHypervisorVmmIdentityToolPaths,
+  ): Promise<boolean>;
   createPending(
     paths: CloudHypervisorRunPaths,
     cloudHypervisorBinary: string,
@@ -158,16 +165,38 @@ export class DurableCloudHypervisorCleanupRegistry implements CloudHypervisorCle
     umountPath: string,
     vmmTools?: CloudHypervisorVmmIdentityToolPaths,
   ): Promise<boolean> {
+    return this.reapExpiredEnclaveRun('server-enclave', 'server', runId, expiresAt, ipPath, umountPath, vmmTools);
+  }
+
+  async reapExpiredBrowserRun(
+    runId: string,
+    expiresAt: number,
+    ipPath: string,
+    umountPath: string,
+    vmmTools?: CloudHypervisorVmmIdentityToolPaths,
+  ): Promise<boolean> {
+    return this.reapExpiredEnclaveRun('browser-enclave', 'browser', runId, expiresAt, ipPath, umountPath, vmmTools);
+  }
+
+  private async reapExpiredEnclaveRun(
+    kind: 'server-enclave' | 'browser-enclave',
+    ownerId: 'server' | 'browser',
+    runId: string,
+    expiresAt: number,
+    ipPath: string,
+    umountPath: string,
+    vmmTools?: CloudHypervisorVmmIdentityToolPaths,
+  ): Promise<boolean> {
     if (!/^[A-Za-z0-9_.-]+$/.test(runId)) throw new Error('Invalid Cloud Hypervisor run ID');
     if (!Number.isSafeInteger(expiresAt) || Date.now() < expiresAt) {
-      throw new Error('Cloud Hypervisor server run has not expired');
+      throw new Error(`Cloud Hypervisor ${ownerId} run has not expired`);
     }
     const recordPath = path.join(this.dependencies.rootDirectory, `${runId}.json`);
     if (!(await pathExists(recordPath, this.dependencies.lstat))) return false;
     const record = await readRecord(this.dependencies, recordPath);
-    if (record.runId !== runId || record.workload?.kind !== 'server-enclave'
-      || record.workload.ownerId !== 'server' || record.workload.invocationId !== runId) {
-      throw new Error('Cloud Hypervisor server cleanup identity mismatch');
+    if (record.runId !== runId || record.workload?.kind !== kind
+      || record.workload.ownerId !== ownerId || record.workload.invocationId !== runId) {
+      throw new Error(`Cloud Hypervisor ${ownerId} cleanup identity mismatch`);
     }
     const release = await claimRecord(this.dependencies, recordPath);
     if (!release) return true;

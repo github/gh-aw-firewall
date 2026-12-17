@@ -54,7 +54,10 @@ export function usesCloudHypervisorEnclaveRuntime(
   return Boolean(
     (executors?.script.enabled && executors.script.runtime === 'cloud-hypervisor')
     || (executors?.agent.enabled && executors.agent.runtime === 'cloud-hypervisor')
-    || (config.enclaves?.server?.enabled && config.enclaves.server.runtime === 'cloud-hypervisor'),
+    || (config.enclaves?.server?.enabled && (
+      config.enclaves.server.runtime === 'cloud-hypervisor'
+      || config.enclaves.server.browser?.runtime === 'cloud-hypervisor'
+    )),
   );
 }
 

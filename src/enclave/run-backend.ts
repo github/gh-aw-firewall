@@ -4,6 +4,7 @@ type RunSandboxBackend = EnclaveRuntime | 'nvx';
 
 export function isStandaloneCloudHypervisorServer(enclaves: EnclavesConfig): boolean {
   return enclaves.server?.enabled === true && enclaves.server.runtime === 'cloud-hypervisor'
+    && (enclaves.server.browser === undefined || enclaves.server.browser.runtime === 'cloud-hypervisor')
     && !enclaves.executors.script.enabled && !enclaves.executors.agent.enabled;
 }
 
@@ -34,6 +35,7 @@ export function validateRunSandboxBackend(
   return Object.entries({
     ...enclaves.executors,
     ...(enclaves.server && { server: enclaves.server }),
+    ...(enclaves.server?.browser && { browser: enclaves.server.browser }),
     ...(enclaves.testcontainers && { testcontainers: enclaves.testcontainers }),
   })
     .filter(([, executor]) => executor.enabled && executor.runtime !== backend)

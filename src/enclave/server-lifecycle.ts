@@ -1,4 +1,5 @@
 import type { ChildProcess } from 'child_process';
+import { createHash } from 'crypto';
 import { once } from 'events';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'fs';
 import type { Server } from 'http';
@@ -12,8 +13,11 @@ import type { WrapperConfig } from '../types';
 import type { EnclaveServerExecutorConfig } from '../types/enclave-options';
 import { readEnclaveRunId, type EnclavePaths } from './paths';
 import type { CloudHypervisorNonDockerHostToolPaths } from '../cloud-hypervisor/preflight';
-import { startServerVm } from './server-cloud-hypervisor';
-import { stageServerImage } from './server-oci';
+import { BrowserControlBroker, browserControlListener } from './browser-control-listener';
+import { BrowserForwardProxy } from './browser-proxy';
+import { HttpReceiptSigner } from './http-receipt';
+import { startBrowserVm, startServerVm } from './server-cloud-hypervisor';
+import { BROWSER_HOST_PROXY_VSOCK_PORT, stageBrowserImage, stageServerImage } from './server-oci';
 import { validateEnclaveServer } from './preflight-server';
 import { createContainer, expiryLabel, exportServerImageToStream, prepareImage, serverLabel } from './server-container';
 import {
@@ -30,13 +34,22 @@ export { exportServerImageToStream } from './server-container';
 
 const active = new Map<string, ServerRun>();
 
-type CreatedServer = { id: string; target: DockerTarget } | { vm: Awaited<ReturnType<typeof startServerVm>> };
+type CreatedServer =
+  | { id: string; target: DockerTarget }
+  | { vm: Awaited<ReturnType<typeof startServerVm>>; target: DockerTarget };
 
 interface ServerInstanceMetadata {
   version: 1;
   runId: string;
   expiresAt: number;
   containerId?: string;
+  browserRunId?: string;
+  browserAuditLogPath?: string;
+  browserReceiptPublicKeyPath?: string;
+}
+
+export function deriveBrowserRunId(runId: string): string {
+  return createHash('sha256').update(`browser:${runId}`, 'utf8').digest('hex').slice(0, 32);
 }
 
 function metadataPath(paths: EnclavePaths): string {
@@ -79,11 +92,16 @@ export async function startServerEnclave(config: WrapperConfig, paths: EnclavePa
 class ServerRun {
   private readonly expiresAt: number;
   private readonly dockerConfig: string;
+  private readonly browserRunId?: string;
   private creating?: Promise<CreatedServer>;
   private createAttempted = false;
   private watchdog?: ChildProcess;
   private broker?: ServerHttpBroker;
   private socket?: Server;
+  private browserVm?: Awaited<ReturnType<typeof startBrowserVm>>;
+  private browserProxy?: BrowserForwardProxy;
+  private browserBroker?: BrowserControlBroker;
+  private browserSocket?: Server;
   private timer?: NodeJS.Timeout;
   private stopping?: Promise<void>;
 
@@ -94,10 +112,19 @@ class ServerRun {
     private readonly runId: string,
   ) {
     this.expiresAt = Date.now() + server.timeout * 1000;
+    this.browserRunId = server.browser ? deriveBrowserRunId(runId) : undefined;
     mkdirSync(paths.root, { mode: 0o700, recursive: true });
     mkdirSync(paths.hostExecutorDir, { mode: 0o700, recursive: true });
+    if (server.browser) {
+      mkdirSync(paths.auditDir, { mode: 0o700, recursive: true });
+    }
     this.dockerConfig = prepareDockerConfig(paths);
-    writeMetadata(paths, { version: 1, runId, expiresAt: this.expiresAt });
+    writeMetadata(paths, {
+      version: 1,
+      runId,
+      expiresAt: this.expiresAt,
+      ...(this.browserRunId ? { browserRunId: this.browserRunId } : {}),
+    });
   }
 
   async start(): Promise<void> {
@@ -115,6 +142,9 @@ class ServerRun {
     this.broker = new ServerHttpBroker(this.server, transport);
     await this.awaitReadiness(this.broker);
     await this.listen(this.broker);
+    if (this.server.browser) {
+      await this.startBrowser(created.target, transport);
+    }
   }
 
   private checkActive(): void {
@@ -124,7 +154,9 @@ class ServerRun {
 
   private async armWatchdog(target: DockerTarget, tools?: CloudHypervisorNonDockerHostToolPaths): Promise<void> {
     // Both this facade and the single-file CLI export the cleanup registry.
-    this.watchdog = await startExpiryWatchdog(this.runId, this.expiresAt, target, __filename, tools);
+    this.watchdog = await startExpiryWatchdog(
+      this.runId, this.expiresAt, target, __filename, tools, this.browserRunId,
+    );
     this.watchdog.once('exit', () => {
       if (Date.now() < this.expiresAt && !this.stopping) {
         void this.stop().catch(() => logger.error('Server enclave watchdog failure cleanup failed'));
@@ -133,10 +165,10 @@ class ServerRun {
     this.checkActive();
   }
 
-  private async prepare(target: DockerTarget): Promise<void> {
+  private async prepare(target: DockerTarget, image = this.server.image): Promise<void> {
     await sweepExpiredServerContainers(target, this.expiresAt);
     this.checkActive();
-    await prepareImage(this.server, target, this.expiresAt);
+    await prepareImage({ image }, target, this.expiresAt);
     this.checkActive();
   }
 
@@ -149,7 +181,7 @@ class ServerRun {
         this.config, runId, tools => this.armWatchdog(target, tools),
         destination => this.stageVmImage(target, destination), () => this.checkActive(),
       );
-      return { vm };
+      return { vm, target };
     }
     await this.armWatchdog(target);
     await this.prepare(target);
@@ -159,11 +191,9 @@ class ServerRun {
     return { id, target };
   }
 
-  private async stageVmImage(target: DockerTarget, destination: string): Promise<void> {
-    const { server, runId, expiresAt, dockerConfig } = this;
-    this.checkActive();
-    await this.prepare(target);
-    await stageServerImage(server, destination, async (args, output?: Writable) => {
+  private dockerStager(target: DockerTarget) {
+    const { expiresAt, dockerConfig } = this;
+    return async (args: string[], output?: Writable): Promise<string> => {
       if (args[0] === 'create') {
         this.checkActive();
         this.createAttempted = true;
@@ -181,9 +211,106 @@ class ServerRun {
       });
       if (args[0] === 'rm') this.createAttempted = false;
       return stdout;
-    }, expiresAt, ['--label', `awf.enclave.run=${runId}`, '--label', `${serverLabel}=true`,
-      '--label', `${expiryLabel}=${expiresAt}`]);
+    };
+  }
+
+  private stagingLabels(): string[] {
+    return [
+      '--label', `awf.enclave.run=${this.runId}`,
+      '--label', `${serverLabel}=true`,
+      '--label', `${expiryLabel}=${this.expiresAt}`,
+    ];
+  }
+
+  private async stageVmImage(target: DockerTarget, destination: string): Promise<void> {
     this.checkActive();
+    await this.prepare(target, this.server.image);
+    await stageServerImage(
+      this.server, destination, this.dockerStager(target), this.expiresAt, this.stagingLabels(),
+    );
+    this.checkActive();
+  }
+
+  private async stageBrowserVmImage(target: DockerTarget, destination: string): Promise<void> {
+    const browser = this.server.browser;
+    if (!browser) throw new Error('Browser enclave configuration is missing');
+    this.checkActive();
+    await this.prepare(target, browser.image);
+    await stageBrowserImage(
+      browser, this.server.port, destination, this.dockerStager(target), this.expiresAt, this.stagingLabels(),
+    );
+    this.checkActive();
+  }
+
+  private async startBrowser(
+    target: DockerTarget,
+    serverTransport: (ms: number) => ServerHttpConnectResult,
+  ): Promise<void> {
+    const browser = this.server.browser;
+    if (!browser || !this.browserRunId) return;
+    const auditLogPath = join(this.paths.auditDir, 'browser-http-audit.jsonl');
+    const signer = browser.receipts ? new HttpReceiptSigner() : undefined;
+    let publicKeyPath: string | undefined;
+    if (signer) {
+      publicKeyPath = join(this.paths.auditDir, 'browser-receipt-public-key.pem');
+      writeFileSync(publicKeyPath, signer.publicKeyPem, { mode: 0o644 });
+    }
+    const proxy = new BrowserForwardProxy({
+      runId: this.runId,
+      server: this.server,
+      browser,
+      connect: serverTransport,
+      signer,
+      auditLogPath,
+    });
+    this.browserProxy = proxy;
+
+    this.browserVm = await startBrowserVm(
+      this.config,
+      this.browserRunId,
+      destination => this.stageBrowserVmImage(target, destination),
+      () => this.checkActive(),
+      async ({ vsockSocketPath, vmmIdentity }) => {
+        // Cloud Hypervisor routes guest→host AF_VSOCK connects on port 5003 to
+        // `<vsockSocketPath>_5003` inside the VMM's Landlock-allowed run dir.
+        await proxy.listenUnix(`${vsockSocketPath}_${BROWSER_HOST_PROXY_VSOCK_PORT}`, vmmIdentity);
+      },
+    );
+    this.checkActive();
+
+    this.browserBroker = new BrowserControlBroker(browser, this.browserVm.connect, proxy);
+    await this.awaitBrowserReadiness(this.browserBroker, browser.readinessTimeout);
+    if (this.stopping || Date.now() >= this.expiresAt) {
+      throw new Error('Browser enclave expired during startup');
+    }
+    this.browserSocket = browserControlListener(this.browserBroker);
+    this.browserSocket.listen(join(this.paths.hostExecutorDir, 'browser.sock'));
+    await once(this.browserSocket, 'listening');
+    if (this.stopping || Date.now() >= this.expiresAt) {
+      await this.stop();
+      throw new Error('Browser enclave expired during startup');
+    }
+    writeMetadata(this.paths, {
+      version: 1,
+      runId: this.runId,
+      expiresAt: this.expiresAt,
+      browserRunId: this.browserRunId,
+      browserAuditLogPath: auditLogPath,
+      ...(publicKeyPath ? { browserReceiptPublicKeyPath: publicKeyPath } : {}),
+    });
+  }
+
+  private async awaitBrowserReadiness(broker: BrowserControlBroker, readinessTimeout: number): Promise<void> {
+    const { expiresAt } = this;
+    const deadline = Math.min(Date.now() + readinessTimeout * 1000, expiresAt);
+    while (!this.stopping && !(await broker.healthy())) {
+      if (Date.now() >= deadline) {
+        throw new Error(Date.now() >= expiresAt
+          ? 'Browser enclave TTL expired during startup'
+          : 'Browser enclave readiness timed out');
+      }
+      await sleep(Math.min(250, deadline - Date.now()));
+    }
   }
 
   private async startTransport(created: CreatedServer): Promise<(ms: number) => ServerHttpConnectResult> {
@@ -224,7 +351,14 @@ class ServerRun {
     if (candidate.enclaves?.server !== this.server || !this.socket?.listening || !this.broker) return false;
     const healthy = await this.broker.healthy();
     this.checkActive();
-    return healthy && this.socket.listening;
+    if (!healthy || !this.socket.listening) return false;
+    if (this.server.browser) {
+      if (!this.browserSocket?.listening || !this.browserBroker) return false;
+      const browserHealthy = await this.browserBroker.healthy();
+      this.checkActive();
+      return browserHealthy && this.browserSocket.listening;
+    }
+    return true;
   }
 
   stop(): Promise<void> {
@@ -237,8 +371,18 @@ class ServerRun {
 
   private async cleanup(): Promise<void> {
     clearTimeout(this.timer);
+    if (this.browserSocket?.listening) this.browserSocket.close();
+    this.browserSocket?.closeAllConnections();
     if (this.socket?.listening) this.socket.close();
     this.socket?.closeAllConnections();
+    if (this.browserVm) {
+      await this.browserVm.stop().catch((err) => logger.error('Browser enclave VM stop failed', err));
+      this.browserVm = undefined;
+    }
+    if (this.browserProxy) {
+      await this.browserProxy.close().catch((err) => logger.error('Browser enclave proxy close failed', err));
+      this.browserProxy = undefined;
+    }
     const created = await this.creating?.catch(() => undefined);
     if (created && 'vm' in created) await created.vm.stop();
     if (created && 'id' in created) {

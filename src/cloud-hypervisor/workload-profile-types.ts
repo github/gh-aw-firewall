@@ -93,8 +93,20 @@ export interface CloudHypervisorServerProfile extends CloudHypervisorWorkloadPro
   readonly cpuQuotaMilli: number;
 }
 
+export interface CloudHypervisorBrowserProfile extends CloudHypervisorWorkloadProfileBase {
+  readonly kind: 'browser-enclave';
+  readonly identity: { kind: 'browser-enclave'; ownerId: 'browser'; invocationId: string };
+  readonly artifact: 'primary';
+  readonly network: CloudHypervisorNoNetworkProfile;
+  readonly guest?: never;
+  readonly exportPlan?: never;
+  readonly rawOutput: 'discard';
+  readonly cpuQuotaMilli: number;
+}
+
 export type CloudHypervisorWorkloadProfile =
   | CloudHypervisorServerProfile
+  | CloudHypervisorBrowserProfile
   | CloudHypervisorPrimaryAgentProfile
   | CloudHypervisorScriptEnclaveProfile
   | CloudHypervisorAgentEnclaveProfile;

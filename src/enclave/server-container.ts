@@ -38,7 +38,7 @@ export function exportServerImageToStream(
   });
 }
 
-export async function prepareImage(config: EnclaveServerExecutorConfig, target: DockerTarget, deadline: number) {
+export async function prepareImage(config: Pick<EnclaveServerExecutorConfig, 'image'>, target: DockerTarget, deadline: number) {
   const options = { env: dockerEnv(target), timeout: remainingTimeout(deadline, 30_000) };
   const inspect = ['image', 'inspect', '--format', '{{len .Config.Volumes}}', config.image];
   let image = await execa(getAwfDockerBinary(), dockerArgs(target, inspect), {

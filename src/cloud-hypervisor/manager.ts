@@ -53,7 +53,7 @@ import {
   DurableCloudHypervisorCleanupRegistry,
   type CloudHypervisorCleanupHandle,
 } from './cleanup-registry';
-import { CloudHypervisorVmmIdentityManager } from './vmm-identity';
+import { CloudHypervisorVmmIdentityManager, type CloudHypervisorVmmIdentity } from './vmm-identity';
 import { CloudHypervisorEmptyNetworkNamespace } from './network-namespace';
 import {
   sealCloudHypervisorWorkloadProfile,
@@ -210,6 +210,10 @@ export class CloudHypervisorManager {
     return this.state.networkPlan?.namespaceName;
   }
 
+  get vmmIdentity(): CloudHypervisorVmmIdentity | undefined {
+    return this.state.allocatedVmmIdentity;
+  }
+
   constructor(
     private readonly config: CloudHypervisorOptions,
     private readonly workDir: string,
@@ -286,8 +290,10 @@ export class CloudHypervisorManager {
     if (this.launchReport) await this.launchReport.check('vm-boot', () => client.vmBoot());
     else await client.vmBoot();
     this.state.instanceStarted = true;
-    if (this.workloadProfile.kind === 'server-enclave') {
-      if (!this.state.vmmIdentity) throw new Error('Cloud Hypervisor server identity is missing');
+    if (this.workloadProfile.kind === 'server-enclave' || this.workloadProfile.kind === 'browser-enclave') {
+      if (!this.state.vmmIdentity) {
+        throw new Error(`Cloud Hypervisor ${this.workloadProfile.identity.ownerId} identity is missing`);
+      }
       await this.state.vmmIdentity.validateOwnedPaths([this.paths.vsockSocketPath]);
       return;
     }

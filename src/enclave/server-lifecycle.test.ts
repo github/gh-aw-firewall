@@ -250,6 +250,88 @@ describe('server enclave lifecycle', () => {
       probe.resolve(true);
       await expect(ready).rejects.toThrow();
     });
+
+    it('orchestrates a paired browser enclave with proxy socket, receipts, watchdog browserRunId, and reverse teardown', async () => {
+      const httpMod = jest.requireActual<typeof import('http')>('http');
+      const netMod = jest.requireActual<typeof import('net')>('net');
+      const mockControl = httpMod.createServer((req, res) => {
+        if (req.url === '/health') {
+          res.writeHead(200).end('ok');
+          return;
+        }
+        res.writeHead(404).end();
+      });
+      await new Promise<void>(resolve => mockControl.listen(0, '127.0.0.1', () => resolve()));
+      const controlPort = (mockControl.address() as { port: number }).port;
+
+      const browserImage = `ghcr.io/example/browser@sha256:${containerId}`;
+      config.enclaves = normalizeEnclavesConfig([{
+        server: {
+          runtime: 'cloud-hypervisor',
+          image: `ghcr.io/example/server@sha256:${containerId}`,
+          port: 8080,
+          healthcheck: '/',
+          browser: { image: browserImage },
+        },
+      }]);
+
+      const order: string[] = [];
+      const tools = { ip: '/trusted/ip', umount: '/trusted/umount' } as CloudHypervisorNonDockerHostToolPaths;
+      const serverVmHandle = {
+        connect: jest.fn(),
+        stop: jest.fn(async () => { order.push('server-stop'); }),
+      };
+      const shortDir = fs.mkdtempSync('/tmp/awf-bv-');
+      const shortHostExecutorDir = path.join(shortDir, 'he');
+      fs.mkdirSync(shortHostExecutorDir, { recursive: true, mode: 0o700 });
+      const testPaths = { ...paths, hostExecutorDir: shortHostExecutorDir };
+      const browserVmHandle = {
+        connect: jest.fn(() => {
+          const stream = netMod.connect(controlPort, '127.0.0.1');
+          const settled = new Promise<void>(resolve => stream.once('close', () => resolve()));
+          return { stream, settled };
+        }),
+        vsockSocketPath: path.join(shortDir, 'vsock.sock'),
+        stop: jest.fn(async () => { order.push('browser-stop'); }),
+      };
+      jest.spyOn(serverVm, 'startServerVm').mockImplementation(async (_cfg, _runId, arm) => {
+        await arm(tools);
+        return serverVmHandle;
+      });
+      const startBrowserSpy = jest.spyOn(serverVm, 'startBrowserVm').mockImplementation(
+        async (_cfg, _browserRunId, _stage, _checkActive, beforeBoot) => {
+          if (beforeBoot) {
+            await beforeBoot({
+              vsockSocketPath: browserVmHandle.vsockSocketPath,
+              vmmIdentity: { uid: process.getuid!(), gid: process.getgid!() },
+            });
+          }
+          return browserVmHandle;
+        },
+      );
+
+      try {
+        await startServerEnclave(config, testPaths);
+        await expect(assertCloudHypervisorEnclaveLifecycleReady(config)).resolves.toBeUndefined();
+
+        expect(startBrowserSpy).toHaveBeenCalledTimes(1);
+        expect(fs.existsSync(path.join(testPaths.hostExecutorDir, 'browser.sock'))).toBe(true);
+        expect(fs.existsSync(`${browserVmHandle.vsockSocketPath}_5003`)).toBe(true);
+        expect(fs.existsSync(path.join(testPaths.auditDir, 'browser-receipt-public-key.pem'))).toBe(true);
+        const metadata = JSON.parse(fs.readFileSync(path.join(testPaths.root, 'server-instance.json'), 'utf8'));
+        expect(metadata.browserRunId).toMatch(/^[a-f0-9]{32}$/);
+        const watchdogArgs = spawn.mock.calls[0][1] as string[];
+        expect(watchdogArgs[watchdogArgs.length - 1]).toBe(metadata.browserRunId);
+
+        await stopServerEnclave(config);
+        expect(order).toEqual(['browser-stop', 'server-stop']);
+        expect(fs.existsSync(`${browserVmHandle.vsockSocketPath}_5003`)).toBe(false);
+        expect(fs.existsSync(path.join(testPaths.hostExecutorDir, 'browser.sock'))).toBe(false);
+      } finally {
+        await new Promise<void>(resolve => mockControl.close(() => resolve()));
+        fs.rmSync(shortDir, { recursive: true, force: true });
+      }
+    });
   });
 
   it('persists expiry metadata, pins the selected local endpoint, and runs a watchdog before create', async () => {
