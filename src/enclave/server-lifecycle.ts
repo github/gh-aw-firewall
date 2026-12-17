@@ -99,6 +99,7 @@ class ServerRun {
   private broker?: ServerHttpBroker;
   private socket?: Server;
   private browserVm?: Awaited<ReturnType<typeof startBrowserVm>>;
+  private browserCreating?: Promise<Awaited<ReturnType<typeof startBrowserVm>>>;
   private browserProxy?: BrowserForwardProxy;
   private browserBroker?: BrowserControlBroker;
   private browserSocket?: Server;
@@ -265,7 +266,7 @@ class ServerRun {
     });
     this.browserProxy = proxy;
 
-    this.browserVm = await startBrowserVm(
+    this.browserCreating = startBrowserVm(
       this.config,
       this.browserRunId,
       destination => this.stageBrowserVmImage(target, destination),
@@ -276,6 +277,8 @@ class ServerRun {
         await proxy.listenUnix(`${vsockSocketPath}_${BROWSER_HOST_PROXY_VSOCK_PORT}`, vmmIdentity);
       },
     );
+    this.browserVm = await this.browserCreating;
+    this.browserCreating = undefined;
     this.checkActive();
 
     this.browserBroker = new BrowserControlBroker(browser, this.browserVm.connect, proxy);
@@ -375,9 +378,29 @@ class ServerRun {
     this.browserSocket?.closeAllConnections();
     if (this.socket?.listening) this.socket.close();
     this.socket?.closeAllConnections();
-    if (this.browserVm) {
-      await this.browserVm.stop().catch((err) => logger.error('Browser enclave VM stop failed', err));
+    let browserVm = this.browserVm;
+    let browserCreationFailed = false;
+    if (!browserVm && this.browserCreating) {
+      try {
+        browserVm = await this.browserCreating;
+      } catch {
+        // A failed VM startup can leave an unconfirmed cleanup record behind.
+        browserCreationFailed = true;
+      }
+    }
+    if (browserVm) {
+      this.browserVm = browserVm;
+      try {
+        await browserVm.stop();
+      } catch (error) {
+        if (this.browserProxy) {
+          await this.browserProxy.close().catch((err) => logger.error('Browser enclave proxy close failed', err));
+          this.browserProxy = undefined;
+        }
+        throw error;
+      }
       this.browserVm = undefined;
+      this.browserCreating = undefined;
     }
     if (this.browserProxy) {
       await this.browserProxy.close().catch((err) => logger.error('Browser enclave proxy close failed', err));
@@ -397,6 +420,7 @@ class ServerRun {
       // An unconfirmed create may still complete. Leave the watchdog and metadata in place.
       return;
     }
+    if (browserCreationFailed) return;
     rmSync(metadataPath(this.paths), { force: true });
     stopExpiryWatchdog(this.watchdog);
   }

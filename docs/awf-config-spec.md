@@ -4090,6 +4090,11 @@ enclaves:
 - **Mandatory proxy & origin pinning:** Guest PID 1 exposes a local relay on
   `127.0.0.1:3128` backed by guest→host vsock port `5003` (`<vsock>_5003`) and
   forces `HTTP_PROXY`/`HTTPS_PROXY=http://127.0.0.1:3128` and `NO_PROXY=""`.
+  Chromium must also be launched with
+  `--proxy-server=http://127.0.0.1:3128 --proxy-bypass-list='<-loopback>'`:
+  Chromium otherwise implicitly bypasses the proxy for loopback destinations,
+  regardless of `NO_PROXY`, so those requests would not reach the mandatory
+  proxy.
   The host `BrowserForwardProxy` forwards exclusively to
   `http://127.0.0.1:<server.port>` (and `ws://127.0.0.1:<server.port>` for
   WebSocket upgrades) over the server's vsock transport, returning `403` for

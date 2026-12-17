@@ -67,30 +67,37 @@ export class BrowserControlBroker {
       throw new Error('Browser action payload exceeds limit');
     }
     this.proxy.setActiveActionId(actionId);
+    let response: { status: number; body: Buffer };
     try {
-      const response = await this.sendControl(
+      response = await this.sendControl(
         'POST',
         '/action',
         payload,
         Math.max(this.browser.requestTimeoutMs, 30_000),
         signal,
       );
-      let parsed: unknown;
+    } catch (error) {
       try {
-        parsed = JSON.parse(response.body.toString('utf8'));
+        await this.proxy.settleAction(actionId, this.browser.requestTimeoutMs);
       } catch {
-        parsed = { raw: response.body.toString('utf8') };
+        // Preserve the original control failure if settlement also fails.
       }
-      return {
-        actionId,
-        status: response.status,
-        result: parsed,
-        receipts: this.proxy.getReceipts(actionId),
-        proxySummary: this.proxy.getSummary(),
-      };
-    } finally {
-      this.proxy.setActiveActionId(undefined);
+      throw error;
     }
+    await this.proxy.settleAction(actionId, this.browser.requestTimeoutMs);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(response.body.toString('utf8'));
+    } catch {
+      parsed = { raw: response.body.toString('utf8') };
+    }
+    return {
+      actionId,
+      status: response.status,
+      result: parsed,
+      receipts: this.proxy.getReceipts(actionId),
+      proxySummary: this.proxy.getSummary(),
+    };
   }
 
   private sendControl(
@@ -139,9 +146,11 @@ export class BrowserControlBroker {
         }
         signal?.removeEventListener('abort', onAbort);
         req.destroy();
+        if (err) { reject(err); return; }
+        const settlementTimer = setTimeout(() => reject(new Error('Browser control request timed out')), timeoutMs);
         void relaySettlement.then((failed) => {
-          if (err) reject(err);
-          else if (failed || !result) reject(new Error('Browser control request failed'));
+          clearTimeout(settlementTimer);
+          if (failed || !result) reject(new Error('Browser control request failed'));
           else resolve(result);
         });
       };

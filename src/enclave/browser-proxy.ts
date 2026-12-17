@@ -10,6 +10,8 @@ import type { ServerHttpConnectResult } from './server-http';
 const MAX_TARGET_BYTES = 8192;
 const MAX_HEADERS = 64;
 const MAX_HEADER_BYTES = 16 * 1024;
+const MAX_AUDIT_BYTES = 8 * 1024 * 1024;
+const AUDIT_SUMMARY_RESERVE = 1024;
 const ALLOWED_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 const HOP_BY_HOP_HEADERS = new Set([
   'connection',
@@ -52,6 +54,7 @@ export interface BrowserHttpAuditRecord {
   decision: 'allowed' | 'denied' | 'error';
   denyReason?: BrowserProxyDenyReason;
   status: number;
+  upstreamStatus?: number;
   requestBytes: number;
   responseBytes: number;
   durationMs: number;
@@ -125,10 +128,10 @@ export function validatePinnedProxyTarget(
   if (!rawUrl || rawUrl.length > MAX_TARGET_BYTES || /[\\\p{Cc}]/u.test(rawUrl)) {
     return undefined;
   }
-  const expectedHost = `127.0.0.1:${serverPort}`;
-  const allowedOrigin = `http://${expectedHost}`;
+  const allowedOrigin = new URL(`http://127.0.0.1:${serverPort}`).origin;
   if (hostHeader !== undefined) {
-    if (hostHeader.trim().toLowerCase() !== expectedHost) {
+    const host = hostHeader.trim().toLowerCase();
+    if (host !== `127.0.0.1:${serverPort}` && !(serverPort === 80 && host === '127.0.0.1')) {
       return undefined;
     }
   }
@@ -156,7 +159,7 @@ export function validatePinnedProxyTarget(
   if (!allowedScheme || parsed.username || parsed.password) {
     return undefined;
   }
-  if (parsed.hostname !== '127.0.0.1' || parsed.port !== String(serverPort)) {
+  if (parsed.hostname !== '127.0.0.1' || Number(parsed.port || 80) !== serverPort) {
     return undefined;
   }
   if (parsed.pathname.startsWith('//')) {
@@ -169,7 +172,7 @@ function isPinnedLocation(location: string, currentPath: string, serverPort: num
   if (!location || location.length > MAX_TARGET_BYTES || /[\\\p{Cc}]/u.test(location)) {
     return false;
   }
-  const expectedOrigin = `http://127.0.0.1:${serverPort}`;
+  const expectedOrigin = new URL(`http://127.0.0.1:${serverPort}`).origin;
   try {
     const resolved = new URL(location, new URL(currentPath, expectedOrigin));
     return resolved.protocol === 'http:'
@@ -238,7 +241,11 @@ export class BrowserForwardProxy {
   private readonly signer?: HttpReceiptSigner;
   private readonly receipts: SignedHttpReceipt[] = [];
   private readonly activeSockets = new Set<Duplex>();
+  private readonly exchanges = new Map<string, Set<() => void>>();
   private auditStream?: WriteStream;
+  private auditBytes = 0;
+  private auditSequence = 0;
+  private auditFailed = false;
   private socketPath?: string;
   private activeActionId?: string;
   private recentTimestamps: number[] = [];
@@ -254,6 +261,7 @@ export class BrowserForwardProxy {
     this.signer = options.browser.receipts ? (options.signer ?? new HttpReceiptSigner()) : undefined;
     if (options.auditLogPath) {
       this.auditStream = createWriteStream(options.auditLogPath, { flags: 'a', mode: 0o600 });
+      this.auditStream.on('error', () => this.failAudit());
     }
 
     this.server = http.createServer({ maxHeaderSize: MAX_HEADER_BYTES }, (req, res) => {
@@ -282,6 +290,54 @@ export class BrowserForwardProxy {
     this.activeActionId = actionId;
   }
 
+  async settleAction(actionId: string, timeoutMs: number): Promise<void> {
+    const deadline = performance.now() + timeoutMs;
+    try {
+      for (;;) {
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) throw new Error('Browser proxy action settlement timed out');
+        if (this.exchanges.get(actionId)?.size) {
+          await new Promise(resolve => setTimeout(resolve, Math.min(10, remaining)));
+          continue;
+        }
+        if (this.auditFailed) throw new Error('Browser proxy audit failed');
+        const auditSequence = this.auditSequence;
+        const stream = this.auditStream;
+        if (stream) {
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => {
+              this.failAudit();
+              reject(new Error('Browser proxy audit settlement timed out'));
+            }, remaining);
+            stream.write('', error => {
+              clearTimeout(timer);
+              if (error || this.auditFailed) reject(new Error('Browser proxy audit failed'));
+              else resolve();
+            });
+          });
+        }
+        if (performance.now() >= deadline) throw new Error('Browser proxy action settlement timed out');
+        if (!this.exchanges.get(actionId)?.size && auditSequence === this.auditSequence) return;
+      }
+    } catch (error) {
+      for (const cancel of this.exchanges.get(actionId) ?? []) cancel();
+      throw error;
+    } finally {
+      if (this.activeActionId === actionId) this.activeActionId = undefined;
+    }
+  }
+
+  private beginExchange(actionId: string | undefined, cancel: () => void): () => void {
+    if (!actionId) return () => undefined;
+    let active = this.exchanges.get(actionId);
+    if (!active) this.exchanges.set(actionId, active = new Set());
+    active.add(cancel);
+    return () => {
+      active!.delete(cancel);
+      if (!active!.size) this.exchanges.delete(actionId);
+    };
+  }
+
   getReceipts(actionId?: string): SignedHttpReceipt[] {
     if (actionId === undefined) return [...this.receipts];
     return this.receipts.filter(r => r.actionId === actionId);
@@ -299,6 +355,7 @@ export class BrowserForwardProxy {
   }
 
   async listenUnix(socketPath: string, ownership?: { uid: number; gid: number }): Promise<void> {
+    await this.waitForAudit();
     this.socketPath = socketPath;
     await fs.rm(socketPath, { force: true });
     await new Promise<void>((resolve, reject) => {
@@ -315,6 +372,7 @@ export class BrowserForwardProxy {
   }
 
   async listenTcp(host = '127.0.0.1', port = 0): Promise<number> {
+    await this.waitForAudit();
     await new Promise<void>((resolve, reject) => {
       this.server.once('error', reject);
       this.server.listen(port, host, () => {
@@ -337,7 +395,13 @@ export class BrowserForwardProxy {
       await new Promise<void>(resolve => this.server.close(() => resolve()));
     }
     if (this.auditStream) {
-      await new Promise<void>(resolve => this.auditStream!.end(() => resolve()));
+      const stream = this.auditStream;
+      if (!stream.destroyed) {
+        await new Promise<void>(resolve => {
+          stream.once('close', resolve);
+          stream.end();
+        });
+      }
       this.auditStream = undefined;
     }
     if (this.socketPath) {
@@ -347,17 +411,54 @@ export class BrowserForwardProxy {
   }
 
   private trackSocket(socket: Duplex): void {
+    if (this.activeSockets.has(socket)) return;
     this.activeSockets.add(socket);
+    socket.on('error', () => socket.destroy());
     socket.once('close', () => {
       this.activeSockets.delete(socket);
     });
   }
 
+  private async waitForAudit(): Promise<void> {
+    const stream = this.auditStream;
+    if (!stream) return;
+    if (this.auditFailed || stream.destroyed) throw new Error('Browser proxy audit failed');
+    if (stream.pending) {
+      await new Promise<void>((resolve, reject) => {
+        stream.once('open', () => resolve());
+        stream.once('error', reject);
+      });
+    }
+    if (this.auditFailed) throw new Error('Browser proxy audit failed');
+  }
+
+  private failAudit(): void {
+    if (this.auditFailed) return;
+    this.auditFailed = true;
+    for (const socket of this.activeSockets) socket.destroy();
+    if (this.server?.listening) this.server.close();
+  }
+
   private recordAudit(entry: BrowserHttpAuditRecord): void {
+    this.auditSequence++;
     if (entry.decision === 'allowed') this.allowedCount++;
     else this.deniedCount++;
-    if (this.auditStream && !this.auditStream.destroyed) {
-      this.auditStream.write(`${JSON.stringify(entry)}\n`);
+    if (this.auditStream && !this.auditFailed) {
+      const line = `${JSON.stringify(entry)}\n`;
+      const size = Buffer.byteLength(line);
+      if (this.auditBytes + size > MAX_AUDIT_BYTES - AUDIT_SUMMARY_RESERVE) {
+        const summary = JSON.stringify({ timestamp: new Date().toISOString(), runId: this.options.runId,
+          decision: 'denied', denyReason: 'audit_limit', deniedRequests: this.deniedCount }) + '\n';
+        this.auditStream.write(summary);
+        this.failAudit();
+        return;
+      }
+      this.auditBytes += size;
+      if (!this.auditStream.write(line)) {
+        this.auditStream.write(JSON.stringify({ timestamp: new Date().toISOString(), runId: this.options.runId,
+          decision: 'denied', denyReason: 'audit_backpressure', deniedRequests: this.deniedCount }) + '\n');
+        this.failAudit();
+      }
     }
   }
 
@@ -429,7 +530,7 @@ export class BrowserForwardProxy {
       clientSocket.destroy();
     };
 
-    if ((req.headers.upgrade ?? '').toLowerCase() !== 'websocket') {
+    if (req.method !== 'GET' || (req.headers.upgrade ?? '').toLowerCase() !== 'websocket') {
       denyUpgrade(403, 'origin_denied', 'Only WebSocket upgrades are permitted');
       return;
     }
@@ -458,7 +559,15 @@ export class BrowserForwardProxy {
       return;
     }
 
-    const connection = this.options.connect(this.options.browser.requestTimeoutMs);
+    const done = this.beginExchange(actionId, () => clientSocket.destroy());
+    let connection: ServerHttpConnectResult;
+    try {
+      connection = this.options.connect(this.options.browser.requestTimeoutMs);
+    } catch {
+      done();
+      denyUpgrade(502, 'upstream_failed', 'Target server request failed');
+      return;
+    }
     const upstream = connection.stream;
     this.trackSocket(upstream);
 
@@ -466,7 +575,71 @@ export class BrowserForwardProxy {
     for (const [key, value] of Object.entries(upstreamHeaders)) {
       headerLines.push(`${key}: ${value}`);
     }
-    const handshakeBytes = Buffer.concat([Buffer.from(`${headerLines.join('\r\n')}\r\n\r\n`, 'utf8'), head]);
+    const handshakeBytes = Buffer.from(`${headerLines.join('\r\n')}\r\n\r\n`, 'utf8');
+
+    let requestBytes = 0;
+    let responseBytes = 0;
+    const requestHash = createHash('sha256').update(handshakeBytes);
+    const responseHash = createHash('sha256');
+    let status = 0;
+    let finalReason: BrowserProxyDenyReason | undefined;
+    let finalized = false;
+    const finalize = (): void => {
+      if (finalized) return;
+      finalized = true;
+      clearTimeout(timer);
+      const receipt = status ? this.signer?.sign({
+        image: this.options.server.image, method: 'GET', path: pinned.path, status,
+        requestSha256: requestHash.digest('hex'), responseSha256: responseHash.digest('hex'),
+        runId: this.options.runId, ...(actionId !== undefined ? { actionId } : {}),
+      }) : undefined;
+      if (receipt) this.receipts.push(receipt);
+      this.recordAudit({
+        timestamp: new Date().toISOString(), runId: this.options.runId,
+        ...(actionId !== undefined ? { actionId } : {}),
+        method: 'GET', target: rawTarget, path: pinned.path,
+        decision: finalReason ? (finalReason === 'off_origin_redirect' ? 'denied' : 'error') : 'allowed',
+        ...(finalReason ? { denyReason: finalReason } : {}),
+        status: finalReason === 'off_origin_redirect' ? 403 : (status || 502),
+        ...(status && finalReason === 'off_origin_redirect' ? { upstreamStatus: status } : {}),
+        requestBytes, responseBytes, durationMs: Math.round(performance.now() - started),
+        requestHeaders: redactedReqHeaders, ...(receipt ? { receipt } : {}),
+      });
+      done();
+    };
+    void connection.settled.catch(() => {
+      if (!finalized) {
+        finalReason = 'upstream_failed';
+        upstream.destroy();
+        clientSocket.destroy();
+        finalize();
+      }
+    });
+
+    const meter = (chunk: Buffer, direction: 'request' | 'response'): boolean => {
+      if (direction === 'request') {
+        if (requestBytes + chunk.length > this.options.browser.maxRequestBytes) {
+          finalReason = 'request_too_large';
+        } else {
+          requestBytes += chunk.length;
+          requestHash.update(chunk);
+        }
+      } else {
+        if (responseBytes + chunk.length > this.options.browser.maxResponseBytes) {
+          finalReason = 'response_too_large';
+        } else {
+          responseBytes += chunk.length;
+          responseHash.update(chunk);
+        }
+      }
+      if (finalReason) {
+        upstream.destroy();
+        clientSocket.destroy();
+        finalize();
+        return false;
+      }
+      return true;
+    };
 
     let handshakeDone = false;
     const responseChunks: Buffer[] = [];
@@ -475,48 +648,24 @@ export class BrowserForwardProxy {
     const timer = setTimeout(() => {
       if (handshakeDone) return;
       handshakeDone = true;
+      finalReason = 'timeout';
       upstream.destroy();
       clientSocket.destroy();
-      this.recordAudit({
-        timestamp: new Date().toISOString(),
-        runId: this.options.runId,
-        ...(actionId !== undefined ? { actionId } : {}),
-        method: 'GET',
-        target: rawTarget,
-        path: pinned.path,
-        decision: 'error',
-        denyReason: 'timeout',
-        status: 504,
-        requestBytes: head.length,
-        responseBytes: 0,
-        durationMs: Math.round(performance.now() - started),
-        requestHeaders: redactedReqHeaders,
-      });
+      finalize();
     }, this.options.browser.requestTimeoutMs);
 
     upstream.on('error', () => {
       clearTimeout(timer);
       if (!handshakeDone) {
         handshakeDone = true;
-        this.recordAudit({
-          timestamp: new Date().toISOString(),
-          runId: this.options.runId,
-          ...(actionId !== undefined ? { actionId } : {}),
-          method: 'GET',
-          target: rawTarget,
-          path: pinned.path,
-          decision: 'error',
-          denyReason: 'upstream_failed',
-          status: 502,
-          requestBytes: head.length,
-          responseBytes: 0,
-          durationMs: Math.round(performance.now() - started),
-          requestHeaders: redactedReqHeaders,
-        });
+        finalReason = 'upstream_failed';
+        finalize();
         clientSocket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
       }
       clientSocket.destroy();
     });
+    upstream.once('close', () => { clientSocket.end(); finalize(); });
+    clientSocket.once('close', () => { upstream.destroy(); finalize(); });
 
     const onHandshakeData = (chunk: Buffer): void => {
       responseChunks.push(chunk);
@@ -529,9 +678,18 @@ export class BrowserForwardProxy {
           handshakeDone = true;
           upstream.off('data', onHandshakeData);
           upstream.destroy();
+          finalReason = 'upstream_failed';
+          finalize();
           clientSocket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
           clientSocket.destroy();
         }
+        return;
+      }
+      if (headerEnd > MAX_HEADER_BYTES) {
+        finalReason = 'upstream_failed';
+        upstream.destroy();
+        clientSocket.destroy();
+        finalize();
         return;
       }
       clearTimeout(timer);
@@ -540,53 +698,52 @@ export class BrowserForwardProxy {
 
       const headerBlock = combined.subarray(0, headerEnd).toString('latin1');
       const statusMatch = /^HTTP\/1\.[01]\s+(\d{3})/.exec(headerBlock);
-      const status = statusMatch ? Number(statusMatch[1]) : 502;
-      const receipt = this.signer?.sign({
-        image: this.options.server.image,
-        method: 'GET',
-        path: pinned.path,
-        status,
-        requestSha256: sha256Hex(JSON.stringify({ method: 'GET', path: pinned.path, upgrade: 'websocket' })),
-        responseSha256: sha256Hex(headerBlock),
-        runId: this.options.runId,
-        ...(actionId !== undefined ? { actionId } : {}),
-      });
-      if (receipt) this.receipts.push(receipt);
-
-      this.recordAudit({
-        timestamp: new Date().toISOString(),
-        runId: this.options.runId,
-        ...(actionId !== undefined ? { actionId } : {}),
-        method: 'GET',
-        target: rawTarget,
-        path: pinned.path,
-        decision: 'allowed',
-        status,
-        requestBytes: head.length,
-        responseBytes: combined.length,
-        durationMs: Math.round(performance.now() - started),
-        requestHeaders: redactedReqHeaders,
-        ...(receipt ? { receipt } : {}),
-      });
-
-      clientSocket.write(combined);
+      status = statusMatch ? Number(statusMatch[1]) : 502;
+      responseHash.update(combined.subarray(0, headerEnd + 4));
+      const locationLines = headerBlock.split('\r\n').slice(1).filter(line => /^location\s*:/i.test(line));
+      if (REDIRECT_STATUSES.has(status) && locationLines.some(line =>
+        !isPinnedLocation(line.slice(line.indexOf(':') + 1).trim(), pinned.path, this.options.server.port))) {
+        finalReason = 'off_origin_redirect';
+        responseHash.update(combined.subarray(headerEnd + 4));
+        responseBytes += combined.length - headerEnd - 4;
+        clientSocket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        upstream.destroy();
+        finalize();
+        return;
+      }
+      clientSocket.write(combined.subarray(0, headerEnd + 4));
+      const initialResponse = combined.subarray(headerEnd + 4);
+      if (!meter(initialResponse, 'response')) return;
+      if (initialResponse.length) clientSocket.write(initialResponse);
       if (status === 101) {
-        upstream.pipe(clientSocket);
-        clientSocket.pipe(upstream);
-        clientSocket.on('error', () => upstream.destroy());
+        upstream.on('data', chunk => { if (meter(chunk, 'response') && !clientSocket.write(chunk)) upstream.pause(); });
+        clientSocket.on('drain', () => upstream.resume());
+        clientSocket.on('data', chunk => { if (meter(chunk, 'request') && !upstream.write(chunk)) clientSocket.pause(); });
+        upstream.on('drain', () => clientSocket.resume());
       } else {
         upstream.destroy();
         clientSocket.end();
+        finalize();
       }
     };
 
     upstream.on('data', onHandshakeData);
     upstream.write(handshakeBytes);
+    if (meter(head, 'request') && head.length) upstream.write(head);
   }
 
   private async handleHttpRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    const started = performance.now();
     const actionId = this.activeActionId;
+    const done = this.beginExchange(actionId, () => { req.destroy(); res.destroy(); });
+    try {
+      await this.processHttpRequest(req, res, actionId);
+    } finally {
+      done();
+    }
+  }
+
+  private async processHttpRequest(req: http.IncomingMessage, res: http.ServerResponse, actionId?: string): Promise<void> {
+    const started = performance.now();
     const method = (req.method ?? 'GET').toUpperCase();
     const rawTarget = req.url ?? '';
     const rawReqHeaders = normalizeHeaderEntries(req.headers);
@@ -650,10 +807,12 @@ export class BrowserForwardProxy {
 
     let requestBody: Buffer;
     try {
-      requestBody = await this.readRequestBody(req);
+      requestBody = await this.readRequestBody(req, this.options.browser.requestTimeoutMs);
     } catch (error) {
       if (error instanceof Error && error.message === 'request_too_large') {
         finishDenied(413, 'request_too_large', 'Request body exceeds browser enclave max_request_bytes', pinned.path);
+      } else if (error instanceof Error && error.message === 'timeout') {
+        finishDenied(504, 'timeout', 'Request upload timed out', pinned.path);
       } else {
         finishDenied(400, 'origin_denied', 'Failed to read request body', pinned.path);
       }
@@ -661,24 +820,16 @@ export class BrowserForwardProxy {
     }
 
     try {
-      const upstreamResponse = await this.forwardToServer(method, pinned.path, upstreamHeaders, requestBody);
+      const remaining = this.options.browser.requestTimeoutMs - (performance.now() - started);
+      if (remaining <= 0) throw new Error('timeout');
+      const upstreamResponse = await this.forwardToServer(method, pinned.path, upstreamHeaders, requestBody, remaining);
 
-      // Fail closed on off-origin redirects so Chromium cannot be steered off the pinned origin.
       const location = upstreamResponse.headers.location;
-      if (
+      const redirectDenied = (
         REDIRECT_STATUSES.has(upstreamResponse.status) &&
         typeof location === 'string' &&
         !isPinnedLocation(location, pinned.path, this.options.server.port)
-      ) {
-        finishDenied(
-          403,
-          'off_origin_redirect',
-          'Off-origin redirect blocked by browser enclave policy',
-          pinned.path,
-          requestBody.length,
-        );
-        return;
-      }
+      );
 
       const rawRespHeaders = normalizeHeaderEntries(upstreamResponse.headers);
       const redactedRespHeaders = redactHeaders(rawRespHeaders, this.redactSet);
@@ -714,8 +865,9 @@ export class BrowserForwardProxy {
         method,
         target: rawTarget,
         path: pinned.path,
-        decision: 'allowed',
-        status: upstreamResponse.status,
+        decision: redirectDenied ? 'denied' : 'allowed',
+        ...(redirectDenied ? { denyReason: 'off_origin_redirect' as const, upstreamStatus: upstreamResponse.status } : {}),
+        status: redirectDenied ? 403 : upstreamResponse.status,
         requestBytes: requestBody.length,
         responseBytes: upstreamResponse.body.length,
         durationMs: Math.round(performance.now() - started),
@@ -724,8 +876,19 @@ export class BrowserForwardProxy {
         ...(receipt ? { receipt } : {}),
       });
 
+      if (redirectDenied) {
+        res.writeHead(403, { connection: 'close', 'content-type': 'text/plain; charset=utf-8' });
+        res.end('Off-origin redirect blocked by browser enclave policy');
+        return;
+      }
       const clientHeaders = filterClientResponseHeaders(upstreamResponse.headers);
-      clientHeaders['content-length'] = String(upstreamResponse.body.length);
+      if (method === 'HEAD') {
+        if (upstreamResponse.headers['content-length'] !== undefined) {
+          clientHeaders['content-length'] = upstreamResponse.headers['content-length'];
+        }
+      } else {
+        clientHeaders['content-length'] = String(upstreamResponse.body.length);
+      }
       clientHeaders.connection = 'close';
       res.writeHead(upstreamResponse.status, clientHeaders);
       res.end(method === 'HEAD' ? undefined : upstreamResponse.body);
@@ -741,17 +904,24 @@ export class BrowserForwardProxy {
     }
   }
 
-  private readRequestBody(req: http.IncomingMessage): Promise<Buffer> {
+  private readRequestBody(req: http.IncomingMessage, timeoutMs: number): Promise<Buffer> {
     return new Promise<Buffer>((resolve, reject) => {
       const chunks: Buffer[] = [];
       let total = 0;
       let rejected = false;
+      const timer = setTimeout(() => {
+        if (rejected) return;
+        rejected = true;
+        req.pause();
+        reject(new Error('timeout'));
+      }, timeoutMs);
       const limit = this.options.browser.maxRequestBytes;
       req.on('data', (chunk: Buffer) => {
         if (rejected) return;
         total += chunk.length;
         if (total > limit) {
           rejected = true;
+          clearTimeout(timer);
           req.resume();
           reject(new Error('request_too_large'));
           return;
@@ -759,12 +929,21 @@ export class BrowserForwardProxy {
         chunks.push(chunk);
       });
       req.on('end', () => {
+        clearTimeout(timer);
         if (!rejected) resolve(Buffer.concat(chunks));
       });
       req.on('error', (err) => {
+        clearTimeout(timer);
         if (!rejected) {
           rejected = true;
           reject(err);
+        }
+      });
+      req.on('aborted', () => {
+        clearTimeout(timer);
+        if (!rejected) {
+          rejected = true;
+          reject(new Error('upstream_failed'));
         }
       });
     });
@@ -775,9 +954,10 @@ export class BrowserForwardProxy {
     path: string,
     headers: Record<string, string>,
     body: Buffer,
+    timeoutMs: number,
   ): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: Buffer }> {
-    const timeoutMs = this.options.browser.requestTimeoutMs;
     const maxResponseBytes = this.options.browser.maxResponseBytes;
+    const deadline = performance.now() + timeoutMs;
     return new Promise((resolve, reject) => {
       const reqHeaders: Record<string, string | number> = {
         ...headers,
@@ -814,8 +994,13 @@ export class BrowserForwardProxy {
           timer = undefined;
         }
         req.destroy();
+        if (err) { reject(err); return; }
+        const remaining = deadline - performance.now();
+        if (remaining <= 0) { reject(new Error('timeout')); return; }
+        const settlementTimer = setTimeout(() => reject(new Error('timeout')), remaining);
         void relaySettlement.then(failed => {
-          if (err) reject(err);
+          clearTimeout(settlementTimer);
+          if (performance.now() >= deadline) reject(new Error('timeout'));
           else if (failed || !result) reject(new Error('upstream_failed'));
           else resolve(result);
         });

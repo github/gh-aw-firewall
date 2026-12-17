@@ -74,17 +74,26 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
       await sleep(8000);
     }
     if (registry && Date.now() >= Number(expiresAt)) {
+      let serverFound = false;
+      let browserFound = false;
+      let reaperFailed = false;
+      if (browserRunId) {
+        try {
+          browserFound = await registry.reapExpiredBrowserRun(
+            browserRunId, Number(expiresAt), tools.ip, tools.umount, tools,
+          );
+        } catch {
+          reaperFailed = true;
+        }
+      }
       try {
-        const serverFound = await registry.reapExpiredServerRun(
+        serverFound = await registry.reapExpiredServerRun(
           runId, Number(expiresAt), tools.ip, tools.umount, tools,
         );
-        const browserFound = browserRunId
-          ? await registry.reapExpiredBrowserRun(
-              browserRunId, Number(expiresAt), tools.ip, tools.umount, tools,
-            )
-          : false;
-        if (!serverFound && !browserFound) registry = undefined;
-      } catch {}
+      } catch {
+        reaperFailed = true;
+      }
+      if (!reaperFailed && !serverFound && !browserFound) registry = undefined;
     } else if (registry && process.ppid !== owner) {
       try {
         await registry.reapPending(tools.ip, tools.umount, tools);

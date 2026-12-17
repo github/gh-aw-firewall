@@ -1,7 +1,7 @@
 import { promises as fs } from 'fs';
+import { createHash, randomUUID } from 'crypto';
 import * as http from 'http';
 import * as net from 'net';
-import { tmpdir } from 'os';
 import { join } from 'path';
 import type { EnclaveBrowserExecutorConfig, EnclaveServerExecutorConfig } from '../types/enclave-options';
 import { BrowserControlBroker } from './browser-control-listener';
@@ -90,6 +90,7 @@ function rawHttpExchange(port: number, payload: string): Promise<string> {
     const chunks: Buffer[] = [];
     socket.on('data', (chunk: Buffer) => chunks.push(chunk));
     socket.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    socket.on('close', () => resolve(Buffer.concat(chunks).toString('utf8')));
     socket.on('error', reject);
   });
 }
@@ -104,6 +105,11 @@ describe('validatePinnedProxyTarget', () => {
       .toEqual({ path: '/ws', pathname: '/ws' });
     expect(validatePinnedProxyTarget('ws://127.0.0.1:8080/ws', '127.0.0.1:8080', 8080, false))
       .toBeUndefined();
+    expect(validatePinnedProxyTarget('http://127.0.0.1/a', '127.0.0.1', 80))
+      .toEqual({ path: '/a', pathname: '/a' });
+    expect(validatePinnedProxyTarget('/a', '127.0.0.1:80', 80))
+      .toEqual({ path: '/a', pathname: '/a' });
+    expect(validatePinnedProxyTarget('http://127.0.0.1:81/a', '127.0.0.1', 80)).toBeUndefined();
   });
 
   it('rejects external hosts, metadata IPs, RFC1918, IPv6, wrong ports, userinfo, and host desync', () => {
@@ -130,9 +136,14 @@ describe('BrowserForwardProxy', () => {
   let targetServer: http.Server;
   let targetPort: number;
   let tempDir: string;
+  let capturedHandshake = '';
+  let capturedWebSocketData = '';
 
   beforeEach(async () => {
-    tempDir = await fs.mkdtemp(join(tmpdir(), 'awf-browser-proxy-test-'));
+    tempDir = join(process.cwd(), `.awf-browser-proxy-test-${randomUUID()}`);
+    await fs.mkdir(tempDir);
+    capturedHandshake = '';
+    capturedWebSocketData = '';
     targetServer = http.createServer((req, res) => {
       if (req.url === '/hello') {
         res.writeHead(200, {
@@ -157,6 +168,18 @@ describe('BrowserForwardProxy', () => {
         res.end();
         return;
       }
+      if (req.url === '/slow') {
+        setTimeout(() => res.writeHead(200).end('slow'), 100);
+        return;
+      }
+      if (req.url === '/deadline') {
+        setTimeout(() => res.writeHead(200).end('delayed'), 300);
+        return;
+      }
+      if (req.url === '/head') {
+        res.writeHead(200, { 'content-length': '123' }).end();
+        return;
+      }
       if (req.url === '/large') {
         res.writeHead(200, { 'content-type': 'text/plain' });
         res.end('x'.repeat(2048));
@@ -173,16 +196,44 @@ describe('BrowserForwardProxy', () => {
       }
       res.writeHead(404).end('not found');
     });
-    targetServer.on('upgrade', (_req, socket) => {
+    targetServer.on('upgrade', (req, socket, head) => {
+      if (req.url === '/redirect-ws') {
+        socket.end('HTTP/1.1 302 Found\r\nLocation: https://evil.example/\r\nContent-Length: 0\r\n\r\n');
+        return;
+      }
+      if (req.url === '/cap-request') {
+        capturedHandshake = `GET ${req.url} HTTP/${req.httpVersion}\r\n`;
+        for (let i = 0; i < req.rawHeaders.length; i += 2) {
+          capturedHandshake += `${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}\r\n`;
+        }
+        capturedHandshake += '\r\n';
+        socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
+        socket.on('data', chunk => {
+          capturedWebSocketData += chunk.toString();
+          socket.write('ack');
+        });
+        socket.on('end', () => socket.destroy());
+        return;
+      }
+      if (req.url === '/cap-response') {
+        socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
+        socket.on('end', () => socket.destroy());
+        socket.resume();
+        setTimeout(() => { if (!socket.destroyed) socket.write('ok'); }, 30);
+        setTimeout(() => { if (!socket.destroyed) socket.write('oversized'); }, 60);
+        return;
+      }
       socket.write(
         'HTTP/1.1 101 Switching Protocols\r\n' +
         'Upgrade: websocket\r\n' +
         'Connection: Upgrade\r\n\r\n',
       );
-      socket.once('data', (chunk) => {
+      const echo = (chunk: Buffer) => {
         socket.write(Buffer.concat([Buffer.from('echo:'), chunk]));
         socket.end();
-      });
+      };
+      if (head.length) echo(head);
+      else socket.once('data', echo);
     });
     await new Promise<void>(resolve => targetServer.listen(0, '127.0.0.1', () => resolve()));
     targetPort = (targetServer.address() as net.AddressInfo).port;
@@ -280,6 +331,7 @@ describe('BrowserForwardProxy', () => {
         headers: { Host: `127.0.0.1:${targetPort}` },
       });
       expect(evilRedirect.status).toBe(403);
+      expect(proxy.getReceipts().find(receipt => receipt.path === '/redirect-evil')?.status).toBe(302);
 
       const localRedirect = await sendProxyRequest(proxyPort, {
         path: `http://127.0.0.1:${targetPort}/redirect-local`,
@@ -298,6 +350,172 @@ describe('BrowserForwardProxy', () => {
       'off_origin_redirect',
       undefined,
     ]);
+    expect(records[2].upstreamStatus).toBe(302);
+    expect(records[2].receipt.status).toBe(302);
+  });
+
+  it('preserves HEAD representation lengths and denies upgrade redirects with signed evidence', async () => {
+    const auditLogPath = join(tempDir, 'audit.jsonl');
+    const proxy = new BrowserForwardProxy({
+      runId: 'redirect', server: makeServerConfig(targetPort), browser: makeBrowserConfig(),
+      connect: () => connectTarget(), auditLogPath,
+    });
+    const proxyPort = await proxy.listenTcp();
+    try {
+      const response = await sendProxyRequest(proxyPort, {
+        method: 'HEAD', path: '/head', headers: { Host: `127.0.0.1:${targetPort}` },
+      });
+      expect(response.headers['content-length']).toBe('123');
+      const redirect = await rawHttpExchange(proxyPort,
+        `GET /redirect-ws HTTP/1.1\r\nHost: 127.0.0.1:${targetPort}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n`);
+      expect(redirect).toContain('403 Forbidden');
+      expect(redirect).not.toContain('evil.example');
+      expect(proxy.getReceipts().find(r => r.path === '/redirect-ws')?.status).toBe(302);
+    } finally { await proxy.close(); }
+    const records = (await fs.readFile(auditLogPath, 'utf8')).trim().split('\n').map(l => JSON.parse(l));
+    expect(records[1]).toMatchObject({ status: 403, upstreamStatus: 302, denyReason: 'off_origin_redirect' });
+  });
+
+  it('times out stalled uploads without contacting the target', async () => {
+    let connected = false;
+    const proxy = new BrowserForwardProxy({
+      runId: 'upload', server: makeServerConfig(targetPort),
+      browser: makeBrowserConfig({ requestTimeoutMs: 50 }),
+      connect: () => { connected = true; return connectTarget(); },
+    });
+
+    const port = await proxy.listenTcp();
+    try {
+      const response = await rawHttpExchange(port,
+        `POST /echo HTTP/1.1\r\nHost: 127.0.0.1:${targetPort}\r\nContent-Length: 10\r\n\r\nx`);
+      expect(response).toContain('504');
+      expect(connected).toBe(false);
+    } finally { await proxy.close(); }
+  });
+
+  it('uses the original request deadline while waiting for relay settlement', async () => {
+    const proxy = new BrowserForwardProxy({
+      runId: 'settlement-deadline', server: makeServerConfig(targetPort),
+      browser: makeBrowserConfig({ requestTimeoutMs: 500 }),
+      connect: () => ({
+        stream: net.connect(targetPort, '127.0.0.1'),
+        settled: new Promise<void>(resolve => setTimeout(resolve, 650)),
+      }),
+    });
+    const port = await proxy.listenTcp();
+    try {
+      const response = await sendProxyRequest(port, {
+        path: '/deadline', headers: { Host: `127.0.0.1:${targetPort}` },
+      });
+      expect(response.status).toBe(504);
+      expect(proxy.getReceipts()).toHaveLength(0);
+    } finally { await proxy.close(); }
+  });
+
+  it('fails startup when the audit log cannot be opened', async () => {
+    const proxy = new BrowserForwardProxy({
+      runId: 'audit', server: makeServerConfig(targetPort), browser: makeBrowserConfig(),
+      connect: () => connectTarget(), auditLogPath: join(tempDir, 'missing', 'audit.jsonl'),
+    });
+    try {
+      await expect(proxy.listenTcp()).rejects.toThrow();
+    } finally { await proxy.close(); }
+  });
+
+  it('waits for admitted action exchanges and bounds settlement', async () => {
+    const proxy = new BrowserForwardProxy({
+      runId: 'settle', server: makeServerConfig(targetPort), browser: makeBrowserConfig(),
+      connect: () => connectTarget(),
+    });
+    const port = await proxy.listenTcp();
+    try {
+      proxy.setActiveActionId('pending');
+      const pending = sendProxyRequest(port, { path: '/slow', headers: { Host: `127.0.0.1:${targetPort}` } });
+      await new Promise(resolve => setTimeout(resolve, 30));
+      await proxy.settleAction('pending', 500);
+      await pending;
+      expect(proxy.getReceipts('pending')).toHaveLength(1);
+      proxy.setActiveActionId('stalled');
+      const socket = net.connect(port, '127.0.0.1');
+      await new Promise<void>(resolve => socket.once('connect', resolve));
+      socket.write(`POST /echo HTTP/1.1\r\nHost: 127.0.0.1:${targetPort}\r\nContent-Length: 10\r\n\r\nx`);
+      await new Promise(resolve => setTimeout(resolve, 30));
+      await expect(proxy.settleAction('stalled', 30)).rejects.toThrow('settlement timed out');
+      socket.destroy();
+    } finally { await proxy.close(); }
+  });
+
+  it('correlates and waits for requests admitted during action settlement', async () => {
+    const proxy = new BrowserForwardProxy({
+      runId: 'settle-late', server: makeServerConfig(targetPort), browser: makeBrowserConfig(),
+      connect: () => connectTarget(), auditLogPath: join(tempDir, 'settle-audit.jsonl'),
+    });
+    const port = await proxy.listenTcp();
+    try {
+      proxy.setActiveActionId('action');
+      const started = new Promise<void>(resolve => targetServer.once('request', () => resolve()));
+      const first = sendProxyRequest(port, { path: '/slow', headers: { Host: `127.0.0.1:${targetPort}` } });
+      await started;
+      let settled = false;
+      const settlement = proxy.settleAction('action', 1000).then(() => { settled = true; });
+      await new Promise(resolve => setTimeout(resolve, 30));
+      const second = sendProxyRequest(port, { path: '/slow', headers: { Host: `127.0.0.1:${targetPort}` } });
+      await first;
+      expect(settled).toBe(false);
+      await second;
+      await settlement;
+      expect(proxy.getReceipts('action')).toHaveLength(2);
+      await sendProxyRequest(port, { path: '/hello', headers: { Host: `127.0.0.1:${targetPort}` } });
+      expect(proxy.getReceipts().find(r => r.path === '/hello')?.actionId).toBeUndefined();
+    } finally { await proxy.close(); }
+  });
+
+  it('preserves a control error when bounded settlement also fails', async () => {
+    const proxy = new BrowserForwardProxy({
+      runId: 'settle-error', server: makeServerConfig(targetPort),
+      browser: makeBrowserConfig({ requestTimeoutMs: 1000 }), connect: () => connectTarget(),
+    });
+    const port = await proxy.listenTcp();
+    const control = http.createServer((req) => {
+      const socket = net.connect(port, '127.0.0.1', () => socket.write(
+        `POST /echo HTTP/1.1\r\nHost: 127.0.0.1:${targetPort}\r\nContent-Length: 100\r\n\r\nx`,
+      ));
+      socket.on('error', () => undefined);
+      const timeout = setTimeout(() => { clearInterval(poll); req.socket.destroy(); }, 500);
+      const poll = setInterval(() => {
+        if (proxy.getSummary().totalRequests) {
+          clearInterval(poll);
+          clearTimeout(timeout);
+          req.socket.destroy();
+        }
+      }, 5);
+    });
+    await new Promise<void>(resolve => control.listen(0, '127.0.0.1', resolve));
+    const controlPort = (control.address() as net.AddressInfo).port;
+    const broker = new BrowserControlBroker(makeBrowserConfig({ requestTimeoutMs: 80 }), () => {
+      const stream = net.connect(controlPort, '127.0.0.1');
+      return { stream, settled: new Promise<void>(resolve => stream.once('close', resolve)) };
+    }, proxy);
+    const settleAction = proxy.settleAction.bind(proxy);
+    let settlementFailure: unknown;
+    proxy.settleAction = async (actionId, timeoutMs) => {
+      try {
+        await settleAction(actionId, timeoutMs);
+      } catch (error) {
+        settlementFailure = error;
+        throw error;
+      }
+    };
+    try {
+      await expect(broker.execute({})).rejects.toThrow('Browser control request failed');
+      expect(settlementFailure).toBeInstanceOf(Error);
+      expect((settlementFailure as Error).message).toContain('settlement timed out');
+      await sendProxyRequest(port, { path: '/hello', headers: { Host: `127.0.0.1:${targetPort}` } });
+      expect(proxy.getReceipts().find(r => r.path === '/hello')?.actionId).toBeUndefined();
+    } finally {
+      await new Promise<void>(resolve => control.close(() => resolve()));
+      await proxy.close();
+    }
   });
 
   it('enforces maxRequests, separate maxStaticAssetRequests, maxRequestBytes, and maxResponseBytes', async () => {
@@ -361,6 +579,7 @@ describe('BrowserForwardProxy', () => {
       browser: makeBrowserConfig(),
       connect: () => connectTarget(),
     });
+
     const proxyPort = await proxy.listenTcp();
 
     try {
@@ -398,6 +617,86 @@ describe('BrowserForwardProxy', () => {
     } finally {
       await proxy.close();
     }
+  });
+
+  it('meters buffered WebSocket data and finalizes distinct handshake receipts', async () => {
+    const auditLogPath = join(tempDir, 'ws-audit.jsonl');
+    const proxy = new BrowserForwardProxy({
+      runId: 'ws-meter', server: makeServerConfig(targetPort),
+      browser: makeBrowserConfig({ maxRequestBytes: 4, maxResponseBytes: 100 }),
+      connect: () => connectTarget(), auditLogPath,
+    });
+    const port = await proxy.listenTcp();
+    const request = (key: string, payload: string) => rawHttpExchange(port,
+      `GET /ws HTTP/1.1\r\nHost: 127.0.0.1:${targetPort}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\n\r\n${payload}`);
+    try {
+      expect(await request('first', 'ping')).toContain('echo:ping');
+      expect(await request('second', 'ping')).toContain('echo:ping');
+      expect(proxy.getReceipts()).toHaveLength(2);
+      expect(proxy.getReceipts()[0].requestSha256).not.toBe(proxy.getReceipts()[1].requestSha256);
+      await request('third', 'oversized');
+    } finally { await proxy.close(); }
+    const records = (await fs.readFile(auditLogPath, 'utf8')).trim().split('\n').map(l => JSON.parse(l));
+    expect(records[0]).toMatchObject({ requestBytes: 4, responseBytes: 9, decision: 'allowed' });
+    expect(records[2]).toMatchObject({ requestBytes: 0, denyReason: 'request_too_large' });
+  });
+
+  it('hashes only forwarded WebSocket request bytes when a later chunk exceeds the cap', async () => {
+    const auditLogPath = join(tempDir, 'request-cap.jsonl');
+    const proxy = new BrowserForwardProxy({
+      runId: 'ws-request', server: makeServerConfig(targetPort),
+      browser: makeBrowserConfig({ maxRequestBytes: 4 }),
+      connect: () => connectTarget(), auditLogPath,
+    });
+    const port = await proxy.listenTcp();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const socket = net.connect(port, '127.0.0.1', () => socket.write(
+          `GET /cap-request HTTP/1.1\r\nHost: 127.0.0.1:${targetPort}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n`,
+        ));
+        let received = '';
+        let sentFirst = false;
+        let sentExcess = false;
+        socket.on('data', chunk => {
+          received += chunk.toString();
+          if (!sentFirst && received.includes('\r\n\r\n')) {
+            sentFirst = true;
+            socket.write('ok');
+          }
+          if (!sentExcess && received.includes('ack')) {
+            sentExcess = true;
+            socket.write('oversized');
+          }
+        });
+        socket.on('close', () => resolve());
+        socket.on('error', reject);
+      });
+    } finally { await proxy.close(); }
+    const record = JSON.parse((await fs.readFile(auditLogPath, 'utf8')).trim());
+    expect(capturedWebSocketData).toBe('ok');
+    expect(record).toMatchObject({ requestBytes: 2, denyReason: 'request_too_large' });
+    expect(record.receipt.requestSha256)
+      .toBe(createHash('sha256').update(capturedHandshake + capturedWebSocketData).digest('hex'));
+  });
+
+  it('hashes only forwarded WebSocket response bytes when a later chunk exceeds the cap', async () => {
+    const auditLogPath = join(tempDir, 'response-cap.jsonl');
+    const proxy = new BrowserForwardProxy({
+      runId: 'ws-response', server: makeServerConfig(targetPort),
+      browser: makeBrowserConfig({ maxResponseBytes: 4 }),
+      connect: () => connectTarget(), auditLogPath,
+    });
+    const port = await proxy.listenTcp();
+    try {
+      await rawHttpExchange(port,
+        `GET /cap-response HTTP/1.1\r\nHost: 127.0.0.1:${targetPort}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n`);
+    } finally { await proxy.close(); }
+    const record = JSON.parse((await fs.readFile(auditLogPath, 'utf8')).trim());
+    expect(record).toMatchObject({ responseBytes: 2, denyReason: 'response_too_large' });
+    expect(record.receipt.status).toBe(101);
+    expect(record.receipt.responseSha256).toBe(createHash('sha256').update(
+      'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\nok',
+    ).digest('hex'));
   });
 
   it('correlates BrowserControlBroker actions with signed proxy receipts via host-authoritative actionId', async () => {

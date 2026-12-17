@@ -146,7 +146,7 @@ test('paired server + browser enclaves isolate in separate KVM VMs behind the re
     assert.equal(receipt.actionId, postRes.json.actionId);
     assert.equal(receipt.method, 'POST');
     assert.equal(receipt.status, 200);
-    assert.equal(receipt.origin, 'http://127.0.0.1:8080');
+    assert.equal(receipt.image, serverImage);
     assert.equal(verifySignedHttpReceipt(receipt, publicKeyPem), true);
     assert.equal(verifySignedHttpReceipt({ ...receipt, status: 500 }, publicKeyPem), false);
 

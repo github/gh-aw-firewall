@@ -1,7 +1,6 @@
 import { EventEmitter } from 'events';
 import fs from 'fs';
 import * as http from 'http';
-import * as os from 'os';
 import * as path from 'path';
 import { PassThrough } from 'stream';
 import { DurableCloudHypervisorCleanupRegistry } from '../cloud-hypervisor/cleanup-registry';
@@ -105,7 +104,7 @@ describe('server enclave lifecycle', () => {
   let previousDockerContext: string | undefined;
 
   beforeEach(() => {
-    workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-srv-'));
+    workDir = fs.mkdtempSync(path.join(process.cwd(), '.awf-srv-'));
     paths = resolveEnclavePaths(workDir, workDir);
     fs.mkdirSync(paths.root, { recursive: true, mode: 0o700 });
     fs.mkdirSync(paths.hostExecutorDir, { recursive: true, mode: 0o700 });
@@ -281,7 +280,7 @@ describe('server enclave lifecycle', () => {
         connect: jest.fn(),
         stop: jest.fn(async () => { order.push('server-stop'); }),
       };
-      const shortDir = fs.mkdtempSync('/tmp/awf-bv-');
+      const shortDir = fs.mkdtempSync(path.join(workDir, 'awf-bv-'));
       const shortHostExecutorDir = path.join(shortDir, 'he');
       fs.mkdirSync(shortHostExecutorDir, { recursive: true, mode: 0o700 });
       const testPaths = { ...paths, hostExecutorDir: shortHostExecutorDir };
@@ -330,6 +329,153 @@ describe('server enclave lifecycle', () => {
       } finally {
         await new Promise<void>(resolve => mockControl.close(() => resolve()));
         fs.rmSync(shortDir, { recursive: true, force: true });
+      }
+    });
+
+    it('awaits an in-progress browser VM boot before completing shutdown', async () => {
+      const tools = { ip: '/trusted/ip', umount: '/trusted/umount' } as CloudHypervisorNonDockerHostToolPaths;
+      const serverVmHandle = { connect: jest.fn(), stop: jest.fn(async () => undefined) };
+      const browserVmHandle = { connect: jest.fn(), vsockSocketPath: '/unused/vsock.sock', stop: jest.fn(async () => undefined) };
+      const browserCreation = deferred<typeof browserVmHandle>();
+      const browserStarted = deferred<void>();
+      config.enclaves = normalizeEnclavesConfig([{
+        server: {
+          runtime: 'cloud-hypervisor',
+          image: `ghcr.io/example/server@sha256:${containerId}`,
+          port: 8080,
+          healthcheck: '/',
+          browser: { image: `ghcr.io/example/browser@sha256:${containerId}` },
+        },
+      }]);
+      jest.spyOn(serverVm, 'startServerVm').mockImplementation(async (_cfg, _runId, arm) => {
+        await arm(tools);
+        return serverVmHandle;
+      });
+      jest.spyOn(serverVm, 'startBrowserVm').mockImplementation(() => {
+        browserStarted.resolve();
+        return browserCreation.promise;
+      });
+
+      const starting = startServerEnclave(config, paths);
+      await browserStarted.promise;
+      let stopped = false;
+      const stopping = stopServerEnclave(config).then(() => { stopped = true; });
+      await new Promise(resolve => setImmediate(resolve));
+      expect(stopped).toBe(false);
+      expect(serverVmHandle.stop).not.toHaveBeenCalled();
+
+      browserCreation.resolve(browserVmHandle);
+      await stopping;
+      await expect(starting).rejects.toThrow(/expired during startup/);
+      expect(browserVmHandle.stop).toHaveBeenCalledTimes(1);
+      expect(serverVmHandle.stop).toHaveBeenCalledTimes(1);
+    });
+
+    it('retains the watchdog and metadata when stopping the browser VM fails', async () => {
+      const httpMod = jest.requireActual<typeof import('http')>('http');
+      const netMod = jest.requireActual<typeof import('net')>('net');
+      const mockControl = httpMod.createServer((req, res) => {
+        if (req.url === '/health') res.writeHead(200).end('ok');
+        else res.writeHead(404).end();
+      });
+      await new Promise<void>(resolve => mockControl.listen(0, '127.0.0.1', () => resolve()));
+      const controlPort = (mockControl.address() as { port: number }).port;
+      const tools = { ip: '/trusted/ip', umount: '/trusted/umount' } as CloudHypervisorNonDockerHostToolPaths;
+      const serverVmHandle = { connect: jest.fn(), stop: jest.fn(async () => undefined) };
+      const browserVmHandle = {
+        connect: jest.fn(() => {
+          const stream = netMod.connect(controlPort, '127.0.0.1');
+          const settled = new Promise<void>(resolve => stream.once('close', () => resolve()));
+          return { stream, settled };
+        }),
+        vsockSocketPath: path.join(workDir, 'vsock.sock'),
+        stop: jest.fn(async () => { throw new Error('browser VM stop failed'); }),
+      };
+      config.enclaves = normalizeEnclavesConfig([{
+        server: {
+          runtime: 'cloud-hypervisor',
+          image: `ghcr.io/example/server@sha256:${containerId}`,
+          port: 8080,
+          healthcheck: '/',
+          browser: { image: `ghcr.io/example/browser@sha256:${containerId}` },
+        },
+      }]);
+      jest.spyOn(serverVm, 'startServerVm').mockImplementation(async (_cfg, _runId, arm) => {
+        await arm(tools);
+        return serverVmHandle;
+      });
+      jest.spyOn(serverVm, 'startBrowserVm').mockImplementation(
+        async (_cfg, _browserRunId, _stage, _checkActive, beforeBoot) => {
+          await beforeBoot?.({
+            vsockSocketPath: browserVmHandle.vsockSocketPath,
+            vmmIdentity: { uid: process.getuid!(), gid: process.getgid!() },
+          });
+          return browserVmHandle;
+        },
+      );
+      const watchdog = Object.assign(new EventEmitter(), {
+        pid: 42424,
+        exitCode: null,
+        signalCode: null,
+        unref: jest.fn(),
+        stdout: new PassThrough(),
+      });
+      spawn.mockImplementationOnce(() => {
+        process.nextTick(() => watchdog.stdout.write('READY'));
+        return watchdog;
+      });
+      const killSpy = jest.spyOn(process, 'kill').mockImplementation(() => true);
+
+      try {
+        await startServerEnclave(config, paths);
+        await expect(stopServerEnclave(config)).rejects.toThrow('browser VM stop failed');
+        expect(browserVmHandle.stop).toHaveBeenCalledTimes(1);
+        expect(killSpy).not.toHaveBeenCalledWith(-42424, 'SIGTERM');
+        expect(fs.existsSync(path.join(paths.root, 'server-instance.json'))).toBe(true);
+        expect(fs.existsSync(`${browserVmHandle.vsockSocketPath}_5003`)).toBe(false);
+      } finally {
+        killSpy.mockRestore();
+        await new Promise<void>(resolve => mockControl.close(() => resolve()));
+      }
+    });
+
+    it('retains recovery state when browser VM startup rejects without a handle', async () => {
+      const tools = { ip: '/trusted/ip', umount: '/trusted/umount' } as CloudHypervisorNonDockerHostToolPaths;
+      const serverVmHandle = { connect: jest.fn(), stop: jest.fn(async () => undefined) };
+      config.enclaves = normalizeEnclavesConfig([{
+        server: {
+          runtime: 'cloud-hypervisor',
+          image: `ghcr.io/example/server@sha256:${containerId}`,
+          port: 8080,
+          healthcheck: '/',
+          browser: { image: `ghcr.io/example/browser@sha256:${containerId}` },
+        },
+      }]);
+      jest.spyOn(serverVm, 'startServerVm').mockImplementation(async (_cfg, _runId, arm) => {
+        await arm(tools);
+        return serverVmHandle;
+      });
+      jest.spyOn(serverVm, 'startBrowserVm').mockRejectedValue(new Error('browser VM startup failed'));
+      const watchdog = Object.assign(new EventEmitter(), {
+        pid: 42425,
+        exitCode: null,
+        signalCode: null,
+        unref: jest.fn(),
+        stdout: new PassThrough(),
+      });
+      spawn.mockImplementationOnce(() => {
+        process.nextTick(() => watchdog.stdout.write('READY'));
+        return watchdog;
+      });
+      const killSpy = jest.spyOn(process, 'kill').mockImplementation(() => true);
+
+      try {
+        await expect(startServerEnclave(config, paths)).rejects.toThrow('browser VM startup failed');
+        expect(serverVmHandle.stop).toHaveBeenCalledTimes(1);
+        expect(killSpy).not.toHaveBeenCalledWith(-42425, 'SIGTERM');
+        expect(fs.existsSync(path.join(paths.root, 'server-instance.json'))).toBe(true);
+      } finally {
+        killSpy.mockRestore();
       }
     });
   });
