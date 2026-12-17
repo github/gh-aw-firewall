@@ -621,6 +621,26 @@ ignore:
       version: "1.3.2-r1"
       type: apk
 
+  # ── Ubuntu 26.04 shadow 1:4.17.4-2ubuntu3.2 false positive ─────────────────
+  #
+  # CVE-2026-150246 (shadow, HIGH): Canonical lists 1:4.17.4-2ubuntu3.2 as the
+  # fixed resolute package (https://ubuntu.com/security/CVE-2026-150246,
+  # USN-9867-1), and it is the newest version in the resolute -security and
+  # -updates pockets. Grype v0.116.0 with its latest database still reports
+  # the patched passwd and login.defs binaries in the agent, build-tools, and
+  # enclave-agent images. This exception is scoped to the patched revision only.
+  # Delete it once Grype's database records 1:4.17.4-2ubuntu3.2 as fixed.
+  - vulnerability: CVE-2026-150246
+    package:
+      name: passwd
+      version: "1:4.17.4-2ubuntu3.2"
+      type: deb
+  - vulnerability: CVE-2026-150246
+    package:
+      name: login.defs
+      version: "1:4.17.4-2ubuntu3.2"
+      type: deb
+
   # ── SQLite 3.53.4-r0 in the enclave-script Python base ─────────────────────
   #
   # Alpine v3.24 has no fixed sqlite-libs package yet; the PR scan's Grype
