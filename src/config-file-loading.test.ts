@@ -110,6 +110,17 @@ describe('loadAwfFileConfig', () => {
     expect(() => loadAwfFileConfig(filePath)).toThrow('Failed to parse AWF config from');
   });
 
+  it('rejects YAML in a JSON file while accepting it in a YAML file', () => {
+    const yamlContent = 'logging:\n  logLevel: debug\n';
+    const yamlPath = path.join(testDir, 'awf.yaml');
+    const jsonPath = path.join(testDir, 'awf.json');
+    fs.writeFileSync(yamlPath, yamlContent);
+    fs.writeFileSync(jsonPath, yamlContent);
+
+    expect(loadAwfFileConfig(yamlPath).logging?.logLevel).toBe('debug');
+    expect(() => loadAwfFileConfig(jsonPath)).toThrow(`Failed to parse AWF config from ${jsonPath}:`);
+  });
+
   it('throws on invalid YAML file', () => {
     const filePath = path.join(testDir, 'awf.yaml');
     // Intentionally malformed YAML to exercise parse-error handling
