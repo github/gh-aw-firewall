@@ -25,8 +25,14 @@ describe('validateEnclaveDynamicPolicy', () => {
     expect(errors).toEqual(['enclaves[].dynamic must be an object']);
   });
 
-  it('preserves resource, quota, audit, and expiry error ordering', () => {
+  it('preserves error ordering across all dynamic policy sections', () => {
     const policy = typedDynamicEnclavePolicyFixture();
+    policy.executor = 'script' as never;
+    policy.allowedOwners = [];
+    policy.allowedRepositories = [];
+    policy.sensitivity = 'unknown' as never;
+    policy.maxRepositories = 1001;
+    policy.githubPolicy = null as never;
     policy.limits.memoryLimit = 'invalid';
     policy.limits.maxModelRequests = 65;
     policy.quotas.maxInvocations = 0;
@@ -38,6 +44,11 @@ describe('validateEnclaveDynamicPolicy', () => {
     validateEnclaveDynamicPolicy(policy, errors);
 
     expect(errors).toEqual([
+      'enclaves[].dynamic.executor must be "agent"',
+      'enclaves[].dynamic must declare at least one allowed owner or repository',
+      'enclaves[].dynamic.sensitivity "unknown" is not supported',
+      'enclaves[].dynamic.maxRepositories must be at most 1000',
+      'enclaves[].dynamic.githubPolicy must be an object',
       'enclaves[].dynamic.limits.memoryLimit is not a Docker size',
       'enclaves[].dynamic.limits.maxModelRequests must be at most 64',
       'enclaves[].dynamic.quotas.maxInvocations must be a positive integer',
