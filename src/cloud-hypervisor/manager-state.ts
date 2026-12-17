@@ -10,7 +10,7 @@ import type { CloudHypervisorCgroup } from './launcher';
 import { CLOUD_HYPERVISOR_CAPTURE_LIMIT_BYTES } from './manager-types';
 import type { CloudHypervisorNetworkLifecycle } from './network-namespace';
 import type { VirtiofsdDevice, VirtiofsdManager } from './virtiofsd';
-import type { CloudHypervisorVmmIdentityManager } from './vmm-identity';
+import type { CloudHypervisorVmmIdentity, CloudHypervisorVmmIdentityManager } from './vmm-identity';
 
 export class CloudHypervisorRuntimeState {
   process?: ExecaChildProcess<string>;
@@ -27,6 +27,7 @@ export class CloudHypervisorRuntimeState {
   cleanupRecordReady = false;
   artifactSnapshotCaptured = false;
   vmmIdentity?: CloudHypervisorVmmIdentityManager;
+  allocatedVmmIdentity?: CloudHypervisorVmmIdentity;
   confinementEvidence?: CloudHypervisorConfinementEvidence;
   instanceStarted = false;
   // Capture before shutdown, while the API socket can still answer.

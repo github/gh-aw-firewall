@@ -25,6 +25,7 @@ const CLOUD_HYPERVISOR_GUEST_SUPERVISOR = '/usr/sbin/awf-supervisor';
 
 export interface CloudHypervisorVmConfigInput {
   server?: boolean;
+  browser?: boolean;
   config: CloudHypervisorOptions;
   paths: CloudHypervisorRunPaths;
   networkPlan?: MicrovmNetworkPlan;
@@ -45,9 +46,16 @@ export function buildCloudHypervisorVmConfig({
   enclaveResources,
   fsDevices = [],
   server = false,
+  browser = false,
 }: CloudHypervisorVmConfigInput) {
-  if (server && (networkPlan || guestConfig || fsDevices.length || enclaveResources)) {
-    throw new Error('Cloud Hypervisor servers cannot attach networking, exports or a command channel');
+  if (server && browser) {
+    throw new Error('Cloud Hypervisor VM cannot be both server and browser');
+  }
+  const isolatedEnclave = server || browser;
+  if (isolatedEnclave && (networkPlan || guestConfig || fsDevices.length || enclaveResources)) {
+    throw new Error(
+      `Cloud Hypervisor ${browser ? 'browsers' : 'servers'} cannot attach networking, exports or a command channel`,
+    );
   }
   const profileResources = guestConfig?.enclaveResources;
   if (profileResources || enclaveResources) {
@@ -91,8 +99,8 @@ export function buildCloudHypervisorVmConfig({
     },
     payload: {
       kernel: paths.kernelPath,
-      ...(server ? {
-        cmdline: `console=ttyS0 reboot=k panic=0 root=/dev/vda rootfstype=ext4 ro init=${CLOUD_HYPERVISOR_GUEST_SUPERVISOR} awf.server=1`,
+      ...(isolatedEnclave ? {
+        cmdline: `console=ttyS0 reboot=k panic=0 root=/dev/vda rootfstype=ext4 ro init=${CLOUD_HYPERVISOR_GUEST_SUPERVISOR} ${browser ? 'awf.browser=1' : 'awf.server=1'}`,
       } : {}),
       ...(guestConfig
         ? { cmdline: buildSupervisorBootArgs(networkPlan, guestConfig, config.scratchMib) }
@@ -101,10 +109,13 @@ export function buildCloudHypervisorVmConfig({
     disks: [{
       id: 'rootfs',
       path: paths.rootfsPath,
-      readonly: server || Boolean(effectiveResources),
+      readonly: isolatedEnclave || Boolean(effectiveResources),
       image_type: 'Raw' as const,
-    }, ...(server ? [{
-      id: 'server', path: join(paths.runDirectory, 'server.raw'), readonly: true, image_type: 'Raw' as const,
+    }, ...(isolatedEnclave ? [{
+      id: browser ? 'browser' : 'server',
+      path: join(paths.runDirectory, browser ? 'browser.raw' : 'server.raw'),
+      readonly: true,
+      image_type: 'Raw' as const,
     }] : [])],
     ...(fsDevices.length > 0
       ? {
@@ -132,7 +143,7 @@ export function buildCloudHypervisorVmConfig({
     rng: { src: '/dev/urandom' },
     serial: { mode: 'File' as const, file: paths.serialLogPath },
     console: { mode: 'Off' as const },
-    ...(guestConfig || server
+    ...(guestConfig || isolatedEnclave
       ? { vsock: { cid: CLOUD_HYPERVISOR_GUEST_CID, socket: paths.vsockSocketPath } }
       : {}),
     watchdog: false,

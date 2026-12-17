@@ -3,9 +3,13 @@ import { link, mkdtemp, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { PassThrough, type Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import type { EnclaveServerExecutorConfig } from '../types/enclave-options';
+import type { EnclaveBrowserExecutorConfig, EnclaveServerExecutorConfig } from '../types/enclave-options';
 
 const MIB = 1024 * 1024;
+
+export const BROWSER_CONTROL_PORT = 9223;
+export const BROWSER_GUEST_PROXY_PORT = 3128;
+export const BROWSER_HOST_PROXY_VSOCK_PORT = 5003;
 
 function sizeBytes(value: string): number {
   const match = /^([1-9]\d{0,8})([bkmg])$/i.exec(value);
@@ -28,6 +32,21 @@ export function serverResources(server: EnclaveServerExecutorConfig) {
   return { memoryMib, vcpuCount: Math.ceil(cpuQuotaMilli / 1000), cpuQuotaMilli };
 }
 
+export function browserResources(browser: EnclaveBrowserExecutorConfig) {
+  const memoryMib = sizeBytes(browser.memoryLimit) / MIB;
+  const cpuQuotaMilli = Math.round(Number(browser.cpuLimit) * 1000);
+  if (!Number.isInteger(memoryMib) || memoryMib < 256 || memoryMib > 8192) {
+    throw new Error('Browser VM memory must be 256–8192 whole MiB');
+  }
+  if (!/^\d{1,2}$|^\d{1,2}\.\d{1,3}$/.test(browser.cpuLimit) || cpuQuotaMilli < 10 || cpuQuotaMilli > 8000) {
+    throw new Error('Browser VM CPU limit must be 0.01–8 CPUs');
+  }
+  if (sizeBytes(browser.tmpfsLimit) + sizeBytes(browser.shmLimit) > memoryMib * MIB / 2) {
+    throw new Error('Browser tmpfs and shm limits combined cannot exceed half the VM memory');
+  }
+  return { memoryMib, vcpuCount: Math.ceil(cpuQuotaMilli / 1000), cpuQuotaMilli };
+}
+
 function text(value: unknown): string {
   if (typeof value !== 'string' || value.includes('\0')) throw new Error('Invalid server image metadata');
   return value;
@@ -39,10 +58,36 @@ function strings(value: unknown): string[] {
   return value.map(text);
 }
 
-function imageHeader(server: EnclaveServerExecutorConfig, inspect: string, maxBytes: number): Buffer {
+interface OciStagingSpec {
+  image: string;
+  port: number;
+  tmpfsBytes: number;
+  shmBytes?: number;
+  proxyPort?: number;
+  hostProxyVsockPort?: number;
+  pidsLimit: number;
+  writablePaths: readonly string[];
+  envOverrides?: Record<string, string>;
+}
+
+function mergeEnv(baseEnv: string[], overrides?: Record<string, string>): string[] {
+  if (!overrides) return baseEnv;
+  const overrideKeys = new Set(Object.keys(overrides));
+  const filtered = baseEnv.filter((entry) => {
+    const idx = entry.indexOf('=');
+    const key = idx >= 0 ? entry.slice(0, idx) : entry;
+    return !overrideKeys.has(key);
+  });
+  for (const [key, value] of Object.entries(overrides)) {
+    filtered.push(`${key}=${value}`);
+  }
+  return filtered;
+}
+
+function imageHeader(spec: OciStagingSpec, inspect: string, maxBytes: number): Buffer {
   const images = JSON.parse(inspect);
   const image = Array.isArray(images) && images.length === 1 && images[0];
-  const digest = server.image.slice(server.image.lastIndexOf('@'));
+  const digest = spec.image.slice(spec.image.lastIndexOf('@'));
   if (!/^@sha256:[a-f0-9]{64}$/.test(digest) ||
       !strings(image?.RepoDigests).some(ref => ref.endsWith(digest))) {
     throw new Error('Server image digest mismatch');
@@ -59,15 +104,18 @@ function imageHeader(server: EnclaveServerExecutorConfig, inspect: string, maxBy
     throw new Error('Server image exceeds VM staging limit');
   }
   const argv = [...strings(config.Entrypoint), ...strings(config.Cmd)];
-  const env = strings(config.Env);
+  const env = mergeEnv(strings(config.Env), spec.envOverrides);
   const workingDir = text(config.WorkingDir ?? '') || '/';
   if (!argv[0] || !workingDir.startsWith('/') || env.some(entry => entry.indexOf('=') < 1)) {
     throw new Error('Invalid server image execution configuration');
   }
   const json = Buffer.from(JSON.stringify({
     argv, env, workingDir, user: text(config.User ?? ''), stopSignal: text(config.StopSignal ?? '') || 'SIGTERM',
-    port: server.port, tmpfsBytes: sizeBytes(server.tmpfsLimit), pidsLimit: server.pidsLimit,
-    writablePaths: server.writablePaths,
+    port: spec.port, tmpfsBytes: spec.tmpfsBytes, pidsLimit: spec.pidsLimit,
+    writablePaths: spec.writablePaths,
+    ...(spec.shmBytes !== undefined ? { shmBytes: spec.shmBytes } : {}),
+    ...(spec.proxyPort !== undefined ? { proxyPort: spec.proxyPort } : {}),
+    ...(spec.hostProxyVsockPort !== undefined ? { hostProxyVsockPort: spec.hostProxyVsockPort } : {}),
   }));
   if (json.length > 64 * 1024) throw new Error('Server image metadata too large');
   const length = Buffer.alloc(4);
@@ -120,17 +168,69 @@ export async function stageServerImage(
   expiresAt: number,
   labels: string[],
 ): Promise<void> {
-  const deadline = Math.min(expiresAt, Date.now() + 120_000);
-  // Reserve the other half of RAM for the kernel, server and writable mounts.
   const maxBytes = serverResources(server).memoryMib * MIB / 2;
+  await stageOciImage({
+    image: server.image,
+    port: server.port,
+    tmpfsBytes: sizeBytes(server.tmpfsLimit),
+    pidsLimit: server.pidsLimit,
+    writablePaths: server.writablePaths,
+  }, maxBytes, destination, docker, expiresAt, labels);
+}
+
+export async function stageBrowserImage(
+  browser: EnclaveBrowserExecutorConfig,
+  serverPort: number,
+  destination: string,
+  docker: (args: string[], output?: Writable) => Promise<string>,
+  expiresAt: number,
+  labels: string[],
+): Promise<void> {
+  const maxBytes = browserResources(browser).memoryMib * MIB / 2;
+  const proxyUrl = `http://127.0.0.1:${BROWSER_GUEST_PROXY_PORT}`;
+  await stageOciImage({
+    image: browser.image,
+    port: BROWSER_CONTROL_PORT,
+    tmpfsBytes: sizeBytes(browser.tmpfsLimit),
+    shmBytes: sizeBytes(browser.shmLimit),
+    proxyPort: BROWSER_GUEST_PROXY_PORT,
+    hostProxyVsockPort: BROWSER_HOST_PROXY_VSOCK_PORT,
+    pidsLimit: browser.pidsLimit,
+    writablePaths: browser.writablePaths,
+    envOverrides: {
+      HTTP_PROXY: proxyUrl,
+      http_proxy: proxyUrl,
+      HTTPS_PROXY: proxyUrl,
+      https_proxy: proxyUrl,
+      ALL_PROXY: proxyUrl,
+      all_proxy: proxyUrl,
+      NO_PROXY: '',
+      no_proxy: '',
+      AWF_BROWSER_PROXY_URL: proxyUrl,
+      AWF_BROWSER_TARGET_ORIGIN: `http://127.0.0.1:${serverPort}`,
+      AWF_BROWSER_CONTROL_PORT: String(BROWSER_CONTROL_PORT),
+      AWF_BROWSER_USER_DATA_DIR: '/tmp/chromium-profile',
+    },
+  }, maxBytes, destination, docker, expiresAt, labels);
+}
+
+async function stageOciImage(
+  spec: OciStagingSpec,
+  maxBytes: number,
+  destination: string,
+  docker: (args: string[], output?: Writable) => Promise<string>,
+  expiresAt: number,
+  labels: string[],
+): Promise<void> {
+  const deadline = Math.min(expiresAt, Date.now() + 120_000);
   const run = (args: string[]) => bounded(() => docker(args), remaining(deadline));
-  const header = imageHeader(server, await run(['image', 'inspect', server.image]), maxBytes);
+  const header = imageHeader(spec, await run(['image', 'inspect', spec.image]), maxBytes);
   const dir = await mkdtemp(join(dirname(destination), '.server-oci-'));
   const raw = join(dir, 'server.raw');
   try {
     let id: string;
     try {
-      id = (await run(['create', '--pull=never', '--network=none', ...labels, server.image])).trim();
+      id = (await run(['create', '--pull=never', '--network=none', ...labels, spec.image])).trim();
     } catch (error) {
       await removeStagingContainers(docker, labels);
       throw error;

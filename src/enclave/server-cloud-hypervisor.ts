@@ -15,7 +15,7 @@ import type { CloudHypervisorRunPaths } from '../cloud-hypervisor/manager';
 import type { CloudHypervisorCleanupHandle } from '../cloud-hypervisor/cleanup-registry';
 import { logger } from '../logger';
 import type { WrapperConfig } from '../types';
-import { serverResources } from './server-oci';
+import { browserResources, serverResources } from './server-oci';
 import { connectServerVsock } from './server-vsock';
 
 async function shutdownServerVsock(socketPath: string): Promise<void> {
@@ -29,21 +29,35 @@ async function shutdownServerVsock(socketPath: string): Promise<void> {
   }
 }
 
-export async function startServerVm(
-  config: WrapperConfig,
-  runId: string,
-  arm: (tools: CloudHypervisorNonDockerHostToolPaths) => Promise<void>,
-  stageServerDisk: (destination: string) => Promise<void>,
-  checkActive: () => void,
-) {
+export interface BrowserVmBeforeBootContext {
+  vsockSocketPath: string;
+  vmmIdentity: { uid: number; gid: number };
+}
+
+interface StartEnclaveVmOptions {
+  kind: 'server-enclave' | 'browser-enclave';
+  ownerId: 'server' | 'browser';
+  cmdlineMarker: 'awf.server=1' | 'awf.browser=1';
+  resources: { memoryMib: number; vcpuCount: number; cpuQuotaMilli: number };
+  runId: string;
+  arm?: (tools: CloudHypervisorNonDockerHostToolPaths) => Promise<void>;
+  stageDisk: (destination: string) => Promise<void>;
+  checkActive: () => void;
+  beforeBoot?: (context: BrowserVmBeforeBootContext) => Promise<void>;
+}
+
+async function startIsolatedEnclaveVm(config: WrapperConfig, options: StartEnclaveVmOptions) {
   const runtime = config.cloudHypervisor;
-  const server = config.enclaves?.server;
-  if (!runtime?.previewEnabled || !runtime.rootfsPath || server?.runtime !== 'cloud-hypervisor') {
-    throw new Error('Cloud Hypervisor server requires preview opt-in and pinned kernel, rootfs and supervisor artifacts');
+  if (!runtime?.previewEnabled || !runtime.rootfsPath) {
+    throw new Error(
+      `Cloud Hypervisor ${options.ownerId} requires preview opt-in and pinned kernel, rootfs and supervisor artifacts`,
+    );
   }
-  const { memoryMib, vcpuCount, cpuQuotaMilli } = serverResources(server);
-  const dependencies = resolveCloudHypervisorManagerDependencies({ stageServerDisk });
-  const workloadIdentity = { kind: 'server-enclave' as const, ownerId: 'server' as const, invocationId: runId };
+  const { memoryMib, vcpuCount, cpuQuotaMilli } = options.resources;
+  const dependencies = resolveCloudHypervisorManagerDependencies({ stageServerDisk: options.stageDisk });
+  const workloadIdentity = options.kind === 'server-enclave'
+    ? { kind: 'server-enclave' as const, ownerId: 'server' as const, invocationId: options.runId }
+    : { kind: 'browser-enclave' as const, ownerId: 'browser' as const, invocationId: options.runId };
   let artifacts: Awaited<ReturnType<typeof runCloudHypervisorPreflight>> | undefined;
   let paths: CloudHypervisorRunPaths | undefined;
   let cleanupRecord: CloudHypervisorCleanupHandle | undefined;
@@ -66,53 +80,121 @@ export async function startServerVm(
   try {
     const launch = dependencies.launch;
     dependencies.launch = (...args) => {
-      checkActive();
+      options.checkActive();
       return launch(...args);
     };
     const verifiedArtifacts = await runCloudHypervisorPreflight(runtime, {
       onArtifactSnapshotDirectoryCreated: async (directory, cloudHypervisorBinary, tools) => {
         paths = (dependencies.createRunPaths ?? createCloudHypervisorRunPaths)(
-          join(directory, 'cloud-hypervisor'), runId, workloadIdentity,
+          join(directory, 'cloud-hypervisor'), options.runId, workloadIdentity,
         );
         dependencies.createRunPaths = () => paths!;
         cleanupRecord = await dependencies.cleanupRegistry.createPending(
           paths, cloudHypervisorBinary, tools.ip,
         );
         await cleanupRecord.captureArtifactSnapshot(directory);
-        await arm(tools);
+        if (options.arm) await options.arm(tools);
       },
     });
     artifacts = verifiedArtifacts;
     if (!paths || !cleanupRecord) throw new Error('Cloud Hypervisor artifact cleanup was not registered');
+    const profile = workloadIdentity.kind === 'server-enclave'
+      ? {
+          kind: 'server-enclave' as const,
+          identity: workloadIdentity,
+          artifact: 'primary' as const,
+          network: { mode: 'none' as const },
+          rawOutput: 'discard' as const,
+          cpuQuotaMilli,
+        }
+      : {
+          kind: 'browser-enclave' as const,
+          identity: workloadIdentity,
+          artifact: 'primary' as const,
+          network: { mode: 'none' as const },
+          rawOutput: 'discard' as const,
+          cpuQuotaMilli,
+        };
     manager = new CloudHypervisorManager({
       ...runtime, memoryMib, vcpuCount, cloudHypervisorBinary: verifiedArtifacts.cloudHypervisorBinary,
-    }, config.workDir, dependencies, runId, {
-      kind: 'server-enclave',
-      identity: workloadIdentity,
-      artifact: 'primary', network: { mode: 'none' }, rawOutput: 'discard', cpuQuotaMilli,
-    }, undefined, verifiedArtifacts, true);
+    }, config.workDir, dependencies, options.runId, profile, undefined, verifiedArtifacts, true);
     manager.adoptPreRegisteredCleanupRecord(cleanupRecord);
-    // The server boots the immutable guest directly, without the primary
+    // Isolated enclaves boot the immutable guest directly, without the primary
     // agent's rootfs preparation step. Verify its embedded init before boot.
     const { stdout } = await execa(verifiedArtifacts.tools.debugfs, [
       '-R', 'cat /usr/sbin/awf-supervisor', verifiedArtifacts.rootfsPath,
     ], { encoding: 'buffer', stripFinalNewline: false, timeout: 10_000, maxBuffer: 32 * 1024 * 1024 });
     if (createHash('sha256').update(stdout).digest('hex') !== verifiedArtifacts.artifactDigests.supervisor
-      || !stdout.includes('awf.server=1')) {
-      throw new Error('Cloud Hypervisor rootfs requires the pinned server-capable awf-supervisor');
+      || !stdout.includes(options.cmdlineMarker)) {
+      throw new Error(`Cloud Hypervisor rootfs requires the pinned ${options.ownerId}-capable awf-supervisor`);
     }
-    checkActive();
+    options.checkActive();
     await manager.start();
-    checkActive();
+    if (options.beforeBoot) {
+      const identity = manager.vmmIdentity;
+      if (!identity) throw new Error(`Cloud Hypervisor ${options.ownerId} VMM identity is missing`);
+      await options.beforeBoot({
+        vsockSocketPath: manager.paths.vsockSocketPath,
+        vmmIdentity: { uid: identity.uid, gid: identity.gid },
+      });
+    }
+    options.checkActive();
     await manager.startInstance();
     const socket = manager.paths.vsockSocketPath;
-    return { stop, connect: (ms: number) => connectServerVsock(socket, ms) };
+    return { stop, vsockSocketPath: socket, connect: (ms: number) => connectServerVsock(socket, ms) };
   } catch (error) {
     try {
       await stop();
     } catch (cleanupError) {
-      logger.error('Server VM startup cleanup failed', cleanupError);
+      logger.error(`${options.ownerId === 'browser' ? 'Browser' : 'Server'} VM startup cleanup failed`, cleanupError);
     }
     throw error;
   }
+}
+
+export async function startServerVm(
+  config: WrapperConfig,
+  runId: string,
+  arm: (tools: CloudHypervisorNonDockerHostToolPaths) => Promise<void>,
+  stageServerDisk: (destination: string) => Promise<void>,
+  checkActive: () => void,
+) {
+  const server = config.enclaves?.server;
+  if (server?.runtime !== 'cloud-hypervisor') {
+    throw new Error('Cloud Hypervisor server requires preview opt-in and pinned kernel, rootfs and supervisor artifacts');
+  }
+  const { stop, connect } = await startIsolatedEnclaveVm(config, {
+    kind: 'server-enclave',
+    ownerId: 'server',
+    cmdlineMarker: 'awf.server=1',
+    resources: serverResources(server),
+    runId,
+    arm,
+    stageDisk: stageServerDisk,
+    checkActive,
+  });
+  return { stop, connect };
+}
+
+export async function startBrowserVm(
+  config: WrapperConfig,
+  browserRunId: string,
+  stageBrowserDisk: (destination: string) => Promise<void>,
+  checkActive: () => void,
+  beforeBoot?: (context: BrowserVmBeforeBootContext) => Promise<void>,
+) {
+  const browser = config.enclaves?.server?.browser;
+  if (browser?.runtime !== 'cloud-hypervisor') {
+    throw new Error('Cloud Hypervisor browser requires preview opt-in and pinned kernel, rootfs and supervisor artifacts');
+  }
+  return startIsolatedEnclaveVm(config, {
+    kind: 'browser-enclave',
+    ownerId: 'browser',
+    cmdlineMarker: 'awf.browser=1',
+    resources: browserResources(browser),
+    runId: browserRunId,
+    stageDisk: stageBrowserDisk,
+    checkActive,
+    beforeBoot,
+  });
 }

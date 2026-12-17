@@ -36,8 +36,12 @@ on:
       - 'guest/microvm-supervisor/**'
       - 'src/cloud-hypervisor/**'
       - 'src/enclave/server-*.ts'
+      - 'src/enclave/browser-*.ts'
+      - 'src/enclave/http-receipt.ts'
       - 'tests/fixtures/enclave-server/**'
+      - 'tests/fixtures/enclave-browser/**'
       - 'tests/integration/enclave-server-kvm.*'
+      - 'tests/integration/enclave-browser-kvm.*'
       - 'src/cloud-hypervisor-runtime-backend.ts'
       - 'src/cloud-hypervisor-runtime-backend.test.ts'
       - 'src/harness-observation*'
@@ -346,6 +350,10 @@ jobs:
       - name: Exercise primary and OCI server enclave isolation, HTTP and expiry on KVM
         timeout-minutes: 14
         run: bash tests/integration/enclave-server-kvm.sh "$RUNNER_TEMP/cloud-hypervisor-test-x86_64" --unified
+
+      - name: Exercise paired Cloud Hypervisor browser enclave isolation and receipt-signing proxy on KVM
+        timeout-minutes: 8
+        run: bash tests/integration/enclave-browser-kvm.sh "$RUNNER_TEMP/cloud-hypervisor-test-x86_64"
 
       - name: Run live fail-closed smoke/security coverage
         run: |

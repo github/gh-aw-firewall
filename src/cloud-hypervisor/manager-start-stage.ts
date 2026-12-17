@@ -55,9 +55,12 @@ export async function stageCloudHypervisorStart(
 
   await check('run-directory', () => prepareRunDirectory(dependencies, paths, identity));
   await cleanupRecord.captureRunDirectory();
-  if (workloadProfile.kind === 'server-enclave') {
-    if (!dependencies.stageServerDisk) throw new Error('Missing Cloud Hypervisor server disk provider');
-    const disk = path.join(paths.runDirectory, 'server.raw');
+  if (workloadProfile.kind === 'server-enclave' || workloadProfile.kind === 'browser-enclave') {
+    if (!dependencies.stageServerDisk) {
+      throw new Error(`Missing Cloud Hypervisor ${workloadProfile.identity.ownerId} disk provider`);
+    }
+    const diskName = workloadProfile.kind === 'browser-enclave' ? 'browser.raw' : 'server.raw';
+    const disk = path.join(paths.runDirectory, diskName);
     await dependencies.stageServerDisk(disk);
     await dependencies.chmod(disk, 0o400);
     await dependencies.chown(disk, identity.uid, identity.gid);
@@ -74,7 +77,9 @@ export async function stageCloudHypervisorStart(
         }
       : {
           memoryMib: config.memoryMib, vcpuCount: config.vcpuCount,
-          ...(workloadProfile.kind === 'server-enclave' ? { cpuQuotaMilli: workloadProfile.cpuQuotaMilli } : {}),
+          ...(workloadProfile.kind === 'server-enclave' || workloadProfile.kind === 'browser-enclave'
+            ? { cpuQuotaMilli: workloadProfile.cpuQuotaMilli }
+            : {}),
         },
   );
   state.cgroup = cgroup;

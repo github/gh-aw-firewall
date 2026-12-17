@@ -1,9 +1,12 @@
 import {
+  DEFAULT_BROWSER_REDACT_HEADERS,
   ENCLAVE_AGENT_EXECUTOR_DEFAULTS,
   ENCLAVE_SCRIPT_EXECUTOR_DEFAULTS,
+  type EnclaveBrowserExecutorConfig,
   type EnclaveRepository,
   type EnclavesConfig,
   type RawEnclaveAgentEntry,
+  type RawEnclaveBrowserConfig,
   type RawEnclaveEntry,
   type RawEnclaveScriptEntry,
   type RawEnclaveServerEntry,
@@ -14,12 +17,54 @@ import { validateServerWritablePaths } from '../enclave/preflight-server';
 import { resolveRunSandboxBackend, validateRunSandboxBackend } from '../enclave/run-backend';
 import { validateWithSchema } from '../schema-validator';
 
+function normalizeBrowser(
+  browser: RawEnclaveBrowserConfig,
+  serverRuntime: 'cloud-hypervisor' | 'docker',
+): EnclaveBrowserExecutorConfig {
+  const runtime = browser.runtime ?? 'cloud-hypervisor';
+  if (runtime !== 'cloud-hypervisor' || serverRuntime !== 'cloud-hypervisor') {
+    throw new Error(
+      'enclaves[].server.browser requires the cloud-hypervisor backend for both server and browser; '
+      + 'no Docker fallback is permitted',
+    );
+  }
+  const limits = browser.limits ?? {};
+  const writablePaths = [...(browser.writable_paths ?? [])];
+  const pathErrors: string[] = [];
+  validateServerWritablePaths(writablePaths, pathErrors, 'enclaves[].server.browser.writablePaths');
+  if (pathErrors.length) throw new Error(pathErrors.join('; '));
+  return {
+    enabled: true,
+    runtime,
+    image: browser.image,
+    readinessTimeout: browser.readiness_timeout ?? 60,
+    writablePaths,
+    redactHeaders: [...(browser.redact_headers ?? DEFAULT_BROWSER_REDACT_HEADERS)],
+    receipts: browser.receipts ?? true,
+    memoryLimit: limits.memory_limit ?? '2g',
+    cpuLimit: limits.cpu_limit ?? '2',
+    pidsLimit: limits.pids_limit ?? 512,
+    tmpfsLimit: limits.tmpfs_limit ?? '256m',
+    shmLimit: limits.shm_limit ?? '256m',
+    maxRequests: limits.max_requests ?? 512,
+    ...(limits.max_static_asset_requests !== undefined && {
+      maxStaticAssetRequests: limits.max_static_asset_requests,
+    }),
+    maxRequestBytes: limits.max_request_bytes ?? 131072,
+    maxResponseBytes: limits.max_response_bytes ?? 4194304,
+    requestsPerSecond: limits.requests_per_second ?? 50,
+    requestTimeoutMs: limits.request_timeout_ms ?? 15000,
+  };
+}
+
 function normalizeServer({ server, timeout }: RawEnclaveServerEntry): EnclavesConfig {
   const limits = server.limits ?? {};
+  const runtime = server.runtime ?? 'cloud-hypervisor';
   const writablePaths = [...(server.writable_paths ?? [])];
   const pathErrors: string[] = [];
   validateServerWritablePaths(writablePaths, pathErrors);
   if (pathErrors.length) throw new Error(pathErrors.join('; '));
+  const browser = server.browser ? normalizeBrowser(server.browser, runtime) : undefined;
   return {
     enabled: true,
     privateRepos: [],
@@ -34,7 +79,7 @@ function normalizeServer({ server, timeout }: RawEnclaveServerEntry): EnclavesCo
       healthcheck: server.healthcheck,
       readinessTimeout: server.readiness_timeout ?? 30,
       writablePaths,
-      runtime: server.runtime ?? 'cloud-hypervisor',
+      runtime,
       timeout: timeout ?? 600,
       receipts: server.receipts ?? false,
       memoryLimit: limits.memory_limit ?? '512m',
@@ -46,6 +91,7 @@ function normalizeServer({ server, timeout }: RawEnclaveServerEntry): EnclavesCo
       maxResponseBytes: limits.max_response_bytes ?? 65536,
       requestsPerSecond: limits.requests_per_second ?? 10,
       requestTimeoutMs: limits.request_timeout_ms ?? 10000,
+      ...(browser !== undefined && { browser }),
     },
   };
 }

@@ -144,16 +144,17 @@ export function validateCloudHypervisorWorkloadProfile(
   if (!profile || typeof profile !== 'object') {
     throw new Error('Cloud Hypervisor workload profile is required');
   }
-  if (profile.kind === 'server-enclave') {
-    assertClosedObject(profile, ['kind', 'identity', 'artifact', 'network', 'rawOutput', 'cpuQuotaMilli'], 'server profile');
-    assertClosedObject(profile.identity, ['kind', 'ownerId', 'invocationId'], 'server identity');
-    assertClosedObject(profile.network, ['mode'], 'server network');
+  if (profile.kind === 'server-enclave' || profile.kind === 'browser-enclave') {
+    const expectedOwner = profile.kind === 'server-enclave' ? 'server' : 'browser';
+    assertClosedObject(profile, ['kind', 'identity', 'artifact', 'network', 'rawOutput', 'cpuQuotaMilli'], `${expectedOwner} profile`);
+    assertClosedObject(profile.identity, ['kind', 'ownerId', 'invocationId'], `${expectedOwner} identity`);
+    assertClosedObject(profile.network, ['mode'], `${expectedOwner} network`);
     assertSafeIdentity(profile.identity.invocationId, 'invocation');
-    if (profile.identity.kind !== profile.kind || profile.identity.ownerId !== 'server'
+    if (profile.identity.kind !== profile.kind || profile.identity.ownerId !== expectedOwner
       || profile.artifact !== 'primary' || profile.network.mode !== 'none'
       || profile.rawOutput !== 'discard' || !Number.isSafeInteger(profile.cpuQuotaMilli)
       || profile.cpuQuotaMilli < 1) {
-      throw new Error('Invalid Cloud Hypervisor server profile');
+      throw new Error(`Invalid Cloud Hypervisor ${expectedOwner} profile`);
     }
     return profile;
   }

@@ -218,6 +218,37 @@ export interface EnclaveDynamicPolicy {
   expiresAt: string;
 }
 
+export const DEFAULT_BROWSER_REDACT_HEADERS: readonly string[] = [
+  'authorization',
+  'cookie',
+  'set-cookie',
+  'proxy-authorization',
+];
+
+export interface EnclaveBrowserExecutorConfig {
+  enabled: true;
+  runtime: 'cloud-hypervisor';
+  image: string;
+  /** Maximum seconds to wait for the browser runner /health probe during startup. */
+  readinessTimeout: number;
+  /** Additional container paths mounted as private ephemeral noexec tmpfs volumes. */
+  writablePaths: string[];
+  /** Lowercase HTTP header names redacted in host-side JSONL audit logs. */
+  redactHeaders: string[];
+  memoryLimit: string;
+  cpuLimit: string;
+  pidsLimit: number;
+  tmpfsLimit: string;
+  shmLimit: string;
+  maxRequests: number;
+  maxStaticAssetRequests?: number;
+  maxRequestBytes: number;
+  maxResponseBytes: number;
+  requestsPerSecond: number;
+  requestTimeoutMs: number;
+  receipts: boolean;
+}
+
 export interface EnclaveServerExecutorConfig {
   enabled: true;
   runtime: 'cloud-hypervisor' | 'docker';
@@ -240,6 +271,8 @@ export interface EnclaveServerExecutorConfig {
   requestsPerSecond: number;
   requestTimeoutMs: number;
   receipts: boolean;
+  /** Optional paired Cloud Hypervisor browser enclave microVM. */
+  browser?: EnclaveBrowserExecutorConfig;
 }
 
 export interface EnclaveTestcontainersConfig {
@@ -331,6 +364,28 @@ export interface RawEnclaveAgentEntry extends RawEnclaveEntryBase {
   script?: never;
 }
 
+export interface RawEnclaveBrowserConfig {
+  image: string;
+  runtime?: EnclaveBrowserExecutorConfig['runtime'];
+  readiness_timeout?: number;
+  writable_paths?: string[];
+  redact_headers?: string[];
+  receipts?: boolean;
+  limits?: {
+    memory_limit?: string;
+    cpu_limit?: string;
+    pids_limit?: number;
+    tmpfs_limit?: string;
+    shm_limit?: string;
+    max_requests?: number;
+    max_static_asset_requests?: number;
+    max_request_bytes?: number;
+    max_response_bytes?: number;
+    requests_per_second?: number;
+    request_timeout_ms?: number;
+  };
+}
+
 export interface RawEnclaveServerEntry {
   server: Pick<EnclaveServerExecutorConfig, 'image' | 'port' | 'healthcheck'> & {
     readiness_timeout?: number;
@@ -348,6 +403,7 @@ export interface RawEnclaveServerEntry {
       requests_per_second?: number;
       request_timeout_ms?: number;
     };
+    browser?: RawEnclaveBrowserConfig;
   };
   timeout?: number;
   repos?: never;

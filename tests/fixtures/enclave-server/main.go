@@ -44,6 +44,18 @@ func main() {
 	http.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
+	http.HandleFunc("/redirect-off-origin", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://evil.example/exfiltrate", http.StatusFound)
+	})
+	http.HandleFunc("/echo", func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(io.LimitReader(r.Body, 4096))
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write(body)
+	})
 	http.HandleFunc("/isolation", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, isolation())
 	})

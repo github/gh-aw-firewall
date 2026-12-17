@@ -13,7 +13,9 @@ all enabled enclave executors. Omitted repository executor runtimes inherit the 
 selection (Docker/runc by default); explicit conflicts fail before staging or
 startup. Each workload remains a separate isolated instance, and supporting
 Docker infrastructure is not part of this constraint. Cloud Hypervisor
-supports a standalone HTTP server in a separate microVM. Repository executors
+supports a standalone HTTP server in a separate microVM, optionally paired with
+a dedicated browser enclave microVM (`enclaves[].server.browser`) routed
+through a mandatory host-side receipt-signing forward proxy. Repository executors
 remain gated; NVX enclaves remain unsupported. The host-executor machinery described below is
 preserved, but Docker-primary/Cloud-Hypervisor-enclave runs are no longer accepted.
 
@@ -1506,6 +1508,38 @@ Discovery follows replacement children when virtiofsd's temporary setup child
 exits, and waits for the parent capability drop before taking final evidence.
 An unsettled or changed worker still fails closed before its socket reaches
 the VM; namespace, root, environment, and cgroup checks remain mandatory.
+
+## Cloud Hypervisor browser enclave (`enclaves[].server.browser`)
+
+When paired with a Cloud Hypervisor server enclave (`enclaves[].server`), AWF
+launches a second zero-NIC Cloud Hypervisor microVM (`kind: "browser-enclave"`,
+kernel cmdline `awf.browser=1`, second read-only disk `browser.raw`) with
+bounded `/tmp` and `/dev/shm` tmpfs mounts and a seccomp profile that denies
+`AF_VSOCK` to guest workloads.
+
+Two separate vsock channels preserve strict isolation between the control plane
+and data plane:
+
+- **Host → Guest control plane (vsock port `5001`):** `BrowserControlBroker`
+  (`src/enclave/browser-control-listener.ts`, exposed on
+  `host-executor/browser.sock`) serializes browser actions, assigns an
+  authoritative host `actionId` before forwarding each action to guest
+  `127.0.0.1:9223`, and returns the action response paired with all proxy
+  receipts recorded during that action.
+- **Guest → Host data plane (vsock port `5003`):** Guest PID 1 relays
+  `127.0.0.1:3128` over `AF_VSOCK` `(CID=2, port=5003)` to the host Unix socket
+  `${vsockSocketPath}_5003` bound before `vmBoot()` by `BrowserForwardProxy`
+  (`src/enclave/browser-proxy.ts`). The proxy pins all HTTP and WebSocket
+  traffic to `127.0.0.1:<server.port>` via the target server's vsock connector,
+  blocks `CONNECT` tunnels and off-origin redirects with `403`, enforces
+  request/static-asset/byte/rate/timeout limits, logs header-redacted JSONL to
+  `audit/browser-http-audit.jsonl`, and signs `awf-enclave-http-receipt-v1`
+  receipts using an ephemeral per-run Ed25519 key (`src/enclave/http-receipt.ts`,
+  public key at `audit/browser-receipt-public-key.pem`).
+
+Durable cleanup records both VMs independently (`reapExpiredServerRun` and
+`reapExpiredBrowserRun`), and the detached expiry watchdog reaps both run IDs.
+
 ## Trusted Node bootstrap for gh-aw installers
 
 `scripts/security/enclave-installer-node.sh` is the shared host bootstrap contract

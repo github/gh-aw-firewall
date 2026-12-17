@@ -43,7 +43,7 @@ export const CLOUD_HYPERVISOR_CAPTURE_LIMIT_BYTES = 1024 * 1024;
 export const CLOUD_HYPERVISOR_GUEST_VSOCK_PORT = 52;
 
 export type CloudHypervisorWorkloadKind =
-  'primary-agent' | 'script-enclave' | 'agent-enclave' | 'server-enclave';
+  'primary-agent' | 'script-enclave' | 'agent-enclave' | 'server-enclave' | 'browser-enclave';
 
 export interface CloudHypervisorWorkloadIdentity {
   readonly kind: CloudHypervisorWorkloadKind;
