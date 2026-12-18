@@ -196,6 +196,7 @@ describe('Smoke Cloud Hypervisor token-usage verification', () => {
     it('passes the reviewed AWF manifest digest to the detection installer', () => {
       const agent = frontmatter.sandbox?.agent;
       const digest = agent?.['checksums-sha256'];
+      expect(agent?.version).toBe('v0.28.31');
       expect(digest).toBe('11fba7950602d4d5623a01e3db80becfbc57c5e13d44af523b8edaee36a59bb7');
       const detection = lock.split('\n  detection:\n')[1];
       expect(detection).toContain(`install_awf_binary.sh" ${agent?.version} --checksums-sha256 ${digest} --rootless`);
