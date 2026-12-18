@@ -11,12 +11,12 @@
   "conditions": [
     "At least one enclave is enabled and its resolved runtime is a different sandbox backend from the primary (docker/runc, gvisor/runsc, sbx, cloud-hypervisor or nvx)",
     "An enclaves[].server entry omits runtime, which defaults to cloud-hypervisor, while the primary is the default Docker backend",
-    "A Cloud Hypervisor primary is combined with a script, agent or browser enclave, or with a server whose browser runtime differs, rather than a standalone Cloud Hypervisor HTTP server",
+    "Outside the trusted script, agent, conformance and daily regression workflow exceptions, a Cloud Hypervisor primary with enclaves is rejected by the reserved gate unless a Cloud Hypervisor server is enabled, its browser is absent or uses Cloud Hypervisor, and both script and agent executors are disabled",
     "The failure is reported during configuration or backend selection, before any enclave or primary infrastructure starts, and no runtime substitution is attempted"
   ],
   "affects": {
     "runner": "any",
-    "runtime": "docker|gvisor|cloud-hypervisor",
+    "runtime": "docker|gvisor|sbx|cloud-hypervisor|nvx",
     "provider": "any",
     "authMode": "any"
   },
@@ -25,14 +25,14 @@
     "fixed": "unknown"
   },
   "status": "workaround",
-  "rootCause": "Intentional fail-closed design: validateRunSandboxBackend() in src/enclave/run-backend.ts requires every enabled executor, server, browser and testcontainers enclave to use the same sandbox backend as the primary, and never substitutes a runtime. Docker/runc and gVisor/runsc are separate backends. A server enclave without an explicit runtime defaults to cloud-hypervisor (normalizeServer in src/parsers/enclave-parser.ts), so pairing it with the default Docker primary is rejected. The merge of #13207 on the default branch lifted the old reserved-until-acceptance gate for one topology only (a Cloud Hypervisor primary with a standalone Cloud Hypervisor HTTP server enclave, via isStandaloneCloudHypervisorServer); script, agent and mixed-backend topologies remain rejected, and the static Docker-primary VM-agent exception was removed. Source and unit tests on the default branch verify the gates. Live two-VM isolation acceptance on the hosted KVM workflow, released version scope and the live behaviour of every topology are not verified here.",
+  "rootCause": "Intentional fail-closed design: validateRunSandboxBackend() in src/enclave/run-backend.ts requires every enabled executor, server, browser and testcontainers enclave to use the same sandbox backend as the primary, and never substitutes a runtime. Docker/runc and gVisor/runsc are separate backends. A server enclave without an explicit runtime defaults to cloud-hypervisor (normalizeServer in src/parsers/enclave-parser.ts), so pairing it with the default Docker primary is rejected. The merge of #13207 lifted the reserved-until-acceptance gate for a Cloud Hypervisor primary with a standalone Cloud Hypervisor HTTP server, including a Cloud Hypervisor browser, via isStandaloneCloudHypervisorServer. Outside the trusted script, agent, conformance and daily regression workflow exceptions, other Cloud Hypervisor primary enclave topologies remain reserved; mixed backends are rejected independently, including for trusted workflows. The static Docker-primary VM-agent exception was removed. Source and unit tests on the default branch verify the gates. Live two-VM isolation acceptance on the hosted KVM workflow, released version scope and the live behaviour of every topology are not verified here.",
   "probe": {
     "command": "grep -nE \"one sandbox backend is required per run|primary-agent execution with enclaves is reserved\" path/to/awf-stderr.log",
     "expect": "Run against the saved AWF stderr or step log of the failing job. The first match names the enclave kind, its resolved backend and the primary backend; compare them with the configured container.containerRuntime and each enclaves[].runtime or enclaves[].server.runtime. A server entry that does not set runtime resolves to cloud-hypervisor. The second match identifies a Cloud Hypervisor primary combined with a non-standalone-server enclave. Finding either string identifies only the admission rejection, not a defect in the enclave or the primary. Read-only: it searches one log file for two fixed strings and does not start a container or VM, dump the environment or read credentials.",
     "readOnly": true,
     "secretSafe": true
   },
-  "action": "Select one sandbox backend for the whole run. For a Docker primary with an HTTP server enclave set enclaves[].server.runtime to docker; for a Cloud Hypervisor primary set the server runtime to cloud-hypervisor (the default) with a standalone server and the cloudHypervisor preview configuration, keeping script and agent enclaves off. Use docs/awf-config-spec.md section 14.1b and docs/enclaves-architecture.md for the supported combinations. Do not mix a Docker primary with a Cloud Hypervisor enclave, spoof acceptance-workflow identity, or relax the backend consistency check to force a combination. If the message persists on a configuration that matches these rules, collect the full message and the redacted enclaves configuration before asserting a cause.",
+  "action": "Select one sandbox backend for the whole run. For a Docker primary with an HTTP server enclave set enclaves[].server.runtime to docker. Outside the trusted workflow exceptions, a Cloud Hypervisor primary requires a standalone Cloud Hypervisor server with an absent or Cloud Hypervisor browser, disabled script and agent executors, and the cloudHypervisor preview configuration. Trusted workflows must still use matching backends and satisfy their own admission requirements. Use docs/awf-config-spec.md section 14.1b and docs/enclaves-architecture.md for the supported combinations. Do not mix a Docker primary with a Cloud Hypervisor enclave, spoof acceptance-workflow identity, or relax the backend consistency check to force a combination. If the message persists on a configuration that matches these rules, collect the full message and the redacted enclaves configuration before asserting a cause.",
   "references": [
     {
       "kind": "issue",
@@ -57,7 +57,7 @@
     {
       "kind": "code",
       "ref": "src/cloud-hypervisor/runtime-validation.ts",
-      "title": "assertCloudHypervisorPreSecurityCompatibility() admits only a standalone VM server with a VM primary"
+      "title": "assertCloudHypervisorPreSecurityCompatibility() checks the VM server topology and trusted workflow exceptions"
     },
     {
       "kind": "code",

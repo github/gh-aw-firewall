@@ -54,6 +54,19 @@ describe('diagnosis registry', () => {
     expect(matches[0].id).toBe('NET-001');
   });
 
+  it.each(['docker', 'gvisor', 'sbx', 'cloud-hypervisor', 'nvx'])(
+    'routes enclave backend mismatches for the %s primary to RT-015',
+    (runtime) => {
+      const matches = searchFindings(loaded, {
+        text: `Enclave server backend "${runtime === 'docker' ? 'cloud-hypervisor' : 'docker'}" ` +
+          `differs from primary backend "${runtime}"; one sandbox backend is required per run; no runtime fallback`,
+        boundary: 'runtime',
+        runtime,
+      });
+      expect(matches[0].id).toBe('RT-015');
+    }
+  );
+
   it('passes schema, ID, provenance and safety validation', () => {
     expect(validateFindings(loaded)).toEqual([]);
   });
