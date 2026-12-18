@@ -579,7 +579,7 @@ When `AWF_AUTH_TYPE=github-oidc` with Copilot:
 :::caution[Agent routing is credential-triggered]
 Cloud OIDC configuration can initialize credentials in the sidecar, but the agent's OpenAI and Copilot base URLs/placeholders are currently configured only when the corresponding static OpenAI/Copilot credential is present. Treat Azure, GCP, and AWS OIDC support for OpenAI/Copilot as sidecar authentication capability rather than a complete keyless agent-routing path until OIDC-aware agent routing is implemented for those adapters.
 
-OpenAI native WIF (`isOpenAiOidcConfigured()`), Anthropic WIF (`shouldProxyAnthropic()` recognizes `AWF_AUTH_PROVIDER=anthropic`), and GCP WIF for Gemini and Vertex AI (`isGcpOidcConfigured()` in `gemini-credential-env.ts`/`vertex-credential-env.ts`, added in [PR #8888](https://github.com/github/gh-aw-firewall/pull/8888)) set agent base-URL/placeholder env vars from OIDC config alone, without a static key. Azure OIDC does not set OpenAI agent routing. GCP OIDC routing for **Copilot** specifically remains credential-triggered only; `buildCopilotCredentialEnv()` does not check `isGcpOidcConfigured()`.
+OpenAI native WIF (`isOpenAiOidcConfigured()`), Anthropic WIF (`shouldProxyAnthropic()` recognizes `AWF_AUTH_PROVIDER=anthropic`), Azure GitHub OIDC for Anthropic (`isAnthropicAzureOidcConfigured()` in `anthropic-credential-env.ts`, only with an explicit, non-first-party Anthropic target), and GCP WIF for Gemini and Vertex AI (`isGcpOidcConfigured()` in `gemini-credential-env.ts`/`vertex-credential-env.ts`, added in [PR #8888](https://github.com/github/gh-aw-firewall/pull/8888)) set agent base-URL/placeholder env vars from OIDC config alone, without a static key. Azure OIDC does not set OpenAI agent routing. GCP OIDC routing for **Copilot** specifically remains credential-triggered only; `buildCopilotCredentialEnv()` does not check `isGcpOidcConfigured()`.
 :::
 
 :::note[AWS OIDC + Copilot]
@@ -909,6 +909,7 @@ Adds `x-session-id` header automatically in BYOK mode unless already present.
 | OpenAI | Native WIF | — | ✅ | `openai.js`, `openai-oidc-token-provider.js` |
 | Anthropic | Static key | — | ✅ | `anthropic.js` |
 | Anthropic | WIF | — | ✅ | `anthropic.js`, `anthropic-oidc-token-provider.js` |
+| Anthropic | Azure GitHub OIDC (explicit gateway target) | — | ✅ | `anthropic-credential-env.ts`, `server.auth-matrix.test.js` |
 | Anthropic | Custom header | — | ✅ | `anthropic.js` |
 | Copilot | GitHub token | github.com | ✅ | `copilot.js`, `copilot-auth.js` |
 | Copilot | GitHub token | GHEC | ✅ | `copilot.js`, `copilot-auth.js` |

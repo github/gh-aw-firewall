@@ -556,9 +556,9 @@ The agent container receives **redacted placeholders** and proxy URLs:
 | Variable | Value | When set | Description |
 |----------|-------|----------|-------------|
 | `OPENAI_BASE_URL` | `http://172.30.0.30:10000` | Static OpenAI key, native OpenAI WIF, or Databricks OIDC with an explicit OpenAI upstream | Redirects OpenAI SDK to proxy |
-| `ANTHROPIC_BASE_URL` | `http://172.30.0.30:10001` | Static Anthropic key, Anthropic WIF, or Databricks OIDC with an explicit Anthropic upstream | Redirects Anthropic SDK to proxy |
-| `ANTHROPIC_AUTH_TOKEN` | `sk-ant-placeholder-key-for-credential-isolation` | Static Anthropic key, Anthropic WIF, or eligible Databricks OIDC | Non-secret placeholder accepted by Claude clients (real auth via `ANTHROPIC_BASE_URL`) |
-| `CLAUDE_CODE_API_KEY_HELPER` | `/usr/local/bin/get-claude-key.sh` | Static Anthropic key, Anthropic WIF, or eligible Databricks OIDC | Helper script for Claude Code CLI |
+| `ANTHROPIC_BASE_URL` | `http://172.30.0.30:10001` | Static Anthropic key, Anthropic WIF, Azure GitHub OIDC with an explicit `ANTHROPIC_API_TARGET` gateway, or Databricks OIDC with an explicit Anthropic upstream | Redirects Anthropic SDK to proxy |
+| `ANTHROPIC_AUTH_TOKEN` | `sk-ant-placeholder-key-for-credential-isolation` | Static Anthropic key, Anthropic WIF, eligible Azure GitHub OIDC, or eligible Databricks OIDC | Non-secret placeholder accepted by Claude clients (real auth via `ANTHROPIC_BASE_URL`) |
+| `CLAUDE_CODE_API_KEY_HELPER` | `/usr/local/bin/get-claude-key.sh` | Static Anthropic key, Anthropic WIF, eligible Azure GitHub OIDC, or eligible Databricks OIDC | Helper script for Claude Code CLI |
 | `COPILOT_API_URL` | `http://172.30.0.30:10002` | `COPILOT_GITHUB_TOKEN` or `COPILOT_PROVIDER_API_KEY` provided to host | Redirects Copilot CLI to sidecar |
 | `COPILOT_TOKEN` | `ghu_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` | `COPILOT_GITHUB_TOKEN` or `COPILOT_PROVIDER_API_KEY` provided to host | Placeholder token (real auth via API_URL) |
 | `COPILOT_GITHUB_TOKEN` | `ghu_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` | `COPILOT_GITHUB_TOKEN` provided to host | Placeholder token protected by one-shot-token (real token in sidecar) |
