@@ -792,7 +792,7 @@ The generated gateway configuration should contain only auth type/audience metad
 | Agent sees credential material | No real provider key | No Actions OIDC request token, minted JWT, or exchanged provider credential |
 | GitHub Actions requirement | API key in secrets | `permissions: id-token: write` |
 | Cloud provider setup | Generate API key | Configure trust policy/federation |
-| Supported providers | OpenAI, Anthropic, Copilot, Gemini, Vertex AI | Azure (OpenAI/Copilot), GCP (OpenAI/Copilot/Gemini/Vertex), Anthropic WIF, AWS Bedrock Runtime via OpenAI/Copilot adapters |
+| Supported providers | OpenAI, Anthropic, Copilot, Gemini, Vertex AI | Azure (OpenAI/Copilot; Anthropic via an explicit gateway target), GCP (OpenAI/Copilot/Gemini/Vertex), Anthropic WIF, AWS Bedrock Runtime via OpenAI/Copilot adapters |
 
 ### Configuration reference
 
