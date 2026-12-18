@@ -1,4 +1,12 @@
-import { HTTP_RECEIPT_SCHEMA, HttpReceiptSigner, verifySignedHttpReceipt } from './http-receipt';
+import {
+  BROWSER_RECEIPT_SCHEMA,
+  HTTP_RECEIPT_SCHEMA,
+  HttpReceiptSigner,
+  computeCanonicalJsonSha256,
+  computeHttpReceiptDigest,
+  verifySignedBrowserReceipt,
+  verifySignedHttpReceipt,
+} from './http-receipt';
 
 describe('HttpReceiptSigner', () => {
   it('signs and verifies awf-enclave-http-receipt-v1 receipts with an ephemeral Ed25519 keypair', () => {
@@ -44,5 +52,43 @@ describe('HttpReceiptSigner', () => {
     expect(verifySignedHttpReceipt({ ...receipt, path: '/admin' }, signerA.publicKeyPem)).toBe(false);
     expect(verifySignedHttpReceipt({ ...receipt, actionId: 'act-2' }, signerA.publicKeyPem)).toBe(false);
     expect(verifySignedHttpReceipt({ ...receipt, signature: 'invalid' }, signerA.publicKeyPem)).toBe(false);
+  });
+
+  it('signs and verifies awf-enclave-browser-receipt-v1 attestations and detects tampering', () => {
+    const signerA = new HttpReceiptSigner();
+    const signerB = new HttpReceiptSigner();
+    const httpReceipt = signerA.sign({
+      image: 'ghcr.io/example/app@sha256:' + 'a'.repeat(64),
+      method: 'GET',
+      path: '/spa',
+      status: 200,
+      requestSha256: '1'.repeat(64),
+      responseSha256: '2'.repeat(64),
+      runId: 'run-1',
+      actionId: 'act-1',
+    });
+    const digest = computeHttpReceiptDigest(httpReceipt);
+    expect(digest).toMatch(/^[a-f0-9]{64}$/);
+    expect(computeCanonicalJsonSha256({ b: 2, a: 1 })).toBe(computeCanonicalJsonSha256({ a: 1, b: 2 }));
+
+    const browserReceipt = signerA.signBrowserReceipt({
+      image: 'ghcr.io/example/browser@sha256:' + 'b'.repeat(64),
+      steps_sha256: computeCanonicalJsonSha256([{ action: 'goto', path: '/spa' }]),
+      final_path: '/spa',
+      dialog_count: 1,
+      dom_sha256: 'c'.repeat(64),
+      http_receipt_digests: [digest],
+      run_id: 'run-1',
+      action_id: 'act-1',
+    });
+
+    expect(browserReceipt.schema).toBe(BROWSER_RECEIPT_SCHEMA);
+    expect(browserReceipt.algorithm).toBe('ed25519');
+    expect(browserReceipt.key_id).toBe(signerA.keyId);
+    expect(verifySignedBrowserReceipt(browserReceipt, signerA.publicKeyPem)).toBe(true);
+    expect(verifySignedBrowserReceipt(browserReceipt, signerB.publicKeyPem)).toBe(false);
+    expect(verifySignedBrowserReceipt({ ...browserReceipt, dialog_count: 0 }, signerA.publicKeyPem)).toBe(false);
+    expect(verifySignedBrowserReceipt({ ...browserReceipt, final_path: '/other' }, signerA.publicKeyPem)).toBe(false);
+    expect(verifySignedBrowserReceipt({ ...browserReceipt, http_receipt_digests: [] }, signerA.publicKeyPem)).toBe(false);
   });
 });

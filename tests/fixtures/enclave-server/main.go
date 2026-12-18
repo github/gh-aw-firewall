@@ -56,6 +56,25 @@ func main() {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write(body)
 	})
+	http.HandleFunc("/spa", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("q")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, "<!doctype html><html><head><title>SPA Fixture</title></head><body><form id=\"search\"><input id=\"q\" value=\"%s\"><button type=\"submit\">Go</button></form><div id=\"results\">%s</div></body></html>", q, q)
+	})
+	http.HandleFunc("/api/search", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("q")
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, "{\"query\":%q,\"items\":[\"alpha\",\"beta\"]}", q)
+	})
+	http.HandleFunc("/large", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte("<!doctype html><html><head><title>Large DOM</title></head><body>\x07"))
+		chunk := []byte("<div class=\"row\">0123456789abcdef0123456789abcdef0123456789abcdef</div>")
+		for i := 0; i < 1600; i++ {
+			_, _ = w.Write(chunk)
+		}
+		_, _ = w.Write([]byte("</body></html>"))
+	})
 	http.HandleFunc("/isolation", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, isolation())
 	})

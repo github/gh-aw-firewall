@@ -4,7 +4,12 @@ import * as http from 'http';
 import type { AddressInfo } from 'net';
 import type { Duplex } from 'stream';
 import type { EnclaveBrowserExecutorConfig, EnclaveServerExecutorConfig } from '../types/enclave-options';
-import { HttpReceiptSigner, type SignedHttpReceipt } from './http-receipt';
+import {
+  HttpReceiptSigner,
+  type SignBrowserReceiptInput,
+  type SignedBrowserReceipt,
+  type SignedHttpReceipt,
+} from './http-receipt';
 import type { ServerHttpConnectResult } from './server-http';
 
 const MAX_TARGET_BYTES = 8192;
@@ -284,6 +289,20 @@ export class BrowserForwardProxy {
 
   get keyId(): string | undefined {
     return this.signer?.keyId;
+  }
+
+  get runId(): string {
+    return this.options.runId;
+  }
+
+  signBrowserReceipt(
+    input: Omit<SignBrowserReceiptInput, 'image' | 'run_id'>,
+  ): SignedBrowserReceipt | undefined {
+    return this.signer?.signBrowserReceipt({
+      ...input,
+      image: this.options.browser.image,
+      run_id: this.options.runId,
+    });
   }
 
   setActiveActionId(actionId: string | undefined): void {

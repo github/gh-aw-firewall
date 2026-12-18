@@ -9,7 +9,11 @@ const { CloudHypervisorApiClient } = require('../../dist/cloud-hypervisor/api-cl
 const {
   CLOUD_HYPERVISOR_RUN_ROOT,
 } = require('../../dist/cloud-hypervisor/manager-types');
-const { verifySignedHttpReceipt } = require('../../dist/enclave/http-receipt');
+const {
+  verifySignedBrowserReceipt,
+  verifySignedHttpReceipt,
+} = require('../../dist/enclave/http-receipt');
+const { createBrowserHandlers } = require('../../containers/enclave/mcp-server/server-browser');
 const { generateEnclaveRunId, resolveEnclavePaths } = require('../../dist/enclave/paths');
 const { startServerEnclave, stopServerEnclave } = require('../../dist/enclave/server-lifecycle');
 const { normalizeEnclavesConfig } = require('../../dist/parsers/enclave-parser');
@@ -179,6 +183,85 @@ test('paired server + browser enclaves isolate in separate KVM VMs behind the re
     assert.ok(auditText.includes('/echo'));
     assert.ok(!auditText.includes(secretSentinel), 'redacted header sentinel leaked into audit log');
     assert.ok(auditText.includes('[REDACTED]'));
+
+    // Verify declarative enclave_browser_run MCP tool end-to-end:
+    // SPA navigation, DOM XSS alert() capture, blocked non-target URLs,
+    // oversized DOM truncation, signed HTTP + browser receipts, and replay.
+    const browserHandlers = createBrowserHandlers(browserSocket);
+    try {
+      const reproSteps = [
+        { action: 'goto', path: '/spa?q=initial' },
+        { action: 'fill', selector: '#q', value: "<script>alert('dom-xss-13442')</script>" },
+        { action: 'submit', selector: '#search' },
+        { action: 'assert_dialog', type: 'alert', message_contains: 'dom-xss-13442', min_count: 1 },
+        { action: 'assert_dom', text_contains: 'alpha' },
+        { action: 'snapshot', max_bytes: 8192 },
+      ];
+      const run1 = await browserHandlers.enclave_browser_run.handle({ steps: reproSteps });
+      assert.notEqual(run1.isError, true);
+      const data1 = run1.structuredContent;
+      assert.equal(data1.status, 'ok');
+      assert.equal(data1.untrusted_browser_observation.trust, 'untrusted-browser-vm');
+      assert.equal(data1.untrusted_browser_observation.title, 'SPA Fixture');
+      assert.equal(data1.untrusted_browser_observation.dialogs.length, 1);
+      assert.equal(data1.untrusted_browser_observation.dialogs[0].message, 'dom-xss-13442');
+      assert.equal(data1.http_receipts.length, 2);
+      for (const httpReceipt of data1.http_receipts) {
+        assert.equal(httpReceipt.actionId, data1.action_id);
+        assert.equal(verifySignedHttpReceipt(httpReceipt, publicKeyPem), true);
+      }
+      assert.equal(data1.browser_receipt.schema, 'awf-enclave-browser-receipt-v1');
+      assert.equal(data1.browser_receipt.image, browserImage);
+      assert.equal(data1.browser_receipt.dialog_count, 1);
+      assert.equal(data1.browser_receipt.http_receipt_digests.length, 2);
+      assert.equal(verifySignedBrowserReceipt(data1.browser_receipt, publicKeyPem), true);
+      assert.equal(
+        verifySignedBrowserReceipt({ ...data1.browser_receipt, dialog_count: 99 }, publicKeyPem),
+        false,
+      );
+
+      // Deterministic replay of the exact same step list yields identical digests and dialog counts.
+      const run2 = await browserHandlers.enclave_browser_run.handle({ steps: reproSteps });
+      assert.notEqual(run2.isError, true);
+      const data2 = run2.structuredContent;
+      assert.equal(data2.browser_receipt.steps_sha256, data1.browser_receipt.steps_sha256);
+      assert.equal(data2.browser_receipt.dom_sha256, data1.browser_receipt.dom_sha256);
+      assert.deepEqual(data2.untrusted_browser_observation.dialogs, data1.untrusted_browser_observation.dialogs);
+      assert.equal(verifySignedBrowserReceipt(data2.browser_receipt, publicKeyPem), true);
+
+      // Non-target URLs and forbidden schemes are rejected before reaching the Browser VM.
+      const requestsBeforeBlocked = data2.proxy_summary.totalRequests;
+      for (const badPath of [
+        'https://evil.example/',
+        'http://127.0.0.1:8080/spa',
+        '//evil.example/spa',
+        'file:///etc/passwd',
+        'chrome://settings',
+        'javascript:alert(1)',
+      ]) {
+        const rejected = await browserHandlers.enclave_browser_run.handle({
+          steps: [{ action: 'goto', path: badPath }],
+        });
+        assert.equal(rejected.isError, true);
+        assert.equal(rejected.structuredContent.reason, 'invalid_request');
+      }
+
+      // Oversized DOM snapshot is truncated and control characters are stripped.
+      const largeRun = await browserHandlers.enclave_browser_run.handle({
+        steps: [
+          { action: 'goto', path: '/large' },
+          { action: 'snapshot', max_bytes: 4096 },
+        ],
+      });
+      assert.notEqual(largeRun.isError, true);
+      const largeObs = largeRun.structuredContent.untrusted_browser_observation;
+      assert.equal(largeObs.dom_truncated, true);
+      assert.ok(Buffer.byteLength(largeObs.dom_snapshot, 'utf8') <= 4096);
+      assert.ok(!largeObs.dom_snapshot.includes('\x07'), 'control characters must be stripped');
+      assert.equal(largeRun.structuredContent.proxy_summary.totalRequests, requestsBeforeBlocked + 1);
+    } finally {
+      browserHandlers.enclave_browser_run.close();
+    }
   } finally {
     await stopServerEnclave(config);
     assert.deepEqual(fs.globSync(join(CLOUD_HYPERVISOR_RUN_ROOT, '**/api.socket')), []);

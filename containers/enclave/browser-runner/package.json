@@ -1,0 +1,13 @@
+{
+  "name": "@github/awf-enclave-browser-runner",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Bounded Playwright/Chromium loopback HTTP runner for Cloud Hypervisor browser enclaves",
+  "main": "runner.js",
+  "scripts": {
+    "start": "node runner.js"
+  },
+  "dependencies": {
+    "playwright-core": "1.52.0"
+  }
+}

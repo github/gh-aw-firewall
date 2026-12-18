@@ -18,6 +18,18 @@ import (
 	"time"
 )
 
+type declarativeStep struct {
+	Action          string `json:"action"`
+	Path            string `json:"path,omitempty"`
+	Selector        string `json:"selector,omitempty"`
+	Value           string `json:"value,omitempty"`
+	Type            string `json:"type,omitempty"`
+	MessageContains string `json:"message_contains,omitempty"`
+	MinCount        *int   `json:"min_count,omitempty"`
+	TextContains    string `json:"text_contains,omitempty"`
+	MaxBytes        int    `json:"max_bytes,omitempty"`
+}
+
 type actionRequest struct {
 	Action  string            `json:"action"`
 	URL     string            `json:"url,omitempty"`
@@ -25,6 +37,7 @@ type actionRequest struct {
 	Headers map[string]string `json:"headers,omitempty"`
 	Body    string            `json:"body,omitempty"`
 	Target  string            `json:"target,omitempty"`
+	Steps   []declarativeStep `json:"steps,omitempty"`
 }
 
 func checkIsolation() string {
@@ -141,6 +154,149 @@ func doConnectProbe(target string) map[string]any {
 	return map[string]any{"statusLine": strings.TrimSpace(line)}
 }
 
+func extractTitle(html string) string {
+	start := strings.Index(html, "<title>")
+	end := strings.Index(html, "</title>")
+	if start >= 0 && end > start+7 {
+		return html[start+7 : end]
+	}
+	return ""
+}
+
+func extractAlertMessage(text string) (string, bool) {
+	idx := strings.Index(text, "alert('")
+	if idx < 0 {
+		return "", false
+	}
+	rest := text[idx+len("alert('"):]
+	end := strings.Index(rest, "')")
+	if end < 0 {
+		return "", false
+	}
+	return rest[:end], true
+}
+
+func doDeclarativeRun(steps []declarativeStep) map[string]any {
+	origin := os.Getenv("AWF_BROWSER_TARGET_ORIGIN")
+	if origin == "" {
+		origin = "http://127.0.0.1:8080"
+	}
+	currentPath := ""
+	title := ""
+	dom := ""
+	filledValue := ""
+	dialogs := []map[string]any{}
+	assertions := []map[string]any{}
+	stepResults := []map[string]any{}
+	runError := ""
+
+	for i, step := range steps {
+		switch step.Action {
+		case "goto":
+			res := doProxyFetch(actionRequest{Action: "fetch", Method: "GET", URL: origin + step.Path})
+			if errMsg, hasErr := res["error"].(string); hasErr {
+				runError = errMsg
+				stepResults = append(stepResults, map[string]any{"index": i, "action": step.Action, "ok": false, "error": errMsg})
+				break
+			}
+			currentPath = step.Path
+			body, _ := res["body"].(string)
+			dom = body
+			title = extractTitle(body)
+			if msg, ok := extractAlertMessage(body); ok {
+				dialogs = append(dialogs, map[string]any{"type": "alert", "message": msg, "url": currentPath})
+			}
+			stepResults = append(stepResults, map[string]any{"index": i, "action": step.Action, "ok": true})
+		case "fill":
+			filledValue = step.Value
+			stepResults = append(stepResults, map[string]any{"index": i, "action": step.Action, "ok": true})
+		case "click", "submit":
+			searchPath := "/api/search?q=" + url.QueryEscape(filledValue)
+			res := doProxyFetch(actionRequest{Action: "fetch", Method: "GET", URL: origin + searchPath})
+			if body, ok := res["body"].(string); ok {
+				dom = dom + "\n" + body
+			}
+			if msg, ok := extractAlertMessage(filledValue); ok {
+				dialogs = append(dialogs, map[string]any{"type": "alert", "message": msg, "url": currentPath})
+			}
+			stepResults = append(stepResults, map[string]any{"index": i, "action": step.Action, "ok": true})
+		case "wait_for", "snapshot":
+			stepResults = append(stepResults, map[string]any{"index": i, "action": step.Action, "ok": true})
+		case "assert_dialog":
+			minCount := 1
+			if step.MinCount != nil {
+				minCount = *step.MinCount
+			}
+			matched := 0
+			for _, d := range dialogs {
+				if step.Type != "" && d["type"] != step.Type {
+					continue
+				}
+				if step.MessageContains != "" && !strings.Contains(fmt.Sprint(d["message"]), step.MessageContains) {
+					continue
+				}
+				matched++
+			}
+			passed := matched >= minCount
+			assertions = append(assertions, map[string]any{
+				"step_index": i,
+				"action":     "assert_dialog",
+				"passed":     passed,
+				"detail":     fmt.Sprintf("matched %d dialog(s)", matched),
+			})
+			if !passed {
+				runError = "dialog assertion failed"
+				stepResults = append(stepResults, map[string]any{"index": i, "action": step.Action, "ok": false, "error": runError})
+				break
+			}
+			stepResults = append(stepResults, map[string]any{"index": i, "action": step.Action, "ok": true})
+		case "assert_dom":
+			passed := step.TextContains == "" || strings.Contains(dom, step.TextContains)
+			assertions = append(assertions, map[string]any{
+				"step_index": i,
+				"action":     "assert_dom",
+				"passed":     passed,
+				"detail":     "dom assertion evaluated",
+			})
+			if !passed {
+				runError = "dom assertion failed"
+				stepResults = append(stepResults, map[string]any{"index": i, "action": step.Action, "ok": false, "error": runError})
+				break
+			}
+			stepResults = append(stepResults, map[string]any{"index": i, "action": step.Action, "ok": true})
+		default:
+			runError = "unsupported step: " + step.Action
+			stepResults = append(stepResults, map[string]any{"index": i, "action": step.Action, "ok": false, "error": runError})
+		}
+		if runError != "" {
+			break
+		}
+	}
+
+	status := "ok"
+	if runError != "" {
+		status = "error"
+	}
+	out := map[string]any{
+		"status": status,
+		"observation": map[string]any{
+			"path":           currentPath,
+			"title":          title,
+			"dom_snapshot":   dom,
+			"dom_truncated":  false,
+			"dialogs":        dialogs,
+			"console_errors": []string{},
+			"page_errors":    []string{},
+			"assertions":     assertions,
+			"step_results":   stepResults,
+		},
+	}
+	if runError != "" {
+		out["error"] = runError
+	}
+	return out
+}
+
 func main() {
 	http.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -159,6 +315,8 @@ func main() {
 			result = doProxyFetch(req)
 		case "connect":
 			result = doConnectProbe(req.Target)
+		case "run":
+			result = doDeclarativeRun(req.Steps)
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 			return

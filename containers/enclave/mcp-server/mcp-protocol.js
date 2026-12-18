@@ -7,6 +7,9 @@ const {
 } = require('../../bounded-execution/finite-disclosure');
 const { TOOL_CALL_CAP_MESSAGE } = require('./tool-call-budget');
 const { serverTool, MAX_TRANSPORT_BYTES } = require('./server-http');
+const { BROWSER_TOOL_NAMES, browserTools } = require('./server-browser');
+
+const BROWSER_TOOL_NAME_SET = new Set(BROWSER_TOOL_NAMES);
 
 const MCP_PROTOCOL_VERSION = '2025-11-25';
 
@@ -134,6 +137,7 @@ const TOOLS_BY_NAME = Object.freeze({
   [TOOL_NAME]: TOOL,
   [AGENT_TOOL_NAME]: AGENT_TOOL,
   [serverTool.name]: serverTool,
+  ...Object.fromEntries(browserTools.map((tool) => [tool.name, tool])),
 });
 
 /** Byte bound applied to a tool's single free-form payload argument. */
@@ -147,6 +151,7 @@ const TOOL_EXECUTOR_KINDS = Object.freeze({
   [TOOL_NAME]: 'script',
   [AGENT_TOOL_NAME]: 'agent',
   [serverTool.name]: 'server',
+  ...Object.fromEntries(BROWSER_TOOL_NAMES.map((name) => [name, 'browser'])),
 });
 
 const TOOLS_LIST_RESULT = Object.freeze({ tools: Object.freeze([TOOL]) });
@@ -306,6 +311,14 @@ async function dispatchJsonRpc(message, deps) {
         const receipt = result.structuredContent?.receipt;
         if (!result.isError && receipt) {
           deps.diagnosticAudit?.lifecycle('server-http-receipt', receipt);
+        }
+        return rpcResult(message.id, result);
+      }
+      if (BROWSER_TOOL_NAME_SET.has(name)) {
+        const result = await handlers[name].handle(request, deps.signal);
+        const browserReceipt = result.structuredContent?.browser_receipt;
+        if (!result.isError && browserReceipt) {
+          deps.diagnosticAudit?.lifecycle('browser-receipt', browserReceipt);
         }
         return rpcResult(message.id, result);
       }
