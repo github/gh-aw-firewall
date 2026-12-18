@@ -320,6 +320,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | RT-012 | runtime | Claude apiKeyHelper exits 127 in chroot when the config keeps a host-only helper path | needs-evidence | [`findings/runtime/RT-012.json`](./findings/runtime/RT-012.json) |
 | RT-013 | runtime | Self-hosted Cloud Hypervisor run stops at host preflight instead of falling back to Docker | needs-evidence | [`findings/runtime/RT-013.json`](./findings/runtime/RT-013.json) |
 | RT-014 | runtime | Cloud Hypervisor server enclave startup failure crashes AWF with an unhandled vsock stream error | fixed | [`findings/runtime/RT-014.json`](./findings/runtime/RT-014.json) |
+| RT-015 | runtime | Enclave backend differs from the primary sandbox backend; a default HTTP server enclave rejects a Docker primary | workaround | [`findings/runtime/RT-015.json`](./findings/runtime/RT-015.json) |
 | NET-001 | network | Squid denies a request because the domain is not in the allowlist | workaround | [`findings/network/NET-001.json`](./findings/network/NET-001.json) |
 | NET-002 | network | DNS resolution fails because the resolver is not in the trusted DNS server list | workaround | [`findings/network/NET-002.json`](./findings/network/NET-002.json) |
 | NET-003 | network | Custom provider upstream port is lost or rejected by Squid | fixed | [`findings/network/NET-003.json`](./findings/network/NET-003.json) |
@@ -448,6 +449,9 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | /dev/net/tun must be a character device | RT-013 | runtime | needs-evidence |
 | Node prints 'Unhandled error event' with 'Error: Server vsock transport failed' right after 'Starting HTTP server enclave...' | RT-014 | runtime | fixed |
 | AWF exits abruptly during Cloud Hypervisor server enclave startup and the original startup or healthcheck error is not reported | RT-014 | runtime | fixed |
+| Enclave server backend "cloud-hypervisor" differs from primary backend "docker"; one sandbox backend is required per run; no runtime fallback | RT-015 | runtime | workaround |
+| Enclave <kind> backend "<runtime>" differs from primary backend "<backend>"; one sandbox backend is required per run; no runtime fallback | RT-015 | runtime | workaround |
+| Cloud Hypervisor primary-agent execution with enclaves is reserved until the real end-to-end isolation acceptance completes; no runtime fallback is permitted | RT-015 | runtime | workaround |
 | TCP_DENIED | NET-001 | network | workaround |
 | 403 Forbidden returned by the proxy for an outbound request | NET-001 | network | workaround |
 | curl: (56) Received HTTP code 403 from proxy after CONNECT | NET-001 | network | workaround |
