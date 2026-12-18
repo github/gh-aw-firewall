@@ -87,12 +87,36 @@ steps:
       exec "${NODE_BIN}" "${WORKSPACE_PATH}/dist/cli.js" "\$@"
       EOF
       sudo chmod +x /usr/local/bin/awf
+  - name: Set up Docker Buildx
+    id: chroot-builder
+    uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
   - name: Build local containers
-    run: |
-      echo "=== Building local containers ==="
-      docker build -t ghcr.io/github/gh-aw-firewall/squid:latest containers/squid/
-      docker build -t ghcr.io/github/gh-aw-firewall/agent:latest containers/agent/
+    # Use the action's cache runtime without exporting its token to later PR steps.
+    uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+    env:
+      # Only manual main runs refresh package layers and write caches; PRs only read.
+      EXPORT_BUILD_CACHE: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    with:
+      script: |
+        for (const image of ['squid', 'agent']) {
+          const cache = `type=gha,version=2,scope=smoke-chroot-${image}`;
+          const args = ['buildx', 'build', '--load', '--progress=plain', '--cache-from', cache];
+          if (process.env.EXPORT_BUILD_CACHE === 'true') {
+            args.push('--no-cache', '--cache-to', `${cache},mode=max,ignore-error=true`);
+          }
+          if (image === 'agent') {
+            args.push('--build-arg', `USER_UID=${process.getuid()}`, '--build-arg', `USER_GID=${process.getgid()}`);
+          }
+          const started = Date.now();
+          try {
+            await exec.exec('docker', [...args, '-t', `ghcr.io/github/gh-aw-firewall/${image}:latest`, `containers/${image}/`]);
+          } finally {
+            await core.summary.addRaw(`- ${image} build: ${Math.round((Date.now() - started) / 1000)}s`, true).write();
+          }
+        }
   - name: Run chroot version tests
+    env:
+      BUILDX_BUILDER: ${{ steps.chroot-builder.outputs.name }}
     run: |
       echo "=== Running chroot version tests ==="
 
