@@ -53,14 +53,7 @@ describe('log-streamer', () => {
       };
       const formatter = new LogFormatter({ format: 'raw' });
 
-      // Create a mock readable stream
-      const mockStdout = new Readable({
-        read() {
-          this.push('log line 1\n');
-          this.push('log line 2\n');
-          this.push(null);
-        },
-      });
+      const mockStdout = Readable.from(['log li', 'ne 1\nlog ', 'line 2\n']);
 
       const mockProcess = {
         stdout: mockStdout,
@@ -82,8 +75,10 @@ describe('log-streamer', () => {
         { reject: false }
       );
 
-      // Verify output was written
-      expect(stdoutWriteSpy).toHaveBeenCalled();
+      expect(stdoutWriteSpy.mock.calls.map(([line]) => line)).toEqual([
+        'log line 1\n',
+        'log line 2\n',
+      ]);
     });
 
     it('should use tail -f for following logs from container', async () => {
