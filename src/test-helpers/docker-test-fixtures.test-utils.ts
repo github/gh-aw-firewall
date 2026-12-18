@@ -93,48 +93,29 @@ export const mockNetworkConfig = {
  * @returns An object with a `getDir()` accessor for the current temp dir path.
  */
 export function useCleanupTestDir(
-  resetMocks: () => void = () => jest.clearAllMocks()
+  resetMocks?: () => void
 ): { getDir: () => string } {
-  let testDir: string | undefined;
-
-  beforeEach(() => {
-    testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-'));
-    resetMocks();
-  });
-
-  afterEach(() => {
-    /* istanbul ignore else */
-    if (testDir) {
-      fs.rmSync(testDir, { recursive: true, force: true });
-    }
-  });
-
-  return {
-    getDir: () => {
-      /* istanbul ignore next */
-      if (!testDir) {
-        throw new Error('Cleanup test directory is not initialized');
-      }
-      return testDir;
-    },
-  };
+  return useTempDir('awf-', resetMocks);
 }
 
 /**
  * General-purpose temporary directory lifecycle for unit tests.
  *
- * Creates a fresh temp dir (with the given prefix) before each test, calls
- * `jest.clearAllMocks()`, and removes the directory after each test.
+ * Creates a fresh temp dir before each test and removes it after each test.
  *
  * @param prefix - Directory name prefix passed to `fs.mkdtempSync`. Defaults to `'awf-test-'`.
+ * @param resetMocks - Called after creation. Defaults to clearing mocks; pass null to leave them intact.
  * @returns An object with a `getDir()` accessor for the current temp dir path.
  */
-export function useTempDir(prefix = 'awf-test-'): { getDir: () => string } {
+export function useTempDir(
+  prefix = 'awf-test-',
+  resetMocks: (() => void) | null = () => jest.clearAllMocks()
+): { getDir: () => string } {
   let testDir: string | undefined;
 
   beforeEach(() => {
     testDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-    jest.clearAllMocks();
+    resetMocks?.();
   });
 
   afterEach(() => {

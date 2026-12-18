@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import * as os from 'os';
 import execa from 'execa';
+import { useTempDir } from './test-helpers/docker-test-fixtures.test-utils';
 import { generateSessionCa, initSslDb, isOpenSslAvailable, cleanupSslKeyMaterial, unmountSslTmpfs } from './ssl-bump';
 
 // Mock execa for testing OpenSSL operations
@@ -51,14 +51,11 @@ beforeEach(() => {
 
 describe('SSL Bump', () => {
   describe('generateSessionCa', () => {
+    const { getDir } = useTempDir('ssl-bump-test-', null);
     let tempDir: string;
 
     beforeEach(() => {
-      tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ssl-bump-test-'));
-    });
-
-    afterEach(() => {
-      fs.rmSync(tempDir, { recursive: true, force: true });
+      tempDir = getDir();
     });
 
     it('should create ssl directory and CA files', async () => {
@@ -143,14 +140,11 @@ describe('SSL Bump', () => {
   });
 
   describe('initSslDb', () => {
+    const { getDir } = useTempDir('ssl-db-test-', null);
     let tempDir: string;
 
     beforeEach(() => {
-      tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ssl-db-test-'));
-    });
-
-    afterEach(() => {
-      fs.rmSync(tempDir, { recursive: true, force: true });
+      tempDir = getDir();
     });
 
     it('should create ssl_db directory structure', async () => {
@@ -279,14 +273,11 @@ describe('SSL Bump', () => {
   });
 
   describe('cleanupSslKeyMaterial', () => {
+    const { getDir } = useTempDir('ssl-cleanup-test-', null);
     let tempDir: string;
 
     beforeEach(() => {
-      tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ssl-cleanup-test-'));
-    });
-
-    afterEach(() => {
-      fs.rmSync(tempDir, { recursive: true, force: true });
+      tempDir = getDir();
     });
 
     it('should wipe all SSL files', () => {

@@ -1,6 +1,6 @@
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
+import { useTempDir } from './test-helpers/docker-test-fixtures.test-utils';
 import { loadAwfFileConfig } from './config-file';
 import { mapAwfFileConfigToCliOptions } from './config-mapper';
 import { normalizeClaudeHostedWebPolicy } from './claude-hosted-web-policy';
@@ -68,15 +68,7 @@ describe('apiProxy.hostedWeb.claude schema', () => {
 });
 
 describe('apiProxy.hostedWeb.claude config loading', () => {
-  let testDir: string;
-
-  beforeEach(() => {
-    testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-hosted-web-test-'));
-  });
-
-  afterEach(() => {
-    fs.rmSync(testDir, { recursive: true, force: true });
-  });
+  const { getDir } = useTempDir('awf-hosted-web-test-', null);
 
   const YAML_CONFIG = [
     'apiProxy:',
@@ -91,9 +83,9 @@ describe('apiProxy.hostedWeb.claude config loading', () => {
   ].join('\n');
 
   it('loads identically from a JSON file, a YAML file, JSON stdin, and YAML stdin', () => {
-    const jsonPath = path.join(testDir, 'awf.json');
+    const jsonPath = path.join(getDir(), 'awf.json');
     fs.writeFileSync(jsonPath, JSON.stringify(ALLOW_CONFIG));
-    const yamlPath = path.join(testDir, 'awf.yaml');
+    const yamlPath = path.join(getDir(), 'awf.yaml');
     fs.writeFileSync(yamlPath, YAML_CONFIG);
 
     const loaded = [

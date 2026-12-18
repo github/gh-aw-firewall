@@ -1,5 +1,5 @@
 import * as fs from 'fs';
-import * as os from 'os';
+import { useTempDir } from '../../src/test-helpers/docker-test-fixtures.test-utils';
 import * as path from 'path';
 import { execFileSync, spawnSync } from 'child_process';
 import * as yaml from 'js-yaml';
@@ -46,11 +46,11 @@ function portableProxySetup(filename: string): string {
 }
 
 describe('portable Cloud Hypervisor acceptance fixtures (not KVM evidence)', () => {
+  const { getDir } = useTempDir('awf-ch-fixture-', null);
   let directory: string;
   beforeEach(() => {
-    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-ch-fixture-'));
+    directory = getDir();
   });
-  afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
 
   function runFixture(harness: string, mode: string, version: string, command = false) {
     const binary = `${directory}/${harness}`;

@@ -1,16 +1,16 @@
 import * as fs from 'fs';
-import * as os from 'os';
+import { useTempDir } from '../../src/test-helpers/docker-test-fixtures.test-utils';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
 
 const script = path.join(__dirname, 'enclave-installer-node.sh');
 
 describe('trusted enclave installer Node bootstrap', () => {
+  const { getDir } = useTempDir('awf-installer-node-', null);
   let temp: string;
   beforeEach(() => {
-    temp = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-installer-node-'));
+    temp = getDir();
   });
-  afterEach(() => fs.rmSync(temp, { recursive: true, force: true }));
 
   function shell(body: string, args: string[] = [], env: NodeJS.ProcessEnv = {}) {
     return spawnSync('/bin/bash', ['-c', 'source "$1"; shift; allow_nodesource=false; ' + body, 'test', script, ...args], {

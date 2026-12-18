@@ -1,6 +1,6 @@
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
+import { useTempDir } from '../test-helpers/docker-test-fixtures.test-utils';
 import type { WrapperConfig } from '../types';
 import { normalizeEnclavesConfig } from '../parsers/enclave-parser';
 import { PRIVATE_REPOSITORY_SEED_MAP_VERSION } from '../bounded-execution';
@@ -9,14 +9,12 @@ import { deriveHostExecutorRunState } from './host-executor-run-state';
 import { deriveEnclaveSeedId, resolveEnclavePaths } from './paths';
 
 describe('trusted host run authority', () => {
-  let directory: string;
+  const { getDir } = useTempDir('host-run-authority-', null);
   const runId = 'a'.repeat(32);
   const repository = { repo: 'octo/private', sensitivity: 'internal' as const };
 
-  beforeEach(() => { directory = fs.mkdtempSync(path.join(os.tmpdir(), 'host-run-authority-')); });
-  afterEach(() => { fs.rmSync(directory, { recursive: true, force: true }); });
-
   function setup(dynamic: boolean, script: boolean) {
+    const directory = getDir();
     const config = {
       workDir: directory,
       enableApiProxy: true,
@@ -75,7 +73,7 @@ describe('trusted host run authority', () => {
         expect.objectContaining({ entryId: 'agent', staticSeedIds: [seedId], dynamicAgents: false }),
       ]));
     fs.rmSync(path.join(paths.seedsDir, seedId), { recursive: true });
-    fs.symlinkSync(directory, path.join(paths.seedsDir, seedId));
+    fs.symlinkSync(getDir(), path.join(paths.seedsDir, seedId));
     expect(() => deriveHostExecutorRunState(config, paths)).toThrow(/real directories/);
   });
 });

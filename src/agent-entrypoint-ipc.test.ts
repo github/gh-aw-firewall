@@ -1,19 +1,16 @@
 import { spawnSync } from 'child_process';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import * as net from 'net';
+import { useTempDir } from './test-helpers/docker-test-fixtures.test-utils';
 
 describe('agent entrypoint host runtime IPC check', () => {
   const entrypoint = path.resolve(__dirname, '../containers/agent/entrypoint.sh');
+  const { getDir } = useTempDir('awf-ipc-', null);
   let directory: string;
 
   beforeEach(() => {
-    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-ipc-'));
-  });
-
-  afterEach(() => {
-    fs.rmSync(directory, { recursive: true, force: true });
+    directory = getDir();
   });
 
   function check(prefix = '') {

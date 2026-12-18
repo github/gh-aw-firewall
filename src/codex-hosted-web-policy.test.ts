@@ -1,5 +1,5 @@
 import * as fs from 'fs';
-import * as os from 'os';
+import { useTempDir } from './test-helpers/docker-test-fixtures.test-utils';
 import * as path from 'path';
 import { loadAwfFileConfig } from './config-file';
 import { mapAwfFileConfigToCliOptions } from './config-mapper';
@@ -47,12 +47,7 @@ describe('apiProxy.hostedWeb.codex schema', () => {
 });
 
 describe('apiProxy.hostedWeb.codex config loading', () => {
-  let dir: string;
-
-  beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-codex-hosted-web-'));
-  });
-  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { getDir } = useTempDir('awf-codex-hosted-web-', null);
 
   it('loads and maps identically from JSON/YAML files and stdin', () => {
     const yaml = [
@@ -60,6 +55,7 @@ describe('apiProxy.hostedWeb.codex config loading', () => {
       '      allowedDomains:', '        - docs.github.com', '        - nodejs.org',
       '      maxUses: 5', '',
     ].join('\n');
+    const dir = getDir();
     const jsonPath = path.join(dir, 'awf.json');
     const yamlPath = path.join(dir, 'awf.yaml');
     fs.writeFileSync(jsonPath, JSON.stringify(CONFIG));

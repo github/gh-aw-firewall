@@ -4,8 +4,8 @@
  */
 
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
+import { useTempDir } from '../../test-helpers/docker-test-fixtures.test-utils';
 import {
   shouldUseDockerHostStaging,
   stageHostFile,
@@ -14,14 +14,11 @@ import {
 } from './docker-host-staging';
 import { makeAgentVolumeConfig } from './agent-volumes.test-utils';
 
+const { getDir } = useTempDir('awf-dhs-test-', null);
 let tmpDir: string;
 
 beforeEach(() => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-dhs-test-'));
-});
-
-afterEach(() => {
-  fs.rmSync(tmpDir, { recursive: true, force: true });
+  tmpDir = getDir();
 });
 
 describe('shouldUseDockerHostStaging', () => {

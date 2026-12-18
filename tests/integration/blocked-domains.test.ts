@@ -10,12 +10,9 @@
 
 /// <reference path="../jest-custom-matchers.d.ts" />
 
-import { describe, test, expect, beforeAll, afterAll, beforeEach, afterEach } from '@jest/globals';
+import { describe, test, expect, beforeAll, afterAll } from '@jest/globals';
 import { createRunner, AwfRunner } from '../fixtures/awf-runner';
 import { cleanup } from '../fixtures/cleanup';
-import * as fs from 'fs';
-import * as path from 'path';
-import * as os from 'os';
 
 describe('Blocked Domains Functionality', () => {
   let runner: AwfRunner;
@@ -107,7 +104,6 @@ describe('Blocked Domains Functionality', () => {
 
 describe('Domain Allowlist Edge Cases', () => {
   let runner: AwfRunner;
-  let testDir: string;
 
   beforeAll(async () => {
     await cleanup(false);
@@ -116,16 +112,6 @@ describe('Domain Allowlist Edge Cases', () => {
 
   afterAll(async () => {
     await cleanup(false);
-  });
-
-  beforeEach(() => {
-    testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-blocked-test-'));
-  });
-
-  afterEach(() => {
-    if (fs.existsSync(testDir)) {
-      fs.rmSync(testDir, { recursive: true, force: true });
-    }
   });
 
   test('should handle case-insensitive domain matching', async () => {

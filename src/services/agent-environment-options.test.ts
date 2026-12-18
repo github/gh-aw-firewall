@@ -1,7 +1,7 @@
 import { generateDockerCompose, WrapperConfig, baseConfig, mockNetworkConfig, useTempWorkDir, withEnv } from './service-test-setup.test-utils';
 import * as fs from 'fs';
 import * as path from 'path';
-import * as os from 'os';
+import { useTempDir } from '../test-helpers/docker-test-fixtures.test-utils';
 
 // Create mock functions (must remain per-file — jest.mock() is hoisted before imports)
 
@@ -447,14 +447,11 @@ describe('agent environment: options', () => {
   });
 
   describe('envFile option', () => {
+    const { getDir } = useTempDir('awf-test-envfile-', null);
     let tmpDir: string;
 
     beforeEach(() => {
-      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-test-envfile-'));
-    });
-
-    afterEach(() => {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      tmpDir = getDir();
     });
 
     it.each([false, true])('prioritizes Chrome config from --env-file and --env over the host (envAll=%s)', (envAll) => {

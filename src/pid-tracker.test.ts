@@ -7,19 +7,16 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import * as os from 'os';
+import { useTempDir } from './test-helpers/docker-test-fixtures.test-utils';
 import { trackPidForPortSync, isPidTrackingAvailable } from './pid-tracker';
 
 describe('pid-tracker', () => {
   describe('Mock /proc filesystem tests', () => {
+    const { getDir } = useTempDir('mock-proc-', null);
     let mockProcPath: string;
 
     beforeEach(() => {
-      mockProcPath = fs.mkdtempSync(path.join(os.tmpdir(), 'mock-proc-'));
-    });
-
-    afterEach(() => {
-      fs.rmSync(mockProcPath, { recursive: true, force: true });
+      mockProcPath = getDir();
     });
 
     const createMockNetTcp = (entries: string) => {
