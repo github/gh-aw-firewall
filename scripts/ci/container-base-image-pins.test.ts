@@ -22,6 +22,23 @@ const dockerfiles = [
 ];
 
 describe('container base image pins', () => {
+  it.each([
+    ['api-proxy', 'alpine3.24'],
+    ['cli-proxy', 'alpine3.24'],
+    ['gh-aw-node', 'alpine3.24'],
+    ['enclave', 'alpine3.24'],
+    ['enclave', 'trixie-slim'],
+    ['cloud-hypervisor', 'trixie-slim'],
+  ])('keeps %s on a Node 26 %s image patched for CVE-2026-143945', (directory, variant) => {
+    const source = fs.readFileSync(path.join(repositoryRoot, 'containers', directory, 'Dockerfile'), 'utf-8');
+    const pin = [...source.matchAll(/^FROM node:26\.(\d+)\.(\d+)-(\S+)@sha256:/gm)]
+      .find((match) => match[3] === variant);
+    expect(pin).toBeDefined();
+    const [, minor, patch] = pin!;
+    expect(Number(minor)).toBeGreaterThanOrEqual(15);
+    if (minor === '15') expect(Number(patch)).toBeGreaterThanOrEqual(1);
+  });
+
   it('pins every concrete FROM image to an immutable manifest digest', () => {
     for (const dockerfile of dockerfiles) {
       const source = fs.readFileSync(dockerfile, 'utf-8');

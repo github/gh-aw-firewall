@@ -24,7 +24,7 @@ RUN apk add --no-cache openssl ca-certificates \
     && sh /opt/awf/trust/install-system-trust.sh \
     && rm -f /sbin/apk
 
-FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS enclave-agent-build
+FROM node:26.15.1-trixie-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b AS enclave-agent-build
 
 COPY trust/ /opt/awf/trust/
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
@@ -118,7 +118,7 @@ RUN chmod 0555 /usr/local/bin/run-enclave-agent \
 # Alpine 3.24's docker-cli is built with an affected Go standard library.
 FROM docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439 AS enclave-docker-cli
 
-FROM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392 AS enclave-mcp-server
+FROM node:26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f AS enclave-mcp-server
 
 COPY --from=enclave-docker-cli /usr/local/bin/docker /usr/bin/docker
 COPY trust/ /opt/awf/trust/
