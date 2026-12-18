@@ -477,7 +477,7 @@ points, configured limit, and remaining budget.
 - `enclaves[].server.browser.readiness_timeout` → *(config-only; seconds, default `60`, maximum `300`, see §14.1b)*
 - `enclaves[].server.browser.writable_paths` → *(config-only; up to 8 private tmpfs paths, see §14.1b)*
 - `enclaves[].server.browser.receipts` → *(config-only; boolean, default `true`, host-signed Ed25519 `awf-enclave-http-receipt-v1` receipts, see §14.1b)*
-- `enclaves[].server.browser.redact_headers` → *(config-only; lowercase header names redacted to `[REDACTED]` in proxy audit logs, default `authorization`, `cookie`, `set-cookie`, `proxy-authorization`, `x-api-key`, see §14.1b)*
+- `enclaves[].server.browser.redact_headers` → *(config-only; lowercase header names redacted to `[REDACTED]` in proxy audit logs, default `authorization`, `cookie`, `set-cookie`, `proxy-authorization`, see §14.1b)*
 - `enclaves[].server.browser.limits` → *(config-only; keys `memory_limit`, `cpu_limit`, `pids_limit`, `tmpfs_limit`, `shm_limit`, `max_requests`, `max_static_asset_requests`, `max_request_bytes`, `max_response_bytes`, `requests_per_second`, `request_timeout_ms`, see §14.1b)*
 - `enclaves[].testcontainers` → *(config-only; no CLI equivalent; on-demand Testcontainers broker enclave, must be the only `enclaves` entry, see §14)*
 - `enclaves[].testcontainers.runtime` → *(config-only; no CLI equivalent; only `docker` (default) is implemented; `cloud-hypervisor` is accepted by the schema but rejected at preflight, see §14)*
