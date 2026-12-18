@@ -6,7 +6,7 @@
 #
 # Security patches applied in this build:
 #
-#   libcrypto3/libssl3 >= 3.5.7: resolved by using node:26.15.0-alpine3.24
+#   libcrypto3/libssl3 >= 3.5.7: resolved by using node:26.15.1-alpine3.24
 #     and running `apk upgrade --no-cache` to pull in the latest Alpine 3.24
 #     security-patched builds of openssl.
 #
@@ -20,7 +20,7 @@
 #   curl >= 8.23.0-r0: Alpine 3.24's stable repository still ships curl
 #     8.22.0-r0, affected by CVE-2026-92392, so the fixed package is installed
 #     from edge.
-FROM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392
+FROM node:26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f
 
 # Install curl for healthchecks.
 # Also run apk upgrade to pull in latest libcrypto3 >= 3.5.7 and libssl3 patches.
@@ -34,7 +34,7 @@ RUN apk upgrade --no-cache && \
 # npm, npx, and corepack instead of shipping npm's bundled dependencies.
 RUN rm -rf /usr/local/lib/node_modules/npm \
     && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
-    && node --version | grep -qE '^v26\.15\.0'
+    && node --version | grep -qE '^v26\.15\.1$'
 
 LABEL org.opencontainers.image.source="https://github.com/github/gh-aw-firewall"
 LABEL org.opencontainers.image.description="Minimal Node.js Alpine image for gh-aw safeoutputs MCP server"

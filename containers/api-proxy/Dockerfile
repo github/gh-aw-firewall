@@ -1,6 +1,6 @@
 # Node.js API proxy for credential management
 # Routes through Squid to respect domain whitelisting
-FROM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392
+FROM node:26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f
 
 ARG NPM_CONFIG_REGISTRY=https://packagefeedproxy.microsoft.io/npm/
 
@@ -30,7 +30,7 @@ RUN set -eux; \
              /usr/local/lib/node_modules/npm/bin/npx-cli.js; \
     ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm; \
     ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx; \
-    node --version | grep -qE '^v26\.15\.0' || (echo "ERROR: expected Node.js v26.15.0" && exit 1); \
+    node --version | grep -qE '^v26\.15\.1$' || (echo "ERROR: expected Node.js v26.15.1" && exit 1); \
     npm --version | grep -qE '^12\.2\.1' || (echo "ERROR: expected npm 12.2.1" && exit 1); \
     npm_dir=/usr/local/lib/node_modules/npm/node_modules; \
     curl -fsSL --retry 3 --retry-all-errors --retry-max-time 120 --connect-timeout 15 --max-time 60 https://packagefeedproxy.microsoft.io/npm/undici/-/undici-6.29.1.tgz -o /tmp/undici-6.29.1.tgz; \

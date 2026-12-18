@@ -4,7 +4,7 @@ ARG GUEST_BASE_IMAGE=awf-cloud-hypervisor-guest-base:build
 ARG BUILD_TOOLS_IMAGE=awf-build-tools
 ARG ENCLAVE_AGENT_IMAGE=awf-enclave-agent
 
-FROM node:26.15.0-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS node-runtime
+FROM node:26.15.1-trixie-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b AS node-runtime
 FROM ${BUILD_TOOLS_IMAGE} AS build-tools
 FROM ${ENCLAVE_AGENT_IMAGE} AS copilot-runtime
 

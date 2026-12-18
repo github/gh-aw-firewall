@@ -21,7 +21,31 @@ const dockerfiles = [
   path.join(repositoryRoot, 'containers/agent/Dockerfile.minimal'),
 ];
 
+// Update these verified manifest digests alongside the corresponding Node image tags.
+const patchedNode26Images: Record<string, string> = {
+  'alpine3.24': '26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f',
+  'trixie-slim': '26.15.1-trixie-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b',
+};
+
 describe('container base image pins', () => {
+  it.each([
+    ['api-proxy', 'alpine3.24'],
+    ['cli-proxy', 'alpine3.24'],
+    ['gh-aw-node', 'alpine3.24'],
+    ['enclave', 'alpine3.24'],
+    ['enclave', 'trixie-slim'],
+    ['cloud-hypervisor', 'trixie-slim'],
+  ])('keeps %s on a Node 26 %s image patched for CVE-2026-143945', (directory, variant) => {
+    const source = fs.readFileSync(path.join(repositoryRoot, 'containers', directory, 'Dockerfile'), 'utf-8');
+    const pins = [...source.matchAll(/^FROM node:(26\.(\d+)\.(\d+)-(\S+)@sha256:[a-f0-9]{64})(?:\s|$)/gm)]
+      .filter((match) => match[4] === variant);
+    expect(pins).toHaveLength(1);
+    const [, image, minor, patch] = pins[0];
+    expect(Number(minor)).toBeGreaterThanOrEqual(15);
+    if (minor === '15') expect(Number(patch)).toBeGreaterThanOrEqual(1);
+    expect(image).toBe(patchedNode26Images[variant]);
+  });
+
   it('pins every concrete FROM image to an immutable manifest digest', () => {
     for (const dockerfile of dockerfiles) {
       const source = fs.readFileSync(dockerfile, 'utf-8');
