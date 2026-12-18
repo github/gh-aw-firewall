@@ -471,6 +471,14 @@ points, configured limit, and remaining budget.
 - `enclaves[].server.runtime` → *(config-only; no CLI equivalent; must match the primary sandbox backend, see §14.1b)*
 - `enclaves[].server.receipts` → *(config-only; no CLI equivalent, see §14.1b)*
 - `enclaves[].server.limits` → *(config-only; no CLI equivalent; keys `memory_limit`, `cpu_limit`, `pids_limit`, `tmpfs_limit`, `max_requests`, `max_request_bytes`, `max_response_bytes`, `requests_per_second`, `request_timeout_ms`, see §14.1b)*
+- `enclaves[].server.browser` → *(config-only; no CLI equivalent; Cloud Hypervisor headless browser enclave paired with `enclaves[].server`, see §14.1b)*
+- `enclaves[].server.browser.image` → *(config-only; digest-pinned OCI image for the browser enclave, see §14.1b)*
+- `enclaves[].server.browser.runtime` → *(config-only; only `cloud-hypervisor` is permitted; no Docker fallback, see §14.1b)*
+- `enclaves[].server.browser.readiness_timeout` → *(config-only; seconds, default `60`, maximum `300`, see §14.1b)*
+- `enclaves[].server.browser.writable_paths` → *(config-only; up to 8 private tmpfs paths, see §14.1b)*
+- `enclaves[].server.browser.receipts` → *(config-only; boolean, default `true`, host-signed Ed25519 `awf-enclave-http-receipt-v1` receipts, see §14.1b)*
+- `enclaves[].server.browser.redact_headers` → *(config-only; lowercase header names redacted to `[REDACTED]` in proxy audit logs, default `authorization`, `cookie`, `set-cookie`, `proxy-authorization`, `x-api-key`, see §14.1b)*
+- `enclaves[].server.browser.limits` → *(config-only; keys `memory_limit`, `cpu_limit`, `pids_limit`, `tmpfs_limit`, `shm_limit`, `max_requests`, `max_static_asset_requests`, `max_request_bytes`, `max_response_bytes`, `requests_per_second`, `request_timeout_ms`, see §14.1b)*
 - `enclaves[].testcontainers` → *(config-only; no CLI equivalent; on-demand Testcontainers broker enclave, must be the only `enclaves` entry, see §14)*
 - `enclaves[].testcontainers.runtime` → *(config-only; no CLI equivalent; only `docker` (default) is implemented; `cloud-hypervisor` is accepted by the schema but rejected at preflight, see §14)*
 - `enclaves[].testcontainers.builds` → *(boolean, default `false`; `true` fails preflight on both runtimes, see §14.1c)*
@@ -4035,6 +4043,71 @@ method, status and SHA-256 hashes of the initial request and final response.
 The request hash includes the forwarded target and any explicit `bodyEncoding`.
 The MCP server records these receipts as `server-http-receipt` events in
 `enclave-host-executor.jsonl`, without the bodies or headers.
+
+#### Paired Cloud Hypervisor browser enclave (`enclaves[].server.browser`)
+
+When `enclaves[].server.runtime` is `cloud-hypervisor`, you may optionally pair
+a dedicated browser enclave microVM via `enclaves[].server.browser`. Both the
+server and browser require `cloud-hypervisor`; no Docker fallback is permitted.
+
+```yaml
+enclaves:
+  - server:
+      image: ghcr.io/example/services/web-app@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      port: 8080
+      healthcheck: /healthz
+      runtime: cloud-hypervisor
+      browser:
+        image: ghcr.io/example/services/browser-runner@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+        runtime: cloud-hypervisor
+        readiness_timeout: 60
+        receipts: true
+        redact_headers:
+          - authorization
+          - cookie
+          - set-cookie
+          - proxy-authorization
+          - x-api-key
+        limits:
+          memory_limit: 2g
+          cpu_limit: "2"
+          pids_limit: 512
+          tmpfs_limit: 256m
+          shm_limit: 256m
+          max_requests: 512
+          max_static_asset_requests: 2048
+          max_request_bytes: 131072
+          max_response_bytes: 4194304
+          requests_per_second: 50
+          request_timeout_ms: 15000
+    timeout: 600
+```
+
+- **Isolation:** The browser runs in its own zero-NIC Cloud Hypervisor microVM
+  with a read-only rootfs, bounded `/tmp` (`tmpfs_limit`, default `256m`) and
+  `/dev/shm` (`shm_limit`, default `256m`) `noexec,nosuid,nodev` tmpfs mounts,
+  no virtiofs shares, and seccomp blocking `AF_VSOCK` for guest code.
+- **Mandatory proxy & origin pinning:** Guest PID 1 exposes a local relay on
+  `127.0.0.1:3128` backed by guest→host vsock port `5003` (`<vsock>_5003`) and
+  forces `HTTP_PROXY`/`HTTPS_PROXY=http://127.0.0.1:3128` and `NO_PROXY=""`.
+  Chromium must also be launched with
+  `--proxy-server=http://127.0.0.1:3128 --proxy-bypass-list='<-loopback>'`:
+  Chromium otherwise implicitly bypasses the proxy for loopback destinations,
+  regardless of `NO_PROXY`, so those requests would not reach the mandatory
+  proxy.
+  The host `BrowserForwardProxy` forwards exclusively to
+  `http://127.0.0.1:<server.port>` (and `ws://127.0.0.1:<server.port>` for
+  WebSocket upgrades) over the server's vsock transport, returning `403` for
+  `CONNECT`, external domains, IMDS/wrong loopback ports, mismatched `Host`
+  headers, or off-origin redirects.
+- **Receipts & redacted audit log:** When `receipts: true` (default), AWF mints
+  an ephemeral per-run Ed25519 keypair, writes the public key to
+  `audit/browser-receipt-public-key.pem`, signs every proxied exchange as
+  `awf-enclave-http-receipt-v1` correlated to the host-assigned `actionId`, and
+  appends header-redacted JSONL records to `audit/browser-http-audit.jsonl`.
+- **Lifecycle:** Startup runs Target Server → BrowserForwardProxy socket bind →
+  Browser VM → host control listener (`host-executor/browser.sock`). Teardown
+  and expiry reaping proceed in reverse order (Browser VM + proxy → Server VM).
 
 ### 14.1c Testcontainers image builds
 

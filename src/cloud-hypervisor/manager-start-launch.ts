@@ -107,6 +107,7 @@ export async function launchCloudHypervisorStart(
       paths,
       networkPlan,
       server: workloadProfile.kind === 'server-enclave',
+      browser: workloadProfile.kind === 'browser-enclave',
       ...(guestConfig ? { guestConfig: { ...guestConfig, identity: guestIdentity } } : {}),
       ...(guestConfig?.enclaveResources
         ? { enclaveResources: guestConfig.enclaveResources }

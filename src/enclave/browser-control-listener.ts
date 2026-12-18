@@ -1,0 +1,474 @@
+import { randomUUID } from 'crypto';
+import * as http from 'http';
+import type { EnclaveBrowserExecutorConfig } from '../types/enclave-options';
+import {
+  BrowserValidationError,
+  DEFAULT_TOTAL_RUN_TIMEOUT_MS,
+  MAX_DOM_SNAPSHOT_BYTES,
+  MAX_TOTAL_RUN_TIMEOUT_MS,
+  sanitizeBrowserObservation,
+  validateBrowserCloseRequest,
+  validateBrowserOpenRequest,
+  validateBrowserRunRequest,
+  validateBrowserSessionActionRequest,
+  type BrowserCloseRequest,
+  type BrowserOpenRequest,
+  type BrowserRunRequest,
+  type BrowserSessionActionRequest,
+  type SanitizedBrowserObservation,
+} from './browser-contract';
+import type { BrowserForwardProxy, BrowserProxySummary } from './browser-proxy';
+import {
+  BROWSER_RECEIPT_SCHEMA,
+  computeCanonicalJsonSha256,
+  computeHttpReceiptDigest,
+  type BrowserReceiptPayload,
+  type SignedBrowserReceipt,
+  type SignedHttpReceipt,
+} from './http-receipt';
+import type { ServerHttpConnectResult } from './server-http';
+import { BROWSER_CONTROL_PORT } from './server-oci';
+
+const MAX_CONTROL_BODY_BYTES = 1024 * 1024;
+const MAX_CONTROL_HEADERS = 64;
+const MAX_CONTROL_HEADER_BYTES = 16 * 1024;
+
+export interface BrowserActionResult {
+  actionId: string;
+  status: number;
+  result: unknown;
+  receipts: SignedHttpReceipt[];
+  proxySummary: BrowserProxySummary;
+}
+
+export interface BrowserDeclarativeRunResult {
+  status: 'ok' | 'error';
+  action_id: string;
+  session_id?: string;
+  error?: string;
+  untrusted_browser_observation: SanitizedBrowserObservation;
+  http_receipts: SignedHttpReceipt[];
+  browser_receipt: SignedBrowserReceipt | BrowserReceiptPayload;
+  proxy_summary: BrowserProxySummary;
+}
+
+/**
+ * Host-side control-plane broker for the Browser Enclave microVM.
+ *
+ * Serializes action execution over host→guest vsock port 5001, sets a
+ * host-authoritative actionId on the paired BrowserForwardProxy during each
+ * action, sanitizes untrusted browser observations, and returns correlated
+ * Ed25519 HTTP receipts alongside a host-minted browser_receipt attestation.
+ */
+export class BrowserControlBroker {
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    private readonly browser: EnclaveBrowserExecutorConfig,
+    private readonly connect: (timeoutMs: number) => ServerHttpConnectResult,
+    private readonly proxy: BrowserForwardProxy,
+  ) {}
+
+  async healthy(): Promise<boolean> {
+    try {
+      const response = await this.sendControl('GET', '/health', undefined, Math.min(2000, this.browser.requestTimeoutMs));
+      return response.status >= 200 && response.status < 300;
+    } catch {
+      return false;
+    }
+  }
+
+  execute(action: unknown, signal?: AbortSignal): Promise<BrowserActionResult> {
+    const run = this.queue.then(() => this.executeSerialized(action, undefined, signal));
+    this.queue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  runSteps(rawRequest: unknown, signal?: AbortSignal): Promise<BrowserDeclarativeRunResult> {
+    const validated = validateBrowserRunRequest(rawRequest);
+    const run = this.queue.then(() => this.runStepsSerialized(validated, signal));
+    this.queue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  openSession(rawRequest: unknown, signal?: AbortSignal): Promise<BrowserDeclarativeRunResult> {
+    const validated = validateBrowserOpenRequest(rawRequest);
+    const run = this.queue.then(() => this.openSessionSerialized(validated, signal));
+    this.queue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  sessionAction(rawRequest: unknown, signal?: AbortSignal): Promise<BrowserDeclarativeRunResult> {
+    const validated = validateBrowserSessionActionRequest(rawRequest);
+    const run = this.queue.then(() => this.sessionActionSerialized(validated, signal));
+    this.queue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  closeSession(rawRequest: unknown, signal?: AbortSignal): Promise<{ status: 'ok'; session_id: string }> {
+    const validated = validateBrowserCloseRequest(rawRequest);
+    const run = this.queue.then(() => this.closeSessionSerialized(validated, signal));
+    this.queue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  getReceiptsPayload() {
+    return {
+      keyId: this.proxy.keyId,
+      publicKeyPem: this.proxy.publicKeyPem,
+      receipts: this.proxy.getReceipts(),
+      summary: this.proxy.getSummary(),
+    };
+  }
+
+  private buildDeclarativeResult(
+    actionResult: BrowserActionResult,
+    stepsForDigest: unknown,
+    maxDomBytes: number,
+  ): BrowserDeclarativeRunResult {
+    const rawResult = (typeof actionResult.result === 'object' && actionResult.result !== null
+      && !Array.isArray(actionResult.result))
+      ? actionResult.result as Record<string, unknown>
+      : {};
+    const observation = sanitizeBrowserObservation(rawResult.observation ?? rawResult, maxDomBytes);
+    const stepsSha256 = computeCanonicalJsonSha256(stepsForDigest);
+    const httpReceiptDigests = actionResult.receipts.map((receipt) => computeHttpReceiptDigest(receipt));
+    const receiptInput = {
+      steps_sha256: stepsSha256,
+      final_path: observation.path,
+      dialog_count: observation.dialogs.length,
+      dom_sha256: observation.dom_sha256,
+      http_receipt_digests: httpReceiptDigests,
+      action_id: actionResult.actionId,
+    };
+    const signedReceipt = this.proxy.signBrowserReceipt(receiptInput);
+    const browserReceipt: SignedBrowserReceipt | BrowserReceiptPayload = signedReceipt ?? {
+      schema: BROWSER_RECEIPT_SCHEMA,
+      image: this.browser.image,
+      ...receiptInput,
+      timestamp: new Date().toISOString(),
+      run_id: this.proxy.runId,
+    };
+
+    const guestOk = actionResult.status >= 200 && actionResult.status < 300 && rawResult.status !== 'error';
+    const sessionId = typeof rawResult.session_id === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(rawResult.session_id)
+      ? rawResult.session_id
+      : undefined;
+    const errorMsg = !guestOk && typeof rawResult.error === 'string'
+      ? rawResult.error.slice(0, 512)
+      : undefined;
+
+    return {
+      status: guestOk ? 'ok' : 'error',
+      action_id: actionResult.actionId,
+      ...(sessionId ? { session_id: sessionId } : {}),
+      ...(errorMsg ? { error: errorMsg } : {}),
+      untrusted_browser_observation: observation,
+      http_receipts: actionResult.receipts,
+      browser_receipt: browserReceipt,
+      proxy_summary: actionResult.proxySummary,
+    };
+  }
+
+  private async runStepsSerialized(
+    request: BrowserRunRequest,
+    signal?: AbortSignal,
+  ): Promise<BrowserDeclarativeRunResult> {
+    const timeoutMs = Math.min(
+      request.timeout_ms ?? DEFAULT_TOTAL_RUN_TIMEOUT_MS,
+      MAX_TOTAL_RUN_TIMEOUT_MS,
+    );
+    const snapshotStep = [...request.steps].reverse().find((s) => s.action === 'snapshot');
+    const maxDomBytes = snapshotStep && snapshotStep.action === 'snapshot' && snapshotStep.max_bytes
+      ? snapshotStep.max_bytes
+      : MAX_DOM_SNAPSHOT_BYTES;
+    const actionResult = await this.executeSerialized(
+      {
+        action: 'run',
+        steps: request.steps,
+        timeout_ms: timeoutMs,
+        ...(request.include_storage !== undefined ? { include_storage: request.include_storage } : {}),
+        ...(request.include_screenshot !== undefined ? { include_screenshot: request.include_screenshot } : {}),
+      },
+      Math.max(timeoutMs + 5_000, this.browser.requestTimeoutMs),
+      signal,
+    );
+    return this.buildDeclarativeResult(actionResult, request.steps, maxDomBytes);
+  }
+
+  private async openSessionSerialized(
+    request: BrowserOpenRequest,
+    signal?: AbortSignal,
+  ): Promise<BrowserDeclarativeRunResult> {
+    const timeoutMs = Math.min(
+      request.timeout_ms ?? DEFAULT_TOTAL_RUN_TIMEOUT_MS,
+      MAX_TOTAL_RUN_TIMEOUT_MS,
+    );
+    const actionResult = await this.executeSerialized(
+      {
+        action: 'open',
+        ...(request.path ? { path: request.path } : {}),
+        ...(request.wait_until ? { wait_until: request.wait_until } : {}),
+        timeout_ms: timeoutMs,
+      },
+      Math.max(timeoutMs + 5_000, this.browser.requestTimeoutMs),
+      signal,
+    );
+    const stepsForDigest = request.path
+      ? [{ action: 'goto', path: request.path, ...(request.wait_until ? { wait_until: request.wait_until } : {}) }]
+      : [];
+    return this.buildDeclarativeResult(actionResult, stepsForDigest, MAX_DOM_SNAPSHOT_BYTES);
+  }
+
+  private async sessionActionSerialized(
+    request: BrowserSessionActionRequest,
+    signal?: AbortSignal,
+  ): Promise<BrowserDeclarativeRunResult> {
+    const timeoutMs = Math.min(
+      request.timeout_ms ?? DEFAULT_TOTAL_RUN_TIMEOUT_MS,
+      MAX_TOTAL_RUN_TIMEOUT_MS,
+    );
+    const maxDomBytes = request.step.action === 'snapshot' && request.step.max_bytes
+      ? request.step.max_bytes
+      : MAX_DOM_SNAPSHOT_BYTES;
+    const actionResult = await this.executeSerialized(
+      {
+        action: 'step',
+        session_id: request.session_id,
+        step: request.step,
+        timeout_ms: timeoutMs,
+      },
+      Math.max(timeoutMs + 5_000, this.browser.requestTimeoutMs),
+      signal,
+    );
+    return this.buildDeclarativeResult(actionResult, [request.step], maxDomBytes);
+  }
+
+  private async closeSessionSerialized(
+    request: BrowserCloseRequest,
+    signal?: AbortSignal,
+  ): Promise<{ status: 'ok'; session_id: string }> {
+    await this.executeSerialized(
+      { action: 'close', session_id: request.session_id },
+      Math.min(10_000, Math.max(this.browser.requestTimeoutMs, 5_000)),
+      signal,
+    );
+    return { status: 'ok', session_id: request.session_id };
+  }
+
+  private async executeSerialized(
+    action: unknown,
+    timeoutOverrideMs?: number,
+    signal?: AbortSignal,
+  ): Promise<BrowserActionResult> {
+    if (signal?.aborted) throw new Error('Browser action cancelled');
+    const actionId = randomUUID();
+    const payload = Buffer.from(JSON.stringify(action), 'utf8');
+    if (payload.length > MAX_CONTROL_BODY_BYTES) {
+      throw new Error('Browser action payload exceeds limit');
+    }
+    const controlTimeoutMs = timeoutOverrideMs ?? Math.max(this.browser.requestTimeoutMs, 30_000);
+    this.proxy.setActiveActionId(actionId);
+    let response: { status: number; body: Buffer };
+    try {
+      response = await this.sendControl(
+        'POST',
+        '/action',
+        payload,
+        controlTimeoutMs,
+        signal,
+      );
+    } catch (error) {
+      try {
+        await this.proxy.settleAction(actionId, this.browser.requestTimeoutMs);
+      } catch {
+        // Preserve the original control failure if settlement also fails.
+      }
+      throw error;
+    }
+    await this.proxy.settleAction(actionId, this.browser.requestTimeoutMs);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(response.body.toString('utf8'));
+    } catch {
+      parsed = { raw: response.body.toString('utf8') };
+    }
+    return {
+      actionId,
+      status: response.status,
+      result: parsed,
+      receipts: this.proxy.getReceipts(actionId),
+      proxySummary: this.proxy.getSummary(),
+    };
+  }
+
+  private sendControl(
+    method: 'GET' | 'POST',
+    path: string,
+    body: Buffer | undefined,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<{ status: number; body: Buffer }> {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new Error('Browser action cancelled'));
+        return;
+      }
+      const headers: Record<string, string | number> = {
+        host: `127.0.0.1:${BROWSER_CONTROL_PORT}`,
+        connection: 'close',
+        ...(body !== undefined ? {
+          'content-type': 'application/json',
+          'content-length': body.length,
+        } : {}),
+      };
+      let relaySettlement: Promise<boolean> = Promise.resolve(false);
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port: BROWSER_CONTROL_PORT,
+        method,
+        path,
+        headers,
+        maxHeaderSize: MAX_CONTROL_HEADER_BYTES,
+        createConnection: () => {
+          const connection = this.connect(timeoutMs);
+          relaySettlement = connection.settled.then(() => false, () => true);
+          return connection.stream;
+        },
+      });
+      let finished = false;
+      let timer: NodeJS.Timeout | undefined;
+      const onAbort = () => finish(new Error('Browser action cancelled'));
+      const finish = (err?: Error, result?: { status: number; body: Buffer }) => {
+        if (finished) return;
+        finished = true;
+        if (timer) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        signal?.removeEventListener('abort', onAbort);
+        req.destroy();
+        if (err) { reject(err); return; }
+        const settlementTimer = setTimeout(() => reject(new Error('Browser control request timed out')), timeoutMs);
+        void relaySettlement.then((failed) => {
+          clearTimeout(settlementTimer);
+          if (failed || !result) reject(new Error('Browser control request failed'));
+          else resolve(result);
+        });
+      };
+
+      timer = setTimeout(() => finish(new Error('Browser control request timed out')), timeoutMs);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      req.maxHeadersCount = MAX_CONTROL_HEADERS + 1;
+      req.on('error', () => finish(new Error('Browser control request failed')));
+      req.on('response', (res) => {
+        res.on('error', () => finish(new Error('Browser control request failed')));
+        const chunks: Buffer[] = [];
+        let total = 0;
+        res.on('data', (chunk: Buffer) => {
+          total += chunk.length;
+          if (total > this.browser.maxResponseBytes) {
+            finish(new Error('Browser control response exceeded max_response_bytes'));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on('end', () => {
+          finish(undefined, { status: res.statusCode ?? 502, body: Buffer.concat(chunks) });
+        });
+      });
+      req.end(body);
+    });
+  }
+}
+
+const POST_ROUTES = new Set(['/action', '/run', '/session/open', '/session/action', '/session/close']);
+
+export function browserControlListener(broker: BrowserControlBroker): http.Server {
+  const server = http.createServer({ requestTimeout: 10_000 }, async (req, res) => {
+    if (req.method === 'GET' && req.url === '/health') {
+      const ok = await broker.healthy();
+      res.writeHead(ok ? 200 : 503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok }));
+      return;
+    }
+    if (req.method === 'GET' && req.url === '/receipts') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(broker.getReceiptsPayload()));
+      return;
+    }
+    if (req.method !== 'POST' || !req.url || !POST_ROUTES.has(req.url)) {
+      res.writeHead(404).end();
+      return;
+    }
+    const controller = new AbortController();
+    req.once('aborted', () => controller.abort());
+    res.once('close', () => {
+      if (!res.writableFinished) controller.abort();
+    });
+    try {
+      const chunks: Buffer[] = [];
+      let bytes = 0;
+      for await (const chunk of req) {
+        bytes += chunk.length;
+        if (bytes > MAX_CONTROL_BODY_BYTES) {
+          res.writeHead(413, { Connection: 'close', 'Content-Type': 'application/json' })
+            .end(JSON.stringify({ status: 'error', reason: 'invalid_request' }));
+          return;
+        }
+        chunks.push(chunk);
+      }
+      let payload: unknown;
+      try {
+        payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' })
+          .end(JSON.stringify({ status: 'error', reason: 'invalid_request' }));
+        return;
+      }
+      let result: unknown;
+      switch (req.url) {
+        case '/action':
+          result = await broker.execute(payload, controller.signal);
+          break;
+        case '/run':
+          result = await broker.runSteps(payload, controller.signal);
+          break;
+        case '/session/open':
+          result = await broker.openSession(payload, controller.signal);
+          break;
+        case '/session/action':
+          result = await broker.sessionAction(payload, controller.signal);
+          break;
+        case '/session/close':
+          result = await broker.closeSession(payload, controller.signal);
+          break;
+        default:
+          res.writeHead(404).end();
+          return;
+      }
+      if (controller.signal.aborted || res.destroyed) return;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(result));
+    } catch (error) {
+      if (controller.signal.aborted || res.destroyed) return;
+      if (error instanceof BrowserValidationError) {
+        res.writeHead(400, { 'Content-Type': 'application/json' })
+          .end(JSON.stringify({ status: 'error', reason: 'invalid_request', message: error.message }));
+        return;
+      }
+      const message = error instanceof Error ? error.message : 'Browser action failed';
+      const reason = message.includes('timed out')
+        ? 'timeout'
+        : message.includes('cancelled')
+          ? 'cancelled'
+          : message.includes('max_response_bytes')
+            ? 'response_too_large'
+            : 'request_failed';
+      res.writeHead(reason === 'timeout' ? 504 : 502, { 'Content-Type': 'application/json' })
+        .end(JSON.stringify({ status: 'error', reason, message }));
+    }
+  });
+  server.maxConnections = 16;
+  return server;
+}

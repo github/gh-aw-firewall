@@ -61,6 +61,44 @@ describe('buildEnclaveMcpService', () => {
     expect(JSON.stringify(services)).not.toContain(image);
   });
 
+  it('wires AWF_ENCLAVE_BROWSER_SOCKET and declarative browser tools when server.browser is enabled', () => {
+    const serverImage = `ghcr.io/example/service@sha256:${'a'.repeat(64)}`;
+    const browserImage = `ghcr.io/example/browser@sha256:${'b'.repeat(64)}`;
+    const wrapper = config({
+      enclaves: normalizeEnclavesConfig([{
+        server: {
+          image: serverImage,
+          runtime: 'cloud-hypervisor',
+          port: 3000,
+          healthcheck: '/',
+          browser: { image: browserImage, runtime: 'cloud-hypervisor' },
+        },
+      }]),
+    });
+    expect(buildEnclaveMcpgUpstreamContract(wrapper).server.tools).toEqual([
+      'enclave_http_request',
+      'enclave_browser_run',
+      'enclave_browser_open',
+      'enclave_browser_action',
+      'enclave_browser_close',
+    ]);
+    const result = buildEnclaveMcpService({
+      config: wrapper,
+      imageConfig: ghcr,
+      networkConfig: {
+        subnet: '172.30.0.0/24', squidIp: '172.30.0.10', agentIp: '172.30.0.20',
+      },
+    });
+    expect(result.service.environment).toMatchObject({
+      AWF_ENCLAVE_SERVER_SOCKET: '/run/awf-server/http.sock',
+      AWF_ENCLAVE_SERVER_RUNTIME: 'cloud-hypervisor',
+      AWF_ENCLAVE_BROWSER_SOCKET: '/run/awf-server/browser.sock',
+    });
+    const { hostExecutorDir } = resolveEnclavePaths(workDir);
+    expect(result.service.volumes).toContain(`${hostExecutorDir}:/run/awf-server:ro`);
+    expect(JSON.stringify(result)).not.toContain(browserImage);
+  });
+
   it('preserves image and path helpers through the original module export', () => {
     expect(enclaveMcpServiceTestHelpers).toEqual({
       ENCLAVE_SCRIPT_IMAGE_NAME: 'enclave-script',

@@ -306,6 +306,59 @@ describe('normalizeEnclavesConfig', () => {
     expect(config?.executors.agent.repos).toEqual([]);
     expect(config?.executors.agent.dynamic).toEqual(dynamicPolicy());
   });
+
+  it('normalizes a Cloud Hypervisor server entry with a paired browser enclave and defaults', () => {
+    const image = `ghcr.io/example/app@sha256:${'a'.repeat(64)}`;
+    const browserImage = `ghcr.io/example/browser@sha256:${'b'.repeat(64)}`;
+    const config = normalizeEnclavesConfig([{
+      server: {
+        runtime: 'cloud-hypervisor',
+        image,
+        port: 8080,
+        healthcheck: '/health',
+        browser: {
+          image: browserImage,
+          limits: { max_static_asset_requests: 1024 },
+          redact_headers: ['authorization', 'x-custom'],
+        },
+      },
+    }]);
+
+    expect(config?.server?.browser).toEqual({
+      enabled: true,
+      image: browserImage,
+      runtime: 'cloud-hypervisor',
+      readinessTimeout: 60,
+      memoryLimit: '2g',
+      cpuLimit: '2',
+      pidsLimit: 512,
+      tmpfsLimit: '256m',
+      shmLimit: '256m',
+      writablePaths: [],
+      receipts: true,
+      redactHeaders: ['authorization', 'x-custom'],
+      maxRequests: 512,
+      maxStaticAssetRequests: 1024,
+      maxRequestBytes: 131_072,
+      maxResponseBytes: 4_194_304,
+      requestsPerSecond: 50,
+      requestTimeoutMs: 15_000,
+    });
+  });
+
+  it('rejects server.browser when the server runtime is not cloud-hypervisor', () => {
+    const image = `ghcr.io/example/app@sha256:${'a'.repeat(64)}`;
+    const browserImage = `ghcr.io/example/browser@sha256:${'b'.repeat(64)}`;
+    expect(() => normalizeEnclavesConfig([{
+      server: {
+        runtime: 'docker',
+        image,
+        port: 8080,
+        healthcheck: '/health',
+        browser: { image: browserImage },
+      },
+    }])).toThrow(/requires the cloud-hypervisor backend/);
+  });
 });
 
 describe('enclaves JSON Schema', () => {
@@ -569,6 +622,57 @@ describe('enclaves JSON Schema', () => {
         dynamic: dynamicEnclavePolicyFixture({
           quotas: { maxInvocations: 10_001, maxOutputBytes: 1, maxExecutionSeconds: 1 },
         }),
+      }],
+    }).length).toBeGreaterThan(0);
+  });
+
+  it('accepts enclaves[].server.browser on cloud-hypervisor and rejects invalid browser configs', () => {
+    const image = `ghcr.io/example/app@sha256:${'a'.repeat(64)}`;
+    const browserImage = `ghcr.io/example/browser@sha256:${'b'.repeat(64)}`;
+    expect(validateAwfFileConfig({
+      enclaves: [{
+        server: {
+          runtime: 'cloud-hypervisor',
+          image,
+          port: 8080,
+          healthcheck: '/health',
+          browser: {
+            image: browserImage,
+            runtime: 'cloud-hypervisor',
+            limits: {
+              memory_limit: '2g',
+              cpu_limit: '2',
+              shm_limit: '256m',
+              max_static_asset_requests: 2048,
+            },
+          },
+        },
+      }],
+    })).toEqual([]);
+
+    // Non-cloud-hypervisor browser runtime fails closed in schema
+    expect(validateAwfFileConfig({
+      enclaves: [{
+        server: {
+          runtime: 'cloud-hypervisor',
+          image,
+          port: 8080,
+          healthcheck: '/health',
+          browser: { image: browserImage, runtime: 'docker' },
+        },
+      }],
+    }).length).toBeGreaterThan(0);
+
+    // Unpinned browser image fails closed in schema
+    expect(validateAwfFileConfig({
+      enclaves: [{
+        server: {
+          runtime: 'cloud-hypervisor',
+          image,
+          port: 8080,
+          healthcheck: '/health',
+          browser: { image: 'ghcr.io/example/browser:latest' },
+        },
       }],
     }).length).toBeGreaterThan(0);
   });

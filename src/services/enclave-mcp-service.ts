@@ -272,6 +272,9 @@ export function buildEnclaveMcpService(params: EnclaveMcpServiceParams): Enclave
   if (enabledEnclaves.server?.enabled) {
     environment.AWF_ENCLAVE_SERVER_SOCKET = '/run/awf-server/http.sock';
     environment.AWF_ENCLAVE_SERVER_RUNTIME = enabledEnclaves.server.runtime;
+    if (enabledEnclaves.server.browser?.enabled) {
+      environment.AWF_ENCLAVE_BROWSER_SOCKET = '/run/awf-server/browser.sock';
+    }
     serverVolumes.push(`${paths.hostExecutorDir}:/run/awf-server:ro`);
   }
   if (hostExecutor) {

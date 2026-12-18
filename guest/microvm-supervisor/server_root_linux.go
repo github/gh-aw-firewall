@@ -22,15 +22,18 @@ const (
 )
 
 type serverConfig struct {
-	Argv          []string `json:"argv"`
-	Env           []string `json:"env"`
-	WorkingDir    string   `json:"workingDir"`
-	User          string   `json:"user"`
-	StopSignal    string   `json:"stopSignal"`
-	Port          uint16   `json:"port"`
-	TmpfsBytes    uint64   `json:"tmpfsBytes"`
-	PidsLimit     uint64   `json:"pidsLimit"`
-	WritablePaths []string `json:"writablePaths"`
+	Argv               []string `json:"argv"`
+	Env                []string `json:"env"`
+	WorkingDir         string   `json:"workingDir"`
+	User               string   `json:"user"`
+	StopSignal         string   `json:"stopSignal"`
+	Port               uint16   `json:"port"`
+	TmpfsBytes         uint64   `json:"tmpfsBytes"`
+	PidsLimit          uint64   `json:"pidsLimit"`
+	WritablePaths      []string `json:"writablePaths"`
+	ShmBytes           uint64   `json:"shmBytes,omitempty"`
+	ProxyPort          uint16   `json:"proxyPort,omitempty"`
+	HostProxyVsockPort uint32   `json:"hostProxyVsockPort,omitempty"`
 }
 
 // Leave the disk positioned at the first tar byte, without read-ahead.
@@ -50,6 +53,15 @@ func readServerConfig(r io.Reader) (serverConfig, error) {
 		len(c.Argv) == 0 || c.Argv[0] == "" || !filepath.IsAbs(c.WorkingDir) ||
 		c.Port == 0 || c.TmpfsBytes == 0 || c.PidsLimit == 0 || c.PidsLimit > 1<<22 {
 		return c, errors.New("invalid server configuration")
+	}
+	if (c.ProxyPort == 0) != (c.HostProxyVsockPort == 0) {
+		return c, errors.New("invalid server proxy configuration")
+	}
+	if c.ProxyPort != 0 && (c.ProxyPort == c.Port || c.HostProxyVsockPort < 1024 || c.HostProxyVsockPort > 65535) {
+		return c, errors.New("invalid server proxy port configuration")
+	}
+	if c.ShmBytes > 1<<34 {
+		return c, errors.New("invalid server shared memory size")
 	}
 	for _, variable := range c.Env {
 		if strings.IndexByte(variable, '=') <= 0 || strings.ContainsRune(variable, 0) {
@@ -110,7 +122,7 @@ func mountServerRoot(disk *os.File, c serverConfig) error {
 	if err := syscall.Mount("proc", serverRoot+"/proc", "proc", flags|syscall.MS_RDONLY, "hidepid=2"); err != nil {
 		return err
 	}
-	if err := mountServerDevices(); err != nil {
+	if err := mountServerDevices(c.ShmBytes); err != nil {
 		return err
 	}
 	// Mount parents first, then recreate any nested targets hidden by them.
@@ -129,7 +141,7 @@ func mountServerRoot(disk *os.File, c serverConfig) error {
 	return nil
 }
 
-func mountServerDevices() error {
+func mountServerDevices(shmBytes uint64) error {
 	const dev = serverRoot + "/dev"
 	const flags = syscall.MS_NOSUID | syscall.MS_NOEXEC
 	if err := syscall.Mount("tmpfs", dev, "tmpfs", flags, "mode=0755,size=1m"); err != nil {
@@ -149,5 +161,18 @@ func mountServerDevices() error {
 			return err
 		}
 	}
-	return syscall.Mount("", dev, "", syscall.MS_REMOUNT|syscall.MS_RDONLY|flags, "")
+	if shmBytes > 0 {
+		if err := os.Mkdir(dev+"/shm", 0755); err != nil {
+			return err
+		}
+	}
+	if err := syscall.Mount("", dev, "", syscall.MS_REMOUNT|syscall.MS_RDONLY|flags, ""); err != nil {
+		return err
+	}
+	if shmBytes > 0 {
+		if err := syscall.Mount("tmpfs", dev+"/shm", "tmpfs", serverMountFlags|syscall.MS_NOEXEC, fmt.Sprintf("mode=1777,size=%d", shmBytes)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

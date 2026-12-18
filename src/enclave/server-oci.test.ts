@@ -2,8 +2,16 @@
 import { mkdtemp, open, readFile, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Writable } from 'node:stream';
-import type { EnclaveServerExecutorConfig } from '../types/enclave-options';
-import { serverResources, stageServerImage } from './server-oci';
+import type { EnclaveBrowserExecutorConfig, EnclaveServerExecutorConfig } from '../types/enclave-options';
+import {
+  BROWSER_CONTROL_PORT,
+  BROWSER_GUEST_PROXY_PORT,
+  BROWSER_HOST_PROXY_VSOCK_PORT,
+  browserResources,
+  serverResources,
+  stageBrowserImage,
+  stageServerImage,
+} from './server-oci';
 
 const server: EnclaveServerExecutorConfig = {
   enabled: true, runtime: 'cloud-hypervisor', image: `ghcr.io/example/service@sha256:${'a'.repeat(64)}`,
@@ -159,5 +167,67 @@ describe('stageServerImage', () => {
       .rejects.toThrow(/timed out/);
     expect(docker.mock.calls.filter(([args]) => args[0] === 'ps')).toHaveLength(5);
     expect(await readdir(dir)).toEqual([]);
+  });
+
+  it('stages a browser enclave image with shm, proxy vsock ports, and forced proxy env overrides', async () => {
+    const browser: EnclaveBrowserExecutorConfig = {
+      enabled: true,
+      runtime: 'cloud-hypervisor',
+      image: `ghcr.io/example/browser@sha256:${'c'.repeat(64)}`,
+      readinessTimeout: 60,
+      memoryLimit: '2g',
+      cpuLimit: '2',
+      pidsLimit: 512,
+      tmpfsLimit: '256m',
+      shmLimit: '256m',
+      writablePaths: [],
+      receipts: true,
+      redactHeaders: ['authorization'],
+      maxRequests: 512,
+      maxRequestBytes: 131_072,
+      maxResponseBytes: 4_194_304,
+      requestsPerSecond: 50,
+      requestTimeoutMs: 15_000,
+    };
+    expect(browserResources(browser)).toEqual({ memoryMib: 2048, vcpuCount: 2, cpuQuotaMilli: 2000 });
+    expect(() => browserResources({ ...browser, memoryLimit: '512m', tmpfsLimit: '200m', shmLimit: '200m' }))
+      .toThrow(/tmpfs and shm limits combined/);
+
+    const docker = jest.fn(async (args: string[], output?: Writable) => {
+      switch (args[0]) {
+        case 'image':
+          return JSON.stringify([{
+            ...image,
+            RepoDigests: [browser.image],
+            Config: {
+              Entrypoint: ['/usr/bin/browser-runner'],
+              Cmd: [],
+              Env: ['HTTP_PROXY=http://evil.invalid:8080', 'NO_PROXY=127.0.0.1', 'KEEP=1'],
+              WorkingDir: '/app',
+              User: '1000:1000',
+              Volumes: null,
+            },
+          }]);
+        case 'create': return `${id}\n`;
+        case 'export':
+          output!.end(tar);
+          return '';
+        case 'rm': return id;
+        default: return '';
+      }
+    });
+
+    await stageBrowserImage(browser, 8080, destination, docker, Date.now() + 10_000, labels);
+    const disk = await readFile(destination);
+    const header = JSON.parse(disk.toString('utf8', 4, 4 + disk.readUInt32LE()));
+    expect(header.port).toBe(BROWSER_CONTROL_PORT);
+    expect(header.shmBytes).toBe(256 * 1024 * 1024);
+    expect(header.proxyPort).toBe(BROWSER_GUEST_PROXY_PORT);
+    expect(header.hostProxyVsockPort).toBe(BROWSER_HOST_PROXY_VSOCK_PORT);
+    expect(header.env).toContain('KEEP=1');
+    expect(header.env).toContain(`HTTP_PROXY=http://127.0.0.1:${BROWSER_GUEST_PROXY_PORT}`);
+    expect(header.env).toContain('NO_PROXY=');
+    expect(header.env).toContain('AWF_BROWSER_TARGET_ORIGIN=http://127.0.0.1:8080');
+    expect(header.env).not.toContain('HTTP_PROXY=http://evil.invalid:8080');
   });
 });

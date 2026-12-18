@@ -959,5 +959,29 @@ describe('DurableCloudHypervisorCleanupRegistry orchestration', () => {
         /stale cleanup is incomplete/,
       );
     });
+
+    it('reaps an expired browser-enclave record and rejects workload identity mismatch', async () => {
+      const paths = harness.runPaths('expired-browser-run');
+      paths.workloadIdentity = {
+        kind: 'browser-enclave',
+        ownerId: 'browser',
+        invocationId: 'expired-browser-run',
+      };
+      const registry = new DurableCloudHypervisorCleanupRegistry(harness.dependencies());
+      await fs.mkdir(paths.runDirectory, { recursive: true, mode: 0o700 });
+      const handle = await registry.createPending(paths, process.execPath, '/usr/bin/ip');
+      await handle.captureRunDirectory();
+      const recordPath = path.join(harness.temporaryRoot, 'pending-cleanup', 'expired-browser-run.json');
+      await expect(fs.access(recordPath)).resolves.toBeUndefined();
+
+      await expect(
+        registry.reapExpiredServerRun('expired-browser-run', Date.now() - 1000, '/usr/bin/ip', '/usr/bin/umount'),
+      ).rejects.toThrow(/server cleanup identity mismatch/);
+
+      await expect(
+        registry.reapExpiredBrowserRun('expired-browser-run', Date.now() - 1000, '/usr/bin/ip', '/usr/bin/umount'),
+      ).resolves.toBe(true);
+      await expect(fs.access(recordPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    });
   });
 });

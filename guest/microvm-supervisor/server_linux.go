@@ -50,6 +50,14 @@ func runServer() error {
 		return err
 	}
 	defer shutdownListener.Close()
+	var proxyListener *net.TCPListener
+	if c.ProxyPort != 0 && c.HostProxyVsockPort != 0 {
+		proxyListener, err = net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: int(c.ProxyPort)})
+		if err != nil {
+			return fmt.Errorf("listen on browser proxy port: %w", err)
+		}
+		defer proxyListener.Close()
+	}
 	stops := make(chan os.Signal, 1)
 	signal.Notify(stops, syscall.SIGTERM, syscall.SIGINT, syscall.SIGPWR)
 	defer signal.Stop(stops)
@@ -62,8 +70,11 @@ func runServer() error {
 	defer cmd.Process.Release()
 	done := make(chan error, 1)
 	go func() { done <- reapServer(cmd.Process.Pid) }()
-	failed := make(chan error, 1)
+	failed := make(chan error, 2)
 	go func() { failed <- relayServer(listener, c.Port) }()
+	if proxyListener != nil {
+		go func() { failed <- relayBrowserProxy(proxyListener, c.HostProxyVsockPort, dialHostVsock) }()
+	}
 	shutdowns := make(chan *os.File, 1)
 	go func() {
 		for {
@@ -279,6 +290,63 @@ func bridgeServer(client *os.File, upstream *net.TCPConn, timeout time.Duration)
 	} else {
 		syscall.Shutdown(int(client.Fd()), syscall.SHUT_WR)
 		syscall.Shutdown(int(client.Fd()), syscall.SHUT_RD)
+	}
+	<-sent
+}
+
+// relayBrowserProxy accepts guest-local HTTP proxy connections on 127.0.0.1
+// and forwards each stream over AF_VSOCK to the host's trusted forward proxy.
+// Guest processes cannot open AF_VSOCK directly (blocked by seccomp), so every
+// outbound request from Chromium passes exclusively through PID 1 -> host vsock.
+func relayBrowserProxy(
+	listener *net.TCPListener,
+	hostVsockPort uint32,
+	dial func(uint32) (*os.File, error),
+) error {
+	slots := make(chan struct{}, 64)
+	for {
+		client, err := listener.AcceptTCP()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			return err
+		}
+		select {
+		case slots <- struct{}{}:
+			go func() {
+				defer func() { <-slots }()
+				defer client.Close()
+				upstream, err := dial(hostVsockPort)
+				if err != nil {
+					return
+				}
+				defer upstream.Close()
+				bridgeProxy(client, upstream)
+			}()
+		default:
+			client.Close()
+		}
+	}
+}
+
+func bridgeProxy(client *net.TCPConn, upstream *os.File) {
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		if _, err := io.Copy(upstream, client); err != nil {
+			syscall.Shutdown(int(upstream.Fd()), syscall.SHUT_RDWR)
+			return
+		}
+		syscall.Shutdown(int(upstream.Fd()), syscall.SHUT_WR)
+	}()
+	if _, err := io.Copy(client, upstream); err != nil {
+		client.Close()
+		syscall.Shutdown(int(upstream.Fd()), syscall.SHUT_RDWR)
+	} else {
+		client.CloseWrite()
+		client.CloseRead()
+		syscall.Shutdown(int(upstream.Fd()), syscall.SHUT_RDWR)
 	}
 	<-sent
 }

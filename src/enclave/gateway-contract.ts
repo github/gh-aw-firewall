@@ -7,6 +7,11 @@ const { serverTool } = require('../../containers/enclave/mcp-server/server-http.
 };
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
+const { browserTools } = require('../../containers/enclave/mcp-server/server-browser.js') as {
+  browserTools: ReadonlyArray<Record<string, unknown>>;
+};
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { toolCallCapAdvisory } = require('../../containers/enclave/mcp-server/tool-call-budget.js') as {
   toolCallCapAdvisory: (maxToolCalls: number) => string;
 };
@@ -112,6 +117,7 @@ export const agentTool = {
 export function expectedTools(config: WrapperConfig): ReadonlyArray<Record<string, unknown>> {
   const tools: Record<string, unknown>[] = [];
   if (config.enclaves?.server?.enabled) tools.push(serverTool);
+  if (config.enclaves?.server?.browser?.enabled) tools.push(...browserTools);
   if (config.enclaves?.executors.script.enabled) tools.push(scriptTool);
   if (config.enclaves?.executors.agent.enabled) tools.push(agentTool);
   const limit = config.maxNumToolCalls;

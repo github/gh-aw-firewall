@@ -22,6 +22,7 @@ import (
 
 const (
 	afVsock                = 40
+	vmaddrCIDHost          = 2
 	vmaddrCIDAny           = ^uint32(0)
 	cancelGrace            = 2 * time.Second
 	maxTimeoutMS           = int64(24 * 60 * 60 * 1000)
@@ -112,6 +113,19 @@ func (l *vsockListener) Accept() (*os.File, error) {
 
 func (l *vsockListener) Close() error { return syscall.Close(l.fd) }
 
+func dialHostVsock(port uint32) (*os.File, error) {
+	fd, err := syscall.Socket(afVsock, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	address := sockaddrVM{Family: afVsock, Port: port, CID: vmaddrCIDHost}
+	if _, _, errno := syscall.Syscall(syscall.SYS_CONNECT, uintptr(fd), uintptr(unsafe.Pointer(&address)), unsafe.Sizeof(address)); errno != 0 {
+		syscall.Close(fd)
+		return nil, errno
+	}
+	return os.NewFile(uintptr(fd), "vsock-host"), nil
+}
+
 func runSupervisor() error {
 	if os.Getpid() == 1 {
 		if err := mountProc(); err != nil {
@@ -123,7 +137,8 @@ func runSupervisor() error {
 		return fmt.Errorf("read kernel command line: %w", err)
 	}
 	if os.Getpid() == 1 {
-		if slices.Contains(strings.Fields(string(cmdline)), "awf.server=1") {
+		fields := strings.Fields(string(cmdline))
+		if slices.Contains(fields, "awf.server=1") || slices.Contains(fields, "awf.browser=1") {
 			defer syscall.Reboot(syscall.LINUX_REBOOT_CMD_POWER_OFF)
 			if err := runServer(); err != nil {
 				fmt.Fprintf(os.Stderr, "awf server: %v\n", err)

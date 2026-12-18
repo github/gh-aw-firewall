@@ -108,6 +108,7 @@ export async function startCloudHypervisor(
     });
     state.vmmIdentity = vmmIdentityManager;
     const identity = await check('identity', () => vmmIdentityManager.allocate());
+    state.allocatedVmmIdentity = identity;
     const resources: CloudHypervisorStartResources = {
       artifacts, cleanupRecord, vmmIdentityManager, identity, guestIdentity,
     };

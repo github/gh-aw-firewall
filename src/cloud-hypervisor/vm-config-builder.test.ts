@@ -231,4 +231,40 @@ describe('buildCloudHypervisorVmConfig', () => {
       offload_csum: false,
     });
   });
+
+  it('builds a zero-NIC, readonly, vsock-only config for browser enclaves and rejects attached network/exports', () => {
+    const vmConfig = buildCloudHypervisorVmConfig({
+      config: config({ vcpuCount: 2, memoryMib: 2048 }),
+      paths,
+      browser: true,
+    });
+
+    expect(vmConfig.net).toBeUndefined();
+    expect(vmConfig.fs).toBeUndefined();
+    expect(vmConfig.payload.cmdline).toContain('awf.browser=1');
+    expect(vmConfig.payload.cmdline).toContain('ro init=/usr/sbin/awf-supervisor');
+    expect(vmConfig.disks).toEqual([
+      expect.objectContaining({ id: 'rootfs', readonly: true }),
+      expect.objectContaining({
+        id: 'browser',
+        path: `${paths.runDirectory}/browser.raw`,
+        readonly: true,
+      }),
+    ]);
+    expect(vmConfig.vsock).toEqual({ cid: 3, socket: paths.vsockSocketPath });
+    expect(vmConfig.landlock_enable).toBe(true);
+
+    expect(() => buildCloudHypervisorVmConfig({
+      config: config(),
+      paths,
+      browser: true,
+      networkPlan: networkPlan(),
+    })).toThrow(/browsers cannot attach networking/);
+    expect(() => buildCloudHypervisorVmConfig({
+      config: config(),
+      paths,
+      server: true,
+      browser: true,
+    })).toThrow(/cannot be both server and browser/);
+  });
 });
