@@ -2,8 +2,8 @@ import execa from 'execa';
 import { useProcessExitSpy } from './test-helpers/process-exit.test-utils';
 import * as fs from 'fs';
 import * as path from 'path';
-import * as os from 'os';
 import * as yaml from 'js-yaml';
+import { useTempDir } from './test-helpers/docker-test-fixtures.test-utils';
 import {
   TOPOLOGY_NETWORK_NAME,
   assertTopologySupported,
@@ -288,14 +288,11 @@ describe('topology', () => {
   });
 
   describe('patchComposeWithTopologyHosts', () => {
+    const { getDir } = useTempDir('topology-test-', null);
     let tmpDir: string;
 
     beforeEach(() => {
-      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'topology-test-'));
-    });
-
-    afterEach(() => {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      tmpDir = getDir();
     });
 
     it('adds extra_hosts entries and patches chroot hosts file', () => {

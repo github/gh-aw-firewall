@@ -1,20 +1,14 @@
 import * as fs from 'fs';
-import * as os from 'os';
+import { useTempDir } from './test-helpers/docker-test-fixtures.test-utils';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
 import { TRUSTED_HOST_PATH } from './host-path';
 
 describe('host executable lookup', () => {
-  let directory: string;
-
-  beforeEach(() => {
-    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-host-path-'));
-  });
-
-  afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const { getDir } = useTempDir('awf-host-path-', null);
 
   it('ignores planted helpers for async, sync, and nested host commands, retaining the guest PATH', () => {
-    const bin = path.join(directory, 'bin');
+    const bin = path.join(getDir(), 'bin');
     fs.mkdirSync(bin);
     fs.writeFileSync(path.join(bin, 'sh'), '#!/bin/sh\nprintf compromised\n', { mode: 0o755 });
     const inherited = `${bin}:/usr/bin:/bin`;

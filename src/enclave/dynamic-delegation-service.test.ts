@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { useTempDir } from '../test-helpers/docker-test-fixtures.test-utils';
 import { CANONICAL_DENIAL_REASON } from './dynamic-registry';
 import { createEnclaveInformationBudgetLedger } from './information-budget';
 import { DelegationControlError } from './delegation-control-client';
@@ -431,17 +432,10 @@ describe('dynamic delegation settlement', () => {
 });
 
 describe('dynamic delegation audit redaction', () => {
-  let auditDir: string;
-
-  beforeEach(() => {
-    auditDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-delegation-audit-'));
-  });
-
-  afterEach(() => {
-    fs.rmSync(auditDir, { recursive: true, force: true });
-  });
+  const { getDir } = useTempDir('awf-delegation-audit-', null);
 
   it('records hashed selectors and handles, never raw private material', async () => {
+    const auditDir = getDir();
     const { service } = makeService({}, auditDir);
     await service.recover();
     await service.admit(request('0102030405060708'));
@@ -466,6 +460,7 @@ describe('dynamic delegation audit redaction', () => {
   });
 
   it('writes the audit stream with owner-only permissions', async () => {
+    const auditDir = getDir();
     const { service } = makeService({}, auditDir);
     await service.recover();
     expect(fs.statSync(path.join(auditDir, 'a.jsonl')).mode & 0o777).toBe(0o600);

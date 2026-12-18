@@ -3,21 +3,14 @@ import {
 } from './option-parsers';
 import * as fs from 'fs';
 import * as path from 'path';
-import * as os from 'os';
+import { useTempDir } from './test-helpers/docker-test-fixtures.test-utils';
 
 describe('volume mount parsing', () => {
+  const { getDir } = useTempDir('awf-test-', null);
   let testDir: string;
 
   beforeEach(() => {
-    // Create a temporary directory for testing
-    testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-test-'));
-  });
-
-  afterEach(() => {
-    // Clean up the test directory
-    if (fs.existsSync(testDir)) {
-      fs.rmSync(testDir, { recursive: true, force: true });
-    }
+    testDir = getDir();
   });
 
   it('should parse valid mount with read-write mode', () => {

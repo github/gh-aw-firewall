@@ -1,9 +1,6 @@
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
 import { generateDockerCompose } from '../compose-generator';
 import { dockerSensitiveTmpfs } from '../sensitive-paths';
-import { baseConfig, mockNetworkConfig } from '../test-helpers/docker-test-fixtures.test-utils';
+import { baseConfig, mockNetworkConfig, useTempDir } from '../test-helpers/docker-test-fixtures.test-utils';
 import type { WrapperConfig } from '../types';
 import {
   buildGeminiSettingsService,
@@ -21,15 +18,7 @@ jest.mock('../logger', () => ({
 }));
 
 describe('Gemini system settings contract', () => {
-  let workDir: string;
-
-  beforeEach(() => {
-    workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-gemini-settings-'));
-  });
-
-  afterEach(() => {
-    fs.rmSync(workDir, { recursive: true, force: true });
-  });
+  const { getDir } = useTempDir('awf-gemini-settings-', null);
 
   function compose(
     overrides: Partial<WrapperConfig> = {},
@@ -39,7 +28,7 @@ describe('Gemini system settings contract', () => {
   ) {
     return generateDockerCompose({
       ...baseConfig,
-      workDir,
+      workDir: getDir(),
       enableApiProxy: true,
       geminiApiKey: 'test-only-real-key',
       ...overrides,
@@ -92,7 +81,7 @@ describe('Gemini system settings contract', () => {
   });
 
   it('leaves the ordinary chroot home writable', () => {
-    expect(compose().services.agent.volumes).toContain(`${workDir}-chroot-home:/host/home/runner:rw`);
+    expect(compose().services.agent.volumes).toContain(`${getDir()}-chroot-home:/host/home/runner:rw`);
   });
 
   it('plans the named settings mount beneath a read-only /etc bind', () => {
@@ -106,7 +95,7 @@ describe('Gemini system settings contract', () => {
       expect.any(Number),
       expect.any(Function),
       {
-        sensitiveTmpfs: dockerSensitiveTmpfs(workDir),
+        sensitiveTmpfs: dockerSensitiveTmpfs(getDir()),
         directoryVolumeSources: [GEMINI_SETTINGS_VOLUME],
         rootOwnedTargets: ['/host/etc/awf/gemini-cli'],
       },

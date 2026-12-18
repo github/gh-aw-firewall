@@ -7,18 +7,11 @@ import {
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { useTempDir } from './test-helpers/docker-test-fixtures.test-utils';
 
 describe('docker-manager GitHub env utilities', () => {
   describe('readGitHubPathEntries', () => {
-    let tmpDir: string;
-
-    beforeEach(() => {
-      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-github-path-'));
-    });
-
-    afterEach(() => {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    });
+    const { getDir } = useTempDir('awf-github-path-', null);
 
     it('should return empty array when GITHUB_PATH is not set', () => {
       const originalGithubPath = process.env.GITHUB_PATH;
@@ -51,7 +44,7 @@ describe('docker-manager GitHub env utilities', () => {
     });
 
     it('should read path entries from GITHUB_PATH file', () => {
-      const pathFile = path.join(tmpDir, 'add_path');
+      const pathFile = path.join(getDir(), 'add_path');
       fs.writeFileSync(pathFile, '/opt/hostedtoolcache/Ruby/3.3.10/x64/bin\n/opt/hostedtoolcache/Python/3.12.0/x64/bin\n');
 
       const originalGithubPath = process.env.GITHUB_PATH;
@@ -73,7 +66,7 @@ describe('docker-manager GitHub env utilities', () => {
     });
 
     it('should handle empty lines and whitespace in GITHUB_PATH file', () => {
-      const pathFile = path.join(tmpDir, 'add_path');
+      const pathFile = path.join(getDir(), 'add_path');
       fs.writeFileSync(pathFile, '  /opt/hostedtoolcache/Ruby/3.3.10/x64/bin  \n\n  \n/opt/dart-sdk/bin\n');
 
       const originalGithubPath = process.env.GITHUB_PATH;
@@ -95,7 +88,7 @@ describe('docker-manager GitHub env utilities', () => {
     });
 
     it('should handle empty GITHUB_PATH file', () => {
-      const pathFile = path.join(tmpDir, 'add_path');
+      const pathFile = path.join(getDir(), 'add_path');
       fs.writeFileSync(pathFile, '');
 
       const originalGithubPath = process.env.GITHUB_PATH;
@@ -193,15 +186,7 @@ describe('docker-manager GitHub env utilities', () => {
   });
 
   describe('readGitHubEnvEntries', () => {
-    let tmpDir: string;
-
-    beforeEach(() => {
-      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-github-env-'));
-    });
-
-    afterEach(() => {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    });
+    const { getDir } = useTempDir('awf-github-env-', null);
 
     it('should return empty object when GITHUB_ENV is not set', () => {
       const original = process.env.GITHUB_ENV;
@@ -218,7 +203,7 @@ describe('docker-manager GitHub env utilities', () => {
 
     it('should read entries from GITHUB_ENV file', () => {
       const original = process.env.GITHUB_ENV;
-      const envFile = path.join(tmpDir, 'github_env');
+      const envFile = path.join(getDir(), 'github_env');
       fs.writeFileSync(envFile, 'GOROOT=/usr/local/go\nCARGO_HOME=/home/.cargo\n');
       process.env.GITHUB_ENV = envFile;
 
@@ -294,14 +279,11 @@ describe('docker-manager GitHub env utilities', () => {
   });
 
   describe('readEnvFile', () => {
+    const { getDir } = useTempDir('awf-test-readenvfile-', null);
     let tmpDir: string;
 
     beforeEach(() => {
-      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-test-readenvfile-'));
-    });
-
-    afterEach(() => {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      tmpDir = getDir();
     });
 
     it('should parse KEY=VALUE pairs', () => {

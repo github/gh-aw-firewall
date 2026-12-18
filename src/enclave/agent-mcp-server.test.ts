@@ -1,6 +1,6 @@
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
+import { useTempDir } from '../test-helpers/docker-test-fixtures.test-utils';
 
 jest.mock('fs', () => ({ ...jest.requireActual('fs'), chownSync: jest.fn() }));
 
@@ -494,18 +494,10 @@ describe('agent workspace adapter', () => {
 });
 
 describe('broker-generated GitHub repository scope', () => {
-  let workDir: string;
-
-  beforeEach(() => {
-    workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-enclave-scope-'));
-  });
-
-  afterEach(() => {
-    fs.rmSync(workDir, { recursive: true, force: true });
-  });
+  const { getDir } = useTempDir('awf-enclave-scope-', null);
 
   const baseConfig = () => ({
-    workDir,
+    workDir: getDir(),
     enclaveUid: 65534,
     enclaveGid: 65534,
     githubEnabled: false,

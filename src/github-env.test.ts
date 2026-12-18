@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import * as os from 'os';
+import { useTempDir } from './test-helpers/docker-test-fixtures.test-utils';
 import {
   extractGhHostFromServerUrl,
   readGitHubPathEntries,
@@ -51,11 +51,12 @@ describe('extractGhHostFromServerUrl', () => {
 });
 
 describe('readGitHubPathEntries', () => {
+  const { getDir } = useTempDir('awf-github-path-test-', null);
   let testDir: string;
   let originalGithubPath: string | undefined;
 
   beforeEach(() => {
-    testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-github-path-test-'));
+    testDir = getDir();
     originalGithubPath = process.env.GITHUB_PATH;
   });
 
@@ -64,9 +65,6 @@ describe('readGitHubPathEntries', () => {
       process.env.GITHUB_PATH = originalGithubPath;
     } else {
       delete process.env.GITHUB_PATH;
-    }
-    if (fs.existsSync(testDir)) {
-      fs.rmSync(testDir, { recursive: true, force: true });
     }
   });
 
@@ -135,11 +133,10 @@ describe('readGitHubPathEntries', () => {
 });
 
 describe('parseGitHubEnvFile (via readGitHubEnvEntries)', () => {
-  let testDir: string;
+  const { getDir } = useTempDir('awf-parse-env-test-', null);
   let originalGithubEnv: string | undefined;
 
   beforeEach(() => {
-    testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-parse-env-test-'));
     originalGithubEnv = process.env.GITHUB_ENV;
   });
 
@@ -149,13 +146,10 @@ describe('parseGitHubEnvFile (via readGitHubEnvEntries)', () => {
     } else {
       delete process.env.GITHUB_ENV;
     }
-    if (fs.existsSync(testDir)) {
-      fs.rmSync(testDir, { recursive: true, force: true });
-    }
   });
 
   function parseViaPublicApi(content: string): Record<string, string> {
-    const envFile = path.join(testDir, 'env');
+    const envFile = path.join(getDir(), 'env');
     fs.writeFileSync(envFile, content);
     process.env.GITHUB_ENV = envFile;
     return readGitHubEnvEntries();
@@ -296,11 +290,12 @@ describe('parseGitHubEnvFile (via readGitHubEnvEntries)', () => {
 });
 
 describe('readGitHubEnvEntries', () => {
+  const { getDir } = useTempDir('awf-github-env-test-', null);
   let testDir: string;
   let originalGithubEnv: string | undefined;
 
   beforeEach(() => {
-    testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-github-env-test-'));
+    testDir = getDir();
     originalGithubEnv = process.env.GITHUB_ENV;
   });
 
@@ -309,9 +304,6 @@ describe('readGitHubEnvEntries', () => {
       process.env.GITHUB_ENV = originalGithubEnv;
     } else {
       delete process.env.GITHUB_ENV;
-    }
-    if (fs.existsSync(testDir)) {
-      fs.rmSync(testDir, { recursive: true, force: true });
     }
   });
 
@@ -397,16 +389,11 @@ describe('mergeGitHubPathEntries', () => {
 });
 
 describe('readEnvFile', () => {
+  const { getDir } = useTempDir('awf-env-file-test-', null);
   let testDir: string;
 
   beforeEach(() => {
-    testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-env-file-test-'));
-  });
-
-  afterEach(() => {
-    if (fs.existsSync(testDir)) {
-      fs.rmSync(testDir, { recursive: true, force: true });
-    }
+    testDir = getDir();
   });
 
   it('should read KEY=VALUE entries', () => {

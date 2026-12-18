@@ -1,19 +1,14 @@
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
+import { useTempDir } from './test-helpers/docker-test-fixtures.test-utils';
 import { loadAwfFileConfig } from './config-file';
 
 describe('loadAwfFileConfig', () => {
+  const { getDir } = useTempDir('awf-config-file-test-', null);
   let testDir: string;
 
   beforeEach(() => {
-    testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-config-file-test-'));
-  });
-
-  afterEach(() => {
-    if (fs.existsSync(testDir)) {
-      fs.rmSync(testDir, { recursive: true, force: true });
-    }
+    testDir = getDir();
   });
 
   it('loads JSON config files', () => {

@@ -1,20 +1,13 @@
 import * as fs from 'fs';
-import * as os from 'os';
+import { useTempDir } from '../../src/test-helpers/docker-test-fixtures.test-utils';
 import * as path from 'path';
 import { checkCleanupOperationsErrorHandling } from './check-file-permissions';
 
 describe('cleanup operation checks', () => {
-  let sourceDir: string;
-
-  beforeEach(() => {
-    sourceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-cleanup-check-'));
-  });
-
-  afterEach(() => {
-    fs.rmSync(sourceDir, { recursive: true, force: true });
-  });
+  const { getDir } = useTempDir('awf-cleanup-check-', null);
 
   it('checks artifact preservation modules and existing cleanup files, but not unrelated or test files', () => {
+    const sourceDir = getDir();
     const artifactDir = path.join(sourceDir, 'artifact-preservation');
     fs.mkdirSync(artifactDir);
     for (const file of ['audit.ts', 'directory-preserve.ts', 'ignored.test.ts']) {

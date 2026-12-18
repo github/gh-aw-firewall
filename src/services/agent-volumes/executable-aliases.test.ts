@@ -1,17 +1,16 @@
 import * as fs from 'fs';
-import * as os from 'os';
+import { useTempDir } from '../../test-helpers/docker-test-fixtures.test-utils';
 import * as path from 'path';
 import { executableAliases } from './executable-aliases';
 import { parseSocketMountInfo } from '../../private-host-socket-mount-info';
 
 describe('host executable filesystem aliases', () => {
+  const { getDir } = useTempDir('awf-executable-alias-', null);
   let directory: string;
 
   beforeEach(() => {
-    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-executable-alias-'));
+    directory = getDir();
   });
-
-  afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
 
   it('finds bind aliases and nested mounts of protected directories', () => {
     const mounts = parseSocketMountInfo([

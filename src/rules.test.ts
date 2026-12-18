@@ -1,23 +1,13 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import * as os from 'os';
+import { useTempDir } from './test-helpers/docker-test-fixtures.test-utils';
 import { loadAndMergeDomains } from './rules';
 
 describe('rules', () => {
-  let testDir: string;
-
-  beforeEach(() => {
-    testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-rules-test-'));
-  });
-
-  afterEach(() => {
-    if (fs.existsSync(testDir)) {
-      fs.rmSync(testDir, { recursive: true, force: true });
-    }
-  });
+  const { getDir } = useTempDir('awf-rules-test-', null);
 
   function writeRuleFile(name: string, content: string): string {
-    const filePath = path.join(testDir, name);
+    const filePath = path.join(getDir(), name);
     fs.writeFileSync(filePath, content);
     return filePath;
   }

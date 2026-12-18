@@ -11,7 +11,7 @@
 
 import * as path from 'path';
 import * as fs from 'fs';
-import * as os from 'os';
+import { useTempDir } from '../../src/test-helpers/docker-test-fixtures.test-utils';
 import { spawnSync } from 'child_process';
 import * as yaml from 'js-yaml';
 import {
@@ -643,14 +643,11 @@ describe('buildCopilotCliDaemonCopyStep', () => {
   });
 
   describe('runtime behavior', () => {
+    const { getDir } = useTempDir('copilot staging-', null);
     let tempDir: string;
 
     beforeEach(() => {
-      tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot staging-'));
-    });
-
-    afterEach(() => {
-      fs.rmSync(tempDir, { recursive: true, force: true });
+      tempDir = getDir();
     });
 
     function runCopy(sourceDir: string) {

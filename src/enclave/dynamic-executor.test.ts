@@ -2,6 +2,7 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { useTempDir } from '../test-helpers/docker-test-fixtures.test-utils';
 
 jest.mock('fs', () => ({ ...jest.requireActual('fs'), chownSync: jest.fn() }));
 
@@ -231,14 +232,11 @@ describe('dynamic enclave container specification', () => {
 });
 
 describe('dynamic invocation workspace', () => {
+  const { getDir } = useTempDir('awf-dynamic-workspace-', null);
   let workDir: string;
 
   beforeEach(() => {
-    workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-dynamic-workspace-'));
-  });
-
-  afterEach(() => {
-    fs.rmSync(workDir, { recursive: true, force: true });
+    workDir = getDir();
   });
 
   const config = () => ({
