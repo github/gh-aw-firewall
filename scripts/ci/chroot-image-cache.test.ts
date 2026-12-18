@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import * as vm from 'vm';
 import { spawnSync } from 'child_process';
 import * as yaml from 'js-yaml';
 
@@ -19,6 +20,37 @@ const workflow = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/te
 const action = yaml.load(fs.readFileSync(path.join(root, '.github/actions/build-chroot-images/action.yml'), 'utf8')) as {
   runs: { using: string; steps: Step[] };
 };
+
+test.each(['false', 'true'])('smoke chroot loads both images with cache export=%s', async exportCache => {
+  const lock = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/smoke-chroot.lock.yml'), 'utf8')) as {
+    jobs: { agent: { steps: Step[] } };
+  };
+  const steps = lock.jobs.agent.steps;
+  const build = steps.find(step => step.name === 'Build local containers')!;
+  expect(build.env?.EXPORT_BUILD_CACHE).toBe(
+    "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}",
+  );
+  expect(steps.find(step => step.name === 'Run chroot version tests')?.env?.BUILDX_BUILDER)
+    .toBe('${{ steps.chroot-builder.outputs.name }}');
+  const exec = jest.fn();
+  const summary = { addRaw: jest.fn().mockReturnThis(), write: jest.fn() };
+  await vm.runInNewContext(`(async () => { ${build.with!.script} })()`, {
+    process: { env: { EXPORT_BUILD_CACHE: exportCache }, getuid: () => 1001, getgid: () => 118 },
+    exec: { exec }, core: { summary },
+  });
+  expect(exec).toHaveBeenCalledTimes(2);
+  for (const image of ['squid', 'agent']) {
+    const cache = `type=gha,version=2,scope=smoke-chroot-${image}`;
+    expect(exec).toHaveBeenCalledWith('docker', [
+      'buildx', 'build', '--load', '--progress=plain', '--cache-from', cache,
+      ...(exportCache === 'true' ? ['--no-cache', '--cache-to', `${cache},mode=max,ignore-error=true`] : []),
+      ...(image === 'agent' ? ['--build-arg', 'USER_UID=1001', '--build-arg', 'USER_GID=118'] : []),
+      '-t', `ghcr.io/github/gh-aw-firewall/${image}:latest`, `containers/${image}/`,
+    ]);
+    expect(summary.addRaw).toHaveBeenCalledWith(expect.stringMatching(`^- ${image} build: \\d+s$`), true);
+  }
+  expect(summary.write).toHaveBeenCalledTimes(2);
+});
 
 test('smoke chroot pre-agent cleanup preserves workflow prompts and test results', () => {
   const source = fs.readFileSync(path.join(root, '.github/workflows/smoke-chroot.md'), 'utf8');
