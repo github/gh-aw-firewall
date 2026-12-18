@@ -10,16 +10,16 @@ describe('temporary directory fixtures', () => {
   });
 
   describe('default reset', () => {
-    const { getDir } = useTempDir();
+    let getDir: () => string;
+    afterEach(() => {
+      expect(fs.existsSync(getDir())).toBe(false);
+    });
+    ({ getDir } = useTempDir());
 
     it('clears mocks and creates a directory with the default prefix', () => {
       expect(mock).not.toHaveBeenCalled();
       expect(path.basename(getDir())).toMatch(/^awf-test-/);
       fs.mkdirSync(path.join(getDir(), 'nested'));
-    });
-
-    afterEach(() => {
-      expect(fs.existsSync(getDir())).toBe(false);
     });
   });
 
