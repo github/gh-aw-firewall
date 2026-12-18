@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { spyOnProcessExit } from './test-helpers/process-exit.test-utils';
 import * as os from 'os';
 import * as path from 'path';
 import { loadAwfConfig } from './config-file';
@@ -152,9 +153,7 @@ describe('AWF_CONFIG', () => {
     content => {
       process.env.AWF_CONFIG = content;
       const errorLog = jest.spyOn(logger, 'error').mockImplementation();
-      const exit = jest.spyOn(process, 'exit').mockImplementation(() => {
-        throw new Error('process.exit called');
-      });
+      const exit = spyOnProcessExit();
 
       expect(() => applyConfigFilePrecedence({}, () => undefined)).toThrow('process.exit called');
 

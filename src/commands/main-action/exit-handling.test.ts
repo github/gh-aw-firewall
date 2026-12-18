@@ -1,3 +1,4 @@
+import { useProcessExitSpy } from '../../test-helpers/process-exit.test-utils';
 import { handleFatalExit, handleWorkflowExit, type MainActionLifecycleState } from './exit-handling';
 import { MAIN_ACTION_STUB_CONFIG } from '../main-action.test-utils';
 import { emitStartupExitMarker, writeStartupFailureDiagnostic } from '../main-action-startup-diagnostics';
@@ -19,6 +20,10 @@ describe('main action exit handling', () => {
   const diagnostic = jest.mocked(writeStartupFailureDiagnostic);
   const events: string[] = [];
 
+  useProcessExitSpy(() => {
+    events.push('exit');
+  });
+
   beforeEach(() => {
     jest.clearAllMocks();
     events.length = 0;
@@ -35,10 +40,6 @@ describe('main action exit handling', () => {
     markers.mockImplementation((_config, _startup, marker) => { events.push(marker.cleanup); });
     jest.mocked(cleanupRoutingState).mockImplementation(() => { events.push('routing'); });
     jest.spyOn(console, 'error').mockImplementation();
-    jest.spyOn(process, 'exit').mockImplementation(() => {
-      events.push('exit');
-      return undefined as never;
-    });
   });
 
   afterEach(() => jest.restoreAllMocks());

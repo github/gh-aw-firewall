@@ -1,3 +1,4 @@
+import { useProcessExitSpy } from '../../test-helpers/process-exit.test-utils';
 import { validateNetworkOptions } from './network-options';
 
 // Mock the logger
@@ -304,17 +305,7 @@ describe('validateNetworkOptions', () => {
     });
   });
   describe('--network-subnet', () => {
-    let exitSpy: jest.SpyInstance;
-
-    beforeEach(() => {
-      exitSpy = jest.spyOn(process, 'exit').mockImplementation((() => {
-        throw new Error('process.exit called');
-      }) as never);
-    });
-
-    afterEach(() => {
-      exitSpy.mockRestore();
-    });
+    useProcessExitSpy();
 
     it('returns undefined when no override is provided', () => {
       expect(validateNetworkOptions({}).networkSubnet).toBeUndefined();

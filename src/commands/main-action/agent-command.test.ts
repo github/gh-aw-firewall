@@ -1,3 +1,4 @@
+import { spyOnProcessExit } from '../../test-helpers/process-exit.test-utils';
 import { assembleAgentCommand } from './agent-command';
 
 describe('assembleAgentCommand', () => {
@@ -23,7 +24,7 @@ describe('assembleAgentCommand', () => {
     [['echo hi'], true, 'Error: --reflect cannot be used with a command.'],
   ] as const)('rejects invalid command inputs', (args, reflect, message) => {
     const output = jest.spyOn(console, 'error').mockImplementation();
-    jest.spyOn(process, 'exit').mockImplementation(() => { throw new Error('exit'); });
+    spyOnProcessExit(() => { throw new Error('exit'); });
     expect(() => assembleAgentCommand([...args], reflect)).toThrow('exit');
     expect(output).toHaveBeenCalledWith(message);
     expect(process.exit).toHaveBeenCalledWith(1);

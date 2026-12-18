@@ -17,6 +17,7 @@ jest.mock('commander', () => {
 });
 
 import { Command } from 'commander';
+import { useProcessExitSpy } from './test-helpers/process-exit.test-utils';
 import * as cliModule from './cli';
 import {
   resolveCopilotApiRouting,
@@ -295,10 +296,9 @@ describe('cli', () => {
   });
 
   describe('CLI internal behavior through public commands', () => {
+    const getExit = useProcessExitSpy();
+
     it('exits when logs receives an invalid format', async () => {
-      const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => {
-        throw new Error('process.exit called');
-      });
       const mockLogsCommand = jest.fn();
       jest.doMock('./commands/logs', () => ({
         logsCommand: mockLogsCommand,
@@ -309,14 +309,11 @@ describe('cli', () => {
         program.parseAsync(['node', 'awf', 'logs', '--format=xml'], { from: 'node' })
       ).rejects.toThrow('process.exit called');
 
-      expect(mockExit).toHaveBeenCalledWith(1);
+      expect(getExit()).toHaveBeenCalledWith(1);
       expect(mockLogsCommand).not.toHaveBeenCalled();
     });
 
     it('uses the command error exitCode for predownload failures', async () => {
-      const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => {
-        throw new Error('process.exit called');
-      });
       const errorWithExitCode = Object.assign(new Error('pull failed'), { exitCode: 2 });
       jest.doMock('./commands/predownload', () => ({
         predownloadCommand: jest.fn().mockRejectedValue(errorWithExitCode),
@@ -327,13 +324,10 @@ describe('cli', () => {
         program.parseAsync(['node', 'awf', 'predownload'], { from: 'node' })
       ).rejects.toThrow('process.exit called');
 
-      expect(mockExit).toHaveBeenCalledWith(2);
+      expect(getExit()).toHaveBeenCalledWith(2);
     });
 
     it('defaults predownload failures to exit code 1 without an explicit exitCode', async () => {
-      const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => {
-        throw new Error('process.exit called');
-      });
       jest.doMock('./commands/predownload', () => ({
         predownloadCommand: jest.fn().mockRejectedValue(new Error('unexpected failure')),
       }));
@@ -343,7 +337,7 @@ describe('cli', () => {
         program.parseAsync(['node', 'awf', 'predownload'], { from: 'node' })
       ).rejects.toThrow('process.exit called');
 
-      expect(mockExit).toHaveBeenCalledWith(1);
+      expect(getExit()).toHaveBeenCalledWith(1);
     });
   });
 

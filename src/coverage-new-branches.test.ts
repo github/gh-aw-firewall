@@ -8,6 +8,7 @@
 
 // ─── host-env.ts ─────────────────────────────────────────────────────────────
 
+import { useProcessExitSpy } from './test-helpers/process-exit.test-utils';
 import { normalizeApiTargetScheme } from './host-env';
 
 describe('host-env: normalizeApiTargetScheme — error branch', () => {
@@ -51,16 +52,10 @@ const parseEnvMock = parseEnvironmentVariables as jest.MockedFunction<typeof par
 const parseMountMock = parseVolumeMounts as jest.MockedFunction<typeof parseVolumeMounts>;
 
 describe('validateAgentOptions', () => {
-  const mockExit = jest.spyOn(process, 'exit').mockImplementation((() => {
-    throw new Error('process.exit called');
-  }) as any);
+  const getExit = useProcessExitSpy();
 
   afterEach(() => {
     jest.clearAllMocks();
-  });
-
-  afterAll(() => {
-    mockExit.mockRestore();
   });
 
   it('sets additionalEnv when parseEnvironmentVariables succeeds (line 45)', () => {
@@ -68,14 +63,14 @@ describe('validateAgentOptions', () => {
 
     const result = validateAgentOptions({ env: ['FOO=bar'] });
     expect(result.additionalEnv).toEqual({ FOO: 'bar' });
-    expect(mockExit).not.toHaveBeenCalled();
+    expect(getExit()).not.toHaveBeenCalled();
   });
 
   it('exits when parseEnvironmentVariables fails (branch 39)', () => {
     parseEnvMock.mockReturnValue({ success: false, invalidVar: 'BADVAR' });
 
     expect(() => validateAgentOptions({ env: ['BADVAR'] })).toThrow('process.exit called');
-    expect(mockExit).toHaveBeenCalledWith(1);
+    expect(getExit()).toHaveBeenCalledWith(1);
   });
 
   it('exits when envFile does not exist (branch 50)', () => {
@@ -84,14 +79,14 @@ describe('validateAgentOptions', () => {
     expect(() =>
       validateAgentOptions({ envFile: '/no/such/file.env' })
     ).toThrow('process.exit called');
-    expect(mockExit).toHaveBeenCalledWith(1);
+    expect(getExit()).toHaveBeenCalledWith(1);
   });
 
   it('does not exit when envFile exists (branch 50 — true path)', () => {
     fsMock.existsSync.mockReturnValue(true);
 
     const result = validateAgentOptions({ envFile: '/valid/file.env' });
-    expect(mockExit).not.toHaveBeenCalled();
+    expect(getExit()).not.toHaveBeenCalled();
     expect(result.additionalEnv).toEqual({});
   });
 
@@ -100,7 +95,7 @@ describe('validateAgentOptions', () => {
 
     const result = validateAgentOptions({ mount: ['/host:/container:ro'] });
     expect(result.volumeMounts).toEqual(['/host:/container:ro']);
-    expect(mockExit).not.toHaveBeenCalled();
+    expect(getExit()).not.toHaveBeenCalled();
   });
 
   it('exits when parseVolumeMounts fails (branch 62)', () => {
@@ -113,12 +108,12 @@ describe('validateAgentOptions', () => {
     expect(() =>
       validateAgentOptions({ mount: ['bad-mount'] })
     ).toThrow('process.exit called');
-    expect(mockExit).toHaveBeenCalledWith(1);
+    expect(getExit()).toHaveBeenCalledWith(1);
   });
 
   it('does not exit when enableDlp is true (line 141, branch 140)', () => {
     const result = validateAgentOptions({ enableDlp: true });
-    expect(mockExit).not.toHaveBeenCalled();
+    expect(getExit()).not.toHaveBeenCalled();
     expect(result.additionalEnv).toEqual({});
   });
 
@@ -127,6 +122,6 @@ describe('validateAgentOptions', () => {
     expect(result.additionalEnv).toEqual({});
     expect(result.volumeMounts).toBeUndefined();
     expect(result.allowedUrls).toBeUndefined();
-    expect(mockExit).not.toHaveBeenCalled();
+    expect(getExit()).not.toHaveBeenCalled();
   });
 });

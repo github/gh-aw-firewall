@@ -2,6 +2,7 @@
  * Unit tests for logs command handler
  */
 
+import { useProcessExitSpy } from '../test-helpers/process-exit.test-utils';
 import { logsCommand } from './logs';
 import * as logDiscovery from '../logs/log-discovery';
 import * as logStreamer from '../logs/log-streamer';
@@ -20,14 +21,11 @@ const mockedLogger = logger as jest.Mocked<typeof logger>;
 
 describe('logsCommand', () => {
   let consoleLogSpy: jest.SpyInstance;
-  let processExitSpy: jest.SpyInstance;
+  const getExit = useProcessExitSpy();
 
   beforeEach(() => {
     jest.clearAllMocks();
     consoleLogSpy = jest.spyOn(console, 'log').mockImplementation();
-    processExitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit called');
-    });
 
     // Default mocks
     mockedDiscovery.discoverLogSources.mockResolvedValue([]);
@@ -36,7 +34,6 @@ describe('logsCommand', () => {
 
   afterEach(() => {
     consoleLogSpy.mockRestore();
-    processExitSpy.mockRestore();
   });
 
   describe('--list flag', () => {
@@ -64,7 +61,7 @@ describe('logsCommand', () => {
       mockedDiscovery.discoverLogSources.mockResolvedValue([]);
 
       await expect(logsCommand({ format: 'pretty' })).rejects.toThrow('process.exit called');
-      expect(processExitSpy).toHaveBeenCalledWith(1);
+      expect(getExit()).toHaveBeenCalledWith(1);
     });
 
     it('should use specified source when --source is provided', async () => {
@@ -85,7 +82,7 @@ describe('logsCommand', () => {
       await expect(
         logsCommand({ format: 'pretty', source: '/invalid' })
       ).rejects.toThrow('process.exit called');
-      expect(processExitSpy).toHaveBeenCalledWith(1);
+      expect(getExit()).toHaveBeenCalledWith(1);
     });
 
     it('should select most recent source when no --source specified', async () => {
@@ -113,7 +110,7 @@ describe('logsCommand', () => {
       mockedDiscovery.selectMostRecent.mockReturnValue(null);
 
       await expect(logsCommand({ format: 'pretty' })).rejects.toThrow('process.exit called');
-      expect(processExitSpy).toHaveBeenCalledWith(1);
+      expect(getExit()).toHaveBeenCalledWith(1);
     });
   });
 
@@ -176,7 +173,7 @@ describe('logsCommand', () => {
       mockedStreamer.streamLogs.mockRejectedValue(new Error('Stream error'));
 
       await expect(logsCommand({ format: 'pretty' })).rejects.toThrow('process.exit called');
-      expect(processExitSpy).toHaveBeenCalledWith(1);
+      expect(getExit()).toHaveBeenCalledWith(1);
     });
 
     it('should handle non-Error objects in catch', async () => {

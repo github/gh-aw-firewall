@@ -12,6 +12,7 @@
  */
 
 import * as fs from 'fs';
+import { useProcessExitSpy } from '../test-helpers/process-exit.test-utils';
 import * as os from 'os';
 import * as path from 'path';
 
@@ -115,16 +116,13 @@ describe('findPolicyManifestForSource', () => {
 
 describe('runLogsCommand - policy manifest enrichment', () => {
   let tempDir: string;
-  let mockExit: jest.SpyInstance;
+  useProcessExitSpy();
   let mockConsoleLog: jest.SpyInstance;
 
   beforeEach(() => {
     jest.clearAllMocks();
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-manifest-test-'));
     delete process.env.AWF_AUDIT_DIR;
-    mockExit = jest.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit called');
-    });
     mockConsoleLog = jest.spyOn(console, 'log').mockImplementation();
   });
 
@@ -133,7 +131,6 @@ describe('runLogsCommand - policy manifest enrichment', () => {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
     delete process.env.AWF_AUDIT_DIR;
-    mockExit.mockRestore();
     mockConsoleLog.mockRestore();
   });
 

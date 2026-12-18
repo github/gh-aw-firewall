@@ -1,3 +1,4 @@
+import { useProcessExitSpy } from '../../test-helpers/process-exit.test-utils';
 import { WrapperConfig } from '../../types';
 import { applySecurityMode } from './security-mode';
 
@@ -42,18 +43,13 @@ function makeConfig(overrides: Partial<WrapperConfig> = {}): WrapperConfig {
 }
 
 describe('applySecurityMode', () => {
-  let mockExit: jest.SpyInstance;
+  useProcessExitSpy(code => {
+    throw new Error(`process.exit(${code})`);
+  });
 
   beforeEach(() => {
     jest.clearAllMocks();
     (runtimeUsesComposeAgent as jest.Mock).mockReturnValue(true);
-    mockExit = jest.spyOn(process, 'exit').mockImplementation((code?: string | number | null) => {
-      throw new Error(`process.exit(${code})`);
-    });
-  });
-
-  afterEach(() => {
-    mockExit.mockRestore();
   });
 
   describe('strict security (default)', () => {

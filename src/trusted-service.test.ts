@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { spyOnProcessExit } from './test-helpers/process-exit.test-utils';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
 import type { DockerComposeConfig, WrapperConfig } from './types';
@@ -169,9 +170,7 @@ describe('trusted service configuration and credential isolation', () => {
   it('handles trusted-service validation errors through the preflight exit path', () => {
     const secret = process.env.CORPORATE_SECRET;
     delete process.env.CORPORATE_SECRET;
-    const exit = jest.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit called');
-    });
+    const exit = spyOnProcessExit();
     try {
       expect(() => resolveAllowedDomains({
         anthropicTrustedService: service,

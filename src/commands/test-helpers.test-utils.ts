@@ -2,6 +2,7 @@
  * Shared test helpers for log command tests (stats, summary)
  */
 
+import { useProcessExitSpy } from '../test-helpers/process-exit.test-utils';
 import * as logDiscovery from '../logs/log-discovery';
 import * as logAggregator from '../logs/log-aggregator';
 import * as statsFormatter from '../logs/stats-formatter';
@@ -45,16 +46,15 @@ export function createLogCommandTestHarness() {
     mockConsoleLog: undefined as unknown as jest.SpyInstance,
   };
 
+  const getExit = useProcessExitSpy();
+
   beforeEach(() => {
     jest.clearAllMocks();
-    harness.mockExit = jest.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit called');
-    });
+    harness.mockExit = getExit();
     harness.mockConsoleLog = jest.spyOn(console, 'log').mockImplementation();
   });
 
   afterEach(() => {
-    harness.mockExit.mockRestore();
     harness.mockConsoleLog.mockRestore();
   });
 
