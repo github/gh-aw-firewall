@@ -49,6 +49,9 @@ sandbox:
     id: awf
     version: v0.28.1
     command: "sudo --preserve-env awf"
+  # Setup strips required: false; v0.5.21 then requires the enclave before AWF starts.
+  mcp:
+    version: v0.5.20
 strict: false
 steps:
   - name: Install AWF dependencies

@@ -5,7 +5,6 @@ import {
   sourcePath,
   lockPath,
   setupAction,
-  gatewayImage,
 } from './smoke-enclave-workflow.test-helpers';
 
 describe('smoke enclave build workflow', () => {
@@ -74,8 +73,15 @@ describe('smoke enclave build workflow', () => {
     expect(executeStep).not.toContain('--allow-all-tools');
   });
 
-  it('uses the compatible gateway and local AWF build', () => {
-    expect(lock).toContain(gatewayImage);
+  it('pins a gateway that tolerates the deferred enclave until local AWF starts', () => {
+    expect(yaml.load(source.split('---')[1])).toMatchObject({
+      sandbox: { mcp: { version: 'v0.5.20' } },
+    });
+    const gateway =
+      'ghcr.io/github/gh-aw-mcpg:v0.5.20@sha256:a8e95addd6ee6e49dd162f7a6944c6844dcada3e96e3b538eeddb8ffccdcac43';
+    expect(lock).toContain('export GH_AW_MCP_DEFERRED_SERVERS="awf-enclave"');
+    expect(lock.split('\n').find(line => line.includes('export MCP_GATEWAY_DOCKER_COMMAND=')))
+      .toContain(gateway);
     expect(lock).toContain('"awf-enclave": {\n                "required": false,');
     expect(lock).toContain('Install local AWF binary');
     expect(lock).toContain('--build-local');
