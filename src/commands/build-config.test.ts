@@ -1,3 +1,4 @@
+import { spyOnProcessExit } from '../test-helpers/process-exit.test-utils';
 import { buildConfig } from './build-config';
 import { mapAwfFileConfigToCliOptions } from '../config-mapper';
 import { buildProviderTargetEnv, testHelpers as apiProxyEnvTestHelpers } from '../services/api-proxy-env-config';
@@ -152,9 +153,7 @@ describe('buildConfig', () => {
   });
 
   it('exits when --enable-token-steering conflicts with --no-steering-budget', () => {
-    const exitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit called');
-    });
+    const exitSpy = spyOnProcessExit();
     try {
       expect(() => buildConfig(makeInputs({
         options: { ...makeInputs().options, enableTokenSteering: true, steeringBudget: false },

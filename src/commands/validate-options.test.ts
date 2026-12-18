@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { useProcessExitSpy } from '../test-helpers/process-exit.test-utils';
 import { validateOptions } from './validate-options';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -108,14 +109,10 @@ function validOptions(): Record<string, unknown> {
 }
 
 describe('validateOptions', () => {
-  let processExitSpy: jest.SpyInstance;
+  useProcessExitSpy();
 
   beforeEach(() => {
     jest.clearAllMocks();
-
-    processExitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit called');
-    });
 
     // --- Option parser defaults (all succeed) ---
     mockedOptionParsers.checkDockerHost.mockReturnValue({ valid: true });
@@ -183,10 +180,6 @@ describe('validateOptions', () => {
 
     // --- buildConfig default ---
     mockedBuildConfig.buildConfig.mockReturnValue(STUB_CONFIG);
-  });
-
-  afterEach(() => {
-    processExitSpy.mockRestore();
   });
 
   // ---------------------------------------------------------------------------

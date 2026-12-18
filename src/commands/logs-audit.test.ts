@@ -2,6 +2,7 @@
  * Tests for logs-audit command
  */
 
+import { useProcessExitSpy } from '../test-helpers/process-exit.test-utils';
 import { auditCommand } from './logs-audit';
 
 type AuditCommandOptions = Parameters<typeof auditCommand>[0];
@@ -106,19 +107,15 @@ function makeManifest(partial: Partial<PolicyManifest> = {}): PolicyManifest {
 }
 
 describe('logs-audit command', () => {
-  let mockExit: jest.SpyInstance;
+  const getExit = useProcessExitSpy();
   let mockConsoleLog: jest.SpyInstance;
 
   beforeEach(() => {
     jest.clearAllMocks();
-    mockExit = jest.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit called');
-    });
     mockConsoleLog = jest.spyOn(console, 'log').mockImplementation();
   });
 
   afterEach(() => {
-    mockExit.mockRestore();
     mockConsoleLog.mockRestore();
   });
 
@@ -131,7 +128,7 @@ describe('logs-audit command', () => {
       const options: AuditCommandOptions = { format: 'pretty' };
 
       await expect(auditCommand(options)).rejects.toThrow('process.exit called');
-      expect(mockExit).toHaveBeenCalledWith(1);
+      expect(getExit()).toHaveBeenCalledWith(1);
     });
   });
 
@@ -145,7 +142,7 @@ describe('logs-audit command', () => {
       const options: AuditCommandOptions = { format: 'pretty' };
 
       await expect(auditCommand(options)).rejects.toThrow('process.exit called');
-      expect(mockExit).toHaveBeenCalledWith(1);
+      expect(getExit()).toHaveBeenCalledWith(1);
     });
   });
 

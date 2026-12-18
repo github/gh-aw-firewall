@@ -1,3 +1,4 @@
+import { useProcessExitSpy } from '../test-helpers/process-exit.test-utils';
 import {
   applyConfigFilePrecedence,
   resolveAllowedDomains,
@@ -46,20 +47,12 @@ const mockedCopilotResolver = copilotResolver as jest.Mocked<typeof copilotResol
 const mockedApiProxyConfig = apiProxyConfig as jest.Mocked<typeof apiProxyConfig>;
 const mockedGithubEnv = githubEnv as jest.Mocked<typeof githubEnv>;
 
+beforeEach(() => {
+  jest.clearAllMocks();
+});
+const getExit = useProcessExitSpy();
+
 describe('applyConfigFilePrecedence', () => {
-  let processExitSpy: jest.SpyInstance;
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-    processExitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit called');
-    });
-  });
-
-  afterEach(() => {
-    processExitSpy.mockRestore();
-  });
-
   it('does nothing when options.config is not set', () => {
     const options = {};
     applyConfigFilePrecedence(options, () => undefined);
@@ -137,13 +130,7 @@ describe('applyConfigFilePrecedence', () => {
 });
 
 describe('resolveAllowedDomains', () => {
-  let processExitSpy: jest.SpyInstance;
-
   beforeEach(() => {
-    jest.clearAllMocks();
-    processExitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit called');
-    });
     // Default mocks
     mockedDomainUtils.parseDomains.mockReturnValue([]);
     mockedDomainUtils.parseDomainsFile.mockReturnValue([]);
@@ -161,10 +148,6 @@ describe('resolveAllowedDomains', () => {
     });
     mockedApiProxyConfig.resolveApiTargetsToAllowedDomains.mockReturnValue([]);
     mockedGithubEnv.readEnvFile.mockReturnValue({});
-  });
-
-  afterEach(() => {
-    processExitSpy.mockRestore();
   });
 
   it('returns empty allowedDomains when no options are set', () => {
@@ -527,14 +510,10 @@ describe('resolveAllowedDomains', () => {
   it('exits before startup when the openaiBaseUrlEnv value is invalid', () => {
     const saved = process.env.CODEX_LB_BASE_URL;
     process.env.CODEX_LB_BASE_URL = 'ftp://lb.internal.example.com';
-    const exitSpy = jest.spyOn(process, 'exit').mockImplementation(((): never => {
-      throw new Error('process.exit called');
-    }) as never);
     try {
       expect(() => resolveAllowedDomains({ openaiBaseUrlEnv: 'CODEX_LB_BASE_URL' })).toThrow('process.exit called');
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(getExit()).toHaveBeenCalledWith(1);
     } finally {
-      exitSpy.mockRestore();
       if (saved !== undefined) process.env.CODEX_LB_BASE_URL = saved;
       else delete process.env.CODEX_LB_BASE_URL;
     }
@@ -554,20 +533,10 @@ describe('resolveAllowedDomains', () => {
 });
 
 describe('parseDomainOptions', () => {
-  let processExitSpy: jest.SpyInstance;
-
   beforeEach(() => {
-    jest.clearAllMocks();
-    processExitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit called');
-    });
     mockedDomainUtils.parseDomains.mockReturnValue([]);
     mockedDomainUtils.parseDomainsFile.mockReturnValue([]);
     mockedRules.loadAndMergeDomains.mockReturnValue([]);
-  });
-
-  afterEach(() => {
-    processExitSpy.mockRestore();
   });
 
   it('parses and merges domains from all domain options', () => {
@@ -607,18 +576,8 @@ describe('parseDomainOptions', () => {
 });
 
 describe('validateAllowedDomains', () => {
-  let processExitSpy: jest.SpyInstance;
-
   beforeEach(() => {
-    jest.clearAllMocks();
-    processExitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit called');
-    });
     mockedDomainValidation.validateDomainOrPattern.mockImplementation();
-  });
-
-  afterEach(() => {
-    processExitSpy.mockRestore();
   });
 
   it('validates each domain', () => {
@@ -639,20 +598,10 @@ describe('validateAllowedDomains', () => {
 });
 
 describe('resolveBlockedDomains', () => {
-  let processExitSpy: jest.SpyInstance;
-
   beforeEach(() => {
-    jest.clearAllMocks();
-    processExitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit called');
-    });
     mockedDomainUtils.parseDomains.mockReturnValue([]);
     mockedDomainUtils.parseDomainsFile.mockReturnValue([]);
     mockedDomainValidation.validateDomainOrPattern.mockImplementation();
-  });
-
-  afterEach(() => {
-    processExitSpy.mockRestore();
   });
 
   it('returns empty array when no blocked domain options are set', () => {

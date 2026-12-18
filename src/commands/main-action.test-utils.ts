@@ -1,3 +1,4 @@
+import { spyOnProcessExit } from '../test-helpers/process-exit.test-utils';
 import {
   ENCLAVE_SCRIPT_EXECUTOR_DEFAULTS,
   ENCLAVE_AGENT_EXECUTOR_DEFAULTS,
@@ -164,11 +165,10 @@ export function setupMainActionTestHarness(
   deps: MainActionHarnessDeps = getMainActionMocks()
 ): MainActionTestHarness {
   jest.clearAllMocks();
-  const processExitSpy = jest.spyOn(process, 'exit').mockImplementation((code?: string | number | null) => {
+  const processExitSpy = spyOnProcessExit(code => {
     if (code === 1) {
       throw new Error(`process.exit: ${code}`);
     }
-    return undefined as never;
   });
   const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation();
   const getOptionValueSource = jest.fn().mockReturnValue(undefined);

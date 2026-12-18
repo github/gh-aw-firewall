@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { spyOnProcessExit } from './test-helpers/process-exit.test-utils';
 import * as os from 'os';
 import * as path from 'path';
 import execa from 'execa';
@@ -324,7 +325,7 @@ describe('actual-environment harness observations', () => {
         ...evidence,
         harnesses: [{ ...requirement, scope: { provider: 'copilot', channel: 'copilot-cli' } }],
       }));
-    const exit = jest.spyOn(process, 'exit').mockImplementation(() => {
+    const exit = spyOnProcessExit(() => {
       throw new Error('preflight rejected');
     });
     expect(() => validateCopilotModelOption(config, {

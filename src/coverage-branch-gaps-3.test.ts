@@ -13,6 +13,7 @@
 
 // ─── signal-handler.ts — SIGTERM with keepContainers=true ────────────────────
 
+import { useProcessExitSpy } from './test-helpers/process-exit.test-utils';
 import { registerSignalHandlers } from './commands/signal-handler';
 import { flushPromises, createSignalHandlerTestHarness } from './commands/signal-handler.test-utils';
 
@@ -94,16 +95,11 @@ const mockedRules = rules as jest.Mocked<typeof rules>;
 const mockedDomainValidation = domainValidation as jest.Mocked<typeof domainValidation>;
 
 describe('applyConfigFilePrecedence — String(error) branch (line 51)', () => {
-  let processExitSpy: jest.SpyInstance;
+  useProcessExitSpy();
 
   beforeEach(() => {
     jest.clearAllMocks();
-    processExitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit called');
-    });
   });
-
-  afterEach(() => { processExitSpy.mockRestore(); });
 
   it('formats error via String(error) when a non-Error object is thrown', () => {
     // Throwing a plain string exercises the `String(error)` branch at line 51.
@@ -123,19 +119,14 @@ describe('applyConfigFilePrecedence — String(error) branch (line 51)', () => {
 });
 
 describe('parseDomainOptions — String/non-Error branches (lines 73, 82)', () => {
-  let processExitSpy: jest.SpyInstance;
+  useProcessExitSpy();
 
   beforeEach(() => {
     jest.clearAllMocks();
-    processExitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit called');
-    });
     mockedDomainUtils.parseDomains.mockReturnValue([]);
     mockedDomainUtils.parseDomainsFile.mockReturnValue([]);
     mockedRules.loadAndMergeDomains.mockReturnValue([]);
   });
-
-  afterEach(() => { processExitSpy.mockRestore(); });
 
   it('uses non-Error value directly when parseDomainsFile throws a non-Error (line 73)', () => {
     mockedDomainUtils.parseDomainsFile.mockImplementation(() => {
@@ -163,19 +154,14 @@ describe('parseDomainOptions — String/non-Error branches (lines 73, 82)', () =
 });
 
 describe('resolveBlockedDomains — non-Error in validateDomainOrPattern (line 217)', () => {
-  let processExitSpy: jest.SpyInstance;
+  useProcessExitSpy();
 
   beforeEach(() => {
     jest.clearAllMocks();
-    processExitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit called');
-    });
     mockedDomainUtils.parseDomains.mockReturnValue([]);
     mockedDomainUtils.parseDomainsFile.mockReturnValue([]);
     mockedDomainValidation.validateDomainOrPattern.mockImplementation();
   });
-
-  afterEach(() => { processExitSpy.mockRestore(); });
 
   it('uses non-Error value directly when validateDomainOrPattern throws a non-Error (line 217)', () => {
     mockedDomainUtils.parseDomains.mockReturnValue(['bad!domain']);

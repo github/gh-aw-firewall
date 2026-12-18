@@ -1,3 +1,4 @@
+import { useProcessExitSpy } from './test-helpers/process-exit.test-utils';
 import {
   validateApiProxyConfig,
   validateAnthropicCacheTailTtl,
@@ -226,34 +227,28 @@ describe('validateApiTargetInAllowedDomains (via emitApiProxyTargetWarnings)', (
 });
 
 describe('validateAnthropicCacheTailTtl', () => {
+  const getExit = useProcessExitSpy(() => undefined);
+
   it('should not call process.exit when value is undefined', () => {
-    const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => undefined as never);
     validateAnthropicCacheTailTtl(undefined);
-    expect(mockExit).not.toHaveBeenCalled();
-    mockExit.mockRestore();
+    expect(getExit()).not.toHaveBeenCalled();
   });
 
   it('should not call process.exit for valid value "5m"', () => {
-    const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => undefined as never);
     validateAnthropicCacheTailTtl('5m');
-    expect(mockExit).not.toHaveBeenCalled();
-    mockExit.mockRestore();
+    expect(getExit()).not.toHaveBeenCalled();
   });
 
   it('should not call process.exit for valid value "1h"', () => {
-    const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => undefined as never);
     validateAnthropicCacheTailTtl('1h');
-    expect(mockExit).not.toHaveBeenCalled();
-    mockExit.mockRestore();
+    expect(getExit()).not.toHaveBeenCalled();
   });
 
   it('should call process.exit(1) for an invalid value', () => {
-    const mockExit = jest.spyOn(process, 'exit').mockImplementation(() => undefined as never);
     const mockError = jest.spyOn(console, 'error').mockImplementation(() => {});
     validateAnthropicCacheTailTtl('10m');
     expect(mockError).toHaveBeenCalledWith('Invalid --anthropic-cache-tail-ttl value: "10m". Must be "5m" or "1h".');
-    expect(mockExit).toHaveBeenCalledWith(1);
+    expect(getExit()).toHaveBeenCalledWith(1);
     mockError.mockRestore();
-    mockExit.mockRestore();
   });
 });

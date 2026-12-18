@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { useProcessExitSpy } from '../test-helpers/process-exit.test-utils';
 import * as path from 'path';
 import { useTempDir } from '../test-helpers/docker-test-fixtures.test-utils';
 
@@ -79,6 +80,8 @@ describe('enclave MCP startup', () => {
   let scriptConfig: Record<string, unknown>;
   let agentConfig: Record<string, unknown>;
 
+  useProcessExitSpy(() => undefined);
+
   beforeEach(() => {
     process.env = {
       ...originalEnv,
@@ -94,7 +97,6 @@ describe('enclave MCP startup', () => {
       return true;
     });
     jest.spyOn(process, 'on').mockReturnValue(process);
-    jest.spyOn(process, 'exit').mockImplementation(() => undefined as never);
     serverConfig = {
       primaryBackend: 'docker',
       seedMapEnabled: true,

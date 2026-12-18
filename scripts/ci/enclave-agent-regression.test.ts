@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { spyOnProcessExit } from '../../src/test-helpers/process-exit.test-utils';
 import * as os from 'os';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
@@ -335,7 +336,7 @@ describe('source-pinned Cloud Hypervisor regression admission', () => {
         expect(validateEnclavesConfig(assembled)).toEqual([]);
       } else if (reason !== 'configuration-profile') {
         const write = jest.spyOn(jest.requireActual<typeof fs>('fs'), 'writeSync').mockReturnValue(1);
-        const exit = jest.spyOn(process, 'exit').mockImplementation(() => { throw new Error('Rejected'); });
+        const exit = spyOnProcessExit(() => { throw new Error('Rejected'); });
         expect(assemble).toThrow('Rejected');
         expect(write).toHaveBeenCalledTimes(1);
         expect(JSON.parse(String(write.mock.calls[0][1]).split('AWF_EARLY_STARTUP_FAILURE ')[1]))

@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { spyOnProcessExit } from '../../test-helpers/process-exit.test-utils';
 import * as path from 'path';
 import { validateAgentOptions } from './agent-options';
 import { logger } from '../../logger';
@@ -62,7 +63,7 @@ describe('mount file-scope advisory', () => {
   });
 
   it.each(['relative', '', '/tmp/input\0', 42])('rejects invalid input directory %p', (input) => {
-    const exit = jest.spyOn(process, 'exit').mockImplementation(() => { throw new Error('exit'); });
+    const exit = spyOnProcessExit(() => { throw new Error('exit'); });
     try {
       expect(() => validateAgentOptions({ inputDir: [input] })).toThrow('exit');
       expect(exit).toHaveBeenCalledWith(1);

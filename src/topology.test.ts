@@ -1,4 +1,5 @@
 import execa from 'execa';
+import { useProcessExitSpy } from './test-helpers/process-exit.test-utils';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -47,59 +48,51 @@ describe('topology', () => {
   });
 
   describe('assertTopologySupported', () => {
+    const getExit = useProcessExitSpy(() => undefined);
+
     it('returns without exiting when the Docker daemon is reachable', async () => {
       mockedExeca.mockResolvedValueOnce({ exitCode: 0 } as any);
-      const exitSpy = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
 
       await assertTopologySupported();
 
-      expect(exitSpy).not.toHaveBeenCalled();
-      exitSpy.mockRestore();
+      expect(getExit()).not.toHaveBeenCalled();
     });
 
     it('returns without exiting when daemon becomes reachable on retry', async () => {
       mockedExeca
         .mockResolvedValueOnce({ exitCode: 1 } as any) // attempt 1 fails
         .mockResolvedValueOnce({ exitCode: 0 } as any); // attempt 2 succeeds
-      const exitSpy = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
 
       await assertTopologySupported();
 
-      expect(exitSpy).not.toHaveBeenCalled();
+      expect(getExit()).not.toHaveBeenCalled();
       expect(mockedExeca).toHaveBeenCalledTimes(2);
-      exitSpy.mockRestore();
     });
 
     it('exits when the Docker daemon is unreachable after all retries', async () => {
       mockedExeca.mockResolvedValue({ exitCode: 1 } as any);
-      const exitSpy = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
 
       await assertTopologySupported();
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(getExit()).toHaveBeenCalledWith(1);
       expect(mockedExeca).toHaveBeenCalledTimes(3); // all retries exhausted
-      exitSpy.mockRestore();
     });
 
     it('exits when the Docker daemon probe throws on all retries', async () => {
       mockedExeca.mockRejectedValue(new Error('spawn docker ENOENT'));
-      const exitSpy = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
 
       await assertTopologySupported();
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
-      exitSpy.mockRestore();
+      expect(getExit()).toHaveBeenCalledWith(1);
     });
 
     it('exits when an ARC kubernetes-native runner is detected', async () => {
       process.env.ACTIONS_RUNNER_CONTAINER_HOOKS = '/hooks/index.js';
       mockedExeca.mockResolvedValue({ exitCode: 1 } as any);
-      const exitSpy = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
 
       await assertTopologySupported();
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
-      exitSpy.mockRestore();
+      expect(getExit()).toHaveBeenCalledWith(1);
     });
   });
 

@@ -37,6 +37,7 @@ jest.mock('../../domain-utils', () => {
   };
 });
 
+import { spyOnProcessExit as spyExit } from '../../test-helpers/process-exit.test-utils';
 import { logAndLimitsTestHelpers, validateLogAndLimits } from './log-and-limits';
 import { logger } from '../../logger';
 import { parseMemoryLimit } from '../../option-parsers';
@@ -51,12 +52,6 @@ function minimalOptions(overrides: Record<string, unknown> = {}): Record<string,
     pidsLimit: '1000',
     ...overrides,
   };
-}
-
-function spyExit(): jest.SpyInstance {
-  return jest.spyOn(process, 'exit').mockImplementation((_code?: string | number | null | undefined) => {
-    throw new Error('process.exit called');
-  });
 }
 
 afterEach(() => {

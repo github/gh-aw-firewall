@@ -14,6 +14,8 @@
  *   expect(harness.processExitSpy).toHaveBeenCalledWith(130);
  */
 
+import { useProcessExitSpy } from '../test-helpers/process-exit.test-utils';
+
 export const flushPromises = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
 
 /**
@@ -34,6 +36,8 @@ export function createSignalHandlerTestHarness() {
     consoleErrorSpy: undefined as unknown as jest.SpyInstance,
   };
 
+  const getExit = useProcessExitSpy(() => undefined);
+
   beforeEach(() => {
     jest.clearAllMocks();
     harness.processOnSpy = jest.spyOn(process, 'on').mockImplementation(
@@ -42,13 +46,12 @@ export function createSignalHandlerTestHarness() {
         return process;
       }
     );
-    harness.processExitSpy = jest.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+    harness.processExitSpy = getExit();
     harness.consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation();
   });
 
   afterEach(() => {
     harness.processOnSpy.mockRestore();
-    harness.processExitSpy.mockRestore();
     harness.consoleErrorSpy.mockRestore();
     delete harness.handlers['SIGINT'];
     delete harness.handlers['SIGTERM'];

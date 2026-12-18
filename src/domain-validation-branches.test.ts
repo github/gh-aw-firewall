@@ -19,6 +19,7 @@ jest.mock('./copilot-api-resolver');
 jest.mock('./api-proxy-config');
 jest.mock('./logger', () => jest.requireActual('./test-helpers/mock-logger.test-utils').loggerMockFactory());
 
+import { useProcessExitSpy } from './test-helpers/process-exit.test-utils';
 import {
   resolveBlockedDomains,
   testHelpers,
@@ -34,17 +35,10 @@ const mockedDomainUtils = domainUtils as jest.Mocked<typeof domainUtils>;
 const mockedDomainValidation = domainValidation as jest.Mocked<typeof domainValidation>;
 
 describe('validateAllowedDomains – non-Error thrown in validation (line 100)', () => {
-  let processExitSpy: jest.SpyInstance;
+  useProcessExitSpy();
 
   beforeEach(() => {
     jest.clearAllMocks();
-    processExitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit called');
-    });
-  });
-
-  afterEach(() => {
-    processExitSpy.mockRestore();
   });
 
   it('includes the thrown string when validateDomainOrPattern throws a non-Error', () => {
@@ -60,20 +54,13 @@ describe('validateAllowedDomains – non-Error thrown in validation (line 100)',
 });
 
 describe('resolveBlockedDomains – branch coverage', () => {
-  let processExitSpy: jest.SpyInstance;
+  useProcessExitSpy();
 
   beforeEach(() => {
     jest.clearAllMocks();
-    processExitSpy = jest.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit called');
-    });
     mockedDomainUtils.parseDomains.mockReturnValue([]);
     mockedDomainUtils.parseDomainsFile.mockReturnValue([]);
     mockedDomainValidation.validateDomainOrPattern.mockImplementation(() => undefined);
-  });
-
-  afterEach(() => {
-    processExitSpy.mockRestore();
   });
 
   it('parses blockDomains option when provided (lines 194-196)', () => {

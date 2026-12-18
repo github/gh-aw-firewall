@@ -1,5 +1,6 @@
 /* istanbul ignore file -- test-only utilities (exclude from coverage metrics) */
 import * as fs from 'fs';
+import { useProcessExitSpy } from '../../test-helpers/process-exit.test-utils';
 import * as os from 'os';
 import * as path from 'path';
 import { assembleAndValidateConfig } from './config-assembly';
@@ -184,6 +185,10 @@ export const getMockExit = (): jest.SpyInstance => mockExit;
 export const getTestDir = (): string => testDir;
 
 export function setupConfigAssemblyTestSuite(): void {
+  const getExit = useProcessExitSpy(code => {
+    throw new Error(`process.exit(${code})`);
+  });
+
   beforeEach(() => {
     jest.clearAllMocks();
 
@@ -196,9 +201,7 @@ export function setupConfigAssemblyTestSuite(): void {
       }),
     );
 
-    mockExit = jest.spyOn(process, 'exit').mockImplementation((code?: string | number | null) => {
-      throw new Error(`process.exit(${code})`);
-    });
+    mockExit = getExit();
 
     (validateRateLimitFlags as jest.Mock).mockReturnValue({ valid: true });
     (validateEnableTokenSteeringFlag as jest.Mock).mockReturnValue({ valid: true });
@@ -214,7 +217,6 @@ export function setupConfigAssemblyTestSuite(): void {
   });
 
   afterEach(() => {
-    mockExit.mockRestore();
     if (fs.existsSync(testDir)) {
       fs.rmSync(testDir, { recursive: true, force: true });
     }

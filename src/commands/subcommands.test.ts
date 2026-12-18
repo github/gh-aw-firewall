@@ -1,4 +1,5 @@
 import { Command } from 'commander';
+import { useProcessExitSpy } from '../test-helpers/process-exit.test-utils';
 import { registerSubcommands } from './subcommands';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -26,18 +27,16 @@ function makeProgram(): Command {
 }
 
 describe('registerSubcommands', () => {
-  let processExitSpy: jest.SpyInstance;
+  const getExit = useProcessExitSpy(() => undefined);
   let originalAwfConfig: string | undefined;
 
   beforeEach(() => {
     jest.clearAllMocks();
     originalAwfConfig = process.env.AWF_CONFIG;
     delete process.env.AWF_CONFIG;
-    processExitSpy = jest.spyOn(process, 'exit').mockImplementation(() => undefined as never);
   });
 
   afterEach(() => {
-    processExitSpy.mockRestore();
     if (originalAwfConfig === undefined) delete process.env.AWF_CONFIG;
     else process.env.AWF_CONFIG = originalAwfConfig;
   });
@@ -85,7 +84,7 @@ describe('registerSubcommands', () => {
       await makeProgram().parseAsync(['node', 'awf', 'predownload'], { from: 'node' });
 
       expect(predownloadCommand).toHaveBeenCalledWith(expect.objectContaining({ images }));
-      expect(processExitSpy).not.toHaveBeenCalled();
+      expect(getExit()).not.toHaveBeenCalled();
     });
 
     it.each(['private-config-marker', '{"private-config-marker":true}'])(
@@ -96,7 +95,7 @@ describe('registerSubcommands', () => {
         await makeProgram().parseAsync(['node', 'awf', 'predownload'], { from: 'node' });
 
         expect(predownloadCommand).not.toHaveBeenCalled();
-        expect(processExitSpy).toHaveBeenCalledWith(1);
+        expect(getExit()).toHaveBeenCalledWith(1);
         expect(mockedLogger.error).toHaveBeenCalledWith(expect.stringContaining('AWF_CONFIG environment variable'));
         expect(mockedLogger.error.mock.calls.flat().join(' ')).not.toContain('private-config-marker');
       });
@@ -134,26 +133,26 @@ describe('registerSubcommands', () => {
     it('exits with code 1 for invalid format in logs subcommand', async () => {
       const program = makeProgram();
       await program.parseAsync(['node', 'awf', 'logs', '--format', 'invalid'], { from: 'node' });
-      expect(processExitSpy).toHaveBeenCalledWith(1);
+      expect(getExit()).toHaveBeenCalledWith(1);
       expect(mockedLogger.error).toHaveBeenCalledWith(expect.stringContaining('Invalid format'));
     });
 
     it('does not exit for valid format "raw" in logs subcommand', async () => {
       const program = makeProgram();
       await program.parseAsync(['node', 'awf', 'logs', '--format', 'raw'], { from: 'node' });
-      expect(processExitSpy).not.toHaveBeenCalled();
+      expect(getExit()).not.toHaveBeenCalled();
     });
 
     it('does not exit for valid format "pretty" in logs subcommand', async () => {
       const program = makeProgram();
       await program.parseAsync(['node', 'awf', 'logs', '--format', 'pretty'], { from: 'node' });
-      expect(processExitSpy).not.toHaveBeenCalled();
+      expect(getExit()).not.toHaveBeenCalled();
     });
 
     it('does not exit for valid format "json" in logs subcommand', async () => {
       const program = makeProgram();
       await program.parseAsync(['node', 'awf', 'logs', '--format', 'json'], { from: 'node' });
-      expect(processExitSpy).not.toHaveBeenCalled();
+      expect(getExit()).not.toHaveBeenCalled();
     });
 
     it('exits with code 1 for invalid format in logs stats subcommand', async () => {
@@ -161,14 +160,14 @@ describe('registerSubcommands', () => {
       const logsCmd = program.commands.find((c) => c.name() === 'logs')!;
       const statsCmd = logsCmd.commands.find((c) => c.name() === 'stats')!;
       await statsCmd.parseAsync(['node', 'awf', '--format', 'bogus'], { from: 'node' });
-      expect(processExitSpy).toHaveBeenCalledWith(1);
+      expect(getExit()).toHaveBeenCalledWith(1);
       expect(mockedLogger.error).toHaveBeenCalledWith(expect.stringContaining('Invalid format'));
     });
 
     it('does not exit for valid format in logs stats subcommand', async () => {
       const program = makeProgram();
       await program.parseAsync(['node', 'awf', 'logs', 'stats', '--format', 'json'], { from: 'node' });
-      expect(processExitSpy).not.toHaveBeenCalled();
+      expect(getExit()).not.toHaveBeenCalled();
     });
 
     it('exits with code 1 for invalid format in logs summary subcommand', async () => {
@@ -176,14 +175,14 @@ describe('registerSubcommands', () => {
       const logsCmd = program.commands.find((c) => c.name() === 'logs')!;
       const summaryCmd = logsCmd.commands.find((c) => c.name() === 'summary')!;
       await summaryCmd.parseAsync(['node', 'awf', '--format', 'bogus'], { from: 'node' });
-      expect(processExitSpy).toHaveBeenCalledWith(1);
+      expect(getExit()).toHaveBeenCalledWith(1);
       expect(mockedLogger.error).toHaveBeenCalledWith(expect.stringContaining('Invalid format'));
     });
 
     it('does not exit for valid format in logs summary subcommand', async () => {
       const program = makeProgram();
       await program.parseAsync(['node', 'awf', 'logs', 'summary', '--format', 'markdown'], { from: 'node' });
-      expect(processExitSpy).not.toHaveBeenCalled();
+      expect(getExit()).not.toHaveBeenCalled();
     });
 
     it('exits with code 1 for invalid format in logs audit subcommand', async () => {
@@ -191,14 +190,14 @@ describe('registerSubcommands', () => {
       const logsCmd = program.commands.find((c) => c.name() === 'logs')!;
       const auditCmd = logsCmd.commands.find((c) => c.name() === 'audit')!;
       await auditCmd.parseAsync(['node', 'awf', '--format', 'bogus'], { from: 'node' });
-      expect(processExitSpy).toHaveBeenCalledWith(1);
+      expect(getExit()).toHaveBeenCalledWith(1);
       expect(mockedLogger.error).toHaveBeenCalledWith(expect.stringContaining('Invalid format'));
     });
 
     it('does not exit for valid format "pretty" in logs audit subcommand', async () => {
       const program = makeProgram();
       await program.parseAsync(['node', 'awf', 'logs', 'audit', '--format', 'pretty'], { from: 'node' });
-      expect(processExitSpy).not.toHaveBeenCalled();
+      expect(getExit()).not.toHaveBeenCalled();
     });
 
     it('exits with code 1 for invalid decision in logs audit subcommand', async () => {
@@ -207,7 +206,7 @@ describe('registerSubcommands', () => {
         ['node', 'awf', 'logs', 'audit', '--format', 'pretty', '--decision', 'badvalue'],
         { from: 'node' }
       );
-      expect(processExitSpy).toHaveBeenCalledWith(1);
+      expect(getExit()).toHaveBeenCalledWith(1);
       expect(mockedLogger.error).toHaveBeenCalledWith(
         expect.stringContaining('Invalid decision filter')
       );
@@ -219,7 +218,7 @@ describe('registerSubcommands', () => {
         ['node', 'awf', 'logs', 'audit', '--decision', 'allowed'],
         { from: 'node' }
       );
-      expect(processExitSpy).not.toHaveBeenCalled();
+      expect(getExit()).not.toHaveBeenCalled();
     });
 
     it('does not exit for valid decision "denied" in logs audit subcommand', async () => {
@@ -228,7 +227,7 @@ describe('registerSubcommands', () => {
         ['node', 'awf', 'logs', 'audit', '--decision', 'denied'],
         { from: 'node' }
       );
-      expect(processExitSpy).not.toHaveBeenCalled();
+      expect(getExit()).not.toHaveBeenCalled();
     });
 
     it('warns when --with-pid is used without -f in logs subcommand', async () => {
@@ -255,7 +254,7 @@ describe('registerSubcommands', () => {
 
       const program = makeProgram();
       await program.parseAsync(['node', 'awf', 'predownload'], { from: 'node' });
-      expect(processExitSpy).toHaveBeenCalledWith(2);
+      expect(getExit()).toHaveBeenCalledWith(2);
     });
 
     it('exits with code 1 when predownload throws without exitCode', async () => {
@@ -265,7 +264,7 @@ describe('registerSubcommands', () => {
 
       const program = makeProgram();
       await program.parseAsync(['node', 'awf', 'predownload'], { from: 'node' });
-      expect(processExitSpy).toHaveBeenCalledWith(1);
+      expect(getExit()).toHaveBeenCalledWith(1);
     });
   });
 });
