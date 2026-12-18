@@ -50,6 +50,7 @@ interface WorkflowFrontmatter {
   sandbox?: {
     agent?: {
       version?: string;
+      'checksums-sha256'?: string;
       config?: {
         filesystem?: {
           'allow-write'?: string[];
@@ -189,10 +190,25 @@ describe('Smoke Cloud Hypervisor token-usage verification', () => {
 
   describe('Cloud Hypervisor smoke safe-output contract', () => {
     const source = fs.readFileSync(workflowFiles[0], 'utf8');
+    const lock = fs.readFileSync(workflowFiles[1], 'utf8');
     const frontmatter = loadFrontmatter(workflowFiles[0]);
 
-    it('instructs the agent to publish without preliminary tool calls', () => {
-      expect(source).toMatch(/Run the block below as your first and only shell command\. Do not\s+read files or run `--help` first\./);
+    it('passes the reviewed AWF manifest digest to the detection installer', () => {
+      const agent = frontmatter.sandbox?.agent;
+      const digest = agent?.['checksums-sha256'];
+      expect(agent?.version).toBe('v0.28.31');
+      expect(digest).toBe('11fba7950602d4d5623a01e3db80becfbc57c5e13d44af523b8edaee36a59bb7');
+      const detection = lock.split('\n  detection:\n')[1];
+      expect(detection).toContain(`install_awf_binary.sh" ${agent?.version} --checksums-sha256 ${digest} --rootless`);
+    });
+
+    it('keeps event-specific inputs at the end of one publishing command', () => {
+      const prompt = source.split('\n---\n')[1].trim();
+      expect(prompt).toContain('one shell command');
+      expect(prompt).not.toContain('--help');
+      expect(prompt.slice(prompt.indexOf('${{'))).toBe(
+        "${{ github.event_name }}' '${{ github.event.pull_request.number }}'\n```"
+      );
     });
 
     it('bounds comments, labels and noops and fixes the comment target', () => {
@@ -205,7 +221,6 @@ describe('Smoke Cloud Hypervisor token-usage verification', () => {
       expect(frontmatter['safe-outputs']?.noop).toEqual({ max: 1, 'report-as-issue': false });
       expect(frontmatter.concurrency?.['job-discriminator']).toBe('${{ github.run_id }}');
 
-      const lock = fs.readFileSync(workflowFiles[1], 'utf8');
       expect(lock).toContain('\\"target\\":\\"triggering\\"');
       expect(lock).toContain('\\"add_labels\\":{\\"allowed\\":[\\"smoke-cloud-hypervisor\\"],\\"max\\":1}');
       expect(lock).toContain('\\"noop\\":{\\"max\\":1,');
@@ -237,7 +252,6 @@ describe('Smoke Cloud Hypervisor token-usage verification', () => {
           ...process.env, GITHUB_RUN_ID: 'fixture', PROBE_HTTP: http, BLOCKED_HTTP: blocked,
           FAILED_SAFE_OUTPUT: failedTool, CALLS_FILE: records,
         };
-        const lock = fs.readFileSync(workflowFiles[1], 'utf8');
         const checks = /^( +)-- \/bin\/bash -c '[^\n]*?(AWF_CLOUD_HYPERVISOR_SMOKE_CHECKS=1[\s\S]*?\|\| exit \$\?;) "\$GH_AW_NODE_EXEC"/m.exec(lock);
         if (!checks) throw new Error('Missing compiled guest smoke checks');
         const guestCommand = checks[2].split(`\n${checks[1]}`).join('\n')

@@ -51,6 +51,8 @@ sandbox:
   agent:
     id: awf
     version: v0.28.31
+    # SHA256 of checksums.txt from the v0.28.31 release asset metadata.
+    checksums-sha256: 11fba7950602d4d5623a01e3db80becfbc57c5e13d44af523b8edaee36a59bb7
     runtime: cloud-hypervisor
     config:
       filesystem:
@@ -122,36 +124,22 @@ post-steps:
       fi
 ---
 
-# Smoke Test: Cloud Hypervisor + Copilot
-
-The `test-cloud-hypervisor-copilot` PR label runs only this smoke test; use it
-for a focused rerun without reapplying the shared `ready-for-aw` label.
-
-The guest startup script already ran the four checks inside the Cloud Hypervisor
-sandbox and wrote `/tmp/gh-aw/agent/comment-body.md`. Do not rerun the checks or
-edit the file. Run the block below as your first and only shell command. Do not
-read files or run `--help` first.
-A PR comment is mandatory even when a check fails. The success label is never
-a replacement for the comment.
+The guest already ran the checks. After any required tool discovery, run this
+block unchanged as one shell command, then stop. Do not inspect or edit the
+summary separately. Always comment on PRs, even on failure.
 
 ```bash
 set -e -o pipefail
-cat /tmp/gh-aw/agent/comment-body.md
-if [ '${{ github.event_name }}' = pull_request ]; then
-  jq -Rs --argjson item_number '${{ github.event.pull_request.number }}' '{item_number: $item_number, body: .}' /tmp/gh-aw/agent/comment-body.md | safeoutputs add_comment .
-  if grep -qx 'Overall: PASS' /tmp/gh-aw/agent/comment-body.md; then
-    jq -n --argjson item_number '${{ github.event.pull_request.number }}' '{item_number: $item_number, labels: ["smoke-cloud-hypervisor"]}' | safeoutputs add_labels .
+summary=/tmp/gh-aw/agent/comment-body.md
+publish() {
+  if [ "$1" != pull_request ]; then
+    jq -Rs '{message: .}' "$summary" | safeoutputs noop .
+    return
   fi
-else
-  jq -Rs '{message: .}' /tmp/gh-aw/agent/comment-body.md | safeoutputs noop .
-fi
+  jq -Rs --argjson item_number "$2" '{item_number: $item_number, body: .}' "$summary" | safeoutputs add_comment .
+  if grep -qx 'Overall: PASS' "$summary"; then
+    jq -n --argjson item_number "$2" '{item_number: $item_number, labels: ["smoke-cloud-hypervisor"]}' | safeoutputs add_labels .
+  fi
+}
+publish '${{ github.event_name }}' '${{ github.event.pull_request.number }}'
 ```
-
-The summary has a PASS or FAIL for every check and overall status.
-`jq` encodes it as data, not shell instructions.
-
-Do not use command substitution or Python to construct safe-output payloads.
-On `pull_request`, `add_comment` must succeed before `add_labels` is attempted;
-never substitute `noop` or a final text response for the required comment.
-On `workflow_dispatch`, the block calls only `noop`. After the block finishes,
-stop without issuing any additional safe outputs.
