@@ -88,7 +88,9 @@ describe('self-hosted runner doctor workflow config', () => {
     expect(lock).toContain('🩺 Runner Doctor');
     expect(lock).toContain('shared/self-hosted-failure-modes.md');
     expect(lock).toContain('{{#runtime-import .github/workflows/shared/self-hosted-failure-modes.md}}');
-    expect(lock).toMatch(/github\/gh-aw(?:-actions\/|\/actions\/)setup@v1\.4\.13/);
+    expect(lock).toContain(
+      'github/gh-aw-actions/setup@d07a5b1faab1b49fe2a841f847c519f03a53eb71',
+    );
   });
 
   it('keeps the shared catalog, workflow playbook, and portable agent aligned for new failure modes', () => {
