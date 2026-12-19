@@ -1,5 +1,5 @@
 import { execFileSync } from 'child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { load } from 'js-yaml';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -7,11 +7,12 @@ import { join } from 'path';
 const workflows = join(__dirname, '../../.github/workflows');
 const sampler = join(workflows, 'shared/code-health-explore.cjs');
 
-describe('Code Health reviews', () => {
-  it.each(['architecture', 'contracts'])('keeps %s history across days without granting checkout writes', review => {
-    const lock = readFileSync(join(workflows, `code-health-${review}.lock.yml`), 'utf8');
-    type Step = { uses?: string; with?: Record<string, string> };
-    const { jobs } = load(lock) as { jobs: Record<string, { steps: Step[] }> };
+describe.each(['architecture', 'contracts'])('Code Health %s', review => {
+  const lock = readFileSync(join(workflows, `code-health-${review}.lock.yml`), 'utf8');
+  type Step = { name?: string; run?: string; uses?: string; with?: Record<string, string> };
+  const { jobs } = load(lock) as { jobs: Record<string, { steps: Step[] }> };
+
+  it('keeps history across days without granting checkout writes', () => {
     const restore = jobs.agent.steps.find(step => step.uses?.startsWith('actions/cache/restore@'))!.with!;
     const save = jobs.update_cache_memory.steps.find(step => step.uses?.startsWith('actions/cache/save@'))!.with!;
     const prefix = restore['restore-keys'].trim();
@@ -19,10 +20,29 @@ describe('Code Health reviews', () => {
     expect(prefix).not.toContain('CACHE_MEMORY_DATE');
     expect(restore.key).toBe(prefix + '${{ github.run_id }}');
     expect(save.key).toBe(restore.key);
-    expect(lock).toContain('Scan cache-memory for instruction-injection content');
     expect(lock).toContain('--mount "${{ github.workspace }}:${{ github.workspace }}:ro"');
   });
 
+  it('quarantines a complete multiline filename', () => {
+    const scan = jobs.agent.steps.find(step => step.name === 'Scan cache-memory for instruction-injection content');
+    if (!scan?.run) throw new Error('Missing cache scan');
+    const root = mkdtempSync(join(tmpdir(), 'code-health-scan-'));
+    try {
+      const name = 'cache entry\npart two.json';
+      writeFileSync(join(root, name), '{"text":"system: sample"}');
+      writeFileSync(join(root, 'checked.json'), '{}');
+      execFileSync('bash', ['-eo', 'pipefail', '-c', scan.run], { env: { ...process.env, GH_AW_CACHE_DIR: root } });
+      expect(existsSync(join(root, name))).toBe(false);
+      expect(existsSync(join(root, '.quarantine', name))).toBe(true);
+      expect(readFileSync(join(root, 'checked.json'), 'utf8')).toBe('{}');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+});
+
+describe('Code Health sampler', () => {
   it('finds recurring changes across directories and skips reviewed starts on the next pass', () => {
     const root = mkdtempSync(join(tmpdir(), 'code-health-'));
     try {

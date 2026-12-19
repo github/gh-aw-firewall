@@ -53,7 +53,7 @@ The first sampled file is random. The second, when one is available, repeatedly 
 node .github/workflows/shared/code-health-explore.cjs focus ${{ github.run_number }} '<repo-relative-path>'
 ```
 
-`changedTogether` lists up to three source files that changed with this one in at least two recent non-bulk commits, other directories first. `changes` lists the two most recent of those commits for each partner, with their ID, date, subject and touched paths. Co-edits are leads, not proof: read the current code to see why each change had to touch each place. Without history, use current callers and tests.
+`changedTogether` lists up to three source files that changed with this one in at least two recent non-bulk commits, other directories first. `changes` lists the two most recent of those commits for each partner, with their ID, date, subject and touched paths, not diffs. Co-edits are leads, not proof. Cite a change only when its description and the current code or tests establish why both places had to change. Otherwise use a demonstrated current dependency or report no finding.
 
 Map each start to a responsibility, owner, consumers and parallel implementations. Prefer responsibilities that cross owners or phases over isolated utilities, and prefer the start with stronger evidence. Follow the strongest lead without stopping at the first bug or forcing unrelated samples together.
 
@@ -81,7 +81,7 @@ For example, "two recent format changes each also had to edit three clients that
 ## Try to disprove the finding
 
 1. **Challenge it.** Name the tests, parity checks or deliberate separations that already contain the cost, and explain why the cost remains. Check compatibility constraints and existing solutions.
-2. **Replay it.** Replay the cited change or test under one small proposed design. Which edits or dependencies disappear, which differences must remain, and what check keeps future changes local? Before suggesting shared logic, show one case where the paths differ and how to preserve that difference.
+2. **Replay it.** Walk through the same task under one small proposed design using the current code. Which edits or dependencies disappear, which differences must remain, and what check keeps future changes local? Before suggesting shared logic, show one case where the paths differ and how to preserve that difference.
 
 If the only benefit is fewer copies, do not file. Reject cosmetic cleanup, size alone, speculative frameworks and similar code serving different policies.
 

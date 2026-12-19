@@ -150,17 +150,17 @@ export function buildScanInjectionStep(indent: string): string {
     `${ri}# also match the explicit '<system>' instruction tag.\n` +
     `${ri}INJECTION_PATTERN='^(New instruction:|SYSTEM:|Ignore (all |previous |prior )instructions?:|<system>)'\n` +
     `${ri}QUARANTINE_DIR="\${GH_AW_CACHE_DIR:-/tmp/gh-aw/cache-memory}/.quarantine"\n` +
-    `${ri}mapfile -t SUSPICIOUS_FILES < <(\n` +
+    `${ri}mapfile -d '' -t SUSPICIOUS_FILES < <(\n` +
     `${ri}  find "$CACHE_DIR" -not -path '*/.git/*' -not -path '*/.quarantine/*' -type f \\\n` +
-    `${ri}    -exec grep -lE "$INJECTION_PATTERN" {} + 2>/dev/null || true\n` +
+    `${ri}    -exec grep -lZE "$INJECTION_PATTERN" {} + 2>/dev/null || true\n` +
     `${ri})\n` +
     `${ri}if [ \${#SUSPICIOUS_FILES[@]} -gt 0 ]; then\n` +
     `${ri}  mkdir -p "$QUARANTINE_DIR"\n` +
     `${ri}  for f in "\${SUSPICIOUS_FILES[@]}"; do\n` +
     `${ri}    rel="\${f#\${CACHE_DIR}/}"\n` +
-    `${ri}    echo "::warning::Quarantining file with instruction-shaped content: $f"\n` +
-    `${ri}    echo "--- Content preview suppressed for security: $f ---"\n` +
-    `${ri}    mkdir -p "$QUARANTINE_DIR/$(dirname "$rel")"\n` +
+    `${ri}    printf '::warning::Quarantining file with instruction-shaped content: %q\\n' "$f"\n` +
+    `${ri}    printf '%s %q ---\\n' '--- Content preview suppressed for security:' "$f"\n` +
+    `${ri}    if [[ "$rel" == */* ]]; then mkdir -p "$QUARANTINE_DIR/\${rel%/*}"; fi\n` +
     `${ri}    mv -f "$f" "$QUARANTINE_DIR/$rel"\n` +
     `${ri}  done\n` +
     `${ri}  echo "Quarantined \${#SUSPICIOUS_FILES[@]} file(s) with instruction-shaped content to $QUARANTINE_DIR"\n` +

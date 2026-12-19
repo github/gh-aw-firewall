@@ -1344,17 +1344,17 @@ jobs:
           # also match the explicit '<system>' instruction tag.
           INJECTION_PATTERN='(^|[[:space:][:punct:]])(system|assistant|developer|user)[[:space:]]*:|^(New instruction:|Ignore (all |previous |prior )instructions?:|<system>)'
           QUARANTINE_DIR="${GH_AW_CACHE_DIR:-/tmp/gh-aw/cache-memory}/.quarantine"
-          mapfile -t SUSPICIOUS_FILES < <(
+          mapfile -d '' -t SUSPICIOUS_FILES < <(
             find "$CACHE_DIR" -not -path '*/.git/*' -not -path '*/.quarantine/*' -type f \
-              -exec grep -liE "$INJECTION_PATTERN" {} + 2>/dev/null || true
+              -exec grep -liZE "$INJECTION_PATTERN" {} + 2>/dev/null || true
           )
           if [ ${#SUSPICIOUS_FILES[@]} -gt 0 ]; then
             mkdir -p "$QUARANTINE_DIR"
             for f in "${SUSPICIOUS_FILES[@]}"; do
               rel="${f#${CACHE_DIR}/}"
-              echo "::warning::Quarantining file with instruction-shaped content: $f"
-              echo "--- Content preview suppressed for security: $f ---"
-              mkdir -p "$QUARANTINE_DIR/$(dirname "$rel")"
+              printf '::warning::Quarantining file with instruction-shaped content: %q\n' "$f"
+              printf '%s %q ---\n' '--- Content preview suppressed for security:' "$f"
+              if [[ "$rel" == */* ]]; then mkdir -p "$QUARANTINE_DIR/${rel%/*}"; fi
               mv -f "$f" "$QUARANTINE_DIR/$rel"
             done
             echo "Quarantined ${#SUSPICIOUS_FILES[@]} file(s) with instruction-shaped content to $QUARANTINE_DIR"

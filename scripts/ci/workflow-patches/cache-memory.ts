@@ -17,13 +17,13 @@ const HARDENED_INJECTION_PATTERN =
 function buildHardenedScanInjectionStep(indent: string): string {
   const step = buildScanInjectionStep(indent);
   const defaultPattern = `INJECTION_PATTERN='${DEFAULT_INJECTION_PATTERN}'`;
-  const grepCommand = 'grep -lE "$INJECTION_PATTERN"';
+  const grepCommand = 'grep -lZE "$INJECTION_PATTERN"';
   if (!step.includes(defaultPattern) || !step.includes(grepCommand)) {
     throw new Error('Could not harden the cache-memory instruction-injection scanner');
   }
   return step
     .replace(defaultPattern, `INJECTION_PATTERN='${HARDENED_INJECTION_PATTERN}'`)
-    .replace(grepCommand, 'grep -liE "$INJECTION_PATTERN"');
+    .replace(grepCommand, 'grep -liZE "$INJECTION_PATTERN"');
 }
 
 const diagnosisMaintenanceCacheWorkflowLockFiles = new Set([

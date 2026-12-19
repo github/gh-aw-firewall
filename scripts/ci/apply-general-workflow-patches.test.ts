@@ -257,7 +257,7 @@ describe('diagnosis updater cache persistence and diagnostics', () => {
     expect(first.content).toContain(
       'memory-none-nopolicy-${{ env.GH_AW_WORKFLOW_ID_SANITIZED }}-\n'
     );
-    expect(first.content).toContain('Content preview suppressed for security: $f');
+    expect(first.content).toContain('Content preview suppressed for security:');
     expect(first.content).not.toContain('head -5 "$f"');
     expect(applyGeneralWorkflowPatches(first.content, path).content).toBe(first.content);
   });
