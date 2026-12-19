@@ -3,25 +3,12 @@ import type * as http from 'http';
 import type { Duplex } from 'stream';
 import { normalizeHeaderEntries, redactHeaders } from './browser-proxy-audit';
 import {
-  type BrowserForwardProxyOptions, type BrowserHttpAuditRecord, type BrowserProxyDenyReason,
+  type BrowserProxyContext, type BrowserProxyDenyReason,
   filterUpstreamRequestHeaders, isPinnedLocation, MAX_HEADER_BYTES, REDIRECT_STATUSES, validatePinnedProxyTarget,
 } from './browser-proxy-policy';
-import type { HttpReceiptSigner } from './http-receipt';
 import type { ServerHttpConnectResult } from './server-http';
 
-interface TunnelContext {
-  options: Pick<BrowserForwardProxyOptions, 'runId' | 'server' | 'browser' | 'connect'>;
-  expectedHost: string;
-  redactSet: ReadonlySet<string>;
-  signer?: Pick<HttpReceiptSigner, 'sign'>;
-  getActionId(): string | undefined;
-  trackSocket(socket: Duplex): void;
-  recordAudit(entry: BrowserHttpAuditRecord): void;
-  checkQuotaAndRate(method: string, pathname: string): BrowserProxyDenyReason | undefined;
-  beginExchange(actionId: string | undefined, cancel: () => void): () => void;
-}
-
-export function attachTunnelHandlers(server: http.Server, ctx: TunnelContext): void {
+export function attachTunnelHandlers(server: http.Server, ctx: BrowserProxyContext): void {
   server.on('connect', handleConnect);
   server.on('upgrade', handleUpgrade);
 
@@ -104,8 +91,13 @@ export function attachTunnelHandlers(server: http.Server, ctx: TunnelContext): v
       return;
     }
 
-    const done = ctx.beginExchange(actionId, () => clientSocket.destroy());
-    let connection: ServerHttpConnectResult;
+    let cancelled = false;
+    let connection: ServerHttpConnectResult | undefined;
+    const done = ctx.beginExchange(actionId, () => {
+      cancelled = true;
+      connection?.stream.destroy();
+      clientSocket.destroy();
+    });
     try {
       connection = ctx.options.connect(ctx.options.browser.requestTimeoutMs);
     } catch {
@@ -133,7 +125,7 @@ export function attachTunnelHandlers(server: http.Server, ctx: TunnelContext): v
       if (finalized) return;
       finalized = true;
       clearTimeout(timer);
-      const receipt = status ? ctx.signer?.sign({
+      const receipt = status && !cancelled ? ctx.signer?.sign({
         image: ctx.options.server.image, method: 'GET', path: pinned.path, status,
         requestSha256: requestHash.digest('hex'), responseSha256: responseHash.digest('hex'),
         runId: ctx.options.runId, ...(actionId !== undefined ? { actionId } : {}),
