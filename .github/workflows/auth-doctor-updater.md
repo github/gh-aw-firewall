@@ -50,6 +50,7 @@ network:
     - platform.claude.com
     - ai.google.dev
     - docs.github.com
+    - docs.databricks.com
 steps:
   - name: Prepare bounded auth review and documentation anchors
     run: |
@@ -118,7 +119,7 @@ steps:
       anchors = {
           'docs/auth-matrix.md': r'^### Copilot OIDC|credential-triggered|^## OIDC Providers',
           'docs/authentication-architecture.md': r'api\.anthropic\.com$|^### AWF API proxy|^## OIDC authentication',
-          'docs/api-proxy-sidecar.md': r'^## OIDC Authentication|^#{2,4} .*(/health|/reflect|credential precedence)',
+          'docs/api-proxy-sidecar.md': r'^## OIDC Authentication|^#{2,4} .*(/health|/reflect|health check|reflection endpoint|credential precedence)',
       }
       for doc, pattern in anchors.items():
           lines = Path(doc).read_text(encoding='utf-8').splitlines()
@@ -244,6 +245,7 @@ Do not submit credentials, repository data, workflow logs, or configuration valu
 - Anthropic API authentication and WIF: `https://docs.anthropic.com/` and `https://platform.claude.com/docs/`
 - Gemini API-key authentication: `https://ai.google.dev/gemini-api/docs/api-key`
 - GitHub Actions OIDC: `https://docs.github.com/actions/concepts/security/openid-connect`
+- Databricks OAuth token federation and Unity Gateway: `https://docs.databricks.com/aws/en/dev-tools/auth/oauth-federation-exchange` and `https://docs.databricks.com/aws/en/unity-gateway/concepts`
 
 Look for factual changes only: required permissions, supported auth modes, provider field names, audiences/scopes, endpoint or header behavior, route requirements, credential precedence, and deprecations. Ignore marketing or prose-only differences.
 

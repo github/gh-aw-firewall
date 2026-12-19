@@ -196,6 +196,39 @@ describe('auth doctor updater workflow config', () => {
     }
   });
 
+  it('includes the actual sidecar health and reflection sections within the excerpt budget', () => {
+    const source = fs.readFileSync(sourcePath, 'utf8');
+    const config = yaml.load(source.split('---')[1]) as { steps: { name: string; run: string }[] };
+    const step = config.steps.find(s => s.name === 'Extract auth doc excerpts')!;
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'auth-excerpts-'));
+    try {
+      execFileSync('bash', ['-eo', 'pipefail', '-c', step.run.replace(/\/tmp\/gh-aw\/agent/g, directory)], {
+        cwd: path.resolve(workflowsDir, '../..'),
+      });
+      const excerpts = fs.readFileSync(path.join(directory, 'auth-doc-excerpts.md'), 'utf8');
+      expect(Buffer.byteLength(excerpts)).toBeLessThanOrEqual(30000);
+      expect(excerpts).toMatch(/docs\/api-proxy-sidecar\.md:\d+:### Health check\n/);
+      expect(excerpts).toMatch(/docs\/api-proxy-sidecar\.md:\d+:### Reflection endpoint\n/);
+      expect(excerpts).toContain('Docker healthcheck on the `/health` endpoint');
+      expect(excerpts).toContain('also exposes a `GET /reflect` endpoint');
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('allows the official Databricks provider guidance', () => {
+    const source = fs.readFileSync(sourcePath, 'utf8');
+    const config = yaml.load(source.split('---')[1]) as { network: { allowed: string[] } };
+    expect(config.network.allowed).toContain('docs.databricks.com');
+    expect(source).toContain('https://docs.databricks.com/aws/en/dev-tools/auth/oauth-federation-exchange');
+    expect(source).toContain('https://docs.databricks.com/aws/en/unity-gateway/concepts');
+    const lock = fs.readFileSync(lockPath, 'utf8');
+    const line = lock.split('\n').find(row => row.endsWith('/awf-config.json"') && row.includes('supportedEfforts'))!;
+    const awfConfig = JSON.parse(line.slice(line.indexOf('{'), line.indexOf('" > "'))
+      .replace(/\\(["$])/g, '$1').replace('${GH_AW_MAX_AI_CREDITS}', '100'));
+    expect(awfConfig.network.allowDomains).toContain('docs.databricks.com');
+  });
+
   it('uses targeted reads and persists progress before the integrity-filter stop', () => {
     const source = fs.readFileSync(sourcePath, 'utf8');
     expect(source).not.toContain('Read these documentation files in full');
