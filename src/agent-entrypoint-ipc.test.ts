@@ -92,12 +92,10 @@ describe('agent entrypoint host runtime IPC check', () => {
         'find() { [ "$2" = "$TMPDIR" ] || return 0; command find "$@"; }',
         // Never create the real /host tree when the test runs as root.
         'mkdir() { case "$*" in *" /host"*) return 0 ;; esac; command mkdir "$@"; }',
-        ...[
-          'mount_host_procfs', 'mount_host_cgroupfs', 'check_chroot_prereqs',
-          'copy_preload_libs', 'copy_browser_libs', 'copy_agent_helper_scripts',
-          'copy_dind_runner_binary', 'ensure_usr_local_bin_shims', 'copy_awf_ca_cert',
-          'copy_system_ca_bundle', 'setup_chroot_etc', 'build_path_script',
-        ].map((name) => `${name}() { :; }`),
+        'prepare_chroot_filesystem() { :; }',
+        'copy_system_ca_bundle() { :; }',
+        'setup_chroot_etc() { :; }',
+        'build_path_script() { :; }',
         `${launcher} /bin/echo user-command`,
       ].join('\n'), 'ipc-test', entrypoint], {
         encoding: 'utf8',
