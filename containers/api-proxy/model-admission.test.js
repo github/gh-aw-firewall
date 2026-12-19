@@ -23,7 +23,7 @@ function loadModules(env = {}) {
 
   const admission = require('./model-admission');
   const selector = require('./tier-model-selector');
-  const executorMod = require('./routing-provider-executor');
+  const { createPrimaryAdmissionCheck } = require('./routing-provider-executor');
   const recovery = require('./model-recovery');
   const eligibility = require('./model-eligibility');
   const identity = require('./model-identity');
@@ -42,7 +42,7 @@ function loadModules(env = {}) {
   return {
     admission,
     selector,
-    executorMod,
+    createPrimaryAdmissionCheck,
     recovery,
     eligibility,
     identity,
@@ -145,14 +145,10 @@ describe('shared per-model admission (model-admission.js)', () => {
       runtimeCatalog,
     }).map(entry => entry.wireModel);
 
-    const executor = mods.executorMod.createRoutingProviderExecutor({
-      getAdapter: () => ({ isEnabled: () => true }),
-      proxyRequest: jest.fn(),
-      checkRateLimit: () => false,
-    });
+    const checkBeforePrimary = mods.createPrimaryAdmissionCheck();
     const routerFallbackAdmitted = fixtureModels.filter(wireModel => {
       try {
-        executor.checkBeforePrimary({
+        checkBeforePrimary({
           selection: {
             provider: 'copilot',
             wire_model: wireModel,
@@ -200,12 +196,8 @@ describe('shared per-model admission (model-admission.js)', () => {
       runtimeCatalog,
     })).toBe(false);
 
-    const executor = mods.executorMod.createRoutingProviderExecutor({
-      getAdapter: () => ({ isEnabled: () => true }),
-      proxyRequest: jest.fn(),
-      checkRateLimit: () => false,
-    });
-    expect(() => executor.checkBeforePrimary({
+    const checkBeforePrimary = mods.createPrimaryAdmissionCheck();
+    expect(() => checkBeforePrimary({
       selection: { provider: 'copilot', wire_model: 'unpriced-default-only', selection_source: 'fallback' },
       awfCatalogue: null,
     })).toThrow(/verified pricing/i);
@@ -252,16 +244,12 @@ describe('shared per-model admission (model-admission.js)', () => {
     const runtimeCatalog = { copilot: runtimeRecords };
     mods.runtimeCatalog.replaceRuntimeModels('copilot', runtimeRecords);
 
-    const executor = mods.executorMod.createRoutingProviderExecutor({
-      getAdapter: () => ({ isEnabled: () => true }),
-      proxyRequest: jest.fn(),
-      checkRateLimit: () => false,
-    });
-    expect(() => executor.checkBeforePrimary({
+    const checkBeforePrimary = mods.createPrimaryAdmissionCheck();
+    expect(() => checkBeforePrimary({
       selection: { provider: 'copilot', wire_model: 'claude-sonnet-4.6', selection_source: 'router' },
       awfCatalogue: null,
     })).not.toThrow();
-    expect(() => executor.checkBeforePrimary({
+    expect(() => checkBeforePrimary({
       selection: { provider: 'copilot', wire_model: 'claude-sonnet-4.6', selection_source: 'fallback' },
       awfCatalogue: null,
     })).not.toThrow();
@@ -283,13 +271,8 @@ describe('shared per-model admission (model-admission.js)', () => {
     const runtimeCatalog = { copilot: runtimeRecords };
     mods.runtimeCatalog.replaceRuntimeModels('copilot', runtimeRecords);
 
-    const executor = mods.executorMod.createRoutingProviderExecutor({
-      getAdapter: () => ({ isEnabled: () => true }),
-      proxyRequest: jest.fn(),
-      checkRateLimit: () => false,
-      getGuardChecks: () => [],
-    });
-    expect(() => executor.checkBeforePrimary({
+    const checkBeforePrimary = mods.createPrimaryAdmissionCheck({ getGuardChecks: () => [] });
+    expect(() => checkBeforePrimary({
       selection: { provider: 'copilot', wire_model: 'gpt-5.3-codex', selection_source: 'router' },
       awfCatalogue: null,
     })).not.toThrow();
@@ -328,20 +311,16 @@ describe('shared per-model admission (model-admission.js)', () => {
       runtimeCatalog,
     })).toBe(true);
 
-    const executor = mods.executorMod.createRoutingProviderExecutor({
-      getAdapter: () => ({ isEnabled: () => true }),
-      proxyRequest: jest.fn(),
-      checkRateLimit: () => false,
-    });
+    const checkBeforePrimary = mods.createPrimaryAdmissionCheck();
     // Live routing fails with max_runs_exceeded on an otherwise eligible model.
-    expect(() => executor.checkBeforePrimary({
+    expect(() => checkBeforePrimary({
       selection: { provider: 'copilot', wire_model: 'claude-sonnet-4.6', selection_source: 'fallback' },
       awfCatalogue: null,
     })).toThrow(/Maximum LLM invocations exceeded/i);
     // Terminal live block also takes precedence over a skippable per-model cap violation.
     let thrown;
     try {
-      executor.checkBeforePrimary({
+      checkBeforePrimary({
         selection: { provider: 'copilot', wire_model: 'gpt-5.3-codex', selection_source: 'fallback' },
         awfCatalogue: null,
       });

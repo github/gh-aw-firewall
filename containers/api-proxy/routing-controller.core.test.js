@@ -168,9 +168,7 @@ describe('routing controller', () => {
       AWF_MODEL_MULTIPLIERS: JSON.stringify({ 'model-b': 3 }),
     });
     try {
-      const { checkBeforePrimary } = require('./routing-provider-executor').createRoutingProviderExecutor({
-        getAdapter: jest.fn(), proxyRequest: jest.fn(), checkRateLimit: jest.fn(),
-      });
+      const checkBeforePrimary = require('./routing-provider-executor').createPrimaryAdmissionCheck();
       const { controller, calls, records } = replayRank({ config: { topK: 2 }, checkBeforePrimary });
       const { selection, routeOptions } = await controller.run();
       expect(selection.choice).toEqual(rankFixture.fullRank[0]);
