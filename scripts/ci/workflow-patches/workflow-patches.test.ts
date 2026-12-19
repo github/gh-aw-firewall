@@ -191,7 +191,7 @@ describe('standalone workflow patch domains', () => {
     expect(first.content).toContain(
       "INJECTION_PATTERN='(^|[[:space:][:punct:]])(system|assistant|developer|user)[[:space:]]*:|^(New instruction:|Ignore (all |previous |prior )instructions?:|<system>)'"
     );
-    expect(first.content).toContain('grep -liE "$INJECTION_PATTERN"');
+    expect(first.content).toContain('grep -liZE "$INJECTION_PATTERN"');
     expect(first.content.indexOf(cachePatterns.scanInjectionStepSentinel))
       .toBeLessThan(first.content.indexOf('- name: Commit cache-memory changes'));
     expect(hardenCacheMemory(first.content, workflow).content).toBe(first.content);

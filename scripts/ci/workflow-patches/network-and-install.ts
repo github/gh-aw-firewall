@@ -15,6 +15,8 @@ const publishedAwfWorkflowLockFiles = new Set([
   'runtime-enclave-doctor-updater.lock.yml',
   'network-doctor-updater.lock.yml',
   'ci-integration-doctor-updater.lock.yml',
+  'code-health-architecture.lock.yml',
+  'code-health-contracts.lock.yml',
   'daily-agent-runtime-triage.lock.yml',
   'doc-maintainer.lock.yml',
   'firewall-issue-dispatcher.lock.yml',
