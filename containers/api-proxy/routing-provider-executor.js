@@ -81,12 +81,37 @@ function normalizeResult(result, isDecision) {
   return { ...result, terminal: { code, detail: `Classifier execution was rejected with ${code}` } };
 }
 
+function createPrimaryAdmissionCheck({ getGuardChecks = getCurrentGuardChecks } = {}) {
+  return function checkBeforePrimary(request) {
+    const { selection, awfEligibility, awfEligibilityScope } = request;
+    const provider = selection.provider || 'copilot';
+    const hasPricingCatalogue = Object.hasOwn(request, 'awfCatalogue');
+    const hasPricingCache = request.awfPricingCache instanceof Map;
+    const pricingOptions = hasPricingCatalogue || hasPricingCache
+      ? {
+        ...(hasPricingCatalogue ? { catalogue: request.awfCatalogue } : {}),
+        ...(hasPricingCache ? { pricingCache: request.awfPricingCache } : {}),
+      }
+      : undefined;
+    const decision = evaluateModelAdmission(selection.wire_model, provider, {
+      mode: ADMISSION_MODES.LIVE,
+      getGuardChecks,
+      pricingOptions,
+      requireVerifiedPricingUnderBudget: selection.selection_source === 'fallback',
+      eligibilityRequest: { awfEligibility, awfEligibilityScope },
+    });
+    if (!decision.admitted) {
+      throw createRoutingError(decision.code, decision.message);
+    }
+  };
+}
+
 function createRoutingProviderExecutor({
   getAdapter,
   getCopilotAdapter,
   proxyRequest,
   checkRateLimit,
-  getGuardChecks = getCurrentGuardChecks,
+  getGuardChecks,
 }) {
   if (typeof getAdapter !== 'function' && typeof getCopilotAdapter !== 'function') {
     throw createRoutingError('routing_configuration_error', 'The routing provider executor is incomplete');
@@ -96,28 +121,7 @@ function createRoutingProviderExecutor({
     throw createRoutingError('routing_configuration_error', 'The routing provider executor is incomplete');
   }
   return Object.freeze({
-    checkBeforePrimary(request) {
-      const { selection, awfEligibility, awfEligibilityScope } = request;
-      const provider = selection.provider || 'copilot';
-      const hasPricingCatalogue = Object.hasOwn(request, 'awfCatalogue');
-      const hasPricingCache = request.awfPricingCache instanceof Map;
-      const pricingOptions = hasPricingCatalogue || hasPricingCache
-        ? {
-          ...(hasPricingCatalogue ? { catalogue: request.awfCatalogue } : {}),
-          ...(hasPricingCache ? { pricingCache: request.awfPricingCache } : {}),
-        }
-        : undefined;
-      const decision = evaluateModelAdmission(selection.wire_model, provider, {
-        mode: ADMISSION_MODES.LIVE,
-        getGuardChecks,
-        pricingOptions,
-        requireVerifiedPricingUnderBudget: selection.selection_source === 'fallback',
-        eligibilityRequest: { awfEligibility, awfEligibilityScope },
-      });
-      if (!decision.admitted) {
-        throw createRoutingError(decision.code, decision.message);
-      }
-    },
+    checkBeforePrimary: createPrimaryAdmissionCheck({ getGuardChecks }),
 
     execute(request, { signal } = {}) {
       if (request?.purpose !== 'routing_classification') {
@@ -189,4 +193,4 @@ function createRoutingProviderExecutor({
   });
 }
 
-module.exports = { MAX_CLASSIFIER_RESPONSE_BYTES, createRoutingProviderExecutor };
+module.exports = { MAX_CLASSIFIER_RESPONSE_BYTES, createPrimaryAdmissionCheck, createRoutingProviderExecutor };
