@@ -325,6 +325,16 @@ describe('BrowserControlBroker declarative /run and /session endpoints', () => {
     expect(verifySignedBrowserReceipt(res.json.browser_receipt, proxy.publicKeyPem!)).toBe(true);
   });
 
+  it('rejects a UTF-8 body one byte over 1 MiB before contacting the guest runner', async () => {
+    const before = guestInvocations;
+    const body = 'é'.repeat(512 * 1024 - 1) + 'x';
+    await expect(unixPost(socketPath, '/run', body)).resolves.toEqual({
+      status: 413,
+      json: { status: 'error', reason: 'invalid_request' },
+    });
+    expect(guestInvocations).toBe(before);
+  });
+
   it('rejects non-target URLs with 400 invalid_request before contacting the guest runner', async () => {
     const before = guestInvocations;
     const res = await unixPost(socketPath, '/run', {

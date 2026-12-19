@@ -221,7 +221,7 @@ govern the sandbox's traffic. AWF therefore **does not run the iptables-init
 container for gVisor at all** — the runtime is registered with
 `usesIptables: false` in `container-runtime.ts`, which:
 
-- skips `assembleIptablesInitService()` (`optional-services.ts`), and
+- skips iptables initialization in `assembleIptablesInitService()` (`optional-service-assemblers.ts`), and
 - sets `AWF_SKIP_IPTABLES_INIT=1` so `entrypoint.sh` doesn't wait for the (absent)
   init-container ready-file handshake.
 

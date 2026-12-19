@@ -101,9 +101,7 @@ describe('routing controller', () => {
         AWF_MODEL_MULTIPLIERS: JSON.stringify({ 'model-a': 3, 'model-b': 1, 'model-c': 0.33 }),
       });
       try {
-        const { checkBeforePrimary } = require('./routing-provider-executor').createRoutingProviderExecutor({
-          getAdapter: jest.fn(), proxyRequest: jest.fn(), checkRateLimit: jest.fn(),
-        });
+        const checkBeforePrimary = require('./routing-provider-executor').createPrimaryAdmissionCheck();
         const withoutSummary = await replayRank({ config: { topK: 2 }, checkBeforePrimary }).controller.run();
         const observe = summary({
           mode: 'observe', incumbent: null,
@@ -280,9 +278,7 @@ describe('routing controller', () => {
         AWF_MODEL_MULTIPLIERS: JSON.stringify({ 'model-a': 3, 'model-b': 1, 'model-c': 0.33 }),
       });
       try {
-        const { checkBeforePrimary } = require('./routing-provider-executor').createRoutingProviderExecutor({
-          getAdapter: jest.fn(), proxyRequest: jest.fn(), checkRateLimit: jest.fn(),
-        });
+        const checkBeforePrimary = require('./routing-provider-executor').createPrimaryAdmissionCheck();
         const allFailed = summary({
           incumbent: null,
           explore: { allowed: true, reason: 'clear', mode: 'queued', turn: false, in_flight: 0 },
@@ -807,9 +803,7 @@ describe('routing controller', () => {
       const { getCatalogueLoader } = require('./catalogue-loader');
       const pricingResolution = require('./catalogue-contract/pricing-resolution');
       const { createAdaptivePrice } = require('./routing-runtime');
-      const { checkBeforePrimary } = require('./routing-provider-executor').createRoutingProviderExecutor({
-        getAdapter: jest.fn(), proxyRequest: jest.fn(), checkRateLimit: jest.fn(),
-      });
+      const checkBeforePrimary = require('./routing-provider-executor').createPrimaryAdmissionCheck();
       const captureSpy = jest.spyOn(getCatalogueLoader(), 'capture');
       const resolveSpy = jest.spyOn(pricingResolution, 'resolvePricing');
       try {

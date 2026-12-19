@@ -71,6 +71,7 @@ describe('Cloud Hypervisor CI workflow', () => {
     expect(pullRequest.paths).toEqual(
       expect.arrayContaining([
         'guest/cloud-hypervisor/**',
+        'containers/bounded-execution/browser-validation.js',
         'containers/build-tools/**',
         'containers/cloud-hypervisor/**',
         'src/cloud-hypervisor/**',

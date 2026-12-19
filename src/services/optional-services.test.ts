@@ -1,6 +1,7 @@
 import { WrapperConfig } from '../types';
 import { baseConfig, mockNetworkConfig } from '../test-helpers/docker-test-fixtures.test-utils';
-import { testHelpers } from './optional-services';
+import { presetSidecarIpEnvVars } from './optional-service-assemblers';
+import { filterAgentVolumesForSysroot, finalizeSysrootVolumes } from './optional-service-mounts';
 
 describe('optional-services helpers', () => {
   describe('presetSidecarIpEnvVars', () => {
@@ -14,7 +15,7 @@ describe('optional-services helpers', () => {
         networkIsolation: true,
       };
 
-      testHelpers.presetSidecarIpEnvVars(environment, config, {
+      presetSidecarIpEnvVars(environment, config, {
         ...mockNetworkConfig,
         proxyIp: '172.30.0.30',
         cliProxyIp: '172.30.0.50',
@@ -34,7 +35,7 @@ describe('optional-services helpers', () => {
         workDir: '/tmp/awf-work',
       };
 
-      testHelpers.presetSidecarIpEnvVars(environment, config, mockNetworkConfig);
+      presetSidecarIpEnvVars(environment, config, mockNetworkConfig);
 
       expect(environment.AWF_API_PROXY_IP).toBeUndefined();
       expect(environment.AWF_CLI_PROXY_IP).toBeUndefined();
@@ -50,11 +51,24 @@ describe('optional-services helpers', () => {
         containerRuntime: 'gvisor',
       };
 
-      testHelpers.presetSidecarIpEnvVars(environment, config, mockNetworkConfig);
+      presetSidecarIpEnvVars(environment, config, mockNetworkConfig);
 
       expect(environment.AWF_SKIP_IPTABLES_INIT).toBe('1');
       // gVisor is not network-isolation (topology) mode
       expect(environment.AWF_NETWORK_ISOLATION).toBeUndefined();
+    });
+  });
+
+  describe('finalizeSysrootVolumes', () => {
+    it('appends and declares the sysroot volume only when staging is active', () => {
+      const workspace = '/workspace:/host/workspace:rw';
+      const volumes = [workspace];
+
+      expect(finalizeSysrootVolumes(volumes, false)).toBeUndefined();
+      expect(volumes).toEqual([workspace]);
+
+      expect(finalizeSysrootVolumes(volumes, true)).toEqual({ sysroot: {} });
+      expect(volumes).toEqual([workspace, 'sysroot:/host:rw']);
     });
   });
 
@@ -66,7 +80,7 @@ describe('optional-services helpers', () => {
         volumeMounts: ['/home/runner:/home/runner:rw'],
       };
 
-      const filtered = testHelpers.filterAgentVolumesForSysroot(
+      const filtered = filterAgentVolumesForSysroot(
         [
           '/usr:/host/usr:ro',
           '/tmp/awf-work/squid-logs:/var/log/squid:rw',
@@ -98,7 +112,7 @@ describe('optional-services helpers', () => {
         runnerToolCachePath: cache,
       };
 
-      expect(testHelpers.filterAgentVolumesForSysroot([
+      expect(filterAgentVolumesForSysroot([
         `${cache}:/host${cache}:ro`,
         '/home/runner/.cache:/host/home/runner/.cache:rw',
       ], config, '/home/runner')).toEqual([
@@ -114,7 +128,7 @@ describe('optional-services helpers', () => {
       };
       const home = '/home/runner/_work/_temp/gh-aw/home';
 
-      const filtered = testHelpers.filterAgentVolumesForSysroot(
+      const filtered = filterAgentVolumesForSysroot(
         [
           `/tmp/awf-work-chroot-home:/host${home}:rw`,
           `${home}:/host${home}:rw`,
@@ -142,7 +156,7 @@ describe('optional-services helpers', () => {
         ],
       };
 
-      const filtered = testHelpers.filterAgentVolumesForSysroot(
+      const filtered = filterAgentVolumesForSysroot(
         [
           '/home/runner/.cache:/host/home/runner/.cache:rw',
           '/daemon/cache:/host/home/runner/.cache:rw',
@@ -167,7 +181,7 @@ describe('optional-services helpers', () => {
       };
       const home = '/home/runner/_work/_temp/gh-aw/home';
 
-      const filtered = testHelpers.filterAgentVolumesForSysroot(
+      const filtered = filterAgentVolumesForSysroot(
         [
           `/tmp/awf-work-chroot-home:/host${home}:rw`,
           `/dev/null:/host${home}/.npmrc:ro`,
@@ -197,7 +211,7 @@ describe('optional-services helpers', () => {
         `${home}:/host${home}${suffix}:ro`,
         `/dev/null:/host${home}/.npmrc:ro`,
       ];
-      expect(testHelpers.filterAgentVolumesForSysroot(volumes, config, home)).toEqual(volumes);
+      expect(filterAgentVolumesForSysroot(volumes, config, home)).toEqual(volumes);
     });
 
     it('keeps credential masks backed by an explicit ARC/DinD home subdirectory', () => {
@@ -213,7 +227,7 @@ describe('optional-services helpers', () => {
         `${home}/.aws:/host${home}/.aws:ro`,
         `/dev/null:/host${home}/.aws/credentials:ro`,
       ];
-      expect(testHelpers.filterAgentVolumesForSysroot(volumes, config, home)).toEqual(volumes);
+      expect(filterAgentVolumesForSysroot(volumes, config, home)).toEqual(volumes);
     });
 
     it('fails closed when an exposed home subdirectory leaves a credential mask unbacked', () => {
@@ -225,7 +239,7 @@ describe('optional-services helpers', () => {
         volumeMounts: [`${home}/.aws:${home}/.aws:ro`],
       };
 
-      expect(() => testHelpers.filterAgentVolumesForSysroot([
+      expect(() => filterAgentVolumesForSysroot([
         `${home}/.aws:/host${home}/.aws:ro`,
         `/dev/null:/host${home}/.aws/credentials:ro`,
         `/dev/null:/host${home}/.npmrc:ro`,
@@ -245,7 +259,7 @@ describe('optional-services helpers', () => {
         `/dev/null:/host${home}/.npmrc:ro`,
       ];
 
-      expect(testHelpers.filterAgentVolumesForSysroot(volumes, config, home)).toEqual(volumes);
+      expect(filterAgentVolumesForSysroot(volumes, config, home)).toEqual(volumes);
     });
 
     it.each(['', '/', '///'])('keeps credential masks backed by a read-only home ancestor (suffix=%s)', (suffix) => {
@@ -261,7 +275,7 @@ describe('optional-services helpers', () => {
         `/shared:/host/home${suffix}:ro`,
         `/dev/null:/host${home}/.npmrc:ro`,
       ];
-      expect(testHelpers.filterAgentVolumesForSysroot(volumes, config, home)).toEqual(volumes);
+      expect(filterAgentVolumesForSysroot(volumes, config, home)).toEqual(volumes);
     });
 
     // Regression test for gh-aw-firewall#7994: `buildAgentVolumes` applies
@@ -281,7 +295,7 @@ describe('optional-services helpers', () => {
         };
         const home = '/home/runner';
 
-        const filtered = testHelpers.filterAgentVolumesForSysroot(
+        const filtered = filterAgentVolumesForSysroot(
           [
             '/host/usr:/host/usr:ro',
             '/host/tmp/awf-work-chroot-home:/host/home/runner:rw',
@@ -318,7 +332,7 @@ describe('optional-services helpers', () => {
           `/dev/null:/host${home}/.composer/auth.json:ro`,
         ];
 
-        expect(testHelpers.filterAgentVolumesForSysroot(volumes, config, home)).toEqual(volumes);
+        expect(filterAgentVolumesForSysroot(volumes, config, home)).toEqual(volumes);
       });
     });
   });

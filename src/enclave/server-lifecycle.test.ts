@@ -641,6 +641,9 @@ describe('server enclave lifecycle', () => {
       body: JSON.stringify({ status: 'error', reason: 'rate_limited' }),
     });
 
+    await expect(post(socketPath, 'null'.padEnd(1024 * 1024))).resolves.toMatchObject({ status: 200 });
+    expect(requestBroker).toHaveBeenLastCalledWith(null, expect.any(AbortSignal));
+
     requestBroker.mockClear();
     await expect(post(socketPath, '{')).resolves.toEqual({
       status: 400,
