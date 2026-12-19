@@ -119,6 +119,7 @@ describe('daily agent/runtime regression workflow', () => {
     const build = step('build', 'Build and package shared images and CLI').run!;
     const archive = build.replace(/\\\n/g, ' ').split('\n').find(line => line.includes('tar -czf "$output/awf.tar.gz"'));
     expect(archive?.split(/\s+/)).toEqual(expect.arrayContaining([
+      'containers/bounded-execution/browser-validation.js',
       'containers/enclave/mcp-server/server-browser.js',
       'containers/enclave/mcp-server/server-http.js',
       'containers/enclave/mcp-server/tool-call-budget.js',

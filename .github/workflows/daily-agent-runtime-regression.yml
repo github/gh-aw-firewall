@@ -83,6 +83,7 @@ jobs:
           docker save "${images[@]}" | gzip -1 > "$output/images.tar.gz"
           tar -czf "$output/awf.tar.gz" dist node_modules \
             tests/fixtures/enclave-server tests/integration/enclave-server-kvm.{sh,cjs} \
+            containers/bounded-execution/browser-validation.js \
             containers/enclave/mcp-server/server-browser.js \
             containers/enclave/mcp-server/server-http.js \
             containers/enclave/mcp-server/tool-call-budget.js
