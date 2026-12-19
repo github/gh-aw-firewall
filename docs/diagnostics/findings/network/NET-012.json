@@ -49,6 +49,11 @@
       "title": "Isolated agents receive http_proxy; standard agents leave it unset"
     },
     {
+      "kind": "test",
+      "ref": "tests/integration/protocol-support.test.ts",
+      "title": "HTTP Connections: plain HTTP to an allowed domain succeeds via http_proxy and a non-allowed domain still fails (follow-up PR 13435)"
+    },
+    {
       "kind": "doc",
       "ref": "docs/environment.md",
       "title": "Proxy variables set automatically"
