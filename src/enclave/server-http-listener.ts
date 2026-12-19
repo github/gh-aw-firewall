@@ -2,6 +2,7 @@ import { spawn } from 'child_process';
 import { createServer, type Server } from 'http';
 import { Duplex } from 'stream';
 import { getAwfDockerBinary } from '../docker-host';
+import { createRequestAbortController, readBoundedJsonBody } from './http-json-body';
 import { relay } from './server-container';
 import { dockerArgs, dockerEnv, type DockerTarget } from './server-docker-target';
 import {
@@ -43,31 +44,10 @@ export function listener(broker: ServerHttpBroker): Server {
       res.writeHead(404).end();
       return;
     }
-    const controller = new AbortController();
-    req.once('aborted', () => controller.abort());
-    res.once('close', () => {
-      if (!res.writableFinished) controller.abort();
-    });
+    const controller = createRequestAbortController(req, res);
     try {
-      const chunks: Buffer[] = [];
-      let bytes = 0;
-      for await (const chunk of req) {
-        bytes += chunk.length;
-        if (bytes > 1024 * 1024) {
-          controller.abort();
-          res.writeHead(413, { Connection: 'close', 'Content-Type': 'application/json' })
-            .end(JSON.stringify({ status: 'error', reason: 'invalid_request' }));
-          return;
-        }
-        chunks.push(chunk);
-      }
-      let input: unknown;
-      try {
-        input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-      } catch {
-        sendBrokerError(res, 'invalid_request');
-        return;
-      }
+      const input = await readBoundedJsonBody(req, res, { maxBytes: 1024 * 1024, abortOnOverflow: controller });
+      if (input === undefined) return;
       if (admitted >= maxAdmissions) {
         sendBrokerError(res, 'rate_limited');
         return;
