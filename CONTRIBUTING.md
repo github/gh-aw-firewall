@@ -61,6 +61,18 @@ query `registry.npmjs.org` for advisory data only; it is not an install fallback
 Do not override the registry to bypass feed failures. Report the failing package
 and feed response instead.
 
+### Code Health reviews
+
+[Architecture](.github/workflows/code-health-architecture.md) looks for recurring maintenance costs.
+[Contracts](.github/workflows/code-health-contracts.md) traces supported inputs to incorrect behavior.
+Each runs four times per weekday. Maintainers can also select **Run workflow** in Actions and
+provide a file or directory as the optional `target` instead of sampling.
+
+Both reviews inspect a read-only checkout and file at most one finding per run, not a pull request.
+They pause at 20 open `code-health-finding` issues across both reviews. Findings expire after seven days.
+The [shared protocol](.github/workflows/shared/code-health.md) and
+[sampler](.github/workflows/shared/code-health-explore.cjs) are adapted from `github/gh-aw`.
+
 ## 📝 How to Contribute
 
 ### Reporting Issues

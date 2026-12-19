@@ -448,6 +448,8 @@ describe('applyGeneralWorkflowPatches published AWF maintenance workflows', () =
   });
 
   it.each([
+    'code-health-architecture',
+    'code-health-contracts',
     'firewall-issue-dispatcher',
     'weekly-package-boundaries',
     'weekly-proxy-typecheck',

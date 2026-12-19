@@ -1,0 +1,59 @@
+import { execFileSync } from 'child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { load } from 'js-yaml';
+import { tmpdir } from 'os';
+import { join } from 'path';
+
+const workflows = join(__dirname, '../../.github/workflows');
+const sampler = join(workflows, 'shared/code-health-explore.cjs');
+
+describe('Code Health reviews', () => {
+  it.each(['architecture', 'contracts'])('keeps %s history across days without granting checkout writes', review => {
+    const lock = readFileSync(join(workflows, `code-health-${review}.lock.yml`), 'utf8');
+    type Step = { uses?: string; with?: Record<string, string> };
+    const { jobs } = load(lock) as { jobs: Record<string, { steps: Step[] }> };
+    const restore = jobs.agent.steps.find(step => step.uses?.startsWith('actions/cache/restore@'))!.with!;
+    const save = jobs.update_cache_memory.steps.find(step => step.uses?.startsWith('actions/cache/save@'))!.with!;
+    const prefix = restore['restore-keys'].trim();
+    expect(prefix).toContain('${{ env.GH_AW_WORKFLOW_ID_SANITIZED }}');
+    expect(prefix).not.toContain('CACHE_MEMORY_DATE');
+    expect(restore.key).toBe(prefix + '${{ github.run_id }}');
+    expect(save.key).toBe(restore.key);
+    expect(lock).toContain('Scan cache-memory for instruction-injection content');
+    expect(lock).toContain('--mount "${{ github.workspace }}:${{ github.workspace }}:ro"');
+  });
+
+  it('finds recurring changes across directories and skips reviewed starts on the next pass', () => {
+    const root = mkdtempSync(join(tmpdir(), 'code-health-'));
+    try {
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+      const sample = (...args: string[]) => JSON.parse(execFileSync(process.execPath, [sampler, ...args], {
+        cwd: root, encoding: 'utf8', env: { ...process.env, GH_AW_CACHE_DIR: join(root, 'cache') },
+      }));
+      git('init', '-q');
+      mkdirSync(join(root, 'src'));
+      mkdirSync(join(root, 'proxy'));
+      const pair = ['src/settings.ts', 'proxy/options.js'];
+      const commits: string[] = [];
+      writeFileSync(join(root, 'unrelated.ts'), 'initial');
+      for (const change of ['initial', 'new option', 'new default']) {
+        for (const file of pair) writeFileSync(join(root, file), change);
+        git('add', '-A');
+        git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', change);
+        commits.unshift(git('rev-parse', '--short', 'HEAD'));
+      }
+
+      const { picked } = sample('pick', '--starts=co-changed');
+      const lead = picked[1].target;
+      expect(pair).toContain(lead);
+      const { changes } = sample('focus', '1', lead);
+      expect(changes.map((change: { commit: string }) => change.commit)).toEqual(commits.slice(0, 2));
+      for (const { target } of picked) sample('record', 'clean', target);
+      const next = sample('pick', '--starts=co-changed');
+      expect(next.skippedCooldown).toBe(2);
+      expect(next.picked).toHaveLength(1);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

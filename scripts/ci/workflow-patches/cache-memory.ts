@@ -33,6 +33,12 @@ const diagnosisMaintenanceCacheWorkflowLockFiles = new Set([
   'runtime-enclave-doctor-updater.lock.yml',
   'self-hosted-runner-doctor-updater.lock.yml',
 ]);
+const dateIndependentCacheWorkflowLockFiles = new Set([
+  ...diagnosisMaintenanceCacheWorkflowLockFiles,
+  // The sampler expires each reviewed path after 14 or 30 days, not at midnight.
+  'code-health-architecture.lock.yml',
+  'code-health-contracts.lock.yml',
+]);
 const diagnosisReceiptSanitizerStepName = 'Sanitize diagnosis receipts before cache persistence';
 
 function buildDiagnosisReceiptSanitizerStep(indent: string): string {
@@ -216,7 +222,7 @@ export function hardenCacheMemory(content: string, { workflowFile }: PatchContex
     }
   }
 
-  if (workflowFile !== undefined && diagnosisMaintenanceCacheWorkflowLockFiles.has(workflowFile)) {
+  if (workflowFile !== undefined && dateIndependentCacheWorkflowLockFiles.has(workflowFile)) {
     const before = content;
     content = content.replace(
       /^(\s+)-\x20name:\x20Compute\x20cache-memory\x20TTL\x20date\x20key\n\1\x20\x20run:\x20echo\x20"CACHE_MEMORY_DATE=[^\n]*\n/m,
@@ -224,7 +230,7 @@ export function hardenCacheMemory(content: string, { workflowFile }: PatchContex
     );
     content = content.replace(/\$\{\{ env\.CACHE_MEMORY_DATE \}\}-/g, '');
     if (content !== before) {
-      messages.push('  Removed the date TTL from diagnosis-maintenance cache keys');
+      messages.push('  Removed the date TTL from persistent workflow cache keys');
     }
   } else {
     if (!content.includes(cacheDateStepSentinel)) {
