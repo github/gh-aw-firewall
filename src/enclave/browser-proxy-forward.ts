@@ -58,10 +58,12 @@ export function forwardToServer(
   headers: Record<string, string>,
   body: Buffer,
   timeoutMs: number,
+  signal: AbortSignal,
 ): Promise<UpstreamResponse> {
   const maxResponseBytes = ctx.options.browser.maxResponseBytes;
   const deadline = performance.now() + timeoutMs;
   return new Promise((resolve, reject) => {
+    if (signal.aborted) { reject(new Error('cancelled')); return; }
     const reqHeaders: Record<string, string | number> = {
       ...headers,
       connection: 'close',
@@ -85,35 +87,25 @@ export function forwardToServer(
       },
     });
     let finished = false;
+    let responseComplete = false;
     let timer: NodeJS.Timeout | undefined;
-    const finish = (
-      err?: Error,
-      result?: UpstreamResponse,
-    ): void => {
+    const finish = (err?: Error, result?: UpstreamResponse): void => {
       if (finished) return;
       finished = true;
-      if (timer) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
+      if (timer) clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
       req.destroy();
       if (err) { reject(err); return; }
-      const remaining = deadline - performance.now();
-      if (remaining <= 0) { reject(new Error('timeout')); return; }
-      const settlementTimer = setTimeout(() => reject(new Error('timeout')), remaining);
-      void relaySettlement.then(failed => {
-        clearTimeout(settlementTimer);
-        if (performance.now() >= deadline) reject(new Error('timeout'));
-        else if (failed || !result) reject(new Error('upstream_failed'));
-        else resolve(result);
-      });
+      if (result) resolve(result);
+      else reject(new Error('upstream_failed'));
     };
-
+    const cancel = (): void => finish(new Error('cancelled'));
+    signal.addEventListener('abort', cancel, { once: true });
     timer = setTimeout(() => finish(new Error('timeout')), timeoutMs);
     req.maxHeadersCount = MAX_HEADERS + 1;
-    req.on('error', () => finish(new Error('upstream_failed')));
+    req.on('error', () => { if (!responseComplete) finish(new Error('upstream_failed')); });
     req.on('response', (res) => {
-      res.on('error', () => finish(new Error('upstream_failed')));
+      res.on('error', () => { if (!responseComplete) finish(new Error('upstream_failed')); });
       if (res.rawHeaders.length > MAX_HEADERS * 2) {
         finish(new Error('upstream_failed'));
         return;
@@ -129,10 +121,17 @@ export function forwardToServer(
         chunks.push(chunk);
       });
       res.on('end', () => {
-        finish(undefined, {
+        responseComplete = true;
+        const result = {
           status: res.statusCode ?? 502,
           headers: res.headers,
           body: Buffer.concat(chunks),
+        };
+        req.destroy();
+        void relaySettlement.then(failed => {
+          if (performance.now() >= deadline) finish(new Error('timeout'));
+          else if (failed) finish(new Error('upstream_failed'));
+          else finish(undefined, result);
         });
       });
     });

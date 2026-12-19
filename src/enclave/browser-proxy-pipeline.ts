@@ -10,9 +10,10 @@ export async function handleHttpRequest(
   req: http.IncomingMessage, res: http.ServerResponse, ctx: BrowserProxyContext,
 ): Promise<void> {
   const actionId = ctx.getActionId();
-  const done = ctx.beginExchange(actionId, () => { req.destroy(); res.destroy(); });
+  const cancellation = new AbortController();
+  const done = ctx.beginExchange(actionId, () => { cancellation.abort(); req.destroy(); res.destroy(); });
   try {
-    await processHttpRequest(createExchange(req, res, ctx, actionId));
+    await processHttpRequest(createExchange(req, res, ctx, cancellation.signal, actionId));
   } finally {
     done();
   }
@@ -21,7 +22,7 @@ export async function handleHttpRequest(
 type Exchange = ReturnType<typeof createExchange>;
 
 function createExchange(
-  req: http.IncomingMessage, res: http.ServerResponse, ctx: BrowserProxyContext, actionId?: string,
+  req: http.IncomingMessage, res: http.ServerResponse, ctx: BrowserProxyContext, signal: AbortSignal, actionId?: string,
 ) {
   const started = performance.now();
   const method = (req.method ?? 'GET').toUpperCase();
@@ -60,7 +61,7 @@ function createExchange(
     res.end(message);
   };
 
-  return { req, res, ctx, actionId, started, method, rawTarget, redactedReqHeaders, finishDenied };
+  return { req, res, ctx, signal, actionId, started, method, rawTarget, redactedReqHeaders, finishDenied };
 }
 
 interface AdmittedRequest {
@@ -99,12 +100,13 @@ async function processHttpRequest(exchange: Exchange): Promise<void> {
   const admitted = admitRequest(exchange);
   if (!admitted) return;
   const { path, upstreamHeaders } = admitted;
-  const { req, ctx, method, started, finishDenied } = exchange;
+  const { req, ctx, signal, method, started, finishDenied } = exchange;
   const { requestTimeoutMs, maxRequestBytes } = ctx.options.browser;
   let requestBody: Buffer;
   try {
     requestBody = await readRequestBody(req, requestTimeoutMs, maxRequestBytes);
   } catch (error) {
+    if (signal.aborted) return;
     if (error instanceof Error && error.message === 'request_too_large') {
       finishDenied(413, 'request_too_large', 'Request body exceeds browser enclave max_request_bytes', path);
     } else if (error instanceof Error && error.message === 'timeout') {
@@ -116,9 +118,11 @@ async function processHttpRequest(exchange: Exchange): Promise<void> {
   }
 
   try {
+    if (signal.aborted) return;
     const remaining = ctx.options.browser.requestTimeoutMs - (performance.now() - started);
     if (remaining <= 0) throw new Error('timeout');
-    const upstreamResponse = await forwardToServer(ctx, method, path, upstreamHeaders, requestBody, remaining);
+    const upstreamResponse = await forwardToServer(ctx, method, path, upstreamHeaders, requestBody, remaining, signal);
+    if (signal.aborted) return;
     const location = upstreamResponse.headers.location;
     const redirectDenied = (
       REDIRECT_STATUSES.has(upstreamResponse.status) &&
@@ -128,6 +132,7 @@ async function processHttpRequest(exchange: Exchange): Promise<void> {
     auditResponse(exchange, admitted, requestBody, upstreamResponse, redirectDenied);
     sendResponse(exchange, upstreamResponse, redirectDenied);
   } catch (error) {
+    if (signal.aborted) return;
     const code = error instanceof Error ? error.message : 'upstream_failed';
     if (code === 'timeout') {
       finishDenied(504, 'timeout', 'Target server request timed out', path, requestBody.length);

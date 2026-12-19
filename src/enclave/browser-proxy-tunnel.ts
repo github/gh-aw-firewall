@@ -91,8 +91,13 @@ export function attachTunnelHandlers(server: http.Server, ctx: BrowserProxyConte
       return;
     }
 
-    const done = ctx.beginExchange(actionId, () => clientSocket.destroy());
-    let connection: ServerHttpConnectResult;
+    let cancelled = false;
+    let connection: ServerHttpConnectResult | undefined;
+    const done = ctx.beginExchange(actionId, () => {
+      cancelled = true;
+      connection?.stream.destroy();
+      clientSocket.destroy();
+    });
     try {
       connection = ctx.options.connect(ctx.options.browser.requestTimeoutMs);
     } catch {
@@ -120,7 +125,7 @@ export function attachTunnelHandlers(server: http.Server, ctx: BrowserProxyConte
       if (finalized) return;
       finalized = true;
       clearTimeout(timer);
-      const receipt = status ? ctx.signer?.sign({
+      const receipt = status && !cancelled ? ctx.signer?.sign({
         image: ctx.options.server.image, method: 'GET', path: pinned.path, status,
         requestSha256: requestHash.digest('hex'), responseSha256: responseHash.digest('hex'),
         runId: ctx.options.runId, ...(actionId !== undefined ? { actionId } : {}),
