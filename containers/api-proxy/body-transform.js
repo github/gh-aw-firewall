@@ -121,7 +121,10 @@ function steeringProtocol(parsed, provider, requestPath) {
   if (provider === 'anthropic' || isMessagesRequest(requestPath) ||
       typeof parsed.anthropic_version === 'string' ||
       isVertexAnthropicRequest(path) || isBedrockAnthropicRequest(path)) return 'messages';
-  if (provider === 'gemini') return 'gemini';
+  if (provider === 'gemini' || (provider === 'vertex' &&
+      /\/publishers\/google\/models\/gemini[^/:]*:(?:generateContent|streamGenerateContent)$/.test(path))) {
+    return 'gemini';
+  }
   if (isResponsesRequest(requestPath) || (parsed.input !== undefined && !Array.isArray(parsed.messages))) {
     return 'responses';
   }
