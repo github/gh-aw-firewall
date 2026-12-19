@@ -88,11 +88,11 @@ export function forwardToServer(
     });
     let finished = false;
     let responseComplete = false;
-    let timer: NodeJS.Timeout | undefined;
+    const timer = setTimeout(() => finish(new Error('timeout')), timeoutMs);
     const finish = (err?: Error, result?: UpstreamResponse): void => {
       if (finished) return;
       finished = true;
-      if (timer) clearTimeout(timer);
+      clearTimeout(timer);
       signal.removeEventListener('abort', cancel);
       req.destroy();
       if (err) { reject(err); return; }
@@ -101,7 +101,6 @@ export function forwardToServer(
     };
     const cancel = (): void => finish(new Error('cancelled'));
     signal.addEventListener('abort', cancel, { once: true });
-    timer = setTimeout(() => finish(new Error('timeout')), timeoutMs);
     req.maxHeadersCount = MAX_HEADERS + 1;
     req.on('error', () => { if (!responseComplete) finish(new Error('upstream_failed')); });
     req.on('response', (res) => {
