@@ -53,7 +53,7 @@
 name: "Model source maintenance"
 on:
   schedule:
-    - cron: "47 */12 * * *"  # Friendly format: every 12h (scattered)
+    - cron: "23 */12 * * *"  # Friendly format: every 12h (scattered)
   workflow_dispatch:
     inputs:
       aw_context:

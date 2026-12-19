@@ -53,7 +53,7 @@
 name: "Duplicate Code Detector"
 on:
   schedule:
-    - cron: "38 5 * * *"  # Friendly format: daily (scattered)
+    - cron: "34 21 * * *"  # Friendly format: daily (scattered)
   workflow_dispatch:
     inputs:
       aw_context:

@@ -55,7 +55,7 @@ on:
       - labeled
   # roles: all # Roles processed as role check in pre-activation job
   schedule:
-    - cron: "50 10 * * 0"
+    - cron: "22 14 * * 4"
   workflow_dispatch:
     inputs:
       aw_context:

@@ -59,7 +59,7 @@
 name: "Network Doctor Updater"
 on:
   schedule:
-    - cron: "40 9 * * *"  # Friendly format: daily (scattered)
+    - cron: "6 5 * * *"  # Friendly format: daily (scattered)
   # skip-if-match: # Skip-if-match processed as search check in pre-activation job
   # max: 1
   # query: is:pr is:open in:title "[docs] network-doctor:"

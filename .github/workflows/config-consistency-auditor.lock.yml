@@ -54,7 +54,7 @@
 name: "Config Consistency Auditor"
 on:
   schedule:
-    - cron: "40 19 * * 1-5"  # Friendly format: daily on weekdays (scattered)
+    - cron: "19 9 * * 1-5"  # Friendly format: daily on weekdays (scattered)
   workflow_dispatch:
     inputs:
       aw_context:

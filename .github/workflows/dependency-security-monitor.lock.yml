@@ -58,7 +58,7 @@
 name: "Dependency Security Monitor"
 on:
   schedule:
-    - cron: "34 2 * * *"  # Friendly format: daily (scattered)
+    - cron: "49 5 * * *"  # Friendly format: daily (scattered)
   workflow_dispatch:
     inputs:
       aw_context:
