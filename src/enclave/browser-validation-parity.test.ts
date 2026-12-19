@@ -53,4 +53,19 @@ describe('host and MCP browser validation', () => {
     expect(mcp.validateBrowserOpenRequest(null)).toEqual({ value: {} });
     expect(() => host.validateBrowserOpenRequest(null)).toThrow(host.BrowserValidationError);
   });
+
+  it('preserves boundary-specific errors when multiple fields are invalid', () => {
+    const step = { action: 'assert_dom', exists: 1 };
+    expect(() => host.validateBrowserStep(step)).toThrow('assert_dom.exists must be a boolean');
+    expect(mcp.validateBrowserStep(step)).toEqual({ error: 'assert_dom requires selector or text_contains' });
+  });
+
+  it('uses the same transport and schema limits', () => {
+    expect(mcp.MAX_BROWSER_REQUEST_BYTES).toBe(host.MAX_BROWSER_REQUEST_BYTES);
+    expect(mcp.MAX_BROWSER_RESPONSE_BYTES).toBe(host.MAX_BROWSER_RESPONSE_BYTES);
+    const { steps, timeout_ms } = mcp.browserRunTool.inputSchema.properties;
+    expect(steps.maxItems).toBe(host.MAX_BROWSER_STEPS);
+    expect(timeout_ms.maximum).toBe(host.MAX_TOTAL_RUN_TIMEOUT_MS);
+    expect(steps.items.properties.max_bytes.maximum).toBe(host.MAX_DOM_SNAPSHOT_BYTES);
+  });
 });
