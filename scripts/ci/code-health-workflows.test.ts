@@ -12,6 +12,13 @@ describe.each(['architecture', 'contracts'])('Code Health %s', review => {
   type Step = { name?: string; run?: string; uses?: string; with?: Record<string, string> };
   const { jobs } = load(lock) as { jobs: Record<string, { steps: Step[] }> };
 
+  it('keeps scan failures out of the findings queue', () => {
+    expect(lock).toContain('GH_AW_FAILURE_REPORT_AS_ISSUE: "false"');
+    expect(lock).not.toContain('GH_AW_REPORT_FAILED_JOBS: "true"');
+    expect(lock).toContain('GH_AW_MISSING_TOOL_CREATE_ISSUE: "false"');
+    expect(lock).toContain('GH_AW_REPORT_INCOMPLETE_CREATE_ISSUE: "false"');
+  });
+
   it('keeps history across days without granting checkout writes', () => {
     const restore = jobs.agent.steps.find(step => step.uses?.startsWith('actions/cache/restore@'))!.with!;
     const save = jobs.update_cache_memory.steps.find(step => step.uses?.startsWith('actions/cache/save@'))!.with!;

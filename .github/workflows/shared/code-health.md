@@ -40,6 +40,15 @@ tools:
   bash:
     - "node .github/workflows/shared/code-health-explore.cjs:*"
 safe-outputs:
+  # Keep scan failures in Actions. Only verified findings belong in the issue queue.
+  report-failure-as-issue: false
+  report-failed-jobs: false
+  threat-detection:
+    report-as-issue: false
+  report-missing-tool:
+    create-issue: false
+  report-missing-data:
+    create-issue: false
   create-issue:
     title-prefix: "[code-health] ${{ github.aw.import-inputs.check }}: "
     labels: [code-health, code-health-finding, "${{ github.aw.import-inputs.layer }}"]

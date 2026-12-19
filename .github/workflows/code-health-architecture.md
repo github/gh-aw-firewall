@@ -30,15 +30,6 @@ imports:
 # The sampler reads up to 500 recent commits; a shallower checkout silently shortens its window.
 checkout:
   fetch-depth: 500
-safe-outputs:
-  report-failure-as-issue: false
-  report-failed-jobs: false
-  threat-detection:
-    report-as-issue: false
-  report-missing-tool:
-    create-issue: false
-  report-missing-data:
-    create-issue: false
 ---
 
 # Architecture: prove the cost of change
