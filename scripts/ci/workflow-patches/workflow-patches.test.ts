@@ -269,7 +269,7 @@ describe('standalone workflow patch domains', () => {
     const input = `printf '%s\\n' "{\\"routing\\":{\\"supportedEfforts\\":[\\"low\\",\\"xhigh\\"]}}" > "\${RUNNER_TEMP}/gh-aw/awf-config.json"`;
     const workflow = context('/repo/auth-doctor-updater.lock.yml');
     const output = configureCopilotToolsAndModel(input, workflow).content;
-    expect(output).toContain(String.raw`\"supportedEfforts\":[\"low\",\"medium\",\"high\"],\"allowNoEffort\":false`);
+    expect(output).toContain(String.raw`\"supportedEfforts\":[\"low\",\"medium\"],\"allowNoEffort\":false`);
     expect(configureCopilotToolsAndModel(output, workflow).content).toBe(output);
     expect(configureCopilotToolsAndModel(input, context('/repo/weekly-package-boundaries.lock.yml')).content).toBe(input);
     expect(() => configureCopilotToolsAndModel(input.replace('supportedEfforts', 'other'), workflow))
