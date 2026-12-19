@@ -256,9 +256,13 @@ describe('transformRequestBody Codex custom-tool translation routing', () => {
               .toEqual({ type: 'text', text: expect.stringContaining(warningPrefix) });
           },
         },
-        {
-          provider: 'gemini',
-          url: '/v1beta/models/gemini-2.0-flash:generateContent',
+        ...[
+          ['gemini', '/v1beta/models/gemini-2.0-flash:generateContent'],
+          ['vertex', '/v1/projects/p/locations/us-central1/publishers/google/models/gemini-2.5-pro:generateContent'],
+          ['vertex', '/v1/projects/p/locations/us-central1/publishers/google/models/gemini-2.5-pro:streamGenerateContent?alt=sse'],
+        ].map(([provider, url]) => ({
+          provider,
+          url,
           body: {
             systemInstruction: { parts: [{ text: 'Caller instructions.' }] },
             contents: [
@@ -270,7 +274,7 @@ describe('transformRequestBody Codex custom-tool translation routing', () => {
           removeNotice: parsed => {
             expect(parsed.contents.at(-1).parts.pop()).toEqual({ text: expect.stringContaining(warningPrefix) });
           },
-        },
+        })),
       ];
 
       for (const [index, testCase] of cases.entries()) {
