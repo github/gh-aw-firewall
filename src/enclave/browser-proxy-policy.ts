@@ -1,4 +1,5 @@
 import type * as http from 'http';
+import type { Duplex } from 'stream';
 import type { EnclaveBrowserExecutorConfig, EnclaveServerExecutorConfig } from '../types/enclave-options';
 import type { HttpReceiptSigner, SignedHttpReceipt } from './http-receipt';
 import type { ServerHttpConnectResult } from './server-http';
@@ -64,6 +65,18 @@ export interface BrowserForwardProxyOptions {
   connect: (timeoutMs: number) => ServerHttpConnectResult;
   signer?: HttpReceiptSigner;
   auditLogPath?: string;
+}
+
+export interface BrowserProxyContext {
+  options: Pick<BrowserForwardProxyOptions, 'runId' | 'server' | 'browser' | 'connect'>;
+  expectedHost: string;
+  redactSet: ReadonlySet<string>;
+  signer?: Pick<HttpReceiptSigner, 'sign'>;
+  getActionId(): string | undefined;
+  trackSocket(socket: Duplex): void;
+  recordAudit(entry: BrowserHttpAuditRecord): void;
+  checkQuotaAndRate(method: string, pathname: string): BrowserProxyDenyReason | undefined;
+  beginExchange(actionId: string | undefined, cancel: () => void): () => void;
 }
 
 export interface BrowserProxySummary {

@@ -3,25 +3,12 @@ import type * as http from 'http';
 import type { Duplex } from 'stream';
 import { normalizeHeaderEntries, redactHeaders } from './browser-proxy-audit';
 import {
-  type BrowserForwardProxyOptions, type BrowserHttpAuditRecord, type BrowserProxyDenyReason,
+  type BrowserProxyContext, type BrowserProxyDenyReason,
   filterUpstreamRequestHeaders, isPinnedLocation, MAX_HEADER_BYTES, REDIRECT_STATUSES, validatePinnedProxyTarget,
 } from './browser-proxy-policy';
-import type { HttpReceiptSigner } from './http-receipt';
 import type { ServerHttpConnectResult } from './server-http';
 
-interface TunnelContext {
-  options: Pick<BrowserForwardProxyOptions, 'runId' | 'server' | 'browser' | 'connect'>;
-  expectedHost: string;
-  redactSet: ReadonlySet<string>;
-  signer?: Pick<HttpReceiptSigner, 'sign'>;
-  getActionId(): string | undefined;
-  trackSocket(socket: Duplex): void;
-  recordAudit(entry: BrowserHttpAuditRecord): void;
-  checkQuotaAndRate(method: string, pathname: string): BrowserProxyDenyReason | undefined;
-  beginExchange(actionId: string | undefined, cancel: () => void): () => void;
-}
-
-export function attachTunnelHandlers(server: http.Server, ctx: TunnelContext): void {
+export function attachTunnelHandlers(server: http.Server, ctx: BrowserProxyContext): void {
   server.on('connect', handleConnect);
   server.on('upgrade', handleUpgrade);
 
