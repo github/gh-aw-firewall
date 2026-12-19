@@ -249,6 +249,32 @@ describe('containers/enclave/browser-runner/runner.js', () => {
     }
   });
 
+  it('keeps the opened page across steps and rejects steps after close', async () => {
+    const mock = createMockPlaywrightSession({ domText: 'a😀b' });
+    const app = createBrowserRunnerApp({
+      targetOrigin: 'http://127.0.0.1:9090',
+      createBrowserSession: async () => ({ ...mock, close: mock.context.close }),
+    });
+    try {
+      const opened = await app.dispatchAction({ action: 'open', path: '/form?q=1' });
+      expect(opened.status).toBe('ok');
+      const request = {
+        action: 'step',
+        session_id: opened.session_id,
+        step: { action: 'snapshot', max_bytes: 4 },
+      };
+      expect(await app.dispatchAction(request)).toMatchObject({
+        status: 'ok',
+        observation: { path: '/form?q=1', dom_snapshot: 'a', dom_truncated: true },
+      });
+      await app.dispatchAction({ action: 'close', session_id: opened.session_id });
+      expect(mock.isClosed()).toBe(true);
+      expect((await app.dispatchAction(request)).status).toBe('error');
+    } finally {
+      await app.shutdown();
+    }
+  });
+
   it('enforces total timeout deadline on slow browser steps', async () => {
     const baseProfileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-runner-to-'));
     const app = createBrowserRunnerApp({
