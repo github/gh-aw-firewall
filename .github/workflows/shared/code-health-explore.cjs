@@ -1,11 +1,11 @@
 // From github/gh-aw. Copyright GitHub, Inc. (MIT, see LICENSE).
 const { execFileSync, spawnSync } = require("node:child_process");
+const { randomUUID } = require("node:crypto");
 const { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync } = require("node:fs");
 const { extname, join, posix, relative, resolve } = require("node:path");
 
 const ROOT = process.env.GH_AW_CACHE_DIR || "/tmp/gh-aw/cache-memory";
 const STATE_FILE = join(ROOT, "checked.json");
-const TMP_FILE = join(ROOT, "checked.tmp.json");
 const OUTCOMES = new Set(["clean", "known", "proposed"]);
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PICK_COUNT = 2;
@@ -303,9 +303,10 @@ if (cmd === "pick") {
 
   const pruned = Object.fromEntries(Object.entries(checked).filter(([, e]) => now - e.ts < cooldownMs));
 
-  mkdirSync(ROOT, { recursive: true });
-  writeFileSync(TMP_FILE, JSON.stringify(pruned, null, 2));
-  renameSync(TMP_FILE, STATE_FILE);
+  mkdirSync(ROOT, { recursive: true, mode: 0o700 });
+  const tempFile = join(ROOT, `checked.${randomUUID()}.tmp.json`);
+  writeFileSync(tempFile, JSON.stringify(pruned, null, 2), { flag: "wx", mode: 0o600 });
+  renameSync(tempFile, STATE_FILE);
   console.log(JSON.stringify({ recorded: target, outcome, activeCooldowns: Object.keys(pruned).length }, null, 2));
 } else {
   throw new Error("Usage: code-health-explore.cjs <pick|focus|record> [options]");

@@ -48,7 +48,11 @@ describe('Code Health reviews', () => {
       expect(pair).toContain(lead);
       const { changes } = sample('focus', '1', lead);
       expect(changes.map((change: { commit: string }) => change.commit)).toEqual(commits.slice(0, 2));
+      const existing = join(root, 'cache', 'checked.tmp.json');
+      mkdirSync(join(root, 'cache'));
+      writeFileSync(existing, 'unrelated');
       for (const { target } of picked) sample('record', 'clean', target);
+      expect(readFileSync(existing, 'utf8')).toBe('unrelated');
       const next = sample('pick', '--starts=co-changed');
       expect(next.skippedCooldown).toBe(2);
       expect(next.picked).toHaveLength(1);
