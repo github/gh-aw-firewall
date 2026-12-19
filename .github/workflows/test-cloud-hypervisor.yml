@@ -30,6 +30,7 @@ on:
     paths:
       - '.github/workflows/test-cloud-hypervisor.yml'
       - 'guest/cloud-hypervisor/**'
+      - 'containers/bounded-execution/browser-validation.js'
       - 'containers/build-tools/**'
       - 'containers/cloud-hypervisor/**'
       - 'containers/enclave/**'

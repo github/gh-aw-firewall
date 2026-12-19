@@ -15,13 +15,26 @@ describe('host and MCP browser validation', () => {
     { action: 'assert_dialog', type: 'prompt', min_count: 0 },
     { action: 'assert_dom', selector: '#gone', exists: false },
   ];
+  const expectedSteps = [
+    { action: 'goto', path: '/b?q=1', wait_until: 'load' },
+    { action: 'click', ref: 'r'.repeat(256) },
+    { action: 'fill', selector: '#input', value: '' },
+    { action: 'submit' },
+    { action: 'wait_for', text: 'ready', timeout_ms: 30_000 },
+    { action: 'snapshot', max_bytes: 256, max_depth: 20, include_storage: false },
+    { action: 'assert_dialog', type: 'prompt', min_count: 0 },
+    { action: 'assert_dom', selector: '#gone', exists: false },
+  ];
 
-  it.each(steps)('normalizes $action and rejects extra fields', (step) => {
-    expect(mcp.validateBrowserStep(step)).toStrictEqual({ value: host.validateBrowserStep(step) });
-    const extra = { ...step, unexpected: true };
-    expect(() => host.validateBrowserStep(extra)).toThrow(host.BrowserValidationError);
-    expect(mcp.validateBrowserStep(extra)).toEqual({ error: `Unexpected field in ${step.action} step` });
-  });
+  it.each(steps.map((step, index) => [step, expectedSteps[index]]))(
+    'normalizes step %# and rejects extra fields', (step, expected) => {
+      const result = host.validateBrowserStep(step);
+      expect(result).toStrictEqual(expected);
+      expect(mcp.validateBrowserStep(step)).toStrictEqual({ value: result });
+      const extra = { ...step, unexpected: true };
+      expect(() => host.validateBrowserStep(extra)).toThrow(host.BrowserValidationError);
+      expect(mcp.validateBrowserStep(extra)).toEqual({ error: `Unexpected field in ${step.action} step` });
+    });
 
   it.each([
     { action: 'goto', path: '//other.example' },
@@ -39,12 +52,19 @@ describe('host and MCP browser validation', () => {
   });
 
   it.each([
-    [host.validateBrowserRunRequest, mcp.validateBrowserRunRequest, { steps, timeout_ms: 120000 }, { steps: [] }],
-    [host.validateBrowserOpenRequest, mcp.validateBrowserOpenRequest, { path: '/a/../b' }, { timeout_ms: 99 }],
-    [host.validateBrowserSessionActionRequest, mcp.validateBrowserActionRequest, { session_id, step: steps[0] }, { session_id }],
-    [host.validateBrowserCloseRequest, mcp.validateBrowserCloseRequest, { session_id }, { session_id: 'short' }],
-  ] as const)('matches request validation case %#', (validate, validateMcp, valid, invalid) => {
-    expect(validateMcp(valid)).toStrictEqual({ value: validate(valid) });
+    [host.validateBrowserRunRequest, mcp.validateBrowserRunRequest,
+      { steps, timeout_ms: 120000, include_storage: false, include_screenshot: false },
+      { steps: expectedSteps, timeout_ms: 120000, include_storage: false, include_screenshot: false }, { steps: [] }],
+    [host.validateBrowserOpenRequest, mcp.validateBrowserOpenRequest,
+      { path: '/a/../b?q=1' }, { path: '/b?q=1' }, { timeout_ms: 99 }],
+    [host.validateBrowserSessionActionRequest, mcp.validateBrowserActionRequest,
+      { session_id, step: steps[0] }, { session_id, step: expectedSteps[0] }, { session_id }],
+    [host.validateBrowserCloseRequest, mcp.validateBrowserCloseRequest,
+      { session_id }, { session_id }, { session_id: 'short' }],
+  ] as const)('matches request validation case %#', (validate, validateMcp, valid, expected, invalid) => {
+    const result = validate(valid);
+    expect(result).toStrictEqual(expected);
+    expect(validateMcp(valid)).toStrictEqual({ value: result });
     expect(() => validate(invalid)).toThrow(host.BrowserValidationError);
     expect(validateMcp(invalid)).toEqual({ error: expect.any(String) });
   });
