@@ -230,10 +230,13 @@ describe('log-streamer', () => {
       };
       const formatter = new LogFormatter({ format: 'json' });
 
-      const logLine = createRawLogLine();
+      const logLines = [
+        '1700000000.125 172.30.0.20:40000 api.example:443 192.0.2.1:443 1.1 CONNECT 200 TCP_TUNNEL:HIER_DIRECT api.example:443 "curl/8.0"',
+        '1700000001.250 172.30.0.20:40001 other.example:443 -:- 1.1 CONNECT 403 TCP_DENIED:HIER_NONE other.example:443 "-"',
+      ];
 
       mockedFs.existsSync.mockReturnValue(true);
-      mockedFs.readFileSync.mockReturnValue(logLine);
+      mockedFs.readFileSync.mockReturnValue(logLines.join('\n'));
 
       await streamLogs({
         follow: false,
@@ -242,10 +245,25 @@ describe('log-streamer', () => {
         parse: true,
       });
 
-      // Should output JSON format
-      expect(stdoutWriteSpy).toHaveBeenCalled();
-      const output = stdoutWriteSpy.mock.calls[0][0];
-      expect(() => JSON.parse(output)).not.toThrow();
+      expect(stdoutWriteSpy).toHaveBeenCalledTimes(2);
+      const lines = stdoutWriteSpy.mock.calls.map(([line]) => line as string);
+      expect(lines.every(line => line.endsWith('\n'))).toBe(true);
+      expect(lines.map(line => JSON.parse(line))).toEqual([
+        {
+          timestamp: 1700000000.125, clientIp: '172.30.0.20', clientPort: '40000',
+          host: 'api.example:443', destIp: '192.0.2.1', destPort: '443', protocol: '1.1',
+          method: 'CONNECT', statusCode: 200, decision: 'TCP_TUNNEL:HIER_DIRECT',
+          url: 'api.example:443', userAgent: 'curl/8.0', domain: 'api.example',
+          isAllowed: true, isHttps: true,
+        },
+        {
+          timestamp: 1700000001.25, clientIp: '172.30.0.20', clientPort: '40001',
+          host: 'other.example:443', destIp: '-', destPort: '-', protocol: '1.1',
+          method: 'CONNECT', statusCode: 403, decision: 'TCP_DENIED:HIER_NONE',
+          url: 'other.example:443', userAgent: '-', domain: 'other.example',
+          isAllowed: false, isHttps: true,
+        },
+      ]);
     });
 
     it('should fallback to raw format for unparseable lines', async () => {
