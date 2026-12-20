@@ -13,6 +13,7 @@ import {
   MAIN_ACTION_STUB_CONFIG,
   describeMainAction,
   makeEnclaveConfig,
+  makeProtectedAuditEnclaveConfig,
 } from './main-action.test-utils';
 import type { WrapperConfig } from '../types';
 import { RoutingFailureExitError } from '../routing/bootstrap';
@@ -883,15 +884,8 @@ describeMainAction(({
     });
 
     it('marks the protected audit incomplete when preservation fails', async () => {
-      mockedDockerManager.preserveIptablesAudit.mockReturnValueOnce(false);
-      const config = makeEnclaveConfig({
-        agent: {
-          enabled: true,
-          github: { cli: 'issues-read-v1' },
-        },
-      });
       const performCleanup = testHelpers.buildCleanupFn(
-        config,
+        makeProtectedAuditEnclaveConfig(),
         () => true,
         () => false,
       );
@@ -915,18 +909,11 @@ describeMainAction(({
     });
 
     it('warns when the incomplete audit marker cannot be written', async () => {
-      mockedDockerManager.preserveIptablesAudit.mockReturnValueOnce(false);
       mockOpenSync.mockImplementationOnce(() => {
         throw new Error('marker write failed');
       });
-      const config = makeEnclaveConfig({
-        agent: {
-          enabled: true,
-          github: { cli: 'issues-read-v1' },
-        },
-      });
       const performCleanup = testHelpers.buildCleanupFn(
-        config,
+        makeProtectedAuditEnclaveConfig(),
         () => true,
         () => false,
       );
