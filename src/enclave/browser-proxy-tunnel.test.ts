@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import { createServer } from 'http';
 import { Duplex } from 'stream';
-import type { BrowserHttpAuditRecord, BrowserProxyContext } from './browser-proxy-policy';
+import { type BrowserHttpAuditRecord, type BrowserProxyContext, MAX_HEADER_BYTES } from './browser-proxy-policy';
 import { attachTunnelHandlers } from './browser-proxy-tunnel';
 import { HttpReceiptSigner } from './http-receipt';
 
@@ -63,12 +63,24 @@ describe('browser proxy upgrade decisions', () => {
     const last = 'cation: https://other.example/\r\n\r\nbody';
     upstream.stream.emit('data', Buffer.from(first));
     expect(client.output()).toBe('');
+    jest.spyOn(upstream.stream, 'destroy').mockImplementationOnce(() => {
+      upstream.stream.emit('close');
+      return upstream.stream;
+    });
     upstream.stream.emit('data', Buffer.from(last));
     expect(client.output()).toBe('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
     expect(records[0]).toMatchObject({
       decision: 'denied', denyReason: 'off_origin_redirect', status: 403, upstreamStatus: 302,
       responseBytes: 4, receipt: { status: 302, responseSha256: hash(first + last) },
     });
+  });
+
+  it.each(['', '\r\n\r\n'])('preserves oversized header failure with terminator %j', terminator => {
+    const { upstream, client, records } = upgrade();
+    upstream.stream.emit('data', Buffer.from('x'.repeat(MAX_HEADER_BYTES + 1) + terminator));
+    expect(client.output()).toBe(terminator ? '' : 'HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
+    expect(records[0]).toMatchObject({ decision: 'error', denyReason: 'upstream_failed', status: 502 });
+    expect(records[0].receipt).toBeUndefined();
   });
 
   it.each(['request_too_large', 'response_too_large'])('excludes the rejected chunk on %s', reason => {
