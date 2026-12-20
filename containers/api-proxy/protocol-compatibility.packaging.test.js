@@ -47,7 +47,7 @@ test('contracts and declarations load with translators from the actual Docker CO
       'upstream-dispatch-response', 'upstream-dispatch-retry',
       'upstream-attempt-recovery', 'upstream-protocol-translation',
       'fallback-origin', 'fallback-candidate-selection',
-      'upstream-response-buffering', 'upstream-response-transforms',
+      'upstream-response-auth', 'upstream-response-buffering', 'upstream-response-transforms',
       'tier-model-selector', 'tier-selector-validation',
       'tier-selector-discovery', 'tier-selector-router',
       'tier-selector-ranking', 'tier-selector-proxy-auto',
@@ -56,6 +56,7 @@ test('contracts and declarations load with translators from the actual Docker CO
     }
     const result = spawnSync(process.execPath, ['-e', `
       const assert = require('assert/strict');
+      assert.equal(typeof require('./upstream-response-auth').createResponseDiagnostics, 'function');
       assert.equal(typeof require('./upstream-response-buffering').bufferUpstreamResponse, 'function');
       assert.equal(typeof require('./upstream-response-transforms').selectCompatibilityTransforms, 'function');
       const { CONTRACTS, assessFeature } = require('./protocol-compatibility');

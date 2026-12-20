@@ -9,19 +9,16 @@ const {
   summarizeRequestTools,
 } = require('./upstream-error-logging');
 const { buildCopilotAuthErrorMessage } = require('./upstream-log');
-const { handle400WithRetry, handleFallbackEligibleResponse } = require('./upstream-retry');
+const { createResponseDiagnostics } = require('./upstream-response-auth');
 const { setupTokenTracking } = require('./upstream-token');
-const { buildCopilotWireAuthDiagnostic } = require('./copilot-auth-diagnostics');
 const { needsResponseTranslation } = require('./cross-provider-fallback');
 const {
   MAX_MODEL_NOT_SUPPORTED_RETRIES,
-  shouldBuffer400,
-  shouldBufferForFallback,
-  shouldCaptureUpstreamError,
+  getBufferingPolicy,
+  handleBufferedResponse,
   createResponseCapture,
   shouldCaptureErrorBodyChunk,
   captureErrorBodyChunk,
-  bufferUpstreamResponse,
 } = require('./upstream-response-buffering');
 const { selectCompatibilityTransforms } = require('./upstream-response-transforms');
 
@@ -74,17 +71,11 @@ function createUpstreamResponseHandlers({
     applyPermissionDenied,
   });
 
-  function handleUpstreamResponse(proxyRes, requestHeaders, {
-    body, res, provider, requestId, req, targetHost, targetScheme, upstreamPath, startTime, span, requestBytes,
-    hasRetried, onRetry,
-    modelNotSupportedRetryCount = 0, onModelNotSupportedRetry,
-    onModelEndpointBlockedRetry,
-    onWireApiEndpointRetry,
-    onModelFallback = null,
-    codexCompatibility = null,
-    wireApiCompatibility = null,
-    protocolTranslation = null,
-  }) {
+  function handleUpstreamResponse(proxyRes, requestHeaders, options) {
+    const {
+      body, res, provider, requestId, req, targetHost, targetScheme, upstreamPath, startTime, span,
+      codexCompatibility = null, wireApiCompatibility = null, protocolTranslation = null,
+    } = options;
     req.awfRouting?.onUpstreamResponseHeaders?.(proxyRes.headers, proxyRes);
     const capture = createResponseCapture();
     const billingInfo = extractBillingHeaders(proxyRes.headers);
@@ -95,74 +86,20 @@ function createUpstreamResponseHandlers({
       req.awfEnclaveModelBudgetAttempt?.settleMissing();
     }
 
-    const isRoutingClassifier = req.awfRequestContext?.purpose === 'routing_classification';
-    const canFallback = !isRoutingClassifier && typeof onModelFallback === 'function';
-    const bufferingPolicy = {
-      statusCode: proxyRes.statusCode, provider, isRoutingClassifier, canFallback,
-      hasRetried, modelNotSupportedRetryCount, onModelEndpointBlockedRetry,
-    };
-    const buffer400 = shouldBuffer400(bufferingPolicy);
-    const captureUpstreamError = shouldCaptureUpstreamError(bufferingPolicy);
-
-    const authErrCtx = {
-      requestId, provider, targetHost, req,
-      copilotAuthDiagnostic: provider === 'copilot'
-        ? buildCopilotWireAuthDiagnostic(req, requestHeaders, targetHost, upstreamPath) : undefined,
-    };
-    const completionCtx = {
-      startTime, provider, req, upstreamPath, requestBytes, targetHost, targetScheme, requestId, wireApiCompatibility,
-      copilotAuthDiagnostic: authErrCtx.copilotAuthDiagnostic,
-    };
+    const policy = getBufferingPolicy(proxyRes.statusCode, options);
+    const diagnostics = createResponseDiagnostics(proxyRes, requestHeaders, options, {
+      billingInfo, initiatorSent, requestModel, requestTools,
+      logRequestCompletion, logUpstreamAuthError, logUpstreamErrorResponse, otel,
+    });
 
     proxyRes.on('error', (err) => handleResponseStreamError(err, {
       res, requestId, provider, req, targetHost, startTime, span,
     }));
 
-    if (buffer400 || shouldBufferForFallback(bufferingPolicy)) {
-      bufferUpstreamResponse(proxyRes, {
-        res, requestId, capture,
-        onBuffered: (responseBody) => {
-          const responseCtx = {
-            completionCtx, authErrCtx, initiatorSent, billingInfo, res, span, requestId,
-            logRequestCompletion, logUpstreamAuthError, logUpstreamErrorResponse, otel,
-            requestModel, requestTools,
-          };
-          if (!buffer400) {
-            handleFallbackEligibleResponse(proxyRes, responseBody, { ...responseCtx, onModelFallback });
-            return;
-          }
-          handle400WithRetry(proxyRes, requestHeaders, responseBody, {
-            ...responseCtx,
-            provider, hasRetried, onRetry,
-            modelNotSupportedRetryCount, maxModelNotSupportedRetries: MAX_MODEL_NOT_SUPPORTED_RETRIES, onModelNotSupportedRetry,
-            onModelEndpointBlockedRetry,
-            onWireApiEndpointRetry,
-            onModelFallback: canFallback ? onModelFallback : null,
-            parseDeprecatedHeaderFromBody,
-            learnAndStripDeprecatedHeaderValue,
-            parseModelNotSupportedFromBody,
-            parseModelEndpointBlockedFromBody,
-            logRequest,
-            sanitizeForLog,
-          });
-        },
-        onOversized: (responseBody) => {
-          logRequestCompletion(proxyRes.statusCode, capture.responseBytes, initiatorSent, billingInfo, completionCtx);
-          logUpstreamAuthError(proxyRes.statusCode, {
-            ...authErrCtx, responseBody, responseBodyTruncated: true,
-          });
-          logUpstreamErrorResponse(proxyRes.statusCode, {
-            ...authErrCtx,
-            requestModel,
-            requestTools,
-            transformed: false,
-            responseHeaders: proxyRes.headers,
-            responseBody,
-            responseBodyBytes: capture.responseBytes,
-            responseBodyTruncated: true,
-          });
-          otel.endSpan(span, proxyRes.statusCode);
-        },
+    if (policy.shouldBuffer) {
+      handleBufferedResponse(proxyRes, requestHeaders, options, {
+        policy, capture, diagnostics, parseDeprecatedHeaderFromBody, learnAndStripDeprecatedHeaderValue,
+        logRequest, sanitizeForLog,
       });
       return;
     }
@@ -182,7 +119,7 @@ function createUpstreamResponseHandlers({
       !proxyRes.headers['content-encoding'];
 
     const resHeaders = { ...proxyRes.headers, 'x-request-id': requestId };
-    logUpstreamAuthError(proxyRes.statusCode, authErrCtx);
+    diagnostics.logAuthError();
 
     const responseTransforms = canTransformCompatibilityResponse
       ? selectCompatibilityTransforms({
@@ -196,7 +133,7 @@ function createUpstreamResponseHandlers({
         bufferedChunks.push(chunk);
       });
       proxyRes.on('end', () => {
-        logRequestCompletion(proxyRes.statusCode, capture.responseBytes, initiatorSent, billingInfo, completionCtx);
+        diagnostics.logCompletion(capture.responseBytes);
         let outgoingBody = Buffer.concat(bufferedChunks);
         let transformed = false;
         for (const transform of responseTransforms) {
@@ -213,20 +150,16 @@ function createUpstreamResponseHandlers({
     } else {
       proxyRes.on('data', (chunk) => {
         capture.responseBytes += chunk.length;
-        if (captureUpstreamError) captureErrorBodyChunk(capture, chunk);
+        if (policy.captureUpstreamError) captureErrorBodyChunk(capture, chunk);
       });
       proxyRes.on('end', () => {
-        logRequestCompletion(proxyRes.statusCode, capture.responseBytes, initiatorSent, billingInfo, completionCtx);
-        if (captureUpstreamError) {
-          logUpstreamErrorResponse(proxyRes.statusCode, {
-            ...authErrCtx,
-            requestModel,
-            requestTools,
-            transformed: responseTransforms.length > 0,
-            responseHeaders: proxyRes.headers,
+        diagnostics.logCompletion(capture.responseBytes);
+        if (policy.captureUpstreamError) {
+          diagnostics.logError({
             responseBody: Buffer.concat(capture.capturedErrorChunks, capture.capturedErrorBytes),
             responseBodyBytes: capture.responseBytes,
             responseBodyTruncated: capture.errorBodyTruncated,
+            transformed: responseTransforms.length > 0,
           });
         }
       });
