@@ -1,5 +1,11 @@
 'use strict';
 
+const { handle400WithRetry, handleFallbackEligibleResponse } = require('./upstream-retry');
+const {
+  parseModelNotSupportedFromBody,
+  parseModelEndpointBlockedFromBody,
+} = require('./upstream-error-classification');
+
 /** Maximum number of times to retry a Copilot 400 "model not supported" response. */
 const MAX_MODEL_NOT_SUPPORTED_RETRIES = 2;
 const MAX_FALLBACK_INSPECTION_BYTES = 64 * 1024;
@@ -25,6 +31,52 @@ function shouldBufferForFallback({ statusCode, canFallback }) {
 
 function shouldCaptureUpstreamError({ statusCode, isRoutingClassifier }) {
   return !isRoutingClassifier && (statusCode < 200 || statusCode >= 300);
+}
+
+function getBufferingPolicy(statusCode, {
+  req, provider, hasRetried, modelNotSupportedRetryCount = 0, onModelEndpointBlockedRetry, onModelFallback,
+}) {
+  const isRoutingClassifier = req.awfRequestContext?.purpose === 'routing_classification';
+  const canFallback = !isRoutingClassifier && typeof onModelFallback === 'function';
+  const policy = {
+    statusCode, provider, isRoutingClassifier, canFallback,
+    hasRetried, modelNotSupportedRetryCount, onModelEndpointBlockedRetry,
+  };
+  const buffer400 = shouldBuffer400(policy);
+  return {
+    buffer400,
+    shouldBuffer: buffer400 || shouldBufferForFallback(policy),
+    captureUpstreamError: shouldCaptureUpstreamError(policy),
+    onModelFallback: canFallback ? onModelFallback : null,
+    modelNotSupportedRetryCount,
+  };
+}
+
+function handleBufferedResponse(proxyRes, requestHeaders, {
+  provider, hasRetried, onRetry, onModelNotSupportedRetry, onModelEndpointBlockedRetry, onWireApiEndpointRetry,
+}, {
+  policy, capture, diagnostics, parseDeprecatedHeaderFromBody, learnAndStripDeprecatedHeaderValue,
+  logRequest, sanitizeForLog,
+}) {
+  const { responseCtx, logOversized } = diagnostics;
+  const { buffer400, onModelFallback, modelNotSupportedRetryCount } = policy;
+  bufferUpstreamResponse(proxyRes, {
+    res: responseCtx.res, requestId: responseCtx.requestId, capture,
+    onBuffered: (responseBody) => {
+      if (!buffer400) {
+        handleFallbackEligibleResponse(proxyRes, responseBody, { ...responseCtx, onModelFallback });
+        return;
+      }
+      handle400WithRetry(proxyRes, requestHeaders, responseBody, {
+        ...responseCtx, provider, hasRetried, onRetry,
+        modelNotSupportedRetryCount, maxModelNotSupportedRetries: MAX_MODEL_NOT_SUPPORTED_RETRIES, onModelNotSupportedRetry,
+        onModelEndpointBlockedRetry, onWireApiEndpointRetry, onModelFallback,
+        parseDeprecatedHeaderFromBody, learnAndStripDeprecatedHeaderValue,
+        parseModelNotSupportedFromBody, parseModelEndpointBlockedFromBody, logRequest, sanitizeForLog,
+      });
+    },
+    onOversized: (responseBody) => logOversized(responseBody, capture.responseBytes),
+  });
 }
 
 function createResponseCapture() {
@@ -93,6 +145,8 @@ function bufferUpstreamResponse(proxyRes, { res, requestId, capture, onBuffered,
 }
 
 module.exports = {
+  getBufferingPolicy,
+  handleBufferedResponse,
   MAX_MODEL_NOT_SUPPORTED_RETRIES,
   shouldBuffer400,
   shouldBufferForFallback,
