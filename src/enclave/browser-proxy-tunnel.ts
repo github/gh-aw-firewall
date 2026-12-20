@@ -1,11 +1,9 @@
-import { createHash } from 'crypto';
 import type * as http from 'http';
 import type { Duplex } from 'stream';
 import { normalizeHeaderEntries, redactHeaders } from './browser-proxy-audit';
-import {
-  type BrowserProxyContext, type BrowserProxyDenyReason,
-  filterUpstreamRequestHeaders, isPinnedLocation, MAX_HEADER_BYTES, REDIRECT_STATUSES, validatePinnedProxyTarget,
-} from './browser-proxy-policy';
+import { createExchangeMeter } from './browser-proxy-exchange-meter';
+import type { BrowserProxyContext, BrowserProxyDenyReason } from './browser-proxy-policy';
+import { createUpgradeParser, prepareUpgradeRequest } from './browser-proxy-upgrade-handshake';
 import type { ServerHttpConnectResult } from './server-http';
 
 export function attachTunnelHandlers(server: http.Server, ctx: BrowserProxyContext): void {
@@ -62,34 +60,12 @@ export function attachTunnelHandlers(server: http.Server, ctx: BrowserProxyConte
       clientSocket.destroy();
     };
 
-    if (req.method !== 'GET' || (req.headers.upgrade ?? '').toLowerCase() !== 'websocket') {
-      denyUpgrade(403, 'origin_denied', 'Only WebSocket upgrades are permitted');
+    const request = prepareUpgradeRequest(req, ctx);
+    if ('reason' in request) {
+      denyUpgrade(request.status, request.reason, request.message);
       return;
     }
-    const pinned = validatePinnedProxyTarget(rawTarget, req.headers.host, ctx.options.server.port, true);
-    if (!pinned) {
-      denyUpgrade(403, 'origin_denied', 'Target origin denied by browser enclave policy');
-      return;
-    }
-    const limitErr = ctx.checkQuotaAndRate('GET', pinned.pathname);
-    if (limitErr) {
-      denyUpgrade(429, limitErr, 'Browser enclave request limit exceeded');
-      return;
-    }
-
-    let upstreamHeaders: Record<string, string>;
-    try {
-      upstreamHeaders = filterUpstreamRequestHeaders(
-        req.headers,
-        ctx.expectedHost,
-        new Set(['upgrade', 'connection']),
-      );
-      upstreamHeaders.connection = 'Upgrade';
-      upstreamHeaders.upgrade = 'websocket';
-    } catch {
-      denyUpgrade(403, 'origin_denied', 'Invalid WebSocket upgrade headers');
-      return;
-    }
+    const { path, bytes: handshakeBytes } = request;
 
     let cancelled = false;
     let connection: ServerHttpConnectResult | undefined;
@@ -108,94 +84,69 @@ export function attachTunnelHandlers(server: http.Server, ctx: BrowserProxyConte
     const upstream = connection.stream;
     ctx.trackSocket(upstream);
 
-    const headerLines = [`GET ${pinned.path} HTTP/1.1`];
-    for (const [key, value] of Object.entries(upstreamHeaders)) {
-      headerLines.push(`${key}: ${value}`);
-    }
-    const handshakeBytes = Buffer.from(`${headerLines.join('\r\n')}\r\n\r\n`, 'utf8');
-
-    let requestBytes = 0;
-    let responseBytes = 0;
-    const requestHash = createHash('sha256').update(handshakeBytes);
-    const responseHash = createHash('sha256');
+    const exchange = createExchangeMeter(ctx.options.browser);
+    exchange.recordHeaders('request', handshakeBytes);
+    const parse = createUpgradeParser(path, ctx.options.server.port);
     let status = 0;
-    let finalReason: BrowserProxyDenyReason | undefined;
     let finalized = false;
-    const finalize = (): void => {
+    const finalize = (finalReason?: BrowserProxyDenyReason, teardown?: () => void): void => {
       if (finalized) return;
       finalized = true;
+      // Claim the decision before teardown can synchronously trigger a close handler.
+      teardown?.();
       clearTimeout(timer);
       const receipt = status && !cancelled ? ctx.signer?.sign({
-        image: ctx.options.server.image, method: 'GET', path: pinned.path, status,
-        requestSha256: requestHash.digest('hex'), responseSha256: responseHash.digest('hex'),
+        image: ctx.options.server.image, method: 'GET', path, status, ...exchange.digests(),
         runId: ctx.options.runId, ...(actionId !== undefined ? { actionId } : {}),
       }) : undefined;
       ctx.recordAudit({
         timestamp: new Date().toISOString(), runId: ctx.options.runId,
         ...(actionId !== undefined ? { actionId } : {}),
-        method: 'GET', target: rawTarget, path: pinned.path,
+        method: 'GET', target: rawTarget, path,
         decision: finalReason ? (finalReason === 'off_origin_redirect' ? 'denied' : 'error') : 'allowed',
         ...(finalReason ? { denyReason: finalReason } : {}),
         status: finalReason === 'off_origin_redirect' ? 403 : (status || 502),
         ...(status && finalReason === 'off_origin_redirect' ? { upstreamStatus: status } : {}),
-        requestBytes, responseBytes, durationMs: Math.round(performance.now() - started),
+        requestBytes: exchange.requestBytes, responseBytes: exchange.responseBytes,
+        durationMs: Math.round(performance.now() - started),
         requestHeaders: redactedReqHeaders, ...(receipt ? { receipt } : {}),
       });
       done();
     };
-    void connection.settled.catch(() => {
-      if (!finalized) {
-        finalReason = 'upstream_failed';
+    const abort = (reason: BrowserProxyDenyReason): void => {
+      finalize(reason, () => {
         upstream.destroy();
         clientSocket.destroy();
-        finalize();
-      }
+      });
+    };
+    void connection.settled.catch(() => {
+      if (!finalized) abort('upstream_failed');
     });
 
     const meter = (chunk: Buffer, direction: 'request' | 'response'): boolean => {
-      if (direction === 'request') {
-        if (requestBytes + chunk.length > ctx.options.browser.maxRequestBytes) {
-          finalReason = 'request_too_large';
-        } else {
-          requestBytes += chunk.length;
-          requestHash.update(chunk);
-        }
-      } else {
-        if (responseBytes + chunk.length > ctx.options.browser.maxResponseBytes) {
-          finalReason = 'response_too_large';
-        } else {
-          responseBytes += chunk.length;
-          responseHash.update(chunk);
-        }
-      }
-      if (finalReason) {
+      if (finalized) {
         upstream.destroy();
         clientSocket.destroy();
-        finalize();
         return false;
       }
-      return true;
+      const reason = exchange.measure(chunk, direction);
+      if (!reason) return true;
+      abort(reason);
+      return false;
     };
 
     let handshakeDone = false;
-    const responseChunks: Buffer[] = [];
-    let responseHeaderBytes = 0;
-
     const timer = setTimeout(() => {
       if (handshakeDone) return;
       handshakeDone = true;
-      finalReason = 'timeout';
-      upstream.destroy();
-      clientSocket.destroy();
-      finalize();
+      abort('timeout');
     }, ctx.options.browser.requestTimeoutMs);
 
     upstream.on('error', () => {
       clearTimeout(timer);
       if (!handshakeDone) {
         handshakeDone = true;
-        finalReason = 'upstream_failed';
-        finalize();
+        finalize('upstream_failed');
         clientSocket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
       }
       clientSocket.destroy();
@@ -204,51 +155,41 @@ export function attachTunnelHandlers(server: http.Server, ctx: BrowserProxyConte
     clientSocket.once('close', () => { upstream.destroy(); finalize(); });
 
     const onHandshakeData = (chunk: Buffer): void => {
-      responseChunks.push(chunk);
-      responseHeaderBytes += chunk.length;
-      const combined = Buffer.concat(responseChunks);
-      const headerEnd = combined.indexOf('\r\n\r\n');
-      if (headerEnd === -1) {
-        if (responseHeaderBytes > MAX_HEADER_BYTES) {
-          clearTimeout(timer);
-          handshakeDone = true;
-          upstream.off('data', onHandshakeData);
-          upstream.destroy();
-          finalReason = 'upstream_failed';
-          finalize();
-          clientSocket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
-          clientSocket.destroy();
-        }
-        return;
-      }
-      if (headerEnd > MAX_HEADER_BYTES) {
-        finalReason = 'upstream_failed';
+      if (finalized) {
         upstream.destroy();
         clientSocket.destroy();
-        finalize();
+        return;
+      }
+      const result = parse(chunk);
+      if (result.kind === 'incomplete') return;
+      if (result.kind === 'oversized' && result.terminated) {
+        abort('upstream_failed');
         return;
       }
       clearTimeout(timer);
       handshakeDone = true;
       upstream.off('data', onHandshakeData);
 
-      const headerBlock = combined.subarray(0, headerEnd).toString('latin1');
-      const statusMatch = /^HTTP\/1\.[01]\s+(\d{3})/.exec(headerBlock);
-      status = statusMatch ? Number(statusMatch[1]) : 502;
-      responseHash.update(combined.subarray(0, headerEnd + 4));
-      const locationLines = headerBlock.split('\r\n').slice(1).filter(line => /^location\s*:/i.test(line));
-      if (REDIRECT_STATUSES.has(status) && locationLines.some(line =>
-        !isPinnedLocation(line.slice(line.indexOf(':') + 1).trim(), pinned.path, ctx.options.server.port))) {
-        finalReason = 'off_origin_redirect';
-        responseHash.update(combined.subarray(headerEnd + 4));
-        responseBytes += combined.length - headerEnd - 4;
-        clientSocket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-        upstream.destroy();
-        finalize();
+      if (result.kind === 'oversized') {
+        finalize('upstream_failed', () => {
+          clientSocket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
+          upstream.destroy();
+          clientSocket.destroy();
+        });
         return;
       }
-      clientSocket.write(combined.subarray(0, headerEnd + 4));
-      const initialResponse = combined.subarray(headerEnd + 4);
+      status = result.status;
+      exchange.recordHeaders('response', result.headers);
+      if (result.offOrigin) {
+        exchange.recordDeniedRedirect(result.payload);
+        finalize('off_origin_redirect', () => {
+          clientSocket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+          upstream.destroy();
+        });
+        return;
+      }
+      clientSocket.write(result.headers);
+      const initialResponse = result.payload;
       if (!meter(initialResponse, 'response')) return;
       if (initialResponse.length) clientSocket.write(initialResponse);
       if (status === 101) {
