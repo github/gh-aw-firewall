@@ -48,6 +48,18 @@ export function makeSbxConfig(overrides: Partial<WrapperConfig> = {}): WrapperCo
   };
 }
 
+export function makeSbxWorkspaceSetup(overrides: Partial<WrapperConfig> = {}): void {
+  const { mockedValidateOptions, mockedSbxManager, mockedCliWorkflow } = getMainActionMocks();
+  const config = makeSbxConfig({ containerWorkDir: '/workspace', ...overrides });
+  mockedValidateOptions.validateOptions.mockReturnValue(config);
+  mockedSbxManager.execInSandbox.mockResolvedValue({ exitCode: 0 });
+  mockedCliWorkflow.runMainWorkflow.mockImplementation(async (_config, deps) => {
+    await deps.startContainers('/tmp/awf-test', ['github.com']);
+    const result = await deps.runAgentCommand('/tmp/awf-test', ['github.com']);
+    return result.exitCode;
+  });
+}
+
 export function makeEnclaveConfig(executors: {
   [K in keyof EnclavesConfig['executors']]?: Partial<EnclavesConfig['executors'][K]>;
 }): WrapperConfig {
@@ -62,6 +74,23 @@ export function makeEnclaveConfig(executors: {
       },
     },
   };
+}
+
+export function makeProtectedAuditEnclaveConfig(): WrapperConfig {
+  getMainActionMocks().mockedDockerManager.preserveIptablesAudit.mockReturnValueOnce(false);
+  return makeEnclaveConfig({
+    agent: { enabled: true, github: { cli: 'issues-read-v1' } },
+  });
+}
+
+export function makeEnclaveSelectedConfig(overrides: Partial<WrapperConfig> = {}): WrapperConfig {
+  return {
+    ...MAIN_ACTION_STUB_CONFIG,
+    containerRuntime: 'cloud-hypervisor',
+    cloudHypervisor: { previewEnabled: true },
+    enclaves: { enabled: true },
+    ...overrides,
+  } as WrapperConfig;
 }
 
 interface MainActionHarnessDeps {

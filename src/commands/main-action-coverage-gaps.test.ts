@@ -13,6 +13,7 @@ import {
   MAIN_ACTION_STUB_CONFIG,
   getMainActionMocks,
   makeSbxConfig,
+  makeSbxWorkspaceSetup,
   setupMainActionTestHarness,
 } from './main-action.test-utils';
 
@@ -228,16 +229,8 @@ describe('createMainAction coverage gaps', () => {
 
   describe('sbx: dnsOverHttps and difcProxyHost wiring', () => {
     it('sets dohProxyIp when dnsOverHttps is enabled', async () => {
-      const sbxConfig = makeSbxConfig({
+      makeSbxWorkspaceSetup({
         dnsOverHttps: 'https://dns.google/dns-query',
-        containerWorkDir: '/workspace',
-      });
-      mockedValidateOptions.validateOptions.mockReturnValue(sbxConfig);
-      mockedSbxManager.execInSandbox.mockResolvedValue({ exitCode: 0 });
-      mockedCliWorkflow.runMainWorkflow.mockImplementation(async (_config, deps) => {
-        await deps.startContainers('/tmp/awf-test', ['github.com']);
-        const result = await deps.runAgentCommand('/tmp/awf-test', ['github.com']);
-        return result.exitCode;
       });
 
       const action = createMainAction(getOptionValueSource);
@@ -257,45 +250,22 @@ describe('createMainAction coverage gaps', () => {
   });
 
   describe('sbx: GITHUB_WORKSPACE env fallback', () => {
-    it('falls back to cwd when GITHUB_WORKSPACE is not set', async () => {
-      delete process.env.GITHUB_WORKSPACE;
-      const sbxConfig = makeSbxConfig({
-        containerWorkDir: '/workspace',
-      });
-      mockedValidateOptions.validateOptions.mockReturnValue(sbxConfig);
-      mockedSbxManager.execInSandbox.mockResolvedValue({ exitCode: 0 });
-      mockedCliWorkflow.runMainWorkflow.mockImplementation(async (_config, deps) => {
-        await deps.startContainers('/tmp/awf-test', ['github.com']);
-        const result = await deps.runAgentCommand('/tmp/awf-test', ['github.com']);
-        return result.exitCode;
-      });
+    it.each([
+      { workspace: undefined, workspaceDir: process.cwd() },
+      { workspace: '/github/workspace', workspaceDir: '/github/workspace' },
+    ])('uses $workspaceDir when GITHUB_WORKSPACE is $workspace', async ({ workspace, workspaceDir }) => {
+      if (workspace === undefined) {
+        delete process.env.GITHUB_WORKSPACE;
+      } else {
+        process.env.GITHUB_WORKSPACE = workspace;
+      }
+      makeSbxWorkspaceSetup();
 
       const action = createMainAction(getOptionValueSource);
       await action(['echo hi'], {});
 
       expect(mockedSbxManager.createSandbox).toHaveBeenCalledWith(
-        expect.objectContaining({ workspaceDir: process.cwd() }),
-      );
-    });
-
-    it('uses GITHUB_WORKSPACE when set', async () => {
-      process.env.GITHUB_WORKSPACE = '/github/workspace';
-      const sbxConfig = makeSbxConfig({
-        containerWorkDir: '/workspace',
-      });
-      mockedValidateOptions.validateOptions.mockReturnValue(sbxConfig);
-      mockedSbxManager.execInSandbox.mockResolvedValue({ exitCode: 0 });
-      mockedCliWorkflow.runMainWorkflow.mockImplementation(async (_config, deps) => {
-        await deps.startContainers('/tmp/awf-test', ['github.com']);
-        const result = await deps.runAgentCommand('/tmp/awf-test', ['github.com']);
-        return result.exitCode;
-      });
-
-      const action = createMainAction(getOptionValueSource);
-      await action(['echo hi'], {});
-
-      expect(mockedSbxManager.createSandbox).toHaveBeenCalledWith(
-        expect.objectContaining({ workspaceDir: '/github/workspace' }),
+        expect.objectContaining({ workspaceDir }),
       );
     });
   });

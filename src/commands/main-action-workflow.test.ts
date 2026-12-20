@@ -6,6 +6,7 @@ import { publishEarlyResolvedConfig } from '../resolved-config-artifact';
 import {
   MAIN_ACTION_STUB_CONFIG,
   describeMainAction,
+  makeEnclaveSelectedConfig,
   makeSbxConfig,
 } from './main-action.test-utils';
 import type { WrapperConfig } from '../types';
@@ -702,12 +703,7 @@ describeMainAction(({
       });
 
       it('does not fall back across workload backends when enclaves are enabled', async () => {
-        const selectedConfig = {
-          ...MAIN_ACTION_STUB_CONFIG,
-          containerRuntime: 'cloud-hypervisor',
-          cloudHypervisor: { previewEnabled: true },
-          enclaves: { enabled: true },
-        } as WrapperConfig;
+        const selectedConfig = makeEnclaveSelectedConfig();
         const failure = new CloudHypervisorUnsupportedHostError('KVM unavailable');
         mockedValidateOptions.validateOptions.mockReturnValueOnce(selectedConfig);
         mockedExternalRuntimeResolver.resolveExternalRuntimeBackend.mockReturnValueOnce({
@@ -731,12 +727,7 @@ describeMainAction(({
       });
 
       it('does not hand successful primary preflight evidence to a different config', async () => {
-        const selectedConfig = {
-          ...MAIN_ACTION_STUB_CONFIG,
-          containerRuntime: 'cloud-hypervisor',
-          cloudHypervisor: { previewEnabled: true },
-          enclaves: { enabled: true },
-        } as WrapperConfig;
+        const selectedConfig = makeEnclaveSelectedConfig();
         const preflight = jest.fn().mockResolvedValue(undefined);
         mockedValidateOptions.validateOptions.mockReturnValueOnce(selectedConfig);
         mockedExternalRuntimeResolver.resolveExternalRuntimeBackend.mockReturnValueOnce({
@@ -758,12 +749,7 @@ describeMainAction(({
       });
 
       it('hands successful primary preflight evidence to enclave preparation for the selected config', async () => {
-        const selectedConfig = {
-          ...MAIN_ACTION_STUB_CONFIG,
-          containerRuntime: 'cloud-hypervisor',
-          cloudHypervisor: { previewEnabled: true },
-          enclaves: { enabled: true },
-        } as WrapperConfig;
+        const selectedConfig = makeEnclaveSelectedConfig();
         const preflight = jest.fn().mockResolvedValue(undefined);
         mockedValidateOptions.validateOptions.mockReturnValueOnce(selectedConfig);
         mockedExternalRuntimeResolver.resolveExternalRuntimeBackend.mockReturnValueOnce({
