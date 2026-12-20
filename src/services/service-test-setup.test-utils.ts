@@ -20,6 +20,8 @@ import { baseConfig, useTempWorkDir } from '../test-helpers/docker-test-fixtures
 
 type EnvPatch = Record<string, string | undefined>;
 
+let envScopeActive = false;
+
 function setEnv(key: string, value: string | undefined): void {
   if (value === undefined) {
     delete process.env[key];
@@ -28,12 +30,22 @@ function setEnv(key: string, value: string | undefined): void {
   }
 }
 
-/** Delete keys set to undefined and restore all overrides once the callback settles. */
+/** Restore overrides once the callback settles; overlapping scopes are not supported. */
 export function withEnv<T>(envPatch: EnvPatch, fn: () => Promise<T>): Promise<T>;
 export function withEnv<T>(envPatch: EnvPatch, fn: () => T): T;
 export function withEnv<T>(envPatch: EnvPatch, fn: () => T | Promise<T>): T | Promise<T> {
+  if (envScopeActive) {
+    throw new Error('withEnv does not support overlapping scopes');
+  }
+  envScopeActive = true;
   const saved = new Map<string, string | undefined>();
-  const restore = () => saved.forEach((value, key) => setEnv(key, value));
+  const restore = () => {
+    try {
+      saved.forEach((value, key) => setEnv(key, value));
+    } finally {
+      envScopeActive = false;
+    }
+  };
 
   let result: T | Promise<T>;
   try {
