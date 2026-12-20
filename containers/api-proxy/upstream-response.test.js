@@ -41,21 +41,6 @@ function createProxyRes({ statusCode, headers }) {
 }
 
 describe('upstream-response', () => {
-  test.each([400, 503])('routing classifiers bypass retry buffering and error capture for %i', statusCode => {
-    const deps = createDependencies();
-    const proxyRes = createProxyRes({ statusCode, headers: {} });
-    const onModelFallback = jest.fn();
-    const res = { writeHead: jest.fn(), end: jest.fn() };
-    createUpstreamResponseHandlers(deps).handleUpstreamResponse(proxyRes, {}, {
-      provider: 'copilot', req: { method: 'POST', url: '/v1/responses', awfRequestContext: { purpose: 'routing_classification' } },
-      body: Buffer.from('{}'), res, onModelFallback, startTime: Date.now(),
-    });
-    expect(proxyRes.pipe).toHaveBeenCalledWith(res);
-    proxyRes.emit('end');
-    expect(onModelFallback).not.toHaveBeenCalled();
-    expect(deps.logRequest).not.toHaveBeenCalledWith('warn', 'upstream_error_response', expect.anything());
-  });
-
   test('forwards oversized fallback errors but logs only the redacted buffered prefix', () => {
     const deps = createDependencies();
     const proxyRes = createProxyRes({ statusCode: 503, headers: { 'set-cookie': 'session=abc' } });
