@@ -41,6 +41,48 @@ function createProxyRes({ statusCode, headers }) {
 }
 
 describe('upstream-response', () => {
+  test.each([400, 503])('routing classifiers bypass retry buffering and error capture for %i', statusCode => {
+    const deps = createDependencies();
+    const proxyRes = createProxyRes({ statusCode, headers: {} });
+    const onModelFallback = jest.fn();
+    const res = { writeHead: jest.fn(), end: jest.fn() };
+    createUpstreamResponseHandlers(deps).handleUpstreamResponse(proxyRes, {}, {
+      provider: 'copilot', req: { method: 'POST', url: '/v1/responses', awfRequestContext: { purpose: 'routing_classification' } },
+      body: Buffer.from('{}'), res, onModelFallback, startTime: Date.now(),
+    });
+    expect(proxyRes.pipe).toHaveBeenCalledWith(res);
+    proxyRes.emit('end');
+    expect(onModelFallback).not.toHaveBeenCalled();
+    expect(deps.logRequest).not.toHaveBeenCalledWith('warn', 'upstream_error_response', expect.anything());
+  });
+
+  test('forwards oversized fallback errors but logs only the redacted buffered prefix', () => {
+    const deps = createDependencies();
+    const proxyRes = createProxyRes({ statusCode: 503, headers: { 'set-cookie': 'session=abc' } });
+    const res = { writeHead: jest.fn(), write: jest.fn(() => true), end: jest.fn() };
+    const prefix = Buffer.from('failure token=abc123');
+    const overflow = Buffer.alloc(65536);
+    const onModelFallback = jest.fn();
+    createUpstreamResponseHandlers(deps).handleUpstreamResponse(proxyRes, {}, {
+      provider: 'openai', req: { method: 'POST', url: '/v1/responses' }, requestId: 'local',
+      body: Buffer.from('{}'), res, onModelFallback, startTime: Date.now(),
+    });
+    proxyRes.emit('data', prefix);
+    proxyRes.emit('data', overflow);
+    proxyRes.emit('end');
+
+    expect(res.write).toHaveBeenNthCalledWith(1, prefix);
+    expect(res.write).toHaveBeenNthCalledWith(2, overflow);
+    expect(onModelFallback).not.toHaveBeenCalled();
+    const fields = deps.logRequest.mock.calls.find(([, event]) => event === 'upstream_error_response')[2];
+    expect(fields.response_headers['set-cookie']).toBeUndefined();
+    expect(fields.response_body).toContain('[REDACTED]');
+    expect(fields.response_body_bytes).toBe(prefix.length + overflow.length);
+    expect(fields.response_body_captured_bytes).toBe(prefix.length);
+    expect(fields.response_body_truncated).toBe(true);
+    expect(deps.otel.endSpan).toHaveBeenCalledTimes(1);
+  });
+
   test('preserves public exports and testing helpers after module extraction', () => {
     const response = require('./upstream-response');
     const classification = require('./upstream-error-classification');
