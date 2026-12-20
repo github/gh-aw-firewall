@@ -94,7 +94,12 @@ function harness(
     }
     throw new Error('Unexpected paginated endpoint');
   });
-  const repos = { getContent: jest.fn().mockResolvedValue({ data: { sha: 'blob' } }) };
+  const repos = {
+    getContent: jest.fn().mockResolvedValue({
+      data: { sha: 'blob', content: Buffer.from('name: build\n').toString('base64') },
+    }),
+    getCommit: jest.fn().mockResolvedValue({ data: { commit: { tree: { sha: 'tree' } } } }),
+  };
   const github = { rest: { actions, issues, repos }, paginate };
   const context = {
     repo: { owner: 'github', repo: 'gh-aw-firewall' },
@@ -102,7 +107,10 @@ function harness(
   };
   const core = { warning: jest.fn() };
   const requireMock = (name: string) => {
-    if (name === 'child_process') return { execFileSync: () => 'blob\n' };
+    if (name === 'child_process') return {
+      execFileSync: (_command: string, args: string[]) => args[0] === 'rev-parse' ? 'tree\n' : 'blob\n',
+    };
+    if (name === 'buffer') return require('buffer');
     if (name !== 'fs') throw new Error(`Unexpected module: ${name}`);
     return {
       mkdirSync: jest.fn(),
@@ -399,10 +407,97 @@ describe('runtime optimizer timelines', () => {
     expect(attempts.map(([, p]) => p.run_id)).toEqual([11, 9, 6, 4, 2]);
     expect(attempts[4][1]).toMatchObject({ attempt_number: 2 });
     expect(repos.getContent).toHaveBeenCalledTimes(1);
+    expect(repos.getCommit).toHaveBeenCalledTimes(1);
     const data = JSON.parse(h.files.get(`${dir}/timelines.json`)!);
     expect(data[0]).toMatchObject({ matches_checkout: true, elapsed_seconds: 60, initial_queue_seconds: 10 });
     expect(data[0].jobs).toHaveLength(2);
     expect(data[4]).toMatchObject({ attempt: 2, initial_queue_seconds: null });
+  });
+
+  it('filters incompatible revisions and reusable workflows before choosing samples', async () => {
+    const runs = Array.from({ length: 10 }, (_, index) => makeRun(index + 1, 'slow', {
+      head_sha: [1, 3, 6, 8].includes(index) ? `matching-${index}` : `changed-${index}`,
+    }));
+    const h = harness(runs, Object.fromEntries(runs.map(run => [run.id, [makeJob(0, 60)]])));
+    h.files.set(`${dir}/context.json`, JSON.stringify({
+      report: {
+        window_start: timestamp(0), window_end: anchor,
+        candidates: [{
+          workflow_id: 100, workflow_path: '.github/workflows/slow.yml',
+          successful_runs: 10, evidence: [],
+        }],
+      },
+      open_recommendations: [],
+    }));
+    h.github.rest.repos.getContent.mockImplementation(({ ref }: { ref: string }) => Promise.resolve({
+      data: {
+        sha: 'blob',
+        content: Buffer.from(ref === 'matching-1'
+          ? 'uses: org/repo/.github/workflows/reusable.yml@main\n'
+          : 'name: build\n').toString('base64'),
+      },
+    }));
+    h.github.rest.repos.getCommit.mockImplementation(({ ref }: { ref: string }) =>
+      Promise.resolve({ data: { commit: { tree: { sha: ref.startsWith('matching-') ? 'tree' : 'changed-tree' } } } }));
+
+    await h.execute(optimizerSource, 'Collect candidate run timelines');
+
+    const jobs = h.github.paginate.mock.calls
+      .filter(([method]) => method === h.github.rest.actions.listJobsForWorkflowRunAttempt);
+    expect(jobs.map(([, params]) => params.run_id)).toEqual([4, 7, 9]);
+    expect(JSON.parse(h.files.get(`${dir}/timelines.json`)!)).toHaveLength(3);
+  });
+
+  it('skips missing workflow files and continues to later samples and candidates', async () => {
+    const runs = [
+      makeRun(1, 'slow', { head_sha: 'missing' }),
+      makeRun(2, 'slow', { head_sha: 'present' }),
+      makeRun(3, 'other', { workflow_id: 101, path: '.github/workflows/other.yml', head_sha: 'present' }),
+    ];
+    const h = harness(runs, Object.fromEntries(runs.map(run => [run.id, [makeJob(0, 60)]])));
+    h.files.set(`${dir}/context.json`, JSON.stringify({
+      report: {
+        window_start: timestamp(0), window_end: anchor,
+        candidates: [
+          { workflow_id: 100, workflow_path: '.github/workflows/slow.yml', successful_runs: 3, evidence: [] },
+          { workflow_id: 101, workflow_path: '.github/workflows/other.yml', successful_runs: 3, evidence: [] },
+        ],
+      },
+      open_recommendations: [],
+    }));
+    h.github.rest.repos.getContent.mockImplementation(({ ref }: { ref: string }) => {
+      if (ref === 'missing') return Promise.reject(Object.assign(new Error('Not Found'), { status: 404 }));
+      return Promise.resolve({
+        data: { sha: 'blob', content: Buffer.from('name: build\n').toString('base64') },
+      });
+    });
+
+    await h.execute(optimizerSource, 'Collect candidate run timelines');
+
+    expect(JSON.parse(h.files.get(`${dir}/timelines.json`)!)).toMatchObject([
+      { run_id: 2, workflow_path: '.github/workflows/slow.yml' },
+      { run_id: 3, workflow_path: '.github/workflows/other.yml' },
+    ]);
+  });
+
+  it('propagates non-404 workflow revision lookup errors', async () => {
+    const h = harness([makeRun(1)]);
+    h.files.set(`${dir}/context.json`, JSON.stringify({
+      report: {
+        window_start: timestamp(0), window_end: anchor,
+        candidates: [{
+          workflow_id: 100, workflow_path: '.github/workflows/slow.yml',
+          successful_runs: 3, evidence: [],
+        }],
+      },
+      open_recommendations: [],
+    }));
+    h.github.rest.repos.getContent.mockRejectedValueOnce(
+      Object.assign(new Error('API unavailable'), { status: 503 }),
+    );
+
+    await expect(h.execute(optimizerSource, 'Collect candidate run timelines'))
+      .rejects.toThrow('API unavailable');
   });
 });
 

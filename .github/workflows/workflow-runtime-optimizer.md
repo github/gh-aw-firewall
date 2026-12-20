@@ -162,14 +162,47 @@ steps:
           const rank = r => evidence.find(e => e.run_id === r.id && e.attempt === r.run_attempt)
             ?.elapsed_seconds ?? (Date.parse(r.updated_at) - Date.parse(r.run_started_at)) / 1000;
           recent.sort((a, b) => rank(a) - rank(b));
-          const last = recent.length - 1;
-          const sample = recent.length <= 5 ? recent :
-            [0, 1, 2, 3, 4].map(i => recent[Math.round(i * last / 4)]);
-          if (!sample.length) continue;
           const local = require('child_process').execFileSync('git',
             ['ls-tree', '--format=%(objectname)', 'HEAD', '--', workflow_path], { encoding: 'utf8' }).trim();
-          if (!local) continue;
+          const localTree = require('child_process').execFileSync('git',
+            ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim();
+          if (!local || !localTree) continue;
           const revisions = new Map();
+          const eligible = [];
+          for (const run of recent) {
+            if (!revisions.has(run.head_sha)) {
+              let workflow;
+              try {
+                workflow = await github.rest.repos.getContent({
+                  ...context.repo, path: workflow_path, ref: run.head_sha,
+                });
+              } catch (error) {
+                if (error.status === 404) {
+                  revisions.set(run.head_sha, false);
+                  continue;
+                }
+                throw error;
+              }
+              const workflowSource = require('buffer').Buffer
+                .from(workflow.data.content ?? '', 'base64').toString('utf8');
+              const reusableWorkflows = [...workflowSource.matchAll(/^\s*uses:\s*([^\s#]+)/gm)]
+                .map(([, ref]) => ref).filter(ref => ref.includes('/.github/workflows/'));
+              if (workflow.data.sha !== local || !workflowSource ||
+                  reusableWorkflows.some(ref => !ref.startsWith('./') && !/@[a-f0-9]{40}$/i.test(ref))) {
+                revisions.set(run.head_sha, false);
+                continue;
+              }
+              const { data: commit } = await github.rest.repos.getCommit({
+                ...context.repo, ref: run.head_sha,
+              });
+              revisions.set(run.head_sha, commit.commit.tree.sha === localTree);
+            }
+            if (revisions.get(run.head_sha)) eligible.push(run);
+          }
+          const last = eligible.length - 1;
+          const sample = eligible.length <= 5 ? eligible :
+            [0, 1, 2, 3, 4].map(i => eligible[Math.round(i * last / 4)]);
+          if (!sample.length) continue;
           for (const run of sample) {
             const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
               ...context.repo, run_id: run.id, attempt_number: run.run_attempt, per_page: 100,
@@ -179,15 +212,9 @@ steps:
                 Date.parse(j.completed_at) >= Date.parse(j.started_at))) continue;
             const first = Math.min(...executed.map(j => Date.parse(j.started_at)));
             const end = Math.max(...executed.map(j => Date.parse(j.completed_at)));
-            if (!revisions.has(run.head_sha)) {
-              const { data } = await github.rest.repos.getContent({
-                ...context.repo, path: workflow_path, ref: run.head_sha,
-              });
-              revisions.set(run.head_sha, data.sha === local);
-            }
             timelines.push({
               workflow_id, workflow_path, run_id: run.id, attempt: run.run_attempt,
-              head_sha: run.head_sha, matches_checkout: revisions.get(run.head_sha),
+              head_sha: run.head_sha, matches_checkout: true,
               event: run.event, branch: run.head_branch,
               elapsed_seconds: (end - first) / 1000,
               initial_queue_seconds: run.run_attempt === 1 ? (first - Date.parse(run.created_at)) / 1000 : null,
@@ -240,7 +267,10 @@ insufficiently sampled, or have no actionable improvement, call `noop`.
 Use only `context.json` and `/tmp/gh-aw/runtime-optimization/timelines.json` for
 runtime evidence. Filter by exact workflow ID/path. Timelines cover
 at most five representative runs per candidate. Require three comparable `matches_checkout`
-successes (event, runner, matrix, commit); distinguish reruns and cold caches.
+successes (event, runner, matrix, commit); these samples have matching workflow
+blobs and repository trees, so local reusable workflows and scripts also match.
+Exclude remote reusable workflows unless pinned to a full commit SHA. Distinguish
+reruns and cold caches.
 Use `elapsed_seconds` separately from `initial_queue_seconds` (null on reruns).
 
 Trace `needs`, matrix overlap and serial waits in the checkout to identify the
