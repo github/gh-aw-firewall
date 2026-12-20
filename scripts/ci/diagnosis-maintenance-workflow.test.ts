@@ -617,7 +617,9 @@ describe('shared diagnosis-maintenance contract', () => {
       expect(lock).not.toContain('--add-dir /tmp/gh-aw/cache-memory/');
       expect(lock).toContain('Strip execute bits from cache-memory files');
       expect(lock).toContain('Scan cache-memory for instruction-injection content');
-      expect(lock).toContain('Content preview suppressed for security: $f');
+      expect(lock).toContain(
+        `printf '%s %q ---\\n' '--- Content preview suppressed for security:' "$f"`
+      );
       expect(lock.indexOf('name: Sanitize diagnosis receipts before cache persistence'))
         .toBeLessThan(lock.indexOf('name: Scan cache-memory for instruction-injection content'));
       expect(lock).toContain(
