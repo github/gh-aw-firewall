@@ -87,20 +87,8 @@ describe('VirtiofsdManager', () => {
     const exited = processMock(200);
     Object.assign(exited, { exitCode: 1 });
     const deps = dependencies({ launch: jest.fn().mockReturnValue(exited) });
-    const manager = new VirtiofsdManager(
-      '/opt/virtiofsd',
-      '/run/awf/run',
-      '/run/awf-shares/run',
-      { uid: 1000, gid: 1000 },
-      WORKSPACE_IDENTITY,
-      {
-        cgroupPath: '/sys/fs/cgroup/awf-cloud-hypervisor/test',
-        assign: jest.fn().mockResolvedValue(undefined),
-      },
-      { mount: '/usr/bin/mount', umount: '/usr/bin/umount' },
-      deps,
-    );
-    await expect(manager.start([workspace])).rejects.toThrow(/exited before socket readiness/);
+    const started = manager(deps);
+    await expect(started.start([workspace])).rejects.toThrow(/exited before socket readiness/);
     expect(deps.rm).toHaveBeenCalledWith('/run/awf/run/virtiofs-0.sock', { force: true });
   });
 
@@ -145,23 +133,11 @@ describe('VirtiofsdManager', () => {
         }
       }),
     });
-    const manager = new VirtiofsdManager(
-      '/opt/virtiofsd',
-      '/run/awf/run',
-      '/run/awf-shares/run',
-      { uid: 1000, gid: 1000 },
-      WORKSPACE_IDENTITY,
-      {
-        cgroupPath: '/sys/fs/cgroup/awf-cloud-hypervisor/test',
-        assign: jest.fn().mockResolvedValue(undefined),
-      },
-      { mount: '/usr/bin/mount', umount: '/usr/bin/umount' },
-      deps,
-    );
-    await manager.start([cache]);
+    const started = manager(deps);
+    await started.start([cache]);
 
-    await expect(manager.stop()).rejects.toThrow('busy');
-    await expect(manager.stop()).resolves.toBeUndefined();
+    await expect(started.stop()).rejects.toThrow('busy');
+    await expect(started.stop()).resolves.toBeUndefined();
     expect(unmountAttempts).toBe(2);
   });
 
