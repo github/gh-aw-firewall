@@ -96,7 +96,7 @@ describe('mount documentation maintainer workflow', () => {
         expect(step.uses).not.toBe('./actions/setup');
         if (step.uses?.startsWith('github/gh-aw-actions/setup@')) {
           expect(step.uses).toBe(
-            'github/gh-aw-actions/setup@d07a5b1faab1b49fe2a841f847c519f03a53eb71',
+            'github/gh-aw-actions/setup@6d77ef24e7a61c131f257a3ce1b03d7cca24e34b',
           );
         }
         if (step.with?.repository === 'github/gh-aw') {
