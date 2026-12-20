@@ -20,6 +20,8 @@ function frontmatter(source: string): WorkflowSource {
 }
 
 interface Run {
+  updated_at?: string;
+  run_started_at?: string;
   id: number;
   workflow_id: number;
   path: string;
@@ -76,6 +78,7 @@ function harness(
 ) {
   const files = new Map<string, string>();
   const actions = {
+    listWorkflowRuns: jest.fn(),
     getWorkflowRun: jest.fn().mockResolvedValue({ data: { created_at: anchor } }),
     listWorkflowRunsForRepo: jest.fn(async ({ page }: { page: number }) => ({
       data: { total_count: total, workflow_runs: runs.slice((page - 1) * 100, page * 100) },
@@ -83,28 +86,32 @@ function harness(
     listJobsForWorkflowRunAttempt: jest.fn(),
   };
   const issues = { listForRepo: jest.fn() };
-  const paginate = jest.fn(async (method: unknown, params: { run_id?: number; labels?: string }) => {
+  const paginate = jest.fn(async (method: unknown, params: { workflow_id?: number; run_id?: number; labels?: string }) => {
+    if (method === actions.listWorkflowRuns) return runs.filter(r => r.workflow_id === params.workflow_id);
     if (method === actions.listJobsForWorkflowRunAttempt) return jobs[params.run_id!] ?? [];
     if (method === issues.listForRepo) {
       return params.labels === 'workflow-runtime-report' ? reports : recommendations;
     }
     throw new Error('Unexpected paginated endpoint');
   });
-  const github = { rest: { actions, issues }, paginate };
+  const repos = { getContent: jest.fn().mockResolvedValue({ data: { sha: 'blob' } }) };
+  const github = { rest: { actions, issues, repos }, paginate };
   const context = {
     repo: { owner: 'github', repo: 'gh-aw-firewall' },
     runId: 900, payload: {} as { workflow_run?: { id: number } },
   };
   const core = { warning: jest.fn() };
   const requireMock = (name: string) => {
+    if (name === 'child_process') return { execFileSync: () => 'blob\n' };
     if (name !== 'fs') throw new Error(`Unexpected module: ${name}`);
     return {
       mkdirSync: jest.fn(),
+      readFileSync: (file: string) => files.get(file),
       writeFileSync: (file: string, content: string) => files.set(file, content),
     };
   };
-  const execute = async (source: string) => {
-    const script = frontmatter(source).steps[0].with.script;
+  const execute = async (source: string, stepName?: string) => {
+    const script = frontmatter(source).steps.find(step => !stepName || step.name === stepName)!.with.script;
     const run = new Script(`(async (require, github, context, core) => { ${script} })`)
       .runInNewContext();
     await run(requireMock, github, context, core);
@@ -132,7 +139,7 @@ describe('runtime audit/optimizer workflow configuration', () => {
       if: "${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}",
       tools: { github: {
         mode: 'gh-proxy', 'github-token': '${{ secrets.GITHUB_TOKEN }}',
-        toolsets: ['actions', 'issues', 'pull_requests', 'repos'],
+        toolsets: ['actions', 'issues', 'pull_requests'],
       } },
       'safe-outputs': { 'create-issue': { labels: ['workflow-runtime-optimization'], max: 1 } },
     });
@@ -177,9 +184,10 @@ describe('runtime audit/optimizer workflow configuration', () => {
       const compiled = yaml.load(lock) as { jobs: { agent: {
         steps: { name: string; with?: { script?: string } }[];
       } } };
-      expect(compiled.jobs.agent.steps.find(step =>
-        step.name === source.steps[0].name)?.with?.script?.trimEnd())
-        .toBe(source.steps[0].with.script.trimEnd());
+      for (const step of source.steps) {
+        expect(compiled.jobs.agent.steps.find(s => s.name === step.name)?.with?.script?.trimEnd())
+          .toBe(step.with.script.trimEnd());
+      }
       if (id === 'workflow-runtime-optimizer') {
         expect(compiled.jobs.agent.steps.find(step => step.name === 'Start CLI Proxy'))
           .toMatchObject({ env: { GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}' } });
@@ -347,6 +355,54 @@ describe('runtime auditor data collection', () => {
     h.github.paginate.mockRejectedValueOnce(new Error('API permission denied'));
     await expect(h.execute(auditorSource)).rejects.toThrow('API permission denied');
     expect(h.files.has('/tmp/gh-aw/runtime-audit/report.json')).toBe(false);
+  });
+});
+
+describe('runtime optimizer timelines', () => {
+  const dir = '/tmp/gh-aw/runtime-optimization';
+
+  it('writes an empty array without Actions requests when the audit is missing', async () => {
+    const h = harness();
+    await h.execute(optimizerSource);
+    h.github.paginate.mockClear();
+    await h.execute(optimizerSource, 'Collect candidate run timelines');
+    expect(h.files.get(`${dir}/timelines.json`)).toBe('[]');
+    expect(h.github.paginate).not.toHaveBeenCalled();
+  });
+
+  it('samples five attempts from the latest ten successes for up to three untracked workflows', async () => {
+    const runs = Array.from({ length: 11 }, (_, id) => makeRun(id + 1, 'slow', {
+      created_at: timestamp(id), run_started_at: timestamp(id), updated_at: timestamp(100 - id),
+      run_attempt: id === 1 ? 2 : 1,
+    }));
+    const jobs = [makeJob(40, 80), makeJob(20, 60), makeJob(0, 200, { conclusion: 'skipped' })];
+    const h = harness([...runs, makeRun(12, 'slow', { path: '.github/workflows/other.yml', created_at: timestamp(30) })],
+      Object.fromEntries(runs.map(r => [r.id, jobs])));
+    h.files.set(`${dir}/context.json`, JSON.stringify({
+      report: {
+        window_start: timestamp(0), window_end: anchor,
+        candidates: ['tracked', 'slow', 'two', 'three', 'four'].map((name, i) => ({
+          workflow_id: 99 + i, workflow_path: `.github/workflows/${name}.yml`, successful_runs: 11, evidence: [],
+        })),
+      },
+      open_recommendations: [{ target_path: '.github/workflows/tracked.yml' }],
+    }));
+    await h.execute(optimizerSource, 'Collect candidate run timelines');
+    const { actions, repos } = h.github.rest;
+    const calls = h.github.paginate.mock.calls;
+    expect(calls.filter(([method]) => method === actions.listWorkflowRuns).map(([, p]) => p.workflow_id))
+      .toEqual([100, 101, 102]);
+    expect(calls[0][1]).toMatchObject({
+      status: 'success', created: '2026-11-02T23:00:00Z..2026-11-03T00:00:00Z', per_page: 100,
+    });
+    const attempts = calls.filter(([method]) => method === actions.listJobsForWorkflowRunAttempt);
+    expect(attempts.map(([, p]) => p.run_id)).toEqual([11, 9, 6, 4, 2]);
+    expect(attempts[4][1]).toMatchObject({ attempt_number: 2 });
+    expect(repos.getContent).toHaveBeenCalledTimes(1);
+    const data = JSON.parse(h.files.get(`${dir}/timelines.json`)!);
+    expect(data[0]).toMatchObject({ matches_checkout: true, elapsed_seconds: 60, initial_queue_seconds: 10 });
+    expect(data[0].jobs).toHaveLength(2);
+    expect(data[4]).toMatchObject({ attempt: 2, initial_queue_seconds: null });
   });
 });
 
