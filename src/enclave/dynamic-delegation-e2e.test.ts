@@ -245,7 +245,10 @@ describe('dynamic repository enclave delegation service integration suite', () =
     return dir;
   }
 
-  function createDynamicDelegationHarness(server: Awaited<ReturnType<typeof startMockMcpgServer>>) {
+  function createDynamicDelegationHarness(
+    server: Awaited<ReturnType<typeof startMockMcpgServer>>,
+    policy = typedDynamicEnclavePolicyFixture(),
+  ) {
     const workDir = makeWorkDir();
     const runId = '12345-1';
     const paths = resolveEnclavePaths(workDir);
@@ -253,7 +256,7 @@ describe('dynamic repository enclave delegation service integration suite', () =
       `http://127.0.0.1:${server.port}/internal/awf-enclave-mcp-control/github-repository-delegation-v1`,
     );
     const service = new DynamicDelegationService({
-      policy: typedDynamicEnclavePolicyFixture(),
+      policy,
       identity: { runId, entryId: ENCLAVE_DYNAMIC_ENTRY_ID },
       handoff: {
         endpoint,
@@ -610,25 +613,9 @@ describe('dynamic repository enclave delegation service integration suite', () =
         labelledHandles: ['dlg_stale_1', 'dlg_stale_2'],
         initialRecoveryIncomplete: true,
       });
-      const workDir = makeWorkDir();
-      const runId = '12345-1';
-      const paths = resolveEnclavePaths(workDir);
 
       try {
-        const service = new DynamicDelegationService({
-          policy: typedDynamicEnclavePolicyFixture(),
-          identity: { runId, entryId: ENCLAVE_DYNAMIC_ENTRY_ID },
-          handoff: {
-            endpoint: parseEndpoint(
-              `http://127.0.0.1:${server.port}/internal/awf-enclave-mcp-control/github-repository-delegation-v1`,
-            ),
-            capability: MOCK_CAPABILITY,
-          },
-          ledger: createEnclaveInformationBudgetLedger(new Map()),
-          auditPath: paths.delegationAuditPath,
-          clock: TEST_CLOCK,
-          jitter: () => 0,
-        });
+        const { service } = createDynamicDelegationHarness(server);
 
         // Initially admissions are blocked before recover()
         expect(service.isAdmitting).toBe(false);
@@ -654,35 +641,12 @@ describe('dynamic repository enclave delegation service integration suite', () =
 
     it('enforces total repository and invocation quotas', async () => {
       const server = await startMockMcpgServer();
-      const workDir = makeWorkDir();
-      const runId = '12345-1';
-      const paths = resolveEnclavePaths(workDir);
-
-      // Custom policy with maxRepositories: 2
-      const policy = dynamicEnclavePolicyFixture({
-        maxRepositories: 2,
-        quotas: {
-          maxInvocations: 3,
-          maxOutputBytes: 1_000_000,
-          maxExecutionSeconds: 3600,
-        },
-      });
 
       try {
-        const service = new DynamicDelegationService({
-          policy: policy as never,
-          identity: { runId, entryId: ENCLAVE_DYNAMIC_ENTRY_ID },
-          handoff: {
-            endpoint: parseEndpoint(
-              `http://127.0.0.1:${server.port}/internal/awf-enclave-mcp-control/github-repository-delegation-v1`,
-            ),
-            capability: MOCK_CAPABILITY,
-          },
-          ledger: createEnclaveInformationBudgetLedger(new Map()),
-          auditPath: paths.delegationAuditPath,
-          clock: TEST_CLOCK,
-          jitter: () => 0,
-        });
+        const policy = typedDynamicEnclavePolicyFixture();
+        policy.maxRepositories = 2;
+        policy.quotas.maxInvocations = 3;
+        const { service } = createDynamicDelegationHarness(server, policy);
 
         await service.recover();
 

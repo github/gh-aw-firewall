@@ -12,6 +12,7 @@ import {
   exportServerImageToStream, startServerEnclave, stopServerEnclave,
 } from './server-lifecycle';
 import { normalizeEnclavesConfig } from '../parsers/enclave-parser';
+import { makeCloudHypervisorEnclaves } from './server.test-utils';
 import * as serverVm from './server-cloud-hypervisor';
 import { assertCloudHypervisorEnclaveLifecycleReady } from './cloud-hypervisor-lifecycle';
 
@@ -206,6 +207,14 @@ describe('server enclave lifecycle', () => {
       } }]);
     });
 
+    it('keeps server overrides local to each paired VM fixture', () => {
+      const custom = makeCloudHypervisorEnclaves({ port: 9090 });
+      const defaults = makeCloudHypervisorEnclaves();
+      expect(custom?.server?.port).toBe(9090);
+      expect(defaults?.server?.port).toBe(8080);
+      expect(custom?.server?.browser).not.toBe(defaults?.server?.browser);
+    });
+
     it('rejects missing artifacts without falling back to Docker', async () => {
       await expect(startServerEnclave(config, paths)).rejects.toThrow(/pinned kernel/);
       expect(execa.mock.calls.some(([, args]) => args.includes('create') || args.includes('start'))).toBe(false);
@@ -269,16 +278,7 @@ describe('server enclave lifecycle', () => {
       await new Promise<void>(resolve => mockControl.listen(0, '127.0.0.1', () => resolve()));
       const controlPort = (mockControl.address() as { port: number }).port;
 
-      const browserImage = `ghcr.io/example/browser@sha256:${containerId}`;
-      config.enclaves = normalizeEnclavesConfig([{
-        server: {
-          runtime: 'cloud-hypervisor',
-          image: `ghcr.io/example/server@sha256:${containerId}`,
-          port: 8080,
-          healthcheck: '/',
-          browser: { image: browserImage },
-        },
-      }]);
+      config.enclaves = makeCloudHypervisorEnclaves();
 
       const order: string[] = [];
       const tools = { ip: '/trusted/ip', umount: '/trusted/umount' } as CloudHypervisorNonDockerHostToolPaths;
@@ -344,15 +344,7 @@ describe('server enclave lifecycle', () => {
       const browserVmHandle = { connect: jest.fn(), vsockSocketPath: '/unused/vsock.sock', stop: jest.fn(async () => undefined) };
       const browserCreation = deferred<typeof browserVmHandle>();
       const browserStarted = deferred<void>();
-      config.enclaves = normalizeEnclavesConfig([{
-        server: {
-          runtime: 'cloud-hypervisor',
-          image: `ghcr.io/example/server@sha256:${containerId}`,
-          port: 8080,
-          healthcheck: '/',
-          browser: { image: `ghcr.io/example/browser@sha256:${containerId}` },
-        },
-      }]);
+      config.enclaves = makeCloudHypervisorEnclaves();
       jest.spyOn(serverVm, 'startServerVm').mockImplementation(async (_cfg, _runId, arm) => {
         await arm(tools);
         return serverVmHandle;
@@ -397,15 +389,7 @@ describe('server enclave lifecycle', () => {
         vsockSocketPath: path.join(workDir, 'vsock.sock'),
         stop: jest.fn(async () => { throw new Error('browser VM stop failed'); }),
       };
-      config.enclaves = normalizeEnclavesConfig([{
-        server: {
-          runtime: 'cloud-hypervisor',
-          image: `ghcr.io/example/server@sha256:${containerId}`,
-          port: 8080,
-          healthcheck: '/',
-          browser: { image: `ghcr.io/example/browser@sha256:${containerId}` },
-        },
-      }]);
+      config.enclaves = makeCloudHypervisorEnclaves();
       jest.spyOn(serverVm, 'startServerVm').mockImplementation(async (_cfg, _runId, arm) => {
         await arm(tools);
         return serverVmHandle;
@@ -448,15 +432,7 @@ describe('server enclave lifecycle', () => {
     it('retains recovery state when browser VM startup rejects without a handle', async () => {
       const tools = { ip: '/trusted/ip', umount: '/trusted/umount' } as CloudHypervisorNonDockerHostToolPaths;
       const serverVmHandle = { connect: jest.fn(), stop: jest.fn(async () => undefined) };
-      config.enclaves = normalizeEnclavesConfig([{
-        server: {
-          runtime: 'cloud-hypervisor',
-          image: `ghcr.io/example/server@sha256:${containerId}`,
-          port: 8080,
-          healthcheck: '/',
-          browser: { image: `ghcr.io/example/browser@sha256:${containerId}` },
-        },
-      }]);
+      config.enclaves = makeCloudHypervisorEnclaves();
       jest.spyOn(serverVm, 'startServerVm').mockImplementation(async (_cfg, _runId, arm) => {
         await arm(tools);
         return serverVmHandle;
