@@ -41,6 +41,35 @@ function setup() {
 beforeEach(() => validateReasoningEffort.mockReset());
 
 test.each([
+  ['retired_model', 'retired_model', 'retired_model', 'retired_model'],
+  ['unavailable', 'model_fallback_exhausted', 'model_recovery_exhausted', 'invalid_request_error'],
+])('reports %s locally before budgeting or signing', (reason, event, code, type) => {
+  const h = setup();
+  const { req, res, span, requestId } = h.context;
+  req.awfRouting = {};
+  req.awfLocalFallbackState = { reason, model: 'fixture', suggestion: 'replacement' };
+  const requestSigner = jest.fn();
+  h.dispatch({}, { ...h.context, requestSigner });
+
+  expect(req.awfLocalFallbackState).toBeUndefined();
+  expect(req.awfRouting.localError).toEqual({ code, type });
+  expect(h.logRequest).toHaveBeenCalledWith('warn', event, expect.objectContaining({
+    request_id: requestId, model: 'fixture', status: 400,
+  }));
+  expect(h.metrics.gaugeDec).toHaveBeenCalledTimes(1);
+  expect(h.otel.endSpan).toHaveBeenCalledWith(span, 400);
+  expect(res.writeHead).toHaveBeenCalledWith(400, {
+    'Content-Type': 'application/json', 'X-Request-ID': requestId,
+  });
+  expect(JSON.parse(res.end.mock.calls[0][0]).error).toMatchObject(
+    reason === 'retired_model' ? { type, model: 'fixture', suggestion: 'replacement' } : { type, code },
+  );
+  expect(h.modelBudget.beginAttempt).not.toHaveBeenCalled();
+  expect(requestSigner).not.toHaveBeenCalled();
+  expect(h.https.request).not.toHaveBeenCalled();
+});
+
+test.each([
   ['/v1/responses', 'gpt-6-luna-decisions?effort=high'],
   ['/v1/responses/compact', 'gpt-6-luna-decisions'],
   ['/v1/embeddings', 'microsoft-decision-1-1'],
