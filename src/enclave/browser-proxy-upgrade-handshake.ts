@@ -44,21 +44,28 @@ export function createUpgradeParser(path: string, port: number) {
   return (chunk: Buffer): UpgradeResponse => {
     chunks.push(chunk);
     const combined = Buffer.concat(chunks);
-    const headerEnd = combined.indexOf('\r\n\r\n');
-    if ((headerEnd === -1 ? combined.length : headerEnd) > MAX_HEADER_BYTES) {
-      return { kind: 'oversized', terminated: headerEnd !== -1 };
-    }
-    if (headerEnd === -1) return { kind: 'incomplete' };
+    let offset = 0;
+    while (true) {
+      const headerEnd = combined.indexOf('\r\n\r\n', offset);
+      if ((headerEnd === -1 ? combined.length : headerEnd) > MAX_HEADER_BYTES) {
+        return { kind: 'oversized', terminated: headerEnd !== -1 };
+      }
+      if (headerEnd === -1) return { kind: 'incomplete' };
 
-    const headerBlock = combined.subarray(0, headerEnd).toString('latin1');
-    const statusMatch = /^HTTP\/1\.[01]\s+(\d{3})/.exec(headerBlock);
-    const status = statusMatch ? Number(statusMatch[1]) : 502;
-    const locations = headerBlock.split('\r\n').slice(1).filter(line => /^location\s*:/i.test(line));
-    const offOrigin = REDIRECT_STATUSES.has(status) && locations.some(line =>
-      !isPinnedLocation(line.slice(line.indexOf(':') + 1).trim(), path, port));
-    return {
-      kind: 'complete', status, offOrigin,
-      headers: combined.subarray(0, headerEnd + 4), payload: combined.subarray(headerEnd + 4),
-    };
+      const headerBlock = combined.subarray(offset, headerEnd).toString('latin1');
+      const statusMatch = /^HTTP\/1\.[01]\s+(\d{3})/.exec(headerBlock);
+      const status = statusMatch ? Number(statusMatch[1]) : 502;
+      if (status >= 100 && status < 200 && status !== 101) {
+        offset = headerEnd + 4;
+        continue;
+      }
+      const locations = headerBlock.split('\r\n').slice(1).filter(line => /^location\s*:/i.test(line));
+      const offOrigin = REDIRECT_STATUSES.has(status) && locations.some(line =>
+        !isPinnedLocation(line.slice(line.indexOf(':') + 1).trim(), path, port));
+      return {
+        kind: 'complete', status, offOrigin,
+        headers: combined.subarray(0, headerEnd + 4), payload: combined.subarray(headerEnd + 4),
+      };
+    }
   };
 }

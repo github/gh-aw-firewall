@@ -22,7 +22,7 @@ function socket() {
   return { stream, output: () => Buffer.concat(writes).toString() };
 }
 
-function upgrade(target = '/ws') {
+function upgrade(target = '/ws', maxRequestBytes = 2) {
   const server = createServer();
   const client = socket();
   const upstream = socket();
@@ -33,7 +33,7 @@ function upgrade(target = '/ws') {
     options: {
       runId: 'run',
       server: { port: 8080, image: 'app' } as BrowserProxyContext['options']['server'],
-      browser: { maxRequestBytes: 2, maxResponseBytes: 2, requestTimeoutMs: 100 } as BrowserProxyContext['options']['browser'],
+      browser: { maxRequestBytes, maxResponseBytes: 2, requestTimeoutMs: 100 } as BrowserProxyContext['options']['browser'],
       connect,
     },
     expectedHost: host, redactSet: new Set(), signer: new HttpReceiptSigner(),
@@ -75,6 +75,50 @@ describe('browser proxy upgrade decisions', () => {
     });
   });
 
+  it.each([false, true])('validates the final redirect after informational responses (fragmented: %s)', fragmented => {
+    const { upstream, client, records, done } = upgrade();
+    const info = 'HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </safe>\r\n\r\n';
+    const redirect = 'HTTP/1.1 302 Found\r\nLocation: https://other.example/\r\n\r\nbody';
+    if (fragmented) {
+      upstream.stream.emit('data', Buffer.from(info + redirect.slice(0, 20)));
+      expect(client.output()).toBe('');
+      expect(records).toHaveLength(0);
+      upstream.stream.emit('data', Buffer.from(redirect.slice(20)));
+    } else {
+      upstream.stream.emit('data', Buffer.from(info + redirect));
+    }
+    expect(client.output()).toBe('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      decision: 'denied', denyReason: 'off_origin_redirect', status: 403, upstreamStatus: 302,
+      responseBytes: 4, receipt: { status: 302, responseSha256: hash(info + redirect) },
+    });
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it('signs informational headers with the final upgrade and excludes them from payload bytes', () => {
+    const { upstream, client, records } = upgrade();
+    const info = 'HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\n\r\n';
+    upstream.stream.emit('data', Buffer.from(info));
+    expect(client.output()).toBe('');
+    upstream.stream.emit('data', Buffer.from(switching + 'ok'));
+    expect(client.output()).toBe(info + switching + 'ok');
+    upstream.stream.emit('close');
+    expect(records[0]).toMatchObject({
+      decision: 'allowed', status: 101, responseBytes: 2,
+      receipt: { status: 101, responseSha256: hash(info + switching + 'ok') },
+    });
+  });
+
+  it('limits the combined informational and final response headers', () => {
+    const { upstream, records } = upgrade();
+    const info = `HTTP/1.1 100 Continue\r\nX: ${'a'.repeat(MAX_HEADER_BYTES - 40)}\r\n\r\n`;
+    upstream.stream.emit('data', Buffer.from(info));
+    expect(records).toHaveLength(0);
+    upstream.stream.emit('data', Buffer.from(switching));
+    expect(records[0]).toMatchObject({ decision: 'error', denyReason: 'upstream_failed' });
+  });
+
   it.each(['', '\r\n\r\n'])('preserves oversized header failure with terminator %j', terminator => {
     const { upstream, client, records } = upgrade();
     upstream.stream.emit('data', Buffer.from('x'.repeat(MAX_HEADER_BYTES + 1) + terminator));
@@ -97,6 +141,44 @@ describe('browser proxy upgrade decisions', () => {
       decision: 'error', denyReason: reason, status: 101, requestBytes: 2, responseBytes: 2,
       receipt: { status: 101, requestSha256: hash(request + 'ab'), responseSha256: hash(switching + 'ok') },
     });
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([2, 4])('destroys both sockets on late client data with request limit %i', maxRequestBytes => {
+    const { upstream, client, records, done } = upgrade('/ws', maxRequestBytes);
+    upstream.stream.emit('data', Buffer.from(switching));
+    upstream.stream.emit('close');
+    const destroyUpstream = jest.spyOn(upstream.stream, 'destroy');
+    const destroyClient = jest.spyOn(client.stream, 'destroy');
+    expect(() => client.stream.emit('data', Buffer.from('!'))).not.toThrow();
+    expect(destroyUpstream).toHaveBeenCalled();
+    expect(destroyClient).toHaveBeenCalled();
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ decision: 'allowed', requestBytes: 2, receipt: { requestSha256: hash(request + 'ab') } });
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it('discards late handshake data after upstream close', () => {
+    const { upstream, client, records, done } = upgrade();
+    upstream.stream.emit('close');
+    const destroyClient = jest.spyOn(client.stream, 'destroy');
+    upstream.stream.emit('data', Buffer.from(switching));
+    expect(client.output()).toBe('');
+    expect(destroyClient).toHaveBeenCalled();
+    expect(records).toHaveLength(1);
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it('claims oversized unterminated header failure before synchronous upstream close', () => {
+    const { upstream, client, records, done } = upgrade();
+    jest.spyOn(upstream.stream, 'destroy').mockImplementationOnce(() => {
+      upstream.stream.emit('close');
+      return upstream.stream;
+    });
+    upstream.stream.emit('data', Buffer.from('x'.repeat(MAX_HEADER_BYTES + 1)));
+    expect(client.output()).toBe('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ decision: 'error', denyReason: 'upstream_failed', status: 502 });
     expect(done).toHaveBeenCalledTimes(1);
   });
 

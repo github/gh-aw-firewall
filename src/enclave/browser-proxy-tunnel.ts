@@ -124,6 +124,11 @@ export function attachTunnelHandlers(server: http.Server, ctx: BrowserProxyConte
     });
 
     const meter = (chunk: Buffer, direction: 'request' | 'response'): boolean => {
+      if (finalized) {
+        upstream.destroy();
+        clientSocket.destroy();
+        return false;
+      }
       const reason = exchange.measure(chunk, direction);
       if (!reason) return true;
       abort(reason);
@@ -150,6 +155,11 @@ export function attachTunnelHandlers(server: http.Server, ctx: BrowserProxyConte
     clientSocket.once('close', () => { upstream.destroy(); finalize(); });
 
     const onHandshakeData = (chunk: Buffer): void => {
+      if (finalized) {
+        upstream.destroy();
+        clientSocket.destroy();
+        return;
+      }
       const result = parse(chunk);
       if (result.kind === 'incomplete') return;
       if (result.kind === 'oversized' && result.terminated) {
@@ -161,10 +171,11 @@ export function attachTunnelHandlers(server: http.Server, ctx: BrowserProxyConte
       upstream.off('data', onHandshakeData);
 
       if (result.kind === 'oversized') {
-        upstream.destroy();
-        finalize('upstream_failed');
-        clientSocket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
-        clientSocket.destroy();
+        finalize('upstream_failed', () => {
+          clientSocket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
+          upstream.destroy();
+          clientSocket.destroy();
+        });
         return;
       }
       status = result.status;
