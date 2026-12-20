@@ -6,6 +6,7 @@ import { join } from 'path';
 import type { EnclaveBrowserExecutorConfig, EnclaveServerExecutorConfig } from '../types/enclave-options';
 import { BrowserControlBroker } from './browser-control-listener';
 import { BrowserForwardProxy, validatePinnedProxyTarget } from './browser-proxy';
+import { MAX_HEADERS } from './browser-proxy-policy';
 import { HTTP_RECEIPT_SCHEMA, verifySignedHttpReceipt } from './http-receipt';
 
 const digest = 'sha256:' + 'a'.repeat(64);
@@ -194,6 +195,20 @@ describe('BrowserForwardProxy', () => {
         });
         return;
       }
+      if (req.url === '/receipt' && req.method === 'POST') {
+        req.resume();
+        req.on('end', () => {
+          res.sendDate = false;
+          res.writeHead(201, {
+            'content-type': 'text/plain',
+            'set-cookie': ['one=1', 'two=2'],
+            connection: 'close',
+            'content-length': '8',
+          });
+          res.end('response');
+        });
+        return;
+      }
       res.writeHead(404).end('not found');
     });
     targetServer.on('upgrade', (req, socket, head) => {
@@ -302,6 +317,41 @@ describe('BrowserForwardProxy', () => {
     expect(JSON.stringify(lines[0])).not.toContain('secret-cookie-value');
   });
 
+  it('hashes filtered request headers and raw response headers with both bodies', async () => {
+    const proxy = new BrowserForwardProxy({
+      runId: 'digest', server: makeServerConfig(targetPort), browser: makeBrowserConfig(),
+      connect: () => connectTarget(),
+    });
+    const port = await proxy.listenTcp();
+    try {
+      const response = await sendProxyRequest(port, {
+        method: 'POST', path: '/receipt', body: 'request',
+        headers: {
+          Host: `127.0.0.1:${targetPort}`, 'X-Trace': 'value',
+          'Proxy-Authorization': 'discard', Connection: 'close',
+          'Content-Type': 'text/plain', 'Content-Length': '7',
+        },
+      });
+      expect(response).toMatchObject({ status: 201, body: 'response' });
+      const [receipt] = proxy.getReceipts();
+      const hash = (value: string): string => createHash('sha256').update(value).digest('hex');
+      expect(receipt.requestSha256).toBe(hash(JSON.stringify({
+        method: 'POST', path: '/receipt',
+        headers: { 'x-trace': 'value', 'content-type': 'text/plain', host: `127.0.0.1:${targetPort}` },
+        bodySha256: hash('request'),
+      })));
+      expect(receipt.responseSha256).toBe(hash(JSON.stringify({
+        status: 201,
+        headers: {
+          'content-type': 'text/plain', 'set-cookie': 'one=1, two=2',
+          connection: 'close', 'content-length': '8',
+        },
+        bodySha256: hash('response'),
+      })));
+      expect(verifySignedHttpReceipt(receipt, proxy.publicKeyPem!)).toBe(true);
+    } finally { await proxy.close(); }
+  });
+
   it('denies CONNECT tunnels, off-origin requests, and off-origin redirects with 403', async () => {
     const auditLogPath = join(tempDir, 'browser-http-audit.jsonl');
     const proxy = new BrowserForwardProxy({
@@ -376,10 +426,77 @@ describe('BrowserForwardProxy', () => {
     expect(records[1]).toMatchObject({ status: 403, upstreamStatus: 302, denyReason: 'off_origin_redirect' });
   });
 
+  it.each([
+    ['invalid_method', 403, 'Method TRACE is not allowed', { method: 'TRACE' }, {}],
+    ['origin_denied', 403, 'Target origin denied by browser enclave policy', { Host: 'example.org' }, {}],
+    ['quota_exhausted', 429, 'Browser enclave request limit exceeded', {}, { maxRequests: 0 }],
+    ['rate_limited', 429, 'Browser enclave request limit exceeded', {}, { requestsPerSecond: 0 }],
+    ['origin_denied', 403, 'Request headers exceed browser enclave policy limits', { excessHeaders: true }, {}],
+    ['request_too_large', 413, 'Request body exceeds browser enclave max_request_bytes', {}, { maxRequestBytes: 1 }],
+    ['response_too_large', 502, 'Target server response exceeded max_response_bytes', {}, { maxResponseBytes: 1 }],
+    ['upstream_failed', 502, 'Target server request failed', {}, {}],
+  ] as const)('audits %s (%i): %s', async (denyReason, status, message, request, limits) => {
+    const auditLogPath = join(tempDir, 'audit.jsonl');
+    const connect = jest.fn(() => {
+      if (denyReason === 'upstream_failed') throw new Error('relay unavailable');
+      return connectTarget();
+    });
+    const proxy = new BrowserForwardProxy({
+      runId: 'deny', server: makeServerConfig(targetPort), browser: makeBrowserConfig(limits),
+      connect, auditLogPath,
+    });
+    const port = await proxy.listenTcp();
+    proxy.setActiveActionId('act');
+    try {
+      const response = await sendProxyRequest(port, {
+        method: 'method' in request ? request.method : 'POST', path: '/echo', body: 'abc',
+        headers: {
+          Host: 'Host' in request ? request.Host : `127.0.0.1:${targetPort}`,
+          ...('excessHeaders' in request
+            ? Object.fromEntries(Array.from({ length: MAX_HEADERS + 1 }, (_, i) => [`x-${i}`, 'a'])) : {}),
+        },
+      });
+      expect(response).toMatchObject({ status, body: message });
+    } finally { await proxy.close(); }
+    expect(connect).toHaveBeenCalledTimes(status === 502 ? 1 : 0);
+    expect(proxy.getReceipts()).toEqual([]);
+    const record = JSON.parse(await fs.readFile(auditLogPath, 'utf8'));
+    expect(record).toMatchObject({
+      actionId: 'act', decision: status === 502 ? 'error' : 'denied', denyReason, status,
+      requestBytes: status === 502 ? 3 : 0, responseBytes: Buffer.byteLength(message),
+    });
+    expect(record.path).toBe('method' in request || 'Host' in request ? undefined : '/echo');
+    expect(record.receipt).toBeUndefined();
+  });
+
+  it('audits an aborted upload before any upstream connection', async () => {
+    const auditLogPath = join(tempDir, 'audit.jsonl');
+    const connect = jest.fn(connectTarget);
+    const proxy = new BrowserForwardProxy({
+      runId: 'abort', server: makeServerConfig(targetPort), browser: makeBrowserConfig(), connect, auditLogPath,
+    });
+    const port = await proxy.listenTcp();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const socket = net.connect(port, '127.0.0.1', () => {
+          socket.end(`POST /echo HTTP/1.1\r\nHost: 127.0.0.1:${targetPort}\r\nContent-Length: 10\r\n\r\nx`);
+        });
+        socket.resume().on('error', reject).on('close', () => resolve());
+      });
+    } finally { await proxy.close(); }
+    expect(connect).not.toHaveBeenCalled();
+    expect(JSON.parse(await fs.readFile(auditLogPath, 'utf8'))).toMatchObject({
+      decision: 'denied', denyReason: 'origin_denied', status: 400, requestBytes: 0,
+      responseBytes: Buffer.byteLength('Failed to read request body'),
+    });
+    expect(proxy.getReceipts()).toEqual([]);
+  });
+
   it('times out stalled uploads without contacting the target', async () => {
+    const auditLogPath = join(tempDir, 'audit.jsonl');
     let connected = false;
     const proxy = new BrowserForwardProxy({
-      runId: 'upload', server: makeServerConfig(targetPort),
+      runId: 'upload', server: makeServerConfig(targetPort), auditLogPath,
       browser: makeBrowserConfig({ requestTimeoutMs: 50 }),
       connect: () => { connected = true; return connectTarget(); },
     });
@@ -389,13 +506,19 @@ describe('BrowserForwardProxy', () => {
       const response = await rawHttpExchange(port,
         `POST /echo HTTP/1.1\r\nHost: 127.0.0.1:${targetPort}\r\nContent-Length: 10\r\n\r\nx`);
       expect(response).toContain('504');
+      expect(response).toContain('Request upload timed out');
       expect(connected).toBe(false);
     } finally { await proxy.close(); }
+    expect(proxy.getReceipts()).toEqual([]);
+    expect(JSON.parse(await fs.readFile(auditLogPath, 'utf8'))).toMatchObject({
+      decision: 'error', denyReason: 'timeout', status: 504, requestBytes: 0,
+    });
   });
 
   it('uses the original request deadline while waiting for relay settlement', async () => {
+    const auditLogPath = join(tempDir, 'audit.jsonl');
     const proxy = new BrowserForwardProxy({
-      runId: 'settlement-deadline', server: makeServerConfig(targetPort),
+      runId: 'settlement-deadline', server: makeServerConfig(targetPort), auditLogPath,
       browser: makeBrowserConfig({ requestTimeoutMs: 500 }),
       connect: () => ({
         stream: net.connect(targetPort, '127.0.0.1'),
@@ -408,8 +531,108 @@ describe('BrowserForwardProxy', () => {
         path: '/deadline', headers: { Host: `127.0.0.1:${targetPort}` },
       });
       expect(response.status).toBe(504);
+      expect(response.body).toBe('Target server request timed out');
       expect(proxy.getReceipts()).toHaveLength(0);
     } finally { await proxy.close(); }
+    expect(JSON.parse(await fs.readFile(auditLogPath, 'utf8'))).toMatchObject({
+      decision: 'error', denyReason: 'timeout', status: 504, requestBytes: 0,
+    });
+  });
+
+  it('rejects a complete response when relay settlement fails', async () => {
+    const auditLogPath = join(tempDir, 'relay-failure.jsonl');
+    let rejectSettlement!: (error: Error) => void;
+    let responseReceived!: () => void;
+    const received = new Promise<void>(resolve => { responseReceived = resolve; });
+    const proxy = new BrowserForwardProxy({
+      runId: 'relay-failure', server: makeServerConfig(targetPort), browser: makeBrowserConfig(), auditLogPath,
+      connect: () => {
+        const stream = net.connect(targetPort, '127.0.0.1');
+        stream.once('close', responseReceived);
+        return { stream, settled: new Promise<void>((_resolve, reject) => { rejectSettlement = reject; }) };
+      },
+    });
+    const port = await proxy.listenTcp();
+    try {
+      const pending = sendProxyRequest(port, { path: '/hello', headers: { Host: `127.0.0.1:${targetPort}` } });
+      await received;
+      rejectSettlement(new Error('relay failed'));
+      expect(await pending).toMatchObject({ status: 502, body: 'Target server request failed' });
+      expect(proxy.getReceipts()).toEqual([]);
+    } finally { await proxy.close(); }
+    expect(JSON.parse(await fs.readFile(auditLogPath, 'utf8'))).toMatchObject({
+      decision: 'error', denyReason: 'upstream_failed', status: 502,
+    });
+  });
+
+  it.each(['forwarding', 'relay settlement'])('cancels exchanges during %s without late receipts', async phase => {
+    let upstream!: net.Socket;
+    let releaseSettlement!: () => void;
+    let connected!: () => void;
+    let connections = 0;
+    const started = new Promise<void>(resolve => { connected = resolve; });
+    const proxy = new BrowserForwardProxy({
+      runId: 'cancel', server: makeServerConfig(targetPort), browser: makeBrowserConfig(),
+      connect: () => {
+        if (connections++ > 0) return connectTarget();
+        const stream = net.connect(targetPort, '127.0.0.1');
+        upstream = stream;
+        if (phase === 'forwarding') targetServer.once('request', connected);
+        else stream.once('close', connected);
+        return { stream, settled: new Promise<void>(resolve => { releaseSettlement = resolve; }) };
+      },
+    });
+    const port = await proxy.listenTcp();
+    try {
+      proxy.setActiveActionId('cancelled');
+      const pending = sendProxyRequest(port, {
+        path: phase === 'forwarding' ? '/slow' : '/hello', headers: { Host: `127.0.0.1:${targetPort}` },
+      }).catch(() => undefined);
+      await started;
+      await expect(proxy.settleAction('cancelled', 30)).rejects.toThrow('settlement timed out');
+      expect(upstream.destroyed).toBe(true);
+      proxy.setActiveActionId('next');
+      releaseSettlement();
+      await pending;
+      const next = await sendProxyRequest(port, { path: '/hello', headers: { Host: `127.0.0.1:${targetPort}` } });
+      expect(next.status).toBe(200);
+      await new Promise(resolve => setTimeout(resolve, 150));
+      expect(proxy.getReceipts('cancelled')).toEqual([]);
+      expect(proxy.getReceipts('next')).toHaveLength(1);
+    } finally {
+      releaseSettlement?.();
+      await proxy.close();
+    }
+  });
+
+  it('cancels a WebSocket upstream without signing after action settlement times out', async () => {
+    let upstream!: net.Socket;
+    const proxy = new BrowserForwardProxy({
+      runId: 'cancel-websocket', server: makeServerConfig(targetPort), browser: makeBrowserConfig(),
+      connect: () => {
+        const connection = connectTarget();
+        upstream = connection.stream;
+        return connection;
+      },
+    });
+    const port = await proxy.listenTcp();
+    const socket = net.connect(port, '127.0.0.1');
+    try {
+      proxy.setActiveActionId('cancelled');
+      const handshake = new Promise<void>((resolve, reject) => {
+        socket.once('error', reject);
+        socket.once('data', () => resolve());
+      });
+      socket.write(`GET /cap-request HTTP/1.1\r\nHost: 127.0.0.1:${targetPort}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`);
+      await handshake;
+      await expect(proxy.settleAction('cancelled', 30)).rejects.toThrow('settlement timed out');
+      expect(upstream.destroyed).toBe(true);
+      if (!upstream.closed) await new Promise<void>(resolve => upstream.once('close', () => resolve()));
+      expect(proxy.getReceipts('cancelled')).toEqual([]);
+    } finally {
+      socket.destroy();
+      await proxy.close();
+    }
   });
 
   it('fails startup when the audit log cannot be opened', async () => {

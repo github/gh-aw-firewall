@@ -30,8 +30,11 @@ COPY package.json /opt/awf/browser-runner/package.json
 RUN npm install --omit=dev --no-audit --no-fund \
     && npm cache clean --force
 
-COPY runner.js /opt/awf/browser-runner/runner.js
-RUN node --check /opt/awf/browser-runner/runner.js \
+COPY runner.js page-capture.js session.js steps.js /opt/awf/browser-runner/
+RUN node --check runner.js \
+    && node --check page-capture.js \
+    && node --check session.js \
+    && node --check steps.js \
     && chmod -R a+rX,a-w /opt/awf/browser-runner
 
 ENV AWF_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium \

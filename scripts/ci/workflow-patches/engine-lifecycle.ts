@@ -124,14 +124,14 @@ export function configureCopilotToolsAndModel(content: string, { workflowPath }:
   const messages: string[] = [];
   // gh-aw emits the driver's full effort list but has no router effort frontmatter.
   if (/(?:^|[/\\])auth-doctor-updater\.lock\.yml$/.test(workflowPath)) {
-    const efforts = String.raw`\"supportedEfforts\":[\"low\",\"medium\",\"high\"],\"allowNoEffort\":false`;
+    const efforts = String.raw`\"supportedEfforts\":[\"low\",\"medium\"],\"allowNoEffort\":false`;
     content = content.split('\n').map(line => {
       if (!line.includes("printf '%s\\n'") || !line.endsWith('/awf-config.json"') || line.includes(efforts)) {
         return line;
       }
       const updated = line.replace(/\\"supportedEfforts\\":\[[^\]]*\](?:,\\"allowNoEffort\\":(?:true|false))?/, efforts);
       if (updated === line) throw new Error('Missing Auth Doctor router effort list');
-      messages.push('  Restricted Auth Doctor router efforts to low, medium and high');
+      messages.push('  Restricted Auth Doctor router efforts to low and medium');
       return updated;
     }).join('\n');
   }

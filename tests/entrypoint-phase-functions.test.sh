@@ -61,6 +61,7 @@ required_functions=(
   build_path_script
   check_runtime_ipc_paths
   check_host_runtime_ipc
+  prepare_chroot_filesystem
   run_chroot_command
   run_non_chroot_command
   relax_gh_aw_shared_permissions
@@ -129,12 +130,15 @@ else
   fail "main() is missing chroot/non-chroot dispatch"
 fi
 
-# Verify run_chroot_command delegates to all required helper sub-functions in order
-CHROOT_BLOCK="$(awk '
-  /^[[:space:]]*run_chroot_command\(\)[[:space:]]*\{[[:space:]]*$/ { in_fn=1; next }
-  in_fn && /^[[:space:]]*}[[:space:]]*$/ { in_fn=0; exit }
-  in_fn { print }
-' "${AGENT_DIR}/lib/execution.sh")"
+execution_block() {
+  awk -v name="$1" '
+    $1 == name "()" && $2 == "{" { in_fn=1; next }
+    in_fn && /^}[[:space:]]*$/ { exit }
+    in_fn { print }
+  ' "${AGENT_DIR}/lib/execution.sh"
+}
+
+CHROOT_BLOCK="$(execution_block run_chroot_command)"
 
 COPY_SYSTEM_CA_BUNDLE_BLOCK="$(awk '
   /^[[:space:]]*copy_system_ca_bundle\(\)[[:space:]]*\{[[:space:]]*$/ { in_fn=1; next }
@@ -142,7 +146,25 @@ COPY_SYSTEM_CA_BUNDLE_BLOCK="$(awk '
   in_fn { print }
 ' "${AGENT_DIR}/lib/chroot-staging.sh")"
 
-chroot_helpers=(
+check_helper_order() {
+  local caller="$1" block="$2" helper helper_line last_helper_line=0
+  shift 2
+  for helper in "$@"; do
+    helper_line="$(printf '%s\n' "${block}" | grep -n -E "^[[:space:]]*${helper}([[:space:]]|$)" | cut -d: -f1 | head -1)"
+    if [ -z "${helper_line}" ]; then
+      fail "${caller}() does not call ${helper}"
+      continue
+    fi
+    if [ "${helper_line}" -le "${last_helper_line}" ]; then
+      fail "${caller}() calls ${helper} out of order"
+      continue
+    fi
+    last_helper_line="${helper_line}"
+    pass "${caller}() calls ${helper} in order"
+  done
+}
+
+chroot_filesystem_helpers=(
   'mount_host_procfs'
   'mount_host_cgroupfs'
   'check_chroot_prereqs'
@@ -152,25 +174,18 @@ chroot_helpers=(
   'copy_dind_runner_binary'
   'ensure_usr_local_bin_shims'
   'copy_awf_ca_cert'
+)
+check_helper_order prepare_chroot_filesystem "$(execution_block prepare_chroot_filesystem)" "${chroot_filesystem_helpers[@]}"
+
+chroot_helpers=(
+  'prepare_chroot_filesystem'
   'copy_system_ca_bundle'
   'setup_chroot_etc'
   'build_path_script'
+  'check_host_runtime_ipc'
+  'run_command_with_stdout'
 )
-
-last_helper_line=0
-for helper in "${chroot_helpers[@]}"; do
-  helper_line="$(printf '%s\n' "${CHROOT_BLOCK}" | grep -n -E "^[[:space:]]*${helper}([[:space:]]|$)" | cut -d: -f1 | head -1)"
-  if [ -z "${helper_line}" ]; then
-    fail "run_chroot_command() does not call ${helper}"
-    continue
-  fi
-  if [ "${helper_line}" -le "${last_helper_line}" ]; then
-    fail "run_chroot_command() calls ${helper} out of order"
-    continue
-  fi
-  last_helper_line="${helper_line}"
-  pass "run_chroot_command() calls ${helper} in order"
-done
+check_helper_order run_chroot_command "${CHROOT_BLOCK}" "${chroot_helpers[@]}"
 
 run_mount_host_cgroupfs_fixture() {
   # mode: ro-ok | ro-fail-umount-ok | ro-fail-umount-fail

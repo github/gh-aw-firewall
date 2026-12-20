@@ -244,11 +244,7 @@ check_host_runtime_ipc() {
   check_runtime_ipc_paths "${roots[@]}"
 }
 
-run_chroot_command() {
-# If chroot mode is enabled, run user command INSIDE the chroot /host
-# This provides transparent host binary access - user command sees host filesystem as /
-  echo "[entrypoint] Chroot mode: running command inside host filesystem (/host)"
-
+prepare_chroot_filesystem() {
   mount_host_procfs
   mount_host_cgroupfs
   check_chroot_prereqs
@@ -258,6 +254,14 @@ run_chroot_command() {
   copy_dind_runner_binary
   ensure_usr_local_bin_shims
   copy_awf_ca_cert
+}
+
+run_chroot_command() {
+  # If chroot mode is enabled, run user command INSIDE the chroot /host
+  # This provides transparent host binary access - user command sees host filesystem as /
+  echo "[entrypoint] Chroot mode: running command inside host filesystem (/host)"
+
+  prepare_chroot_filesystem
 
   # Determine working directory inside the chroot
   # AWF_WORKDIR is set by docker-manager.ts (containerWorkDir or HOME)

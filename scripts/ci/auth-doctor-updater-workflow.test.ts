@@ -45,7 +45,8 @@ describe('auth doctor updater workflow config', () => {
     const source = fs.readFileSync(sourcePath, 'utf-8');
 
     expect(source).toContain('/tmp/gh-aw/agent/candidates.json');
-    expect(source).toContain('/tmp/gh-aw/cache-memory/diagnosis/receipts.json');
+    expect(source).not.toContain('/tmp/gh-aw/cache-memory/diagnosis/receipts.json');
+    expect(source).not.toContain('## Output');
     expect(source).toContain('reviewQueue.firstTime` first, up to 10 candidates');
     expect(source).toContain('reviewQueue.deferred');
     expect(source).toContain('without exceeding 10 total');
@@ -168,11 +169,72 @@ describe('auth doctor updater workflow config', () => {
     }
   });
 
+  it('bounds and deduplicates auth excerpts while retaining late priority anchors', () => {
+    const source = fs.readFileSync(sourcePath, 'utf8');
+    const config = yaml.load(source.split('---')[1]) as { steps: { name: string; run: string }[] };
+    const step = config.steps.find(s => s.name === 'Extract auth doc excerpts')!;
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'auth-excerpts-'));
+    try {
+      fs.mkdirSync(path.join(directory, 'docs'));
+      const docs = ['auth-matrix.md', 'authentication-architecture.md', 'api-proxy-sidecar.md'];
+      const anchors = ['### Copilot OIDC', '### AWF API proxy', '## OIDC Authentication'];
+      docs.forEach((doc, i) => fs.writeFileSync(path.join(directory, 'docs', doc),
+        'Azure\n'.repeat(500) + `${anchors[i]}\nOIDC\n${'界'.repeat(400)}\ncontext\n`));
+      execFileSync('bash', ['-eo', 'pipefail', '-c', step.run.replace(/\/tmp\/gh-aw\/agent/g, directory)], { cwd: directory });
+      const excerpts = fs.readFileSync(path.join(directory, 'auth-doc-excerpts.md'), 'utf8');
+      expect(Buffer.byteLength(excerpts)).toBeLessThanOrEqual(30000);
+      const rows = excerpts.trimEnd().split('\n');
+      expect(new Set(rows).size).toBe(rows.length);
+      docs.forEach((doc, i) => {
+        expect(rows).toContain(`docs/${doc}:501:${anchors[i]}`);
+        expect(rows).toContain(`docs/${doc}:503:${'界'.repeat(297)}...`);
+        expect(rows).toContain(`docs/${doc}:504:context`);
+      });
+      expect(fs.readFileSync(lockPath, 'utf8')).toContain('name: Extract auth doc excerpts');
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('includes the actual sidecar health and reflection sections within the excerpt budget', () => {
+    const source = fs.readFileSync(sourcePath, 'utf8');
+    const config = yaml.load(source.split('---')[1]) as { steps: { name: string; run: string }[] };
+    const step = config.steps.find(s => s.name === 'Extract auth doc excerpts')!;
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'auth-excerpts-'));
+    try {
+      execFileSync('bash', ['-eo', 'pipefail', '-c', step.run.replace(/\/tmp\/gh-aw\/agent/g, directory)], {
+        cwd: path.resolve(workflowsDir, '../..'),
+      });
+      const excerpts = fs.readFileSync(path.join(directory, 'auth-doc-excerpts.md'), 'utf8');
+      expect(Buffer.byteLength(excerpts)).toBeLessThanOrEqual(30000);
+      expect(excerpts).toMatch(/docs\/api-proxy-sidecar\.md:\d+:### Health check\n/);
+      expect(excerpts).toMatch(/docs\/api-proxy-sidecar\.md:\d+:### Reflection endpoint\n/);
+      expect(excerpts).toContain('Docker healthcheck on the `/health` endpoint');
+      expect(excerpts).toContain('also exposes a `GET /reflect` endpoint');
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('allows the official Databricks provider guidance', () => {
+    const source = fs.readFileSync(sourcePath, 'utf8');
+    const config = yaml.load(source.split('---')[1]) as { network: { allowed: string[] } };
+    expect(config.network.allowed).toContain('docs.databricks.com');
+    expect(source).toContain('https://docs.databricks.com/aws/en/dev-tools/auth/oauth-federation-exchange');
+    expect(source).toContain('https://docs.databricks.com/aws/en/unity-gateway/concepts');
+    const lock = fs.readFileSync(lockPath, 'utf8');
+    const line = lock.split('\n').find(row => row.endsWith('/awf-config.json"') && row.includes('supportedEfforts'))!;
+    const awfConfig = JSON.parse(line.slice(line.indexOf('{'), line.indexOf('" > "'))
+      .replace(/\\(["$])/g, '$1').replace('${GH_AW_MAX_AI_CREDITS}', '100'));
+    expect(awfConfig.network.allowDomains).toContain('docs.databricks.com');
+  });
+
   it('uses targeted reads and persists progress before the integrity-filter stop', () => {
     const source = fs.readFileSync(sourcePath, 'utf8');
     expect(source).not.toContain('Read these documentation files in full');
     expect(source).not.toMatch(/^cat (?:README\.md|docs\/|src\/|containers\/)/m);
-    expect(source).toContain('grep -nEi');
+    expect(source).toContain('Read `/tmp/gh-aw/agent/auth-doc-excerpts.md` first, once');
+    expect(source).toContain('use `sed -n` only for missing or clipped');
     expect(source).toContain('bounded surrounding sections');
     expect(source).toContain('at most 40 lines per call');
     expect(source).toContain('Read only the files named in Step 1');
@@ -186,11 +248,11 @@ describe('auth doctor updater workflow config', () => {
     expect(source).toContain('a missing or `[patch truncated]` preview leaves required evidence unclear, keep `needs-evidence`');
     expect(source).toContain('/tmp/gh-aw/cache-memory/auth-claims.json');
     expect(source).toContain('read `/tmp/gh-aw/agent/auth-evidence.jsonl` once');
-    expect(source).toContain('Persist receipts after each attempted candidate');
+    expect(source).toContain('Apply the shared receipt rules after each attempt');
     expect(source).toContain('After 3 integrity-filtered reads');
     expect(source).toContain('including partially filtered responses');
     expect(source).toContain('immediately stop all evidence reads and supplemental research');
-    expect(source).toContain('Receipt `evidence` must contain structured citations only');
+    expect(source).not.toContain('`deferredAttemptedAt`');
     expect(source).toContain('Do not mark unattempted candidates reviewed or denied');
     expect(source).toContain('Untouched backlog alone does not require an incomplete result');
   });
@@ -201,7 +263,7 @@ describe('auth doctor updater workflow config', () => {
     const config = JSON.parse(line.slice(line.indexOf('{'), line.indexOf('" > "'))
       .replace(/\\(["$])/g, '$1').replace('${GH_AW_MAX_AI_CREDITS}', '100'));
     expect(config.apiProxy.routing).toMatchObject({
-      supportedEfforts: ['low', 'medium', 'high'],
+      supportedEfforts: ['low', 'medium'],
       allowNoEffort: false,
     });
   });
@@ -270,7 +332,7 @@ describe('auth doctor updater workflow config', () => {
       'merge commit\'s first parent',
       'including the checkout',
       'Before any candidate metadata or delta checks',
-      'Otherwise preserve `publication-pending` and its existing evidence',
+      'preserve existing evidence if unconfirmed',
       'Do not review the delta again or require merge metadata',
       'If the merge commit is absent, not an ancestor, or its first parent is missing for an unexplained reason',
       'write `needs-evidence` and keep it eligible for automatic retries',
@@ -348,6 +410,8 @@ describe('auth doctor updater workflow config', () => {
     const source = fs.readFileSync(sourcePath, 'utf-8');
 
     expect(source).toContain('Use the enabled `bash` tool with read-only `curl` requests');
+    expect(source).toContain('verify each affected provider claim against a relevant official page');
+    expect(source).toContain('If a required page is unavailable or inconclusive, call `report-incomplete`');
     expect(source).toContain('curl --fail --location --silent --show-error --max-time 30');
     expect(source).not.toContain('Use `web-fetch`');
   });
@@ -366,6 +430,6 @@ describe('auth doctor updater workflow config', () => {
     expect(lock).toContain('GH_AW_INFO_AGENT_RUNTIME: ""');
     expect(lock).not.toContain('--container-runtime cloud-hypervisor');
     expect(lock).toMatch(/memory-unapproved-[a-f0-9]+-\$\{\{ env\.GH_AW_WORKFLOW_ID_SANITIZED \}\}-/);
-    expect(lock).toMatch(/github\/gh-aw-actions\/setup@[a-f0-9]{40} # v1\.4\.15/);
+    expect(lock).toMatch(/github\/gh-aw-actions\/setup@[a-f0-9]{40} # v1\.5\.0/);
   });
 });

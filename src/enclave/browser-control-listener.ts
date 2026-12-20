@@ -18,6 +18,7 @@ import {
   type SanitizedBrowserObservation,
 } from './browser-contract';
 import type { BrowserForwardProxy, BrowserProxySummary } from './browser-proxy';
+import { createRequestAbortController, readBoundedJsonBody } from './http-json-body';
 import {
   BROWSER_RECEIPT_SCHEMA,
   computeCanonicalJsonSha256,
@@ -401,31 +402,10 @@ export function browserControlListener(broker: BrowserControlBroker): http.Serve
       res.writeHead(404).end();
       return;
     }
-    const controller = new AbortController();
-    req.once('aborted', () => controller.abort());
-    res.once('close', () => {
-      if (!res.writableFinished) controller.abort();
-    });
+    const controller = createRequestAbortController(req, res);
     try {
-      const chunks: Buffer[] = [];
-      let bytes = 0;
-      for await (const chunk of req) {
-        bytes += chunk.length;
-        if (bytes > MAX_CONTROL_BODY_BYTES) {
-          res.writeHead(413, { Connection: 'close', 'Content-Type': 'application/json' })
-            .end(JSON.stringify({ status: 'error', reason: 'invalid_request' }));
-          return;
-        }
-        chunks.push(chunk);
-      }
-      let payload: unknown;
-      try {
-        payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-      } catch {
-        res.writeHead(400, { 'Content-Type': 'application/json' })
-          .end(JSON.stringify({ status: 'error', reason: 'invalid_request' }));
-        return;
-      }
+      const payload = await readBoundedJsonBody(req, res, { maxBytes: MAX_CONTROL_BODY_BYTES });
+      if (payload === undefined) return;
       let result: unknown;
       switch (req.url) {
         case '/action':
