@@ -1,13 +1,13 @@
 'use strict';
 
-const { rebuildBodyFramingHeaders, getRequestCancellation } = require('./upstream-request-utils');
+const { getRequestCancellation } = require('./upstream-request-utils');
 const { createAttemptRecovery } = require('./upstream-attempt-recovery');
-const { rejectInvalidModelRequest, rejectAttemptError, enforceCodexAttempt, rejectEnclaveBudgetAttempt } = require('./upstream-dispatch-guards');
+const { prepareDispatchAttempt } = require('./upstream-dispatch-preflight');
+const { failLocalFallback } = require('./upstream-local-fallback-error');
 const { signOutboundRequest, buildUpstreamRequestOptions } = require('./upstream-dispatch-transport');
 const { handleDispatchUpstreamResponse } = require('./upstream-dispatch-response');
 const { MODEL_NOT_SUPPORTED_RETRY_DELAYS_MS } = require('./upstream-dispatch-retry');
-const { logRequestShape, sanitizeForLog } = require('./logging');
-const { buildRetiredModelError } = require('./guards/retired-model-guard');
+const { logRequestShape } = require('./logging');
 const { redactCredentialError } = require('./credential-protection');
 const { createInvocationModelBudget } = require('./enclave-model-budget');
 const { applyRequestTraceHeaders } = require('./request-headers');
@@ -52,12 +52,14 @@ function createDispatchUpstreamRequest({
     if (cancellation.cancelled) cancellation.onCancel();
     if (cancellation.cancelled) return;
 
-    const recovery = createAttemptRecovery({
+    const context = {
       body, targetHost, upstreamPath, req, res, provider, requestId, startTime, span, requestSigner,
       hasRetried, modelNotSupportedRetryCount, targetScheme, codexCompatibility,
       wireApiCompatibility, wireApiSourceBody, wireApiEndpointRetryAttempted,
       attemptedModels, fallbackOrigin, protocolTranslation, requestHeaders, cancellation,
-    }, {
+      requestBytes,
+    };
+    const recovery = createAttemptRecovery(context, {
       getBody: () => body, getRequestHeaders: () => requestHeaders,
       getFallbackModels, getProviderAdapter, isFallbackModelPermitted,
       sendUpstreamRequest, failBrokerAuth, metrics, otel, logRequest,
@@ -66,88 +68,24 @@ function createDispatchUpstreamRequest({
     const localFallback = !attemptedModels && req.awfLocalFallbackState ? req.awfLocalFallbackState : null;
     if (localFallback) {
       delete req.awfLocalFallbackState;
-      const failLocalFallback = () => {
-        if (cancellation.cancelled || res.headersSent) return;
-        const duration = Date.now() - startTime;
-        metrics.gaugeDec('active_requests', { provider });
-        metrics.increment('requests_total', { provider, method: req.method, status_class: '4xx' });
-        const isRetired = localFallback.reason === 'retired_model';
-        const errorCode = isRetired ? 'retired_model' : 'model_recovery_exhausted';
-        const errorBody = isRetired
-          ? buildRetiredModelError({
-            model: sanitizeForLog(localFallback.model),
-            suggestion: localFallback.suggestion,
-          })
-          : {
-            error: {
-              message: `Model '${sanitizeForLog(localFallback.model)}' is unavailable and no compatible configured fallback model is available`,
-              type: 'invalid_request_error',
-              code: 'model_recovery_exhausted',
-            },
-          };
-        logRequest?.('warn', isRetired ? 'retired_model' : 'model_fallback_exhausted', {
-          request_id: requestId,
-          provider,
-          model: sanitizeForLog(localFallback.model),
-          ...(localFallback.suggestion ? { suggestion: localFallback.suggestion } : {}),
-          status: 400,
-          duration_ms: duration,
-        });
-        otel.endSpan(span, 400);
-        if (req.awfRouting) {
-          req.awfRouting.localError = {
-            code: errorCode,
-            type: isRetired ? 'retired_model' : 'invalid_request_error',
-          };
-        }
-        res.writeHead(400, { 'Content-Type': 'application/json', 'X-Request-ID': requestId });
-        res.end(JSON.stringify(errorBody));
-      };
+      const abandon = () => failLocalFallback(localFallback, context, { metrics, otel, logRequest });
       if (recovery.onModelFallback && recovery.onModelFallback({
         statusCode: null,
         reason: localFallback.reason,
-        abandon: failLocalFallback,
+        abandon,
       })) {
         return;
       }
-      failLocalFallback();
+      abandon();
       return;
     }
 
-    try {
-      const enforcedBody = enforceCodexAttempt(body, provider, upstreamPath, req, getProviderAdapter);
-      if (enforcedBody !== body) {
-        body = enforcedBody;
-        requestHeaders = rebuildBodyFramingHeaders(requestHeaders, body.length);
-        requestBytes = body.length;
-      }
-    } catch (err) {
-      rejectAttemptError(err, { provider, req, res, requestId, startTime, span }, { metrics, otel, logRequest });
-      return;
-    }
-    if (rejectInvalidModelRequest({
-      body, provider, upstreamPath, req, res, targetHost, targetScheme, requestId, startTime, span,
-    }, { metrics, otel, logRequest })) return;
-    const budgetAttempt = modelBudget.beginAttempt({
-      authorization: req.headers?.authorization,
-      method: req.method,
-      path: upstreamPath,
-      body,
+    const prepared = prepareDispatchAttempt(context, {
+      getProviderAdapter, modelBudget, metrics, otel, logRequest,
     });
-    if (rejectEnclaveBudgetAttempt(budgetAttempt, {
-      req, res, provider, requestId, span,
-    }, { metrics, otel, logRequest })) return;
-    cancellation.activeAttempt = budgetAttempt;
-    if (cancellation.cancelled) {
-      budgetAttempt.settleMissing();
-      return;
-    }
-    if (budgetAttempt.body) {
-      body = budgetAttempt.body;
-      requestHeaders = rebuildBodyFramingHeaders(requestHeaders, body.length);
-      requestBytes = body.length;
-    }
-    req.awfEnclaveModelBudgetAttempt = budgetAttempt;
+    if (!prepared) return;
+    const { budgetAttempt } = prepared;
+    ({ body, requestHeaders, requestBytes } = prepared);
 
     requestHeaders = { ...requestHeaders };
     applyRequestTraceHeaders(requestHeaders, {
@@ -173,11 +111,7 @@ function createDispatchUpstreamRequest({
       }
       responded = true;
       handleDispatchUpstreamResponse(proxyRes, {
-        body, targetHost, upstreamPath, req, res, provider, requestId, startTime, span, requestBytes,
-        requestSigner, hasRetried, modelNotSupportedRetryCount, targetScheme, codexCompatibility,
-        wireApiCompatibility, wireApiSourceBody, wireApiEndpointRetryAttempted,
-        attemptedModels, fallbackOrigin, protocolTranslation, requestHeaders, outboundHeaders,
-        cancellation, budgetAttempt, recovery,
+        ...context, body, requestHeaders, requestBytes, outboundHeaders, budgetAttempt, recovery,
       }, {
         metrics, otel, getProviderAdapter, handleRequestError, handleUpstreamResponse,
         sleep, sendUpstreamRequest, logRequest,

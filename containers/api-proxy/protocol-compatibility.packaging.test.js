@@ -43,6 +43,7 @@ test('contracts and declarations load with translators from the actual Docker CO
     }
     for (const name of [
       'upstream-dispatch', 'upstream-dispatch-guards', 'upstream-dispatch-transport',
+      'upstream-dispatch-preflight', 'upstream-local-fallback-error',
       'upstream-dispatch-response', 'upstream-dispatch-retry',
       'upstream-attempt-recovery', 'upstream-protocol-translation',
       'fallback-origin', 'fallback-candidate-selection',
