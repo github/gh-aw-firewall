@@ -136,6 +136,8 @@ describe('scheduled canonical model source maintenance', () => {
     expect(contracts).toContain('at least 20 characters');
     expect(contracts).toContain('beforeSha256');
     expect(contracts).toContain('afterSha256');
+    expect(contracts).toContain('at most 20 report_missing_data');
+    expect(contracts).toContain('one exact line per gap');
     const body = source.split('\n---\n')[1];
     expect(Buffer.byteLength(body)).toBeLessThan(2943);
     expect(body).toMatch(/run generate\n.*run report\n.*run check\n.*run verify/);
@@ -346,8 +348,14 @@ describe('scheduled canonical model source maintenance', () => {
     const manifest = JSON.parse(manifestLine.slice('# gh-aw-manifest: '.length));
     const safeTools = manifest.mcp_servers.find((server: any) => server.name === 'safeoutputs').tools;
     expect(safeTools).toEqual(expect.arrayContaining([
-      'noop', 'report_incomplete', 'create_pull_request', 'push_to_pull_request_branch',
+      'noop', 'report_missing_data', 'report_incomplete', 'create_pull_request', 'push_to_pull_request_branch',
     ]));
+    const failureHandler = lock.jobs.conclusion.steps.find((step: { id?: string }) =>
+      step.id === 'handle_agent_failure');
+    expect(failureHandler.env).toMatchObject({
+      GH_AW_MISSING_DATA_REPORT_AS_FAILURE: 'false',
+      GH_AW_MISSING_TOOL_REPORT_AS_FAILURE: 'true',
+    });
     expect(safeTools).not.toContain('merge_pull_request');
     expect(safeTools).not.toContain('create_release');
     expect(safeTools).not.toContain('create_issue');

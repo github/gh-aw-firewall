@@ -6,6 +6,11 @@ count; capture and rollout dates do not. Preserve prior citations. Each changed
 fact needs lookupId, field (codingTier/releaseDate/vendor), after, source, url,
 quote; include URL and quote in the model entry too. Uncaptured links and
 undated facts remain incomplete.
+For an unchanged, verified run batch every per-model codingTierGaps entry into
+at most 20 report_missing_data items (data_type: model-catalogue-facts). Each
+reason is at most 256 characters and has one exact line per gap:
+lookupId or displayName: missing1, missing2
+Use the exact gap values. If they cannot fit, use report_incomplete instead.
 
 [protocols]
 Apply protocols.json eligibility and features.tool_calls rules to
