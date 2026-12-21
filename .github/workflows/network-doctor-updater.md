@@ -73,10 +73,12 @@ Use the gateway-mounted `github` CLI for `pull_request_read` sequentially:
 one `get` per distinct PR for metadata/body and each required `get_files` page
 once. No retries or background loops. Save responses keyed by PR, method and
 page in one run-local JSONL file outside cache-memory and the workspace.
-Reuse it with `jq` for all later analysis; never refetch or reprint records.
-Print only `number`, `title`, `merged_at` and a redacted keyword match of at
-most 120 characters per PR, never full bodies or patches. Verify changed files
-and relevant tests even without a match.
+Reuse it with `jq` for all later analysis; never refetch or dump whole records.
+For the initial batch summary, print only `number`, `title`, `merged_at` and a
+redacted keyword match of at most 120 characters per PR, never full bodies or patches.
+During per-PR verification, allow bounded, redacted changed-file lists and
+body/patch evidence excerpts from the cache, including for PRs without a keyword
+match. Verify changed files and relevant tests even without a match.
 
 Treat denied, filtered (including partial pages) or incomplete reads as
 `needs-evidence`; never switch transports or credentials. Preserve deferred
