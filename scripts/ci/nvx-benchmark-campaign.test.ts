@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { spawnSync } from 'child_process';
 import * as yaml from 'js-yaml';
 import {
   CampaignManifest,
@@ -240,6 +241,52 @@ describe('NVX benchmark campaign evidence', () => {
     },
   );
 
+  it.each([
+    ['4', 0],
+    ['2', 1],
+    ['8', 1],
+  ])('requires the same NVX guest CPU count on every canary runner (%s)', (detected, status) => {
+    const harness = fs.readFileSync(path.join(__dirname, 'nvx-phase4-canary-runtime.sh'), 'utf8');
+    const start = harness.indexOf('guest_cpus=4\n');
+    const end = harness.indexOf('\nsudo sync', start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const result = spawnSync('bash', ['-c', `
+      set -e
+      sudo() { printf '%s\\n' "$DETECTED_CPUS"; }
+      ${harness.slice(start, end)}
+      printf '%s\\n' "$guest_cpus"
+    `], { encoding: 'utf8', env: { ...process.env, DETECTED_CPUS: detected } });
+    expect(result.status).toBe(status);
+    if (status === 0) {
+      expect(result.stdout).toBe('4\n');
+    } else {
+      expect(result.stderr).toContain(`NVX would select ${detected}`);
+    }
+  });
+
+  it.each([
+    ['nvx', '500000 100000', 'true'],
+    ['cloud-hypervisor', '500000 100000', 'true'],
+    ['nvx', '200000 100000', 'false'],
+    ['cloud-hypervisor', '200000 100000', 'false'],
+  ])('checks the common canary CPU quota for %s (%s)', (runtime, cpuMax, expected) => {
+    const harness = fs.readFileSync(path.join(__dirname, 'nvx-phase4-canary-runtime.sh'), 'utf8');
+    const start = harness.indexOf('\nresource_limits=false\n');
+    const end = harness.indexOf('\njq -n', start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const result = spawnSync('bash', ['-c', `
+      set -e
+      guest_cpus=4 observed_cgroup=/test observed_memory_max=4563402752 observed_pids_max=256
+      observed_cpu_max="$CPU_MAX" runtime="$RUNTIME"
+      ${harness.slice(start, end)}
+      printf '%s\\n' "$resource_limits"
+    `], { encoding: 'utf8', env: { ...process.env, CPU_MAX: cpuMax, RUNTIME: runtime } });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(`${expected}\n`);
+  });
+
   it('keeps the real canary bounded, serialized, matched, and promotion-ineligible', () => {
     const workflowPath = path.join(__dirname, '..', '..', '.github', 'workflows', 'nvx-phase-4-canary.yml');
     const source = fs.readFileSync(workflowPath, 'utf8');
@@ -309,10 +356,10 @@ describe('NVX benchmark campaign evidence', () => {
     expect(harness).toContain('residue+=("kvm-acl")');
     expect(harness).toContain('expected_memory_max=4563402752');
     expect(harness).toContain('resources.json');
-    expect(harness).toContain('--cloud-hypervisor-vcpus 1');
+    expect(harness).toContain('--cloud-hypervisor-vcpus "$guest_cpus"');
     expect(harness).toContain('--nvx-memory-mib 4096');
     expect(harness).toContain('[ "$observed_memory_max" = "$expected_memory_max" ]');
-    expect(harness).toContain('expected_cpu_quota=200000');
+    expect(harness).toContain('expected_cpu_quota=$(((guest_cpus + 1) * 100000))');
     expect(harness).toContain('getNvxVcpuCount()');
     expect(harness).toContain('[ "$cpu_quota" = "$expected_cpu_quota" ]');
     expect(harness).toContain('runtime-ready');
