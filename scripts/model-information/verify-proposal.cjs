@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { allowed, buildReport, loadCaptures, json, documentText } = require('./maintain.cjs');
+const { copilotPlan } = require('./maintain-report.cjs');
 const codingTiers = require('./coding-tier-maintenance.cjs');
 
 const reportFile = 'shared/model-information/maintenance-report.json';
@@ -30,7 +31,7 @@ function verifyProposal(cwd, artifact, evidence, options) {
     throw new Error('Missing trusted maintenance base revisions');
   }
   if (!Number.isSafeInteger(selectedNumber) || selectedNumber < 0) throw new Error('Invalid trusted PR selection');
-  loadCaptures(evidence, captureSha256);
+  const captures = loadCaptures(evidence, captureSha256);
   const output = JSON.parse(fs.readFileSync(path.join(artifact, 'agent_output.json'), 'utf8'));
   if (!Array.isArray(output.items)) throw new Error('Missing safe-output items');
   const writes = output.items.filter(item => ['create_pull_request', 'push_to_pull_request_branch'].includes(item.type));
@@ -90,8 +91,9 @@ function verifyProposal(cwd, artifact, evidence, options) {
     const noop = output.items.some(item => item.type === 'noop');
     const missingData = output.items.filter(item => item.type === 'report_missing_data');
     const hasReason = item => typeof item.reason === 'string' && item.reason.trim();
-    if (missingData.length && (!noop || writes.length ||
-        missingData.some(item => item.data_type !== 'model-catalogue-facts' || !hasReason(item)))) {
+    if (missingData.length && (!noop || writes.length || missingData.length > 20 ||
+        missingData.some(item => item.data_type !== 'model-catalogue-facts' ||
+          !hasReason(item) || item.reason.length > 256))) {
       throw new Error('Only named model catalogue facts with a reason may accompany a no-write noop');
     }
     if (codingTierGaps.length && (noop
@@ -99,7 +101,15 @@ function verifyProposal(cwd, artifact, evidence, options) {
       : !output.items.some(item => item.type === 'report_incomplete' && hasReason(item)))) {
       throw new Error(`Report incomplete coding tier coverage: ${JSON.stringify(codingTierGaps)}`);
     }
-    if (!expected) return { head, changed: false, codingTierGaps };
+    if (noop) {
+      if (codingTierGaps.some(gap => !missingData.some(item =>
+        item.reason.split('\n').includes(`${gap.lookupId || gap.displayName}: ${gap.missing.join(', ')}`)))) {
+        throw new Error('Missing data reports must include every coding tier gap');
+      }
+      if (copilotPlan(candidate, evidence, captures).updates.size) {
+        throw new Error('Captured Copilot pricing requires updates; no-op is not valid');
+      }
+    }
     // Overlay only verified JSON data; scripts, tests, schemas and npm/Jest configuration stay trusted.
     const names = new Set(data.map(entry => entry.file));
     for (const entry of filesAt(cwd, 'HEAD').filter(entry => allowed(entry.file) && !names.has(entry.file))) {
@@ -110,7 +120,7 @@ function verifyProposal(cwd, artifact, evidence, options) {
       fs.mkdirSync(path.dirname(destination), { recursive: true });
       fs.writeFileSync(destination, git(cwd, 'show', `${head}:${file}`));
     }
-    return { head, changed: true, codingTierGaps };
+    return { head, changed: Boolean(expected), codingTierGaps };
   } finally {
     if (added) git(cwd, 'worktree', 'remove', '--force', candidate);
     fs.rmSync(candidate, { recursive: true, force: true });

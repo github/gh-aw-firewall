@@ -62,6 +62,10 @@ function coverage(cwd, directory, text) {
   const names = supportedModelNames(supportedModelTables(fs.readFileSync(path.join(directory, 'copilot-models.raw')), text));
   if (!names.size) gaps.push({ source: 'copilot-models', missing: ['supported model table'] });
   for (const name of names) {
+    if (!name?.trim()) {
+      gaps.push({ source: 'copilot-models', missing: ['supported model name'] });
+      continue;
+    }
     // A normalized display name may match a reviewed ID, but cannot establish a new wire ID.
     const id = lookup(name.replaceAll(' ', '-'));
     if (excluded.has(id)) continue;

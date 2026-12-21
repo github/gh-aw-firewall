@@ -136,6 +136,8 @@ describe('scheduled canonical model source maintenance', () => {
     expect(contracts).toContain('at least 20 characters');
     expect(contracts).toContain('beforeSha256');
     expect(contracts).toContain('afterSha256');
+    expect(contracts).toContain('at most 20 report_missing_data');
+    expect(contracts).toContain('one exact line per gap');
     const body = source.split('\n---\n')[1];
     expect(Buffer.byteLength(body)).toBeLessThan(2943);
     expect(body).toMatch(/run generate\n.*run report\n.*run check\n.*run verify/);

@@ -339,7 +339,6 @@ Before any PR require success in order:
 
 Failed checks, partial/challenged sources, invalid catalogues, conflicts or blocked review:
 `report_incomplete` with source, gaps, reason and last committed provenance.
-If unchanged and all checks passed, use `report_missing_data` for any per-model
-unknowns (data_type `model-catalogue-facts`, reason), then `noop` noting no edits
-and any gaps. Never `noop` alone with gaps. Retain unknowns.
+If unchanged and all checks passed, report per-model unknowns as specified in
+`[tiers]`, then `noop` noting no edits and gaps. Never `noop` alone with gaps.
 For edits with gaps, still `report_incomplete`. Follow publish. Never create a second PR. No auto-merge.

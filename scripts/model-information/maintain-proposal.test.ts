@@ -4,11 +4,11 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
   createMaintenanceFixture, root, rawFile, metadataFile, snapshotFile, targetFile, undatedKimi,
-  quote, priced, catalog, write, copyLegacyPricing, git, fakeFetch, propose,
+  quote, priced, catalog, write, copyLegacyPricing, git, fakeFetch, propose, realModels,
 } from './maintain.test-helpers';
 
 const {
-  captureSources, loadCaptures, refreshImport, buildReport, selectPullRequest, hash, json, facts, verifyCommittedTree,
+  captureSources, loadCaptures, refreshImport, proposeCopilotPricing, buildReport, selectPullRequest, hash, json, facts, verifyCommittedTree,
 } = require('./maintain.cjs');
 const sources = require('./maintenance-sources.json');
 const tiers = require('./coding-tier-maintenance.cjs');
@@ -241,6 +241,10 @@ describe('offline scheduled source maintenance: proposal', () => {
     const artifact = () => path.join(evidence, 'agent');
     const output = (type = 'create_pull_request') =>
       write(artifact(), 'agent_output.json', json({ items: [{ type }] }));
+    const seedPricing = () => {
+      proposeCopilotPricing(cwd, evidence);
+      commitBaseline();
+    };
     const prepare = () => {
       const data = JSON.parse(fs.readFileSync(path.join(cwd, targetFile), 'utf8'));
       data.routing[0].context = 128000;
@@ -296,6 +300,7 @@ describe('offline scheduled source maintenance: proposal', () => {
     });
 
     it('accepts a genuine no-op without requiring a patch or rewriting the committed report', () => {
+      seedPricing();
       output('noop');
       const before = fs.readFileSync(path.join(cwd, targetFile));
       expect(verifyProposal(cwd, artifact(), evidence, options()).changed).toBe(false);
@@ -304,6 +309,7 @@ describe('offline scheduled source maintenance: proposal', () => {
     });
 
     it('accepts a missing-facts report for an undated model but rejects a clean no-op', () => {
+      seedPricing();
       const current = JSON.parse(fs.readFileSync(path.join(cwd, tiers.file), 'utf8'));
       current.entries.push(undatedKimi);
       write(cwd, tiers.file, json(current));
@@ -312,7 +318,7 @@ describe('offline scheduled source maintenance: proposal', () => {
       expect(() => verifyProposal(cwd, artifact(), evidence, options())).toThrow('kimi-k3');
       const missingFact = { type: 'report_missing_data',
         data_type: 'model-catalogue-facts',
-        reason: 'No verified first-announcement date for kimi-k3' };
+        reason: 'kimi-k3: releaseDate' };
       write(artifact(), 'agent_output.json', json({ items: [missingFact] }));
       expect(() => verifyProposal(cwd, artifact(), evidence, options())).toThrow('no-write noop');
       const noop = { type: 'noop', message: 'No edits; the release date remains unknown.' };
@@ -356,6 +362,7 @@ describe('offline scheduled source maintenance: proposal', () => {
     });
 
     it('validates updates to the selected PR and leaves its pending report unchanged on a subsequent no-op', () => {
+      seedPricing();
       prepare();
       bundle();
       output('push_to_pull_request_branch');
@@ -370,6 +377,86 @@ describe('offline scheduled source maintenance: proposal', () => {
       expect(verifyProposal(cwd, artifact(), evidence, { ...options(), selectedNumber: 42 }).changed).toBe(false);
       expect(fs.readFileSync(path.join(cwd, 'shared/model-information/maintenance-report.json'))).toEqual(before);
       expect(git(cwd, 'status', '--porcelain')).toBe('');
+    });
+
+    it('rejects a no-op when captured pricing requires updates even with a model gap', () => {
+      const current = JSON.parse(fs.readFileSync(path.join(cwd, tiers.file), 'utf8'));
+      current.entries.push(undatedKimi);
+      write(cwd, tiers.file, json(current));
+      commitBaseline();
+      write(artifact(), 'agent_output.json', json({ items: [
+        { type: 'report_missing_data', data_type: 'model-catalogue-facts', reason: 'kimi-k3: releaseDate' },
+        { type: 'noop' },
+      ] }));
+      expect(() => verifyProposal(cwd, artifact(), evidence, options())).toThrow('pricing requires updates');
+    });
+
+    it('rejects a no-op when captured GA status layout changes', async () => {
+      seedPricing();
+      await captureSources(evidence, (url: string) => url.includes('/supported-models')
+        ? new Response(realModels.toString().replace(/>GA</g, '>Generally available<'))
+        : fakeFetch()(url));
+      output('noop');
+      expect(() => verifyProposal(cwd, artifact(), evidence, options())).toThrow('GA model coverage missing');
+    });
+
+    it('requires an incomplete result for an empty supported model name', async () => {
+      seedPricing();
+      const models = realModels.toString().replace('</tbody>',
+        '<tr><th scope="row"> </th><td>Unknown</td><td>GA</td></tr></tbody>');
+      await captureSources(evidence, (url: string) => url.includes('/supported-models')
+        ? new Response(models) : fakeFetch()(url));
+      write(artifact(), 'agent_output.json', json({ items: [
+        { type: 'report_missing_data', data_type: 'model-catalogue-facts', reason: 'unknown model' },
+        { type: 'noop' },
+      ] }));
+      expect(() => verifyProposal(cwd, artifact(), evidence, options())).toThrow('supported model name');
+      write(artifact(), 'agent_output.json', json({ items: [
+        { type: 'report_incomplete', reason: 'Supported model name missing' },
+      ] }));
+      expect(verifyProposal(cwd, artifact(), evidence, options()).codingTierGaps).toContainEqual({
+        source: 'copilot-models', missing: ['supported model name'],
+      });
+    });
+
+    it('requires every gap across batched missing-data reports', () => {
+      seedPricing();
+      const current = JSON.parse(fs.readFileSync(path.join(cwd, tiers.file), 'utf8'));
+      const gaps = Array.from({ length: 23 }, (_, i) => `fixture-${i}: releaseDate`);
+      current.entries.push(...gaps.map((_, i) => ({ ...undatedKimi, lookupId: `fixture-${i}` })));
+      write(cwd, tiers.file, json(current));
+      commitBaseline();
+      const reports = [gaps.slice(0, 10), gaps.slice(10, 20), gaps.slice(20)].map(lines => ({
+        type: 'report_missing_data', data_type: 'model-catalogue-facts', reason: lines.join('\n'),
+      }));
+      write(artifact(), 'agent_output.json', json({ items: [...reports.slice(0, 2), { type: 'noop' }] }));
+      expect(() => verifyProposal(cwd, artifact(), evidence, options())).toThrow('every coding tier gap');
+      write(artifact(), 'agent_output.json', json({ items: [...reports, { type: 'noop' }] }));
+      expect(verifyProposal(cwd, artifact(), evidence, options()).codingTierGaps).toHaveLength(23);
+      write(artifact(), 'agent_output.json', json({ items: [
+        ...reports, ...Array(18).fill(reports[0]), { type: 'noop' },
+      ] }));
+      expect(() => verifyProposal(cwd, artifact(), evidence, options())).toThrow('no-write noop');
+      write(artifact(), 'agent_output.json', json({ items: [
+        ...reports, { ...reports[0], reason: 'x'.repeat(257) }, { type: 'noop' },
+      ] }));
+      expect(() => verifyProposal(cwd, artifact(), evidence, options())).toThrow('no-write noop');
+    });
+
+    it('overlays the selected PR baseline for subsequent checks even on a no-op', () => {
+      seedPricing();
+      const reviewBaseRevision = options().baseRevision;
+      const projection = 'docs/model-api-mapping.json';
+      write(cwd, projection, '{"stale":"selected PR"}\n');
+      git(cwd, 'add', '.');
+      git(cwd, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet', '-m', 'pending projection');
+      const baseRevision = git(cwd, 'rev-parse', 'HEAD').trim();
+      git(cwd, 'checkout', '--quiet', '--detach', reviewBaseRevision);
+      output('noop');
+      expect(verifyProposal(cwd, artifact(), evidence, {
+        ...options(), baseRevision, reviewBaseRevision, selectedNumber: 42,
+      }).changed).toBe(false);
+      expect(fs.readFileSync(path.join(cwd, projection), 'utf8')).toBe('{"stale":"selected PR"}\n');
     });
 
     it.each([
