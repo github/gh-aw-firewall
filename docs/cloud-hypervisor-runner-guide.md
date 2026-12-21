@@ -64,7 +64,10 @@ limit, not total required host RAM. Leave additional capacity for the OS,
 runner, proxies, and workload-related storage/cache. CPU quota also includes
 VMM headroom; guest vCPU count is not a complete host sizing calculation.
 
-NVX sizes its guest with `--nvx-memory-mib` and caps the VMM with
+NVX uses the largest supported guest vCPU count (1, 2, 4, or 8) that fits
+the CPUs available to the runner process. For example, a six-CPU runner
+gets four guest vCPUs. The host quota allows one more CPU for VMM overhead.
+NVX sizes its guest memory with `--nvx-memory-mib` and caps the VMM with
 `--nvx-memory-max-bytes` and `--nvx-pids-max`; apply the same caution to its
 defaults.
 

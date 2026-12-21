@@ -593,11 +593,16 @@ resource_limits=false
 # Both launchers add 256 MiB of host-runtime headroom to the matched 4 GiB
 # guest limit.
 expected_memory_max=4563402752
+expected_cpu_quota=200000
+if [ "$runtime" = nvx ]; then
+  guest_cpus=$(node -p 'require("./dist/nvx/launch-plan").getNvxVcpuCount()')
+  expected_cpu_quota=$(((guest_cpus + 1) * 100000))
+fi
 if [ -n "$observed_cgroup" ] && [ "$observed_pids_max" = 256 ]; then
   read -r cpu_quota cpu_period <<<"$observed_cpu_max"
   if [ "$observed_memory_max" = "$expected_memory_max" ] &&
      [ "$cpu_period" = 100000 ] &&
-     [ "$cpu_quota" = 200000 ]; then
+     [ "$cpu_quota" = "$expected_cpu_quota" ]; then
     resource_limits=true
   fi
 fi

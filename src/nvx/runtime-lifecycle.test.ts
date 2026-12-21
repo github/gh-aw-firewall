@@ -1,3 +1,4 @@
+import os from 'os';
 import * as path from 'path';
 import {
   NvxCgroupManager,
@@ -452,6 +453,28 @@ describe('NVX Phase 3d runtime lifecycle', () => {
     expect(deps.rmdir).toHaveBeenCalledWith(cgroupPath);
   });
 
+  it.each([[1, 1], [2, 2], [3, 2], [4, 4], [7, 4], [8, 8], [32, 8]])(
+    'sizes NVX for %i available runner CPUs with %i guest processors',
+    (available, expected) => {
+      const parallelism = jest.spyOn(os, 'availableParallelism').mockReturnValue(available);
+      try {
+        const plan = buildNvxPhase3dLaunchPlan({
+          runId: RUN_ID,
+          tools,
+          identity: { name: `awfnvx-${RUN_ID.slice(0, 20)}`, uid: 23001, gid: 23002 },
+          filesystem: filesystemBundle(),
+          execution: { entrypoint: '/bin/true' },
+          network: { infrastructureBridge: 'br-awf', enableApiProxy: false },
+        });
+        const args = plan.launchCommand.args;
+        expect(args[args.indexOf('--processors') + 1]).toBe(String(expected));
+        expect(plan.cgroupLimits.cpuMax).toBe(`${(expected + 1) * 100000} 100000`);
+      } finally {
+        parallelism.mockRestore();
+      }
+    },
+  );
+
   it('builds a constrained one-shot launch plan under one canonical run ID', () => {
     const plan = buildNvxPhase3dLaunchPlan({
       runId: RUN_ID,
@@ -540,6 +563,7 @@ describe('NVX Phase 3d runtime lifecycle', () => {
       ]),
       '--host-loopback',
       'deny',
+      '--processors', String(launchPlan.getNvxVcpuCount()),
       '--json-status-fd', '8',
       '--block-fd', '9',
     ]);

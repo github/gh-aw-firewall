@@ -312,7 +312,9 @@ describe('NVX benchmark campaign evidence', () => {
     expect(harness).toContain('--cloud-hypervisor-vcpus 1');
     expect(harness).toContain('--nvx-memory-mib 4096');
     expect(harness).toContain('[ "$observed_memory_max" = "$expected_memory_max" ]');
-    expect(harness).toContain('[ "$cpu_quota" = 200000 ]');
+    expect(harness).toContain('expected_cpu_quota=200000');
+    expect(harness).toContain('getNvxVcpuCount()');
+    expect(harness).toContain('[ "$cpu_quota" = "$expected_cpu_quota" ]');
     expect(harness).toContain('runtime-ready');
     expect(harness).toContain('resourceLimitsEnforced:$resourceLimitsEnforced');
     expect(harness).toContain('residue+=("runtime-process")');
