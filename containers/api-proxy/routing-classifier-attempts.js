@@ -104,6 +104,7 @@ async function runClassifierAttempts({
             path: request.path,
             body: request.body,
             purpose,
+            classifierKind: isDecision ? 'decision' : 'generative',
             provider: mapping.provider,
             awfEligibility: eligibilityRequest.awfEligibility,
             awfEligibilityScope: eligibilityRequest.awfEligibilityScope,
