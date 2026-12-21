@@ -38,6 +38,23 @@ describe('AI credit time-bound promotions', () => {
     process.env = originalEnvironment;
   });
 
+  it('pins bundled tariffs at request time without a central catalogue', () => {
+    const boundary = Date.parse('2027-05-17T00:00:00Z');
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(boundary - 1);
+    const beforeExpiry = captureRuntimePricing();
+    const charge = runtimeCatalog => applyAiCreditsUsage(
+      { input_tokens: 10000 }, 'mai-code-2', PROVIDER_COPILOT, { catalogue: null, runtimeCatalog },
+    );
+
+    clock.mockReturnValue(boundary + 1);
+    expect(charge(beforeExpiry)).toMatchObject({
+      pricingSource: 'curated', pricingTier: 'default', aiCreditsThisResponse: 0.5,
+    });
+    expect(charge(captureRuntimePricing())).toMatchObject({
+      pricingSource: 'curated', pricingTier: 'post_promotion', aiCreditsThisResponse: 1,
+    });
+  });
+
   describe('reviewed Copilot tariff accounting', () => {
     let fixture;
     let guard;
