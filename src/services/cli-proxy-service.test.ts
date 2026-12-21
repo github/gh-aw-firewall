@@ -4,6 +4,14 @@ import { validateOptions } from '../commands/validate-options';
 import { getSafeHostGid, getSafeHostUid } from '../host-identity';
 import { generateDockerCompose, WrapperConfig, baseConfig, mockNetworkConfig, useTempWorkDir, withEnv } from './service-test-setup.test-utils';
 
+jest.mock('../network-subnet', () => {
+  const actual = jest.requireActual('../network-subnet');
+  return {
+    ...actual,
+    assertNetworkSubnetUsable: jest.fn(),
+  };
+});
+
 // Create mock functions (must remain per-file — jest.mock() is hoisted before imports)
 
 // Mock execa module
