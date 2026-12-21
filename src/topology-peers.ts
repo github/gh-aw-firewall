@@ -41,7 +41,12 @@ export function resolveTopologyPeerHosts(options: TopologyPeerOptions): string[]
     }
   }
   if (typeof options.difcProxyHost === 'string' && options.difcProxyHost.trim() !== '') {
-    peers.push(parseDifcProxyHost(options.difcProxyHost).host);
+    const { host } = parseDifcProxyHost(options.difcProxyHost);
+    // The fixed-target CLI relay maps ::1 to the host gateway. Neither the
+    // IPv6 literal nor the gateway belongs in Squid's trusted peer ACL.
+    if (host !== '::1') {
+      peers.push(host);
+    }
   }
 
   return [...new Set(peers)];
