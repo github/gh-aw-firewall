@@ -1,4 +1,4 @@
-import { generateDockerCompose, WrapperConfig, baseConfig, mockNetworkConfig, useTempWorkDir } from './service-test-setup.test-utils';
+import { generateDockerCompose, WrapperConfig, baseConfig, mockNetworkConfig, useTempWorkDir, withEnv } from './service-test-setup.test-utils';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -163,21 +163,14 @@ describe('agent environment: runtime', () => {
   });
 
   it('should pass GOROOT, CARGO_HOME, RUSTUP_HOME, JAVA_HOME, DOTNET_ROOT, BUN_INSTALL to container when env vars are set', () => {
-    const originalGoroot = process.env.GOROOT;
-    const originalCargoHome = process.env.CARGO_HOME;
-    const originalRustupHome = process.env.RUSTUP_HOME;
-    const originalJavaHome = process.env.JAVA_HOME;
-    const originalDotnetRoot = process.env.DOTNET_ROOT;
-    const originalBunInstall = process.env.BUN_INSTALL;
-
-    process.env.GOROOT = '/usr/local/go';
-    process.env.CARGO_HOME = '/home/user/.cargo';
-    process.env.RUSTUP_HOME = '/home/user/.rustup';
-    process.env.JAVA_HOME = '/usr/lib/jvm/java-17';
-    process.env.DOTNET_ROOT = '/usr/lib/dotnet';
-    process.env.BUN_INSTALL = '/home/user/.bun';
-
-    try {
+    withEnv({
+      GOROOT: '/usr/local/go',
+      CARGO_HOME: '/home/user/.cargo',
+      RUSTUP_HOME: '/home/user/.rustup',
+      JAVA_HOME: '/usr/lib/jvm/java-17',
+      DOTNET_ROOT: '/usr/lib/dotnet',
+      BUN_INSTALL: '/home/user/.bun',
+    }, () => {
       const result = generateDockerCompose(mockConfig, mockNetworkConfig);
       const agent = result.services.agent;
       const environment = agent.environment as Record<string, string>;
@@ -188,56 +181,17 @@ describe('agent environment: runtime', () => {
       expect(environment.AWF_JAVA_HOME).toBe('/usr/lib/jvm/java-17');
       expect(environment.AWF_DOTNET_ROOT).toBe('/usr/lib/dotnet');
       expect(environment.AWF_BUN_INSTALL).toBe('/home/user/.bun');
-    } finally {
-      // Restore original values
-      if (originalGoroot !== undefined) {
-        process.env.GOROOT = originalGoroot;
-      } else {
-        delete process.env.GOROOT;
-      }
-      if (originalCargoHome !== undefined) {
-        process.env.CARGO_HOME = originalCargoHome;
-      } else {
-        delete process.env.CARGO_HOME;
-      }
-      if (originalRustupHome !== undefined) {
-        process.env.RUSTUP_HOME = originalRustupHome;
-      } else {
-        delete process.env.RUSTUP_HOME;
-      }
-      if (originalJavaHome !== undefined) {
-        process.env.JAVA_HOME = originalJavaHome;
-      } else {
-        delete process.env.JAVA_HOME;
-      }
-      if (originalDotnetRoot !== undefined) {
-        process.env.DOTNET_ROOT = originalDotnetRoot;
-      } else {
-        delete process.env.DOTNET_ROOT;
-      }
-      if (originalBunInstall !== undefined) {
-        process.env.BUN_INSTALL = originalBunInstall;
-      } else {
-        delete process.env.BUN_INSTALL;
-      }
-    }
+    });
   });
 
   it('should NOT set AWF_BUN_INSTALL when BUN_INSTALL is not in environment', () => {
-    const originalBunInstall = process.env.BUN_INSTALL;
-    delete process.env.BUN_INSTALL;
-
-    try {
+    withEnv({ BUN_INSTALL: undefined }, () => {
       const result = generateDockerCompose(mockConfig, mockNetworkConfig);
       const agent = result.services.agent;
       const environment = agent.environment as Record<string, string>;
 
       expect(environment.AWF_BUN_INSTALL).toBeUndefined();
-    } finally {
-      if (originalBunInstall !== undefined) {
-        process.env.BUN_INSTALL = originalBunInstall;
-      }
-    }
+    });
   });
 
   it('should set AWF_WORKDIR environment variable', () => {

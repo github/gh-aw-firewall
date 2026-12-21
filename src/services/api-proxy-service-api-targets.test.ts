@@ -1,4 +1,4 @@
-import { generateDockerCompose, WrapperConfig, baseConfig, useTempWorkDir } from './service-test-setup.test-utils';
+import { generateDockerCompose, WrapperConfig, baseConfig, useTempWorkDir, withEnv } from './service-test-setup.test-utils';
 import { mockNetworkConfigWithProxy } from './api-proxy-service.test-utils';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -388,21 +388,13 @@ describe('API proxy sidecar: API targets and auth forwarding', () => {
       });
 
       it('should not inherit AWF_GEMINI_ENABLED from host env via envAll when geminiApiKey is absent', () => {
-        const origVal = process.env.AWF_GEMINI_ENABLED;
-        process.env.AWF_GEMINI_ENABLED = '1';
-        try {
+        withEnv({ AWF_GEMINI_ENABLED: '1' }, () => {
           const configWithProxy = { ...mockConfig, enableApiProxy: true, openaiApiKey: 'sk-test-key', envAll: true };
           const result = generateDockerCompose(configWithProxy, mockNetworkConfigWithProxy);
           const env = result.services.agent.environment as Record<string, string>;
           // AWF_GEMINI_ENABLED is in EXCLUDED_ENV_VARS so it must not be inherited from host
           expect(env.AWF_GEMINI_ENABLED).toBeUndefined();
-        } finally {
-          if (origVal !== undefined) {
-            process.env.AWF_GEMINI_ENABLED = origVal;
-          } else {
-            delete process.env.AWF_GEMINI_ENABLED;
-          }
-        }
+        });
       });
 
       it('should NOT set GEMINI_API_BASE_URL in agent when api-proxy is enabled without geminiApiKey', () => {
@@ -425,39 +417,23 @@ describe('API proxy sidecar: API targets and auth forwarding', () => {
       });
 
       it('should not inherit GOOGLE_GEMINI_BASE_URL from host env via envAll when geminiApiKey is absent', () => {
-        const origVal = process.env.GOOGLE_GEMINI_BASE_URL;
-        process.env.GOOGLE_GEMINI_BASE_URL = 'http://some-other-proxy';
-        try {
+        withEnv({ GOOGLE_GEMINI_BASE_URL: 'http://some-other-proxy' }, () => {
           const configWithProxy = { ...mockConfig, enableApiProxy: true, openaiApiKey: 'sk-test-key', envAll: true };
           const result = generateDockerCompose(configWithProxy, mockNetworkConfigWithProxy);
           const env = result.services.agent.environment as Record<string, string>;
           // GOOGLE_GEMINI_BASE_URL is in EXCLUDED_ENV_VARS so it must not be inherited from host
           expect(env.GOOGLE_GEMINI_BASE_URL).toBeUndefined();
-        } finally {
-          if (origVal !== undefined) {
-            process.env.GOOGLE_GEMINI_BASE_URL = origVal;
-          } else {
-            delete process.env.GOOGLE_GEMINI_BASE_URL;
-          }
-        }
+        });
       });
 
       it('should not inherit GEMINI_API_BASE_URL from host env via envAll when geminiApiKey is absent', () => {
-        const origVal = process.env.GEMINI_API_BASE_URL;
-        process.env.GEMINI_API_BASE_URL = 'http://some-other-proxy';
-        try {
+        withEnv({ GEMINI_API_BASE_URL: 'http://some-other-proxy' }, () => {
           const configWithProxy = { ...mockConfig, enableApiProxy: true, openaiApiKey: 'sk-test-key', envAll: true };
           const result = generateDockerCompose(configWithProxy, mockNetworkConfigWithProxy);
           const env = result.services.agent.environment as Record<string, string>;
           // GEMINI_API_BASE_URL is in EXCLUDED_ENV_VARS so it must not be inherited from host
           expect(env.GEMINI_API_BASE_URL).toBeUndefined();
-        } finally {
-          if (origVal !== undefined) {
-            process.env.GEMINI_API_BASE_URL = origVal;
-          } else {
-            delete process.env.GEMINI_API_BASE_URL;
-          }
-        }
+        });
       });
 
       it('should NOT set GEMINI_API_KEY placeholder in agent when api-proxy is enabled without geminiApiKey', () => {
@@ -469,22 +445,8 @@ describe('API proxy sidecar: API targets and auth forwarding', () => {
         expect(env.GEMINI_API_KEY).toBeUndefined();
       });
 
-      function withGeminiApiKey(value: string, fn: () => void): void {
-        const origKey = process.env.GEMINI_API_KEY;
-        process.env.GEMINI_API_KEY = value;
-        try {
-          fn();
-        } finally {
-          if (origKey !== undefined) {
-            process.env.GEMINI_API_KEY = origKey;
-          } else {
-            delete process.env.GEMINI_API_KEY;
-          }
-        }
-      }
-
-function expectGeminiCredentialIsolation(configOverrides: Omit<Partial<WrapperConfig>, 'enableApiProxy' | 'geminiApiKey'>): void {
-  const configWithProxy = { ...mockConfig, ...configOverrides, enableApiProxy: true, geminiApiKey: 'AIza-secret-gemini-key' };
+      function expectGeminiCredentialIsolation(configOverrides: Omit<Partial<WrapperConfig>, 'enableApiProxy' | 'geminiApiKey'>): void {
+        const configWithProxy = { ...mockConfig, ...configOverrides, enableApiProxy: true, geminiApiKey: 'AIza-secret-gemini-key' };
         const result = generateDockerCompose(configWithProxy, mockNetworkConfigWithProxy);
         const env = result.services.agent.environment as Record<string, string>;
         expect(env.GEMINI_API_KEY).toBe('gemini-api-key-placeholder-for-credential-isolation');
@@ -493,7 +455,7 @@ function expectGeminiCredentialIsolation(configOverrides: Omit<Partial<WrapperCo
       }
 
       it('should not leak GEMINI_API_KEY to agent when api-proxy is enabled', () => {
-        withGeminiApiKey('AIza-secret-gemini-key', () => {
+        withEnv({ GEMINI_API_KEY: 'AIza-secret-gemini-key' }, () => {
           // Agent should NOT have the real API key — only the sidecar gets it
           // Agent should have both base URL vars to proxy through sidecar
           expectGeminiCredentialIsolation({});
@@ -501,7 +463,7 @@ function expectGeminiCredentialIsolation(configOverrides: Omit<Partial<WrapperCo
       });
 
       it('should not leak GEMINI_API_KEY to agent when api-proxy is enabled with envAll', () => {
-        withGeminiApiKey('AIza-secret-gemini-key', () => {
+        withEnv({ GEMINI_API_KEY: 'AIza-secret-gemini-key' }, () => {
           // Even with envAll, agent should NOT have the real GEMINI_API_KEY
           expectGeminiCredentialIsolation({ envAll: true });
         });
@@ -574,124 +536,64 @@ function expectGeminiCredentialIsolation(configOverrides: Omit<Partial<WrapperCo
       });
 
       describe('COPILOT_INTEGRATION_ID forwarding', () => {
-        let savedEnv: Record<string, string | undefined>;
-
-        beforeEach(() => {
-          // Save both env vars to prevent test flakiness if host has COPILOT_INTEGRATION_ID set
-          savedEnv = {
-            COPILOT_INTEGRATION_ID: process.env.COPILOT_INTEGRATION_ID,
-            GITHUB_COPILOT_INTEGRATION_ID: process.env.GITHUB_COPILOT_INTEGRATION_ID,
-          };
-        });
-
-        afterEach(() => {
-          // Restore original env state
-          for (const key of Object.keys(savedEnv)) {
-            if (savedEnv[key] !== undefined) {
-              process.env[key] = savedEnv[key];
-            } else {
-              delete process.env[key];
-            }
-          }
-        });
+        function getProxyEnv(hostEnv: Record<string, string>, overrides: Partial<WrapperConfig> = {}) {
+          return withEnv({
+            COPILOT_INTEGRATION_ID: undefined,
+            GITHUB_COPILOT_INTEGRATION_ID: undefined,
+            ...hostEnv,
+          }, () => {
+            const configWithProxy = { ...mockConfig, enableApiProxy: true, copilotGithubToken: 'ghu_test', ...overrides };
+            const result = generateDockerCompose(configWithProxy, mockNetworkConfigWithProxy);
+            return result.services['api-proxy'].environment as Record<string, string>;
+          });
+        }
 
         it('should not forward GITHUB_COPILOT_INTEGRATION_ID as COPILOT_INTEGRATION_ID to api-proxy', () => {
-          process.env.GITHUB_COPILOT_INTEGRATION_ID = 'agentic-workflows';
-          delete process.env.COPILOT_INTEGRATION_ID;
-          const configWithProxy = { ...mockConfig, enableApiProxy: true, copilotGithubToken: 'ghu_test' };
-          const result = generateDockerCompose(configWithProxy, mockNetworkConfigWithProxy);
-          const proxy = result.services['api-proxy'];
-          const env = proxy.environment as Record<string, string>;
+          const env = getProxyEnv({ GITHUB_COPILOT_INTEGRATION_ID: 'agentic-workflows' });
           expect(env.COPILOT_INTEGRATION_ID).toBeUndefined();
         });
 
         it('should not set COPILOT_INTEGRATION_ID when GITHUB_COPILOT_INTEGRATION_ID is not set', () => {
-          delete process.env.GITHUB_COPILOT_INTEGRATION_ID;
-          delete process.env.COPILOT_INTEGRATION_ID;
-          const configWithProxy = { ...mockConfig, enableApiProxy: true, copilotGithubToken: 'ghu_test' };
-          const result = generateDockerCompose(configWithProxy, mockNetworkConfigWithProxy);
-          const proxy = result.services['api-proxy'];
-          const env = proxy.environment as Record<string, string>;
+          const env = getProxyEnv({});
           expect(env.COPILOT_INTEGRATION_ID).toBeUndefined();
         });
 
         it('should forward COPILOT_INTEGRATION_ID from host env when explicitly set', () => {
-          process.env.COPILOT_INTEGRATION_ID = 'my-custom-integration';
-          delete process.env.GITHUB_COPILOT_INTEGRATION_ID;
-          const configWithProxy = { ...mockConfig, enableApiProxy: true, copilotGithubToken: 'ghu_test', envAll: true };
-          const result = generateDockerCompose(configWithProxy, mockNetworkConfigWithProxy);
-          const proxy = result.services['api-proxy'];
-          const env = proxy.environment as Record<string, string>;
+          const env = getProxyEnv({ COPILOT_INTEGRATION_ID: 'my-custom-integration' }, { envAll: true });
           expect(env.COPILOT_INTEGRATION_ID).toBe('my-custom-integration');
         });
 
         it('should not set COPILOT_INTEGRATION_ID when host env var is empty', () => {
-          process.env.COPILOT_INTEGRATION_ID = '';
-          delete process.env.GITHUB_COPILOT_INTEGRATION_ID;
-          const configWithProxy = { ...mockConfig, enableApiProxy: true, copilotGithubToken: 'ghu_test', envAll: true };
-          const result = generateDockerCompose(configWithProxy, mockNetworkConfigWithProxy);
-          const proxy = result.services['api-proxy'];
-          const env = proxy.environment as Record<string, string>;
+          const env = getProxyEnv({ COPILOT_INTEGRATION_ID: '' }, { envAll: true });
           expect(env.COPILOT_INTEGRATION_ID).toBeUndefined();
         });
 
         it('should not set COPILOT_INTEGRATION_ID when host env var is whitespace only', () => {
-          process.env.COPILOT_INTEGRATION_ID = '   ';
-          delete process.env.GITHUB_COPILOT_INTEGRATION_ID;
-          const configWithProxy = { ...mockConfig, enableApiProxy: true, copilotGithubToken: 'ghu_test', envAll: true };
-          const result = generateDockerCompose(configWithProxy, mockNetworkConfigWithProxy);
-          const proxy = result.services['api-proxy'];
-          const env = proxy.environment as Record<string, string>;
+          const env = getProxyEnv({ COPILOT_INTEGRATION_ID: '   ' }, { envAll: true });
           expect(env.COPILOT_INTEGRATION_ID).toBeUndefined();
         });
 
         it('should trim surrounding whitespace before forwarding', () => {
-          process.env.COPILOT_INTEGRATION_ID = '  my-custom-integration  ';
-          delete process.env.GITHUB_COPILOT_INTEGRATION_ID;
-          const configWithProxy = { ...mockConfig, enableApiProxy: true, copilotGithubToken: 'ghu_test', envAll: true };
-          const result = generateDockerCompose(configWithProxy, mockNetworkConfigWithProxy);
-          const proxy = result.services['api-proxy'];
-          const env = proxy.environment as Record<string, string>;
+          const env = getProxyEnv({ COPILOT_INTEGRATION_ID: '  my-custom-integration  ' }, { envAll: true });
           expect(env.COPILOT_INTEGRATION_ID).toBe('my-custom-integration');
         });
 
         it('should not set COPILOT_INTEGRATION_ID when nothing is set', () => {
-          delete process.env.COPILOT_INTEGRATION_ID;
-          delete process.env.GITHUB_COPILOT_INTEGRATION_ID;
-          const configWithProxy = { ...mockConfig, enableApiProxy: true, copilotGithubToken: 'ghu_test' };
-          const result = generateDockerCompose(configWithProxy, mockNetworkConfigWithProxy);
-          const proxy = result.services['api-proxy'];
-          const env = proxy.environment as Record<string, string>;
+          const env = getProxyEnv({});
           expect(env.COPILOT_INTEGRATION_ID).toBeUndefined();
         });
 
         it('should forward COPILOT_INTEGRATION_ID from config.additionalEnv (--env flag)', () => {
-          delete process.env.COPILOT_INTEGRATION_ID;
-          delete process.env.GITHUB_COPILOT_INTEGRATION_ID;
-          const configWithProxy = {
-            ...mockConfig,
-            enableApiProxy: true,
-            copilotGithubToken: 'ghu_test',
+          const env = getProxyEnv({}, {
             additionalEnv: { COPILOT_INTEGRATION_ID: 'from-cli-flag' },
-          };
-          const result = generateDockerCompose(configWithProxy, mockNetworkConfigWithProxy);
-          const proxy = result.services['api-proxy'];
-          const env = proxy.environment as Record<string, string>;
+          });
           expect(env.COPILOT_INTEGRATION_ID).toBe('from-cli-flag');
         });
 
         it('should prefer config.additionalEnv over process.env', () => {
-          process.env.COPILOT_INTEGRATION_ID = 'from-host-env';
-          delete process.env.GITHUB_COPILOT_INTEGRATION_ID;
-          const configWithProxy = {
-            ...mockConfig,
-            enableApiProxy: true,
-            copilotGithubToken: 'ghu_test',
+          const env = getProxyEnv({ COPILOT_INTEGRATION_ID: 'from-host-env' }, {
             additionalEnv: { COPILOT_INTEGRATION_ID: 'from-cli-flag' },
-          };
-          const result = generateDockerCompose(configWithProxy, mockNetworkConfigWithProxy);
-          const proxy = result.services['api-proxy'];
-          const env = proxy.environment as Record<string, string>;
+          });
           expect(env.COPILOT_INTEGRATION_ID).toBe('from-cli-flag');
         });
       });

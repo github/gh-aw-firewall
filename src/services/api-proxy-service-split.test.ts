@@ -1,7 +1,7 @@
 import * as path from 'path';
 import { parseImageTag } from '../image-tag';
 import { COPILOT_PLACEHOLDER_TOKEN } from '../constants/placeholders';
-import { baseConfig } from '../test-helpers/docker-test-fixtures.test-utils';
+import { baseConfig, withEnv } from './service-test-setup.test-utils';
 import { buildApiProxyServiceConfig } from './api-proxy-service-config';
 import { buildApiProxyBaseEnv, buildProviderTargetEnv } from './api-proxy-env-config';
 import { buildApiProxyLifecycleConfig } from './api-proxy-lifecycle-config';
@@ -81,20 +81,14 @@ describe('API proxy split builders', () => {
   });
 
   it('buildProviderTargetEnv trims AWF_PROVIDER_SESSION_ID from process.env', () => {
-    const savedSessionId = process.env.AWF_PROVIDER_SESSION_ID;
-    process.env.AWF_PROVIDER_SESSION_ID = ' session-from-env ';
-
-    try {
+    withEnv({ AWF_PROVIDER_SESSION_ID: ' session-from-env ' }, () => {
       const env = buildProviderTargetEnv({
         ...baseConfig,
         workDir: '/tmp/awf-test',
       });
 
       expect(env.AWF_PROVIDER_SESSION_ID).toBe('session-from-env');
-    } finally {
-      if (savedSessionId !== undefined) process.env.AWF_PROVIDER_SESSION_ID = savedSessionId;
-      else delete process.env.AWF_PROVIDER_SESSION_ID;
-    }
+    });
   });
 
   it('buildProviderTargetEnv preserves an explicit http:// scheme for API targets', () => {

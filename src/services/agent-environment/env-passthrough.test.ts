@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as hostIdentity from '../../host-identity';
+import { withEnv } from '../service-test-setup.test-utils';
 import { passthroughHostEnvironment } from './env-passthrough';
 import { WrapperConfig } from '../../types';
 import { buildExclusionSet } from './excluded-vars';
@@ -31,32 +32,9 @@ function makeConfig(overrides: Partial<WrapperConfig> = {}): WrapperConfig {
 }
 
 describe('passthroughHostEnvironment', () => {
-  let savedEnv: Record<string, string | undefined>;
-
-  beforeEach(() => {
-    // Save and clear relevant env vars before each test
-    savedEnv = {};
-  });
-
   afterEach(() => {
     jest.restoreAllMocks();
-    // Restore env vars
-    for (const [key, val] of Object.entries(savedEnv)) {
-      if (val === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = val;
-      }
-    }
   });
-
-  function withEnv(vars: Record<string, string>, fn: () => void): void {
-    for (const [key, val] of Object.entries(vars)) {
-      savedEnv[key] = process.env[key];
-      process.env[key] = val;
-    }
-    fn();
-  }
 
   describe('alwaysForwardVars respect the exclusion set (root-cause fix)', () => {
     it('never forwards the host-only resolved-config path, including explicit additional env', () => {
@@ -417,21 +395,13 @@ describe('passthroughHostEnvironment', () => {
 
     it('does not filter when RUNNER_TEMP is unset', () => {
       const environment: Record<string, string> = {};
-      const originalRunnerTemp = process.env.RUNNER_TEMP;
-      delete process.env.RUNNER_TEMP;
-      try {
-        withEnv({ UV_CACHE_DIR: '/home/runner/work/_temp/setup-uv-cache' }, () => {
-          passthroughHostEnvironment({
-            config: makeConfig({ envAll: true }),
-            environment,
-            excludedEnvVars: new Set<string>(),
-          });
+      withEnv({ RUNNER_TEMP: undefined, UV_CACHE_DIR: '/home/runner/work/_temp/setup-uv-cache' }, () => {
+        passthroughHostEnvironment({
+          config: makeConfig({ envAll: true }),
+          environment,
+          excludedEnvVars: new Set<string>(),
         });
-      } finally {
-        if (originalRunnerTemp !== undefined) {
-          process.env.RUNNER_TEMP = originalRunnerTemp;
-        }
-      }
+      });
 
       expect(environment).toHaveProperty('UV_CACHE_DIR', '/home/runner/work/_temp/setup-uv-cache');
     });

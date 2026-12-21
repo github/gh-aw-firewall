@@ -6,7 +6,7 @@ import {
   expectNoHostGitHubTokens,
   githubTokenEnvNames,
 } from '../test-helpers/github-token-env.test-utils';
-import { generateDockerCompose, WrapperConfig, baseConfig, mockNetworkConfig, useTempWorkDir } from './service-test-setup.test-utils';
+import { generateDockerCompose, WrapperConfig, baseConfig, mockNetworkConfig, useTempWorkDir, withEnv } from './service-test-setup.test-utils';
 
 // Create mock functions (must remain per-file — jest.mock() is hoisted before imports)
 
@@ -17,28 +17,15 @@ jest.mock('execa', () => require('../test-helpers/mock-execa.test-utils').execaM
 let mockConfig: WrapperConfig;
 
 function expectOidcCredentialsScrubbed(config: WrapperConfig): void {
-  const origUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
-  const origToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
-  process.env.ACTIONS_ID_TOKEN_REQUEST_URL = 'https://token.actions.githubusercontent.com/abc';
-  process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = 'test-oidc-token-value';
-
-  try {
+  withEnv({
+    ACTIONS_ID_TOKEN_REQUEST_URL: 'https://token.actions.githubusercontent.com/abc',
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'test-oidc-token-value',
+  }, () => {
     const result = generateDockerCompose(config, mockNetworkConfig);
     const env = result.services.agent.environment as Record<string, string>;
     expect(env.ACTIONS_ID_TOKEN_REQUEST_URL).toBeUndefined();
     expect(env.ACTIONS_ID_TOKEN_REQUEST_TOKEN).toBeUndefined();
-  } finally {
-    if (origUrl !== undefined) {
-      process.env.ACTIONS_ID_TOKEN_REQUEST_URL = origUrl;
-    } else {
-      delete process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
-    }
-    if (origToken !== undefined) {
-      process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN = origToken;
-    } else {
-      delete process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
-    }
-  }
+  });
 }
 
 describe('agent environment: credentials', () => {
@@ -51,17 +38,12 @@ describe('agent environment: credentials', () => {
   );
 
   it('should forward COPILOT_GITHUB_TOKEN when api-proxy is disabled', () => {
-    const original = process.env.COPILOT_GITHUB_TOKEN;
-    process.env.COPILOT_GITHUB_TOKEN = 'ghp_test_token';
-    try {
+    withEnv({ COPILOT_GITHUB_TOKEN: 'ghp_test_token' }, () => {
       const configNoProxy = { ...mockConfig, enableApiProxy: false };
       const result = generateDockerCompose(configNoProxy, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
       expect(env.COPILOT_GITHUB_TOKEN).toBe('ghp_test_token');
-    } finally {
-      if (original !== undefined) process.env.COPILOT_GITHUB_TOKEN = original;
-      else delete process.env.COPILOT_GITHUB_TOKEN;
-    }
+    });
   });
 
   it('should not forward COPILOT_PROVIDER_API_KEY to agent when api-proxy is enabled and key is configured', () => {
@@ -98,16 +80,11 @@ describe('agent environment: credentials', () => {
   });
 
   it('should forward AWF_ONE_SHOT_TOKEN_DEBUG when set', () => {
-    const original = process.env.AWF_ONE_SHOT_TOKEN_DEBUG;
-    process.env.AWF_ONE_SHOT_TOKEN_DEBUG = '1';
-    try {
+    withEnv({ AWF_ONE_SHOT_TOKEN_DEBUG: '1' }, () => {
       const result = generateDockerCompose(mockConfig, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
       expect(env.AWF_ONE_SHOT_TOKEN_DEBUG).toBe('1');
-    } finally {
-      if (original !== undefined) process.env.AWF_ONE_SHOT_TOKEN_DEBUG = original;
-      else delete process.env.AWF_ONE_SHOT_TOKEN_DEBUG;
-    }
+    });
   });
 
   it('should include ANTHROPIC_AUTH_TOKEN in AWF_ONE_SHOT_TOKENS', () => {
@@ -125,35 +102,19 @@ describe('agent environment: credentials', () => {
   });
 
   it('should pass through GITHUB_TOKEN when present in environment', () => {
-    const originalEnv = process.env.GITHUB_TOKEN;
-    process.env.GITHUB_TOKEN = 'ghp_testtoken123';
-
-    try {
+    withEnv({ GITHUB_TOKEN: 'ghp_testtoken123' }, () => {
       const result = generateDockerCompose(mockConfig, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
       expect(env.GITHUB_TOKEN).toBe('ghp_testtoken123');
-    } finally {
-      if (originalEnv !== undefined) {
-        process.env.GITHUB_TOKEN = originalEnv;
-      } else {
-        delete process.env.GITHUB_TOKEN;
-      }
-    }
+    });
   });
 
   it('should not pass through GITHUB_TOKEN when not in environment', () => {
-    const originalEnv = process.env.GITHUB_TOKEN;
-    delete process.env.GITHUB_TOKEN;
-
-    try {
+    withEnv({ GITHUB_TOKEN: undefined }, () => {
       const result = generateDockerCompose(mockConfig, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
       expect(env.GITHUB_TOKEN).toBeUndefined();
-    } finally {
-      if (originalEnv !== undefined) {
-        process.env.GITHUB_TOKEN = originalEnv;
-      }
-    }
+    });
   });
 
   it('should block GITHUB_TOKEN via additionalEnv when enableApiProxy is true', () => {
@@ -250,104 +211,59 @@ describe('agent environment: credentials', () => {
   });
 
   it('should never pass ACTIONS_RUNTIME_TOKEN to agent container', () => {
-    const originalToken = process.env.ACTIONS_RUNTIME_TOKEN;
-    process.env.ACTIONS_RUNTIME_TOKEN = 'test-runtime-token-value';
-
-    try {
+    withEnv({ ACTIONS_RUNTIME_TOKEN: 'test-runtime-token-value' }, () => {
       // Should not be passed in default mode
       const result = generateDockerCompose(mockConfig, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
       expect(env.ACTIONS_RUNTIME_TOKEN).toBeUndefined();
-    } finally {
-      if (originalToken !== undefined) {
-        process.env.ACTIONS_RUNTIME_TOKEN = originalToken;
-      } else {
-        delete process.env.ACTIONS_RUNTIME_TOKEN;
-      }
-    }
+    });
   });
 
   it('should never pass ACTIONS_RESULTS_URL to agent container', () => {
-    const originalUrl = process.env.ACTIONS_RESULTS_URL;
-    process.env.ACTIONS_RESULTS_URL = 'https://results-receiver.actions.githubusercontent.com/';
-
-    try {
+    withEnv({ ACTIONS_RESULTS_URL: 'https://results-receiver.actions.githubusercontent.com/' }, () => {
       // Should not be passed in default mode
       const result = generateDockerCompose(mockConfig, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
       expect(env.ACTIONS_RESULTS_URL).toBeUndefined();
-    } finally {
-      if (originalUrl !== undefined) {
-        process.env.ACTIONS_RESULTS_URL = originalUrl;
-      } else {
-        delete process.env.ACTIONS_RESULTS_URL;
-      }
-    }
+    });
   });
 
   it('should exclude ACTIONS_RUNTIME_TOKEN from env-all passthrough', () => {
-    const originalToken = process.env.ACTIONS_RUNTIME_TOKEN;
-    process.env.ACTIONS_RUNTIME_TOKEN = 'test-runtime-token-value';
-
-    try {
+    withEnv({ ACTIONS_RUNTIME_TOKEN: 'test-runtime-token-value' }, () => {
       const configWithEnvAll = { ...mockConfig, envAll: true };
       const result = generateDockerCompose(configWithEnvAll, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
       expect(env.ACTIONS_RUNTIME_TOKEN).toBeUndefined();
-    } finally {
-      if (originalToken !== undefined) {
-        process.env.ACTIONS_RUNTIME_TOKEN = originalToken;
-      } else {
-        delete process.env.ACTIONS_RUNTIME_TOKEN;
-      }
-    }
+    });
   });
 
   it('should exclude ACTIONS_RESULTS_URL from env-all passthrough', () => {
-    const originalUrl = process.env.ACTIONS_RESULTS_URL;
-    process.env.ACTIONS_RESULTS_URL = 'https://results-receiver.actions.githubusercontent.com/';
-
-    try {
+    withEnv({ ACTIONS_RESULTS_URL: 'https://results-receiver.actions.githubusercontent.com/' }, () => {
       const configWithEnvAll = { ...mockConfig, envAll: true };
       const result = generateDockerCompose(configWithEnvAll, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
       expect(env.ACTIONS_RESULTS_URL).toBeUndefined();
-    } finally {
-      if (originalUrl !== undefined) {
-        process.env.ACTIONS_RESULTS_URL = originalUrl;
-      } else {
-        delete process.env.ACTIONS_RESULTS_URL;
-      }
-    }
+    });
   });
 
   it('should exclude GITHUB_TOKEN from env-all passthrough when specified in excludeEnv', () => {
-    const prevToken = process.env.GITHUB_TOKEN;
-    process.env.GITHUB_TOKEN = 'ghp_test_token';
-
-    try {
+    withEnv({ GITHUB_TOKEN: 'ghp_test_token' }, () => {
       const configWithExcludeEnv = { ...mockConfig, envAll: true, excludeEnv: ['GITHUB_TOKEN'] };
       const result = generateDockerCompose(configWithExcludeEnv, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
 
       // GITHUB_TOKEN should be excluded from the env-all passthrough
       expect(env.GITHUB_TOKEN).toBeUndefined();
-    } finally {
-      if (prevToken !== undefined) process.env.GITHUB_TOKEN = prevToken;
-      else delete process.env.GITHUB_TOKEN;
-    }
+    });
   });
 
   it('should keep host GitHub tokens out of the primary container when enclaves are enabled', () => {
     const names = githubTokenEnvNames();
-    const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]));
-    Object.assign(process.env, {
+    withEnv({
       GH_TOKEN: 'host-gh-token',
       GITHUB_TOKEN: 'host-github-token',
       GITHUB_PERSONAL_ACCESS_TOKEN: 'host-pat',
-    });
-
-    try {
+    }, () => {
       const configWithEnclaves = {
         ...mockConfig,
         enableApiProxy: false,
@@ -360,19 +276,11 @@ describe('agent environment: credentials', () => {
       const env = result.services.agent.environment as Record<string, string>;
 
       expectNoHostGitHubTokens(env, names);
-    } finally {
-      for (const name of names) {
-        if (previous[name] === undefined) delete process.env[name];
-        else process.env[name] = previous[name];
-      }
-    }
+    });
   });
 
   it('should fail closed when a host GitHub token is copied to another environment variable', () => {
-    const originalToken = process.env.GITHUB_PAT;
-    process.env.GITHUB_PAT = 'host-gh-token-value';
-
-    try {
+    withEnv({ GITHUB_PAT: 'host-gh-token-value' }, () => {
       const configWithTokenAlias = {
         ...mockConfig,
         enableApiProxy: false,
@@ -384,10 +292,7 @@ describe('agent environment: credentials', () => {
 
       expect(() => generateDockerCompose(configWithTokenAlias, mockNetworkConfig))
         .toThrow(/host GitHub token through agent sandbox variable STAGING_TOKEN_COPY/);
-    } finally {
-      if (originalToken === undefined) delete process.env.GITHUB_PAT;
-      else process.env.GITHUB_PAT = originalToken;
-    }
+    });
   });
 
   describe('OTEL environment variable forwarding', () => {
@@ -402,25 +307,8 @@ describe('agent environment: credentials', () => {
       OTEL_SDK_DISABLED: 'false',
     };
 
-    let origVals: Record<string, string | undefined>;
-
-    beforeEach(() => {
-      origVals = {};
-      for (const key of Object.keys(otelVars)) {
-        origVals[key] = process.env[key];
-        process.env[key] = otelVars[key];
-      }
-    });
-
-    afterEach(() => {
-      for (const key of Object.keys(otelVars)) {
-        if (origVals[key] !== undefined) process.env[key] = origVals[key];
-        else delete process.env[key];
-      }
-    });
-
     it('should auto-forward OTEL_* variables in default (non-env-all) mode', () => {
-      const result = generateDockerCompose(mockConfig, mockNetworkConfig);
+      const result = withEnv(otelVars, () => generateDockerCompose(mockConfig, mockNetworkConfig));
       const env = result.services.agent.environment as Record<string, string>;
 
       expect(env.OTEL_SERVICE_NAME).toBe('my-service');
@@ -434,10 +322,8 @@ describe('agent environment: credentials', () => {
     });
 
     it('should not forward OTEL_* variables when not set in host environment', () => {
-      for (const key of Object.keys(otelVars)) {
-        delete process.env[key];
-      }
-      const result = generateDockerCompose(mockConfig, mockNetworkConfig);
+      const unset = Object.fromEntries(Object.keys(otelVars).map(key => [key, undefined]));
+      const result = withEnv(unset, () => generateDockerCompose(mockConfig, mockNetworkConfig));
       const env = result.services.agent.environment as Record<string, string>;
 
       for (const key of Object.keys(otelVars)) {
@@ -446,7 +332,7 @@ describe('agent environment: credentials', () => {
     });
 
     it('should include OTEL header vars in AWF_ONE_SHOT_TOKENS', () => {
-      const result = generateDockerCompose(mockConfig, mockNetworkConfig);
+      const result = withEnv(otelVars, () => generateDockerCompose(mockConfig, mockNetworkConfig));
       const env = result.services.agent.environment as Record<string, string>;
       const oneShot = env.AWF_ONE_SHOT_TOKENS ?? '';
 
@@ -459,28 +345,19 @@ describe('agent environment: credentials', () => {
 
   describe('COPILOT_OTEL_FILE_EXPORTER_PATH forwarding', () => {
     it('should forward COPILOT_OTEL_FILE_EXPORTER_PATH when set', () => {
-      const original = process.env.COPILOT_OTEL_FILE_EXPORTER_PATH;
-      process.env.COPILOT_OTEL_FILE_EXPORTER_PATH = '/tmp/otel-spans.json';
-      try {
+      withEnv({ COPILOT_OTEL_FILE_EXPORTER_PATH: '/tmp/otel-spans.json' }, () => {
         const result = generateDockerCompose(mockConfig, mockNetworkConfig);
         const env = result.services.agent.environment as Record<string, string>;
         expect(env.COPILOT_OTEL_FILE_EXPORTER_PATH).toBe('/tmp/otel-spans.json');
-      } finally {
-        if (original !== undefined) process.env.COPILOT_OTEL_FILE_EXPORTER_PATH = original;
-        else delete process.env.COPILOT_OTEL_FILE_EXPORTER_PATH;
-      }
+      });
     });
 
     it('should not set COPILOT_OTEL_FILE_EXPORTER_PATH when not in host environment', () => {
-      const original = process.env.COPILOT_OTEL_FILE_EXPORTER_PATH;
-      delete process.env.COPILOT_OTEL_FILE_EXPORTER_PATH;
-      try {
+      withEnv({ COPILOT_OTEL_FILE_EXPORTER_PATH: undefined }, () => {
         const result = generateDockerCompose(mockConfig, mockNetworkConfig);
         const env = result.services.agent.environment as Record<string, string>;
         expect(env.COPILOT_OTEL_FILE_EXPORTER_PATH).toBeUndefined();
-      } finally {
-        if (original !== undefined) process.env.COPILOT_OTEL_FILE_EXPORTER_PATH = original;
-      }
+      });
     });
   });
 });

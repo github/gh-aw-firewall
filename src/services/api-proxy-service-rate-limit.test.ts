@@ -1,4 +1,4 @@
-import { generateDockerCompose, WrapperConfig, baseConfig, useTempWorkDir } from './service-test-setup.test-utils';
+import { generateDockerCompose, WrapperConfig, baseConfig, useTempWorkDir, withEnv } from './service-test-setup.test-utils';
 import { mockNetworkConfigWithProxy } from './api-proxy-service.test-utils';
 
 // Create mock functions (must remain per-file — jest.mock() is hoisted before imports)
@@ -92,10 +92,7 @@ describe('API proxy sidecar: rate limiting and token guard', () => {
       it.each([undefined, '', 'invalid', '100', '20000'])(
         'passes host hard cap %s only to the api-proxy even with --env-all and --env',
         (hardCap) => {
-          const original = process.env.AWF_AI_CREDITS_HARD_CAP;
-          if (hardCap === undefined) delete process.env.AWF_AI_CREDITS_HARD_CAP;
-          else process.env.AWF_AI_CREDITS_HARD_CAP = hardCap;
-          try {
+          withEnv({ AWF_AI_CREDITS_HARD_CAP: hardCap }, () => {
             const result = generateDockerCompose({
               ...mockConfig,
               enableApiProxy: true,
@@ -107,10 +104,7 @@ describe('API proxy sidecar: rate limiting and token guard', () => {
             const agentEnv = result.services.agent.environment as Record<string, string>;
             expect(proxyEnv.AWF_AI_CREDITS_HARD_CAP).toBe(hardCap || undefined);
             expect(agentEnv.AWF_AI_CREDITS_HARD_CAP).toBeUndefined();
-          } finally {
-            if (original === undefined) delete process.env.AWF_AI_CREDITS_HARD_CAP;
-            else process.env.AWF_AI_CREDITS_HARD_CAP = original;
-          }
+          });
         },
       );
 

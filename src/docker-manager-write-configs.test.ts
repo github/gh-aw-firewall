@@ -3,6 +3,7 @@ import { WrapperConfig } from './types';
 import * as fs from 'fs';
 import * as path from 'path';
 
+import { withEnv } from './services/service-test-setup.test-utils';
 import { useTempDir } from './test-helpers/docker-test-fixtures.test-utils';
 let mockMcpLogsDir: string | undefined;
 
@@ -186,12 +187,8 @@ describe('docker-manager writeConfigs', () => {
     it('should pre-create chroot home subdirectories with correct ownership', async () => {
       const fakeHome = path.join(getDir(), 'fakehome');
       fs.mkdirSync(fakeHome, { recursive: true });
-      const originalHome = process.env.HOME;
-      const originalSudoUser = process.env.SUDO_USER;
-      process.env.HOME = fakeHome;
-      delete process.env.SUDO_USER;
 
-      try {
+      await withEnv({ HOME: fakeHome, SUDO_USER: undefined }, async () => {
         const config = createWriteConfig();
         await writeConfigsAllowingFailure(config);
 
@@ -205,45 +202,19 @@ describe('docker-manager writeConfigs', () => {
         }
         expect(fs.existsSync(path.join(fakeHome, '.local/state'))).toBe(false);
         expect(fs.existsSync(path.join(fakeHome, '.gemini'))).toBe(false);
-      } finally {
-        if (originalHome !== undefined) {
-          process.env.HOME = originalHome;
-        } else {
-          delete process.env.HOME;
-        }
-        if (originalSudoUser !== undefined) {
-          process.env.SUDO_USER = originalSudoUser;
-        } else {
-          delete process.env.SUDO_USER;
-        }
-      }
+      });
     });
 
     it('should pre-create ~/.gemini when geminiApiKey is configured', async () => {
       const fakeHome = path.join(getDir(), 'fakehome-gemini');
       fs.mkdirSync(fakeHome, { recursive: true });
-      const originalHome = process.env.HOME;
-      const originalSudoUser = process.env.SUDO_USER;
-      process.env.HOME = fakeHome;
-      delete process.env.SUDO_USER;
 
-      try {
+      await withEnv({ HOME: fakeHome, SUDO_USER: undefined }, async () => {
         const config = createWriteConfig({ geminiApiKey: 'AIza-test-key' });
         await writeConfigsAllowingFailure(config);
 
         expect(fs.existsSync(path.join(fakeHome, '.gemini'))).toBe(true);
-      } finally {
-        if (originalHome !== undefined) {
-          process.env.HOME = originalHome;
-        } else {
-          delete process.env.HOME;
-        }
-        if (originalSudoUser !== undefined) {
-          process.env.SUDO_USER = originalSudoUser;
-        } else {
-          delete process.env.SUDO_USER;
-        }
-      }
+      });
     });
   });
 });
