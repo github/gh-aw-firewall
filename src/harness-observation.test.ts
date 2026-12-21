@@ -106,7 +106,7 @@ describe('actual-environment harness observations', () => {
   it.each([
     'bash -c copilot', 'env FOO=bar copilot', 'cd /other && copilot', 'copilot | tee x',
     'copilot; codex', '"copilot" --help', '$ENGINE --help', 'echo copilot', 'copilot\ncodex',
-    'copilot $(echo x)', 'COPILOT_MODEL=x copilot',
+    'copilot $(echo x)', 'COPILOT_MODEL=x copilot', '"/work/my tools/bin/copilot" --help',
   ])('does not infer an opaque selected executable: %s', command => {
     expect(selectHarness(command)).toBeUndefined();
   });
@@ -122,6 +122,12 @@ describe('actual-environment harness observations', () => {
     })).toEqual({
       ...context, name, binary, resolvedBinary: `/tools/${binary}`, status: 'observed', version,
     });
+  });
+  it('retains spaces in the PATH-resolved executable through observation validation', () => {
+    const resolvedBinary = '/work/my tools/bin/copilot';
+    const observed = parseProbe(context, { exitCode: 0, stdout: `${resolvedBinary}\n1.2.3\n` });
+    expect(observed).toEqual({ ...context, resolvedBinary, status: 'observed', version: '1.2.3' });
+    expect(validateObservation(observed, context)).toEqual(observed);
   });
   it.each([
     [{ stdout: '', exitCode: 127 }, 'binary_missing'],

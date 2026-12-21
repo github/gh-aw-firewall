@@ -3,6 +3,7 @@
 const MAX_PROBE_BYTES = 4096;
 const VERSION = '(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?';
 const EXECUTABLE = /^(?:\/|\.\/)?[A-Za-z0-9_.+/-]{1,256}$/;
+const RESOLVED_EXECUTABLE = /^(?:\/|\.\/)?[A-Za-z0-9_.+/ -]{1,256}$/;
 const HARNESS_NAMES = { copilot: 'copilot-cli', claude: 'claude-code', codex: 'codex-cli' };
 const REASONS = new Set([
   'selection_unavailable', 'runtime_probe_unsupported', 'probe_pending',
@@ -46,7 +47,7 @@ function parseProbe(context, result) {
   if (result.exitCode !== 0) return unavailable(context, result.exitCode === 127 ? 'binary_missing' : 'probe_failed');
   const lines = (result.stdout || '').trim().split(/\r?\n/);
   const binary = lines.shift();
-  if (!binary || !EXECUTABLE.test(binary) ||
+  if (!binary || !RESOLVED_EXECUTABLE.test(binary) ||
       binary.split('/').pop() !== context.binary?.split('/').pop() ||
       (context.binary?.includes('/') && binary !== context.binary)) {
     return unavailable(context, 'probe_output_invalid');
@@ -78,7 +79,7 @@ function validateObservation(value, context) {
   if (value.status === 'unavailable' && REASONS.has(value.reason)) return unavailable(context, value.reason);
   if (!context.name || value.status !== 'observed' || typeof value.version !== 'string' ||
       !new RegExp(`^${VERSION}$`).test(value.version) || /\s/.test(value.version) || value.version.length > 128 ||
-      typeof value.resolvedBinary !== 'string' || !EXECUTABLE.test(value.resolvedBinary) ||
+      typeof value.resolvedBinary !== 'string' || !RESOLVED_EXECUTABLE.test(value.resolvedBinary) ||
       value.resolvedBinary.split('/').pop() !== context.binary?.split('/').pop() ||
       (context.binary?.includes('/') && value.resolvedBinary !== context.binary)) {
     return unavailable(context, 'observation_invalid');
