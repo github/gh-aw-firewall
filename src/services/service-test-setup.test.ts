@@ -17,6 +17,16 @@ describe('withEnv', () => {
     expect(process.env).toEqual({ EXISTING: '' });
   });
 
+  it('restores deleted and added keys between consecutive scopes', () => {
+    withEnv({ EXISTING: undefined, ADDED: 'first' }, () => {
+      expect(process.env).toEqual({ ADDED: 'first' });
+    });
+    withEnv({ ADDED: undefined }, () => {
+      expect(process.env).toEqual({ EXISTING: '' });
+    });
+    expect(process.env).toEqual({ EXISTING: '' });
+  });
+
   it('returns synchronous results without delaying restoration', () => {
     expect(withEnv({ EXISTING: 'temporary' }, () => process.env.EXISTING)).toBe('temporary');
     expect(process.env.EXISTING).toBe('');
