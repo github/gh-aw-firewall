@@ -2005,7 +2005,7 @@ cannot be priced using provider overlays, runtime metadata, or the pricing
 catalogs:
 
 1. **If `defaultAiCreditsPricing` is configured**: the fallback rates are used
-   and the request proceeds normally.
+   without a missing-pricing warning or a `central_feed_pricing_fallback` log.
 
 2. **Otherwise, for a concrete named model**: use the per-component median
    of applicable priced members of its declared canonical family on the same
@@ -2023,6 +2023,10 @@ catalogs:
    Budgets can still undercount this residual usage. Configure an explicit
    tariff or `apiProxy.defaultAiCreditsPricing` to cover it. Missing pricing
    does not make an explicitly requested model ineligible.
+
+For genuinely missing or incorrect catalogue pricing, follow the
+[pricing issue form guidance](model-catalogue-publication.md#reporting-missing-or-incorrect-pricing)
+and include the exact model ID and serving provider.
 
 Each donor is counted once by canonical identity, using the existing source
 precedence (operator, configured catalogue, fresh provider metadata, applicable

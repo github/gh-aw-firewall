@@ -48,7 +48,7 @@ function createAiCreditsAccounting({
           (cacheWriteTokens > 0 && missing('cacheWrite'))) return null;
     }
     if (!options.quiet && options.catalogue &&
-        !['operator', 'shared_catalog', 'provider', 'central_feed', 'endpoint_policy'].includes(pricingResolution.source)) {
+        ['curated', 'models.dev'].includes(pricingResolution.source)) {
       logRequest('info', 'central_feed_pricing_fallback', {
         provider, model: sanitizeForLog(model), revision: options.catalogue.revision,
         reason: 'no_fresh_supported_scoped_tariff', fallback_source: pricingResolution.source,
