@@ -7,6 +7,14 @@ const read = (relative: string) => fs.readFileSync(path.join(repoRoot, relative)
 
 describe('shared diagnosis-maintenance contract', () => {
   const shared = read('.github/workflows/shared/diagnosis-maintenance.md');
+  const workflows = fs.readdirSync(path.join(repoRoot, '.github/workflows'))
+    .filter(file => file.endsWith('.md'));
+  const importers = workflows.filter(file => {
+    const frontmatter = read(`.github/workflows/${file}`).match(/^---\r?\n([\s\S]*?)^---\s*$/m);
+    if (!frontmatter) return false;
+    const config = yaml.load(frontmatter[1]) as { imports?: string[] };
+    return config?.imports?.includes('shared/diagnosis-maintenance.md');
+  }).map(file => file.slice(0, -3));
 
   it('documents the common proposal primitives', () => {
     for (const fragment of [
@@ -29,14 +37,9 @@ describe('shared diagnosis-maintenance contract', () => {
   });
 
   it('is imported by every maintenance boundary', () => {
-    for (const workflow of [
-      '.github/workflows/self-hosted-runner-doctor-updater.md',
-      '.github/workflows/auth-doctor-updater.md',
-      '.github/workflows/runtime-enclave-doctor-updater.md',
-      '.github/workflows/network-doctor-updater.md',
-      '.github/workflows/ci-integration-doctor-updater.md',
-    ]) {
-      expect(read(workflow)).toContain('- shared/diagnosis-maintenance.md');
+    expect(importers.length).toBeGreaterThan(0);
+    for (const file of workflows.filter(file => file.endsWith('-doctor-updater.md'))) {
+      expect(importers).toContain(file.slice(0, -3));
     }
   });
 
@@ -73,10 +76,8 @@ describe('shared diagnosis-maintenance contract', () => {
     expect(shared).toContain('the receipt must include `deferredAttemptedAt`, a fresh');
     expect(shared).toContain('for every actual deferred attempt');
     expect(shared).toContain('never copy it\nfrom an earlier receipt');
-    for (const workflow of [
-      'auth', 'ci-integration', 'network', 'runtime-enclave', 'self-hosted-runner',
-    ]) {
-      const lock = read(`.github/workflows/${workflow}-doctor-updater.lock.yml`);
+    for (const workflow of importers) {
+      const lock = read(`.github/workflows/${workflow}.lock.yml`);
       expect(lock).toContain('{{#runtime-import .github/workflows/shared/diagnosis-maintenance.md}}');
     }
     expect(shared).toContain('latest such attempt to rotate the deferred queue');
@@ -599,14 +600,7 @@ describe('shared diagnosis-maintenance contract', () => {
   });
 
   it('keeps the maintenance lock files compiled from their sources', () => {
-    for (const workflow of [
-      'self-hosted-runner-doctor',
-      'self-hosted-runner-doctor-updater',
-      'auth-doctor-updater',
-      'runtime-enclave-doctor-updater',
-      'network-doctor-updater',
-      'ci-integration-doctor-updater',
-    ]) {
+    for (const workflow of ['self-hosted-runner-doctor', ...importers]) {
       const lock = read(`.github/workflows/${workflow}.lock.yml`);
       expect(lock).toContain('DO NOT EDIT');
       expect(lock).toContain('shared/diagnosis-');
@@ -614,13 +608,7 @@ describe('shared diagnosis-maintenance contract', () => {
   });
 
   it('uses durable, isolated cache state with metadata-only quarantine reports in every updater lock', () => {
-    for (const workflow of [
-      'self-hosted-runner-doctor-updater',
-      'auth-doctor-updater',
-      'runtime-enclave-doctor-updater',
-      'network-doctor-updater',
-      'ci-integration-doctor-updater',
-    ]) {
+    for (const workflow of importers) {
       const lock = read(`.github/workflows/${workflow}.lock.yml`);
       expect(lock).toMatch(
         /key: memory-(?:none|approved|unapproved)-(?:nopolicy|[a-f0-9]{8})-\$\{\{ env\.GH_AW_WORKFLOW_ID_SANITIZED \}\}-\$\{\{ github\.run_id \}\}/
@@ -633,8 +621,9 @@ describe('shared diagnosis-maintenance contract', () => {
       expect(lock).toContain('Strip execute bits from cache-memory files');
       expect(lock).toContain('Scan cache-memory for instruction-injection content');
       expect(lock).toMatch(/Content preview suppressed for security:(?: \$f|' "\$f")/);
-      expect(lock.indexOf('name: Sanitize diagnosis receipts before cache persistence'))
-        .toBeLessThan(lock.indexOf('name: Scan cache-memory for instruction-injection content'));
+      const sanitizer = lock.indexOf('name: Sanitize diagnosis receipts before cache persistence');
+      expect(sanitizer).toBeGreaterThanOrEqual(0);
+      expect(sanitizer).toBeLessThan(lock.indexOf('name: Scan cache-memory for instruction-injection content'));
       expect(lock).toContain(
         "if: always() && steps.sanitize-diagnosis-receipts.outcome == 'success'"
       );

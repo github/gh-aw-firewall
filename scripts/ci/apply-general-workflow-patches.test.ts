@@ -212,19 +212,20 @@ describe('applyGeneralWorkflowPatches runtime auditor credential exclusions', ()
 });
 
 describe('diagnosis updater cache persistence and diagnostics', () => {
-  const workflows = [
-    'auth-doctor-updater.lock.yml',
-    'ci-integration-doctor-updater.lock.yml',
-    'network-doctor-updater.lock.yml',
-    'runtime-enclave-doctor-updater.lock.yml',
-    'self-hosted-runner-doctor-updater.lock.yml',
-  ];
+  const diagnosisImport = '            {{#runtime-import .github/workflows/shared/diagnosis-maintenance.md}}';
+  const workflows = ['auth-doctor-updater.lock.yml', 'renamed-intake.lock.yml'];
 
-  it.each(workflows)('keeps %s cache keys workflow-scoped and date-independent', workflow => {
+  it.each([
+    ...workflows,
+    'code-health-architecture.lock.yml',
+    'code-health-contracts.lock.yml',
+  ])('keeps %s cache keys workflow-scoped and date-independent', workflow => {
+    const diagnosis = workflows.includes(workflow);
     const compiled = [
       'jobs:',
       '  agent:',
       '    steps:',
+      ...(diagnosis ? ['      - run: |', diagnosisImport] : []),
       '      - name: Create cache-memory directory',
       '        run: bash "${RUNNER_TEMP}/gh-aw/actions/create_cache_memory_dir.sh"',
       '      - name: Compute cache-memory TTL date key',
@@ -251,6 +252,7 @@ describe('diagnosis updater cache persistence and diagnostics', () => {
     const first = applyGeneralWorkflowPatches(compiled, path);
 
     expect(first.content).not.toContain('CACHE_MEMORY_DATE');
+    expect(first.content.includes('Sanitize diagnosis receipts before cache persistence')).toBe(diagnosis);
     expect(first.content).not.toContain('Compute cache-memory TTL date key');
     expect(first.content.match(/memory-none-nopolicy-\$\{\{ env\.GH_AW_WORKFLOW_ID_SANITIZED \}\}-\$\{\{ github\.run_id \}\}/g))
       .toHaveLength(workflow === 'auth-doctor-updater.lock.yml' ? 3 : 2);
@@ -263,7 +265,7 @@ describe('diagnosis updater cache persistence and diagnostics', () => {
   });
 
   it.each(workflows)('does not expose persistent cache-memory to %s as an explicit agent context directory', workflow => {
-    const compiled = 'run: copilot --add-dir /tmp/gh-aw/cache-memory/ --allow-all-paths';
+    const compiled = `${diagnosisImport}\nrun: copilot --add-dir /tmp/gh-aw/cache-memory/ --allow-all-paths`;
     const { content, log } = applyGeneralWorkflowPatches(
       compiled,
       `/tmp/workflows/${workflow}`,

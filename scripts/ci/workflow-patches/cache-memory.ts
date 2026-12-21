@@ -26,15 +26,9 @@ function buildHardenedScanInjectionStep(indent: string): string {
     .replace(grepCommand, 'grep -liZE "$INJECTION_PATTERN"');
 }
 
-const diagnosisMaintenanceCacheWorkflowLockFiles = new Set([
-  'auth-doctor-updater.lock.yml',
-  'ci-integration-doctor-updater.lock.yml',
-  'network-doctor-updater.lock.yml',
-  'runtime-enclave-doctor-updater.lock.yml',
-  'self-hosted-runner-doctor-updater.lock.yml',
-]);
+const diagnosisMaintenanceImport =
+  /^[ \t]*\{\{#runtime-import \.github\/workflows\/shared\/diagnosis-maintenance\.md\}\}[ \t]*$/m;
 const dateIndependentCacheWorkflowLockFiles = new Set([
-  ...diagnosisMaintenanceCacheWorkflowLockFiles,
   // The sampler expires each reviewed path after 14 or 30 days, not at midnight.
   'code-health-architecture.lock.yml',
   'code-health-contracts.lock.yml',
@@ -121,10 +115,10 @@ function guardStepOnReceiptSanitization(content: string, stepName: string, requi
   return stepFound ? output.join('\n') : content;
 }
 
-export function restrictDiagnosisCacheContext(content: string, { workflowFile }: PatchContext): TransformResult {
+export function restrictDiagnosisCacheContext(content: string): TransformResult {
   const messages: string[] = [];
   // Diagnosis-maintenance caches retain intake checkpoints and review receipts across daily runs.
-  if (workflowFile !== undefined && diagnosisMaintenanceCacheWorkflowLockFiles.has(workflowFile)) {
+  if (diagnosisMaintenanceImport.test(content)) {
     const rewritten = content.replace(/(^|\s)--add-dir(?:\s+|=)["']?\/tmp\/gh-aw\/cache-memory\/?["']?(?=\s|$)/g, '$1');
     if (rewritten !== content) {
       content = rewritten;
@@ -136,6 +130,7 @@ export function restrictDiagnosisCacheContext(content: string, { workflowFile }:
 
 export function hardenCacheMemory(content: string, { workflowFile }: PatchContext): TransformResult {
   const messages: string[] = [];
+  const isDiagnosisMaintenance = diagnosisMaintenanceImport.test(content);
   const updateCacheSetupMatches = content.match(updateCacheSetupScriptRegex);
   if (updateCacheSetupMatches) {
     content = content.replace(updateCacheSetupScriptRegex, '$2');
@@ -182,7 +177,7 @@ export function hardenCacheMemory(content: string, { workflowFile }: PatchContex
     messages.push(`  'Scan cache-memory for instruction-injection' step already present (new version)`);
   }
 
-  if (workflowFile !== undefined && diagnosisMaintenanceCacheWorkflowLockFiles.has(workflowFile)) {
+  if (isDiagnosisMaintenance) {
     if (!content.includes(diagnosisReceiptSanitizerStepName)) {
       const scanStep = content.match(/^([ \t]+)- name: Scan cache-memory for instruction-injection content\n/m);
       const commitStep = content.match(cacheMemoryCommitStepRegex);
@@ -222,7 +217,7 @@ export function hardenCacheMemory(content: string, { workflowFile }: PatchContex
     }
   }
 
-  if (workflowFile !== undefined && dateIndependentCacheWorkflowLockFiles.has(workflowFile)) {
+  if (isDiagnosisMaintenance || (workflowFile !== undefined && dateIndependentCacheWorkflowLockFiles.has(workflowFile))) {
     const before = content;
     content = content.replace(
       /^(\s+)-\x20name:\x20Compute\x20cache-memory\x20TTL\x20date\x20key\n\1\x20\x20run:\x20echo\x20"CACHE_MEMORY_DATE=[^\n]*\n/m,

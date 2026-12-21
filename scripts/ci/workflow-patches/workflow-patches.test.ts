@@ -27,6 +27,7 @@ const copyStep =
   '          COPILOT_SRC="$(command -v copilot)"\n' +
   '          cp "$COPILOT_SRC" "${RUNNER_TEMP}/gh-aw/bin/copilot"\n' +
   '          chmod +x "${RUNNER_TEMP}/gh-aw/bin/copilot"\n';
+const diagnosisImport = '            {{#runtime-import .github/workflows/shared/diagnosis-maintenance.md}}\n';
 const cacheSteps =
   '      - name: Setup cache-memory git repository\n' +
   '        run: bash "${RUNNER_TEMP}/gh-aw/actions/setup_cache_memory_git.sh"\n' +
@@ -202,10 +203,9 @@ describe('standalone workflow patch domains', () => {
     expect(upgraded.messages).toContain(
       "  Updated 'Scan cache-memory for instruction-injection' step to new version"
     );
-    expect(restrictDiagnosisCacheContext(
-      'copilot --add-dir /tmp/gh-aw/cache-memory/ --model test',
-      context('C:\\repo\\network-doctor-updater.lock.yml'),
-    ).content).toMatch(/^copilot\s+--model test$/);
+    const command = 'copilot --add-dir /tmp/gh-aw/cache-memory/ --model test';
+    expect(restrictDiagnosisCacheContext(diagnosisImport + command).content).toMatch(/copilot\s+--model test$/);
+    expect(restrictDiagnosisCacheContext(command).content).toBe(command);
   });
 
   it('sanitizes diagnosis receipts before cache commit and fails closed on sanitizer errors', () => {
@@ -213,7 +213,7 @@ describe('standalone workflow patch domains', () => {
     const upload = '      - name: Upload cache-memory data as artifact\n' +
       '        if: always() && steps.redact_secrets.outcome == \'success\'\n' +
       '        uses: actions/upload-artifact@v7\n';
-    const first = hardenCacheMemory(cacheSteps + upload, workflow);
+    const first = hardenCacheMemory(diagnosisImport + cacheSteps + upload, workflow);
     const sanitizer = first.content.indexOf('- name: Sanitize diagnosis receipts before cache persistence');
     const scan = first.content.indexOf('- name: Scan cache-memory for instruction-injection content');
     const commit = first.content.indexOf('- name: Commit cache-memory changes');
@@ -227,7 +227,7 @@ describe('standalone workflow patch domains', () => {
       "if: always() && steps.redact_secrets.outcome == 'success' && steps.sanitize-diagnosis-receipts.outcome == 'success'"
     );
     expect(hardenCacheMemory(first.content, workflow).content).toBe(first.content);
-    expect(hardenCacheMemory(cacheSteps, context('/repo/example.lock.yml')).content)
+    expect(hardenCacheMemory(cacheSteps, workflow).content)
       .not.toContain('Sanitize diagnosis receipts');
   });
 
@@ -241,7 +241,7 @@ describe('standalone workflow patch domains', () => {
       '          path: /tmp/gh-aw/cache-memory\n' +
       '          restore-keys: |\n' +
       '            memory-unapproved-hash-${{ env.GH_AW_WORKFLOW_ID_SANITIZED }}-\n';
-    const input = restore + cacheSteps;
+    const input = restore + cacheSteps + '      - run: |\n' + diagnosisImport;
     {
       const workflowContext = context('/repo/auth-doctor-updater.lock.yml');
       const output = hardenCacheMemory(input, workflowContext).content;
