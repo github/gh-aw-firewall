@@ -2,7 +2,7 @@
 
 const { logRequest, sanitizeForLog } = require('../../logging');
 const pricingByModel = require('../../model-information.pricing.generated.json');
-const { getRuntimePricingFact } = require('../../runtime-model-catalog');
+const { getRuntimePricingFact, getRuntimePricingCaptureTime } = require('../../runtime-model-catalog');
 const { getCatalogueLoader } = require('../../catalogue-loader');
 const { getCentralPricingFact, getMaintainedPricingFact, getImportedPricingFact,
   getMedianPricingFact } = require('../../catalogue-pricing');
@@ -142,7 +142,9 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
         isGithubCopilotCatalogTarget(deriveCopilotApiTarget(process.env))
         ? getCentralPricingFact(provider, pricingModel, catalogue, { nativeInput: true }) : null,
       curated: () => getMaintainedPricingFact(provider, pricingModel, {
-        scope, inputTokens, time: catalogue?.time, preferredTier: capture.runtimeFact?.tier,
+        scope, inputTokens, preferredTier: capture.runtimeFact?.tier,
+        time: catalogue?.time ?? (options.runtimeCatalog
+          ? getRuntimePricingCaptureTime(options.runtimeCatalog, provider) : undefined),
       }),
       imported: () => getImportedPricingFact(provider, pricingModel),
       selector: () => {

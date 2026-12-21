@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { withEnv } from './service-test-setup.test-utils';
 import { normalizeEnclavesConfig } from '../parsers/enclave-parser';
 import { parseImageTag } from '../image-tag';
 import type { WrapperConfig } from '../types';
@@ -62,16 +63,6 @@ const githubGatewayEnv = {
   AWF_ENCLAVE_MCP_GATEWAY_IDENTITY: 'primaryAgentId0123456789abcdef012345',
   AWF_ENCLAVE_GITHUB_MCP_AGENT_ID: 'enclaveAgentId0123456789abcdef012345',
 };
-
-function withGitHubGatewayEnv<T>(run: () => T): T {
-  const originalEnv = process.env;
-  process.env = { ...originalEnv, ...githubGatewayEnv };
-  try {
-    return run();
-  } finally {
-    process.env = originalEnv;
-  }
-}
 
 function githubToolsEnclaves() {
   return normalizeEnclavesConfig([{
@@ -296,7 +287,7 @@ describe('unified enclave agent executor compose assembly', () => {
   });
 
   it('configures direct shared-mcpg access only for issues-read-v1', () => {
-    withGitHubGatewayEnv(() => {
+    withEnv(githubGatewayEnv, () => {
       const enclaves = normalizeEnclavesConfig([{
         agent: {
           model: 'trusted-model',
@@ -317,7 +308,7 @@ describe('unified enclave agent executor compose assembly', () => {
   });
 
   it('configures direct shared-mcpg access for the tools.github shape', () => {
-    withGitHubGatewayEnv(() => {
+    withEnv(githubGatewayEnv, () => {
       const result = build({ enclaves: githubToolsEnclaves() });
       const serverVolumes = result.service.volumes as string[];
       expect(serverVolumes.join('\n')).not.toContain('github-agent-id');
@@ -417,9 +408,7 @@ describe('dedicated enclave agent API proxy', () => {
   });
 
   it('does not inherit primary trusted-service routes or supplemental secrets', () => {
-    const originalSecret = process.env.CORPORATE_SECRET;
-    process.env.CORPORATE_SECRET = 'enclave-must-not-inherit-this';
-    try {
+    withEnv({ CORPORATE_SECRET: 'enclave-must-not-inherit-this' }, () => {
       const proxy = build({
         anthropicTrustedService: {
           endpoint: 'https://service.example.com/corporate',
@@ -432,10 +421,7 @@ describe('dedicated enclave agent API proxy', () => {
       expect(environment.ANTHROPIC_API_TARGET).toBeUndefined();
       expect(environment.CORPORATE_SECRET).toBeUndefined();
       expect(JSON.stringify(proxy)).not.toContain('enclave-must-not-inherit-this');
-    } finally {
-      if (originalSecret === undefined) delete process.env.CORPORATE_SECRET;
-      else process.env.CORPORATE_SECRET = originalSecret;
-    }
+    });
   });
 
   it('writes telemetry only to the enclave-private log root', () => {
@@ -520,7 +506,7 @@ describe('unified enclave compose topology', () => {
   });
 
   it('never exposes the tools.github shape gateway route, identity, or policy to the primary agent', () => {
-    withGitHubGatewayEnv(() => {
+    withEnv(githubGatewayEnv, () => {
       const compose = generateDockerCompose(
         composeConfig({ enclaves: githubToolsEnclaves() }),
         networkConfig,
@@ -572,7 +558,7 @@ describe('unified enclave compose topology', () => {
   });
 
   it('does not add a dedicated GitHub bridge service for the opted-in profile', () => {
-    withGitHubGatewayEnv(() => {
+    withEnv(githubGatewayEnv, () => {
       const enclaves = normalizeEnclavesConfig([{
         agent: {
           model: 'trusted-model',

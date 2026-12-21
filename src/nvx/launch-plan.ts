@@ -1,3 +1,4 @@
+import { availableParallelism } from 'os';
 import * as path from 'path';
 import {
   createMicrovmNetworkPlan,
@@ -30,6 +31,12 @@ import {
 } from './run-layout';
 
 const NVX_HOST_PIDS_MAX = 256;
+
+export function getNvxVcpuCount(): number {
+  // The pinned NVX sandbox accepts only 1, 2, 4 or 8 boot processors.
+  const available = availableParallelism();
+  return [8, 4, 2].find(count => count <= available) ?? 1;
+}
 
 export interface NvxPhase3dLaunchPlan {
   readonly layout: NvxRunLayout;
@@ -102,9 +109,10 @@ export function buildNvxPhase3dLaunchPlan(options: {
   ) {
     throw new Error('NVX launch plan network allocation is not bound to the run identity');
   }
+  const vcpuCount = getNvxVcpuCount();
   const cgroupLimits = computeNvxCgroupLimits({
     guestMemoryMib: options.execution.memoryMib ?? 512,
-    vcpuCount: 1,
+    vcpuCount,
     hostPidsMax: NVX_HOST_PIDS_MAX,
   });
   const outcomePath = path.join(layout.runDirectory, 'outcome.json');
@@ -121,7 +129,7 @@ export function buildNvxPhase3dLaunchPlan(options: {
         (endpoint) => `${endpoint.ip}/32:tcp:${endpoint.port}`,
       ),
     },
-  });
+  }, vcpuCount);
   return {
     layout,
     identity: options.identity,
@@ -159,9 +167,11 @@ export function buildNvxPhase3dLaunchPlan(options: {
 
 export function buildSupervisedNvxArguments(
   request: NvxOneShotExecutionRequest,
+  vcpuCount = getNvxVcpuCount(),
 ): readonly string[] {
   return [
     ...buildNvxOneShotArguments(request),
+    '--processors', String(vcpuCount),
     '--json-status-fd', '8',
     '--block-fd', '9',
   ];

@@ -2,6 +2,7 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { withEnv } from '../services/service-test-setup.test-utils';
 import { useTempDir } from '../test-helpers/docker-test-fixtures.test-utils';
 
 jest.mock('fs', () => ({ ...jest.requireActual('fs'), chownSync: jest.fn() }));
@@ -27,6 +28,9 @@ const {
 /* eslint-enable @typescript-eslint/no-require-imports */
 
 const BASE_ENV = {
+  ...Object.fromEntries(Object.keys(process.env)
+    .filter(key => key.startsWith('AWF_ENCLAVE_'))
+    .map(key => [key, undefined])),
   AWF_ENCLAVE_PRIMARY_BACKEND: 'gvisor',
   AWF_ENCLAVE_AGENT_BACKEND: 'gvisor',
   AWF_ENCLAVE_AGENT_ENGINE: 'copilot',
@@ -48,23 +52,6 @@ const DYNAMIC_ENV = {
   AWF_ENCLAVE_SEED_MAP_ENABLED: 'false',
   AWF_ENCLAVE_RUN_ID: 'f'.repeat(32),
 };
-
-function withEnv(values: Record<string, string | undefined>, run: () => void): void {
-  const saved = { ...process.env };
-  for (const key of Object.keys(process.env)) {
-    if (key.startsWith('AWF_ENCLAVE_')) delete process.env[key];
-  }
-  for (const [key, value] of Object.entries(values)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
-  try {
-    run();
-  } finally {
-    for (const key of Object.keys(process.env)) delete process.env[key];
-    Object.assign(process.env, saved);
-  }
-}
 
 const serverStub = { primaryBackend: 'gvisor', auditDir: '/var/log/awf-enclave' };
 

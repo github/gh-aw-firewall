@@ -418,9 +418,10 @@ exactly four serialized samples on `ubuntu-24.04`: one NVX and one Cloud
 Hypervisor sample for each of `build-test` and `copilot-inference`. All four use
 the `sequential/cold/default` lane, gh-aw v0.91.9, AWF v0.28.54, the same source
 commit, workspace-only exposure, deny-by-default networking, API proxy and the
-same one-guest-vCPU/two-host-CPU-quota, 4096-MiB, 256-PID and 2048-MiB scratch
-profile. The Copilot lane pins Copilot CLI 1.0.95 and the prompt workload is
-versioned independently from the source commit.
+same four-guest-vCPU/five-host-CPU-quota, 4096-MiB, 256-PID and 2048-MiB scratch
+profile. Each runner must select four NVX vCPUs or its sample fails rather than
+compare mismatched CPU allocations. The Copilot lane pins Copilot CLI 1.0.95 and
+the prompt workload is versioned independently from the source commit.
 
 Plan for approximately **40 runner-minutes** plus artifact setup time. Each
 matrix job uploads its immutable manifest, adapter input, lifecycle evidence,

@@ -1,4 +1,6 @@
 import { buildConfigSections } from './config-sections';
+import { generateAllowedIpSection, generatePortAclsAndRules } from './port-acl-sections';
+import { generateSslSections } from './ssl-config-sections';
 
 // Minimal valid domainsByProto and patternsByProto structures
 const emptyDomainsByProto = { http: [], https: [], both: [] };
@@ -40,6 +42,45 @@ function canReachFallbackResolver(options: {
   }
   return false;
 }
+
+describe('Squid policy sections', () => {
+  it('separates TLS hostnames from raw IPs and excludes HTTP-only entries from SNI', () => {
+    const domainsByProto = {
+      both: ['example.org', '192.0.2.1'],
+      https: ['192.0.2.2', 'secure.example.net'],
+      http: ['192.0.2.3', 'plain.example.net'],
+    };
+    const { sslBumpSection } = generateSslSections({
+      port: 3128,
+      domainsByProto,
+      patternsByProto: emptyPatternsByProto,
+    });
+    expect(sslBumpSection.split('\n').filter(line => line.startsWith('acl tls_sni_guard_allowed'))).toEqual([
+      'acl tls_sni_guard_allowed ssl::server_name --client-requested .example.org',
+      'acl tls_sni_guard_allowed ssl::server_name --client-requested .secure.example.net',
+      'acl tls_sni_guard_allowed_ip dst -n 192.0.2.1',
+      'acl tls_sni_guard_allowed_ip dst -n 192.0.2.2',
+    ]);
+    const allowedIps = generateAllowedIpSection(domainsByProto.both);
+    expect(allowedIps).toContain('acl allow_ip_192_0_2_1 dst -n 192.0.2.1\nhttp_access allow allow_ip_192_0_2_1\n');
+    expect(allowedIps).not.toContain('example.org');
+  });
+
+  it('places OTLP guards before exceptions and the final CONNECT denials', () => {
+    const rules = generatePortAclsAndRules(
+      false, undefined, undefined,
+      [{ hostname: 'otel.example.com', port: 4318, protocol: 'https' }],
+      undefined, 'http_access allow CONNECT collector', 'http_access deny CONNECT blocked',
+    );
+    expect(rules.split('\n').filter(line => line.startsWith('http_access'))).toEqual([
+      'http_access deny !Safe_ports',
+      'http_access deny CONNECT blocked',
+      'http_access allow CONNECT collector',
+      'http_access deny CONNECT otlp_https_connect_ports',
+      'http_access deny CONNECT !SSL_ports',
+    ]);
+  });
+});
 
 describe('buildConfigSections', () => {
   describe('portConfig', () => {

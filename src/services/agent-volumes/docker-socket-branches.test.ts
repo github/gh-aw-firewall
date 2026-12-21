@@ -7,6 +7,7 @@
  */
 
 import { buildDockerSocketMount } from './docker-socket';
+import { withEnv } from '../service-test-setup.test-utils';
 import { makeAgentVolumeConfig } from './agent-volumes.test-utils';
 
 jest.mock('../../logger', () =>
@@ -24,19 +25,11 @@ describe('buildDockerSocketMount – non-Unix docker host branch', () => {
   });
 
   it('returns default socket mounts when DOCKER_HOST env is tcp:// scheme (non-unix)', () => {
-    const original = process.env.DOCKER_HOST;
-    try {
-      process.env.DOCKER_HOST = 'tcp://docker-host:2375';
+    withEnv({ DOCKER_HOST: 'tcp://docker-host:2375' }, () => {
       const config = makeAgentVolumeConfig({ enableDind: true });
       const mounts = buildDockerSocketMount(config);
 
       expect(mounts).toContain('/var/run/docker.sock:/host/var/run/docker.sock:rw');
-    } finally {
-      if (original === undefined) {
-        delete process.env.DOCKER_HOST;
-      } else {
-        process.env.DOCKER_HOST = original;
-      }
-    }
+    });
   });
 });

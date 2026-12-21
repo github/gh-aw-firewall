@@ -34,6 +34,9 @@
     { "kind": "code", "ref": "src/host-iptables-rules.ts", "title": "setupHostIptables() DNS allowlist for --dns-servers" },
     { "kind": "code", "ref": "containers/agent/setup-iptables.sh", "title": "AWF_DNS_SERVERS handling" },
     { "kind": "test", "ref": "src/host-iptables-shared.test.ts", "title": "addDnsRules() rule pairing and rollback" },
+    { "kind": "test", "ref": "scripts/ci/setup-iptables-phase-functions.test.ts", "title": "Behavioral DNS allowlist: default and AWF_DNS_SERVERS exemptions, DoH mode, trusted-only filter ACCEPTs and trailing default-deny drops" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/12830", "title": "test(iptables): verify DNS allowlist rules behaviorally" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/13018", "title": "test(iptables): assert default-deny drops follow every filter ACCEPT" },
     { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/8171" },
     { "kind": "code", "ref": "src/squid/config-sections.ts" },
     { "kind": "test", "ref": "src/squid/config-sections.test.ts" }

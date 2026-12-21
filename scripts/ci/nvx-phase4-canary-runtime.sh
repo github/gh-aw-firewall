@@ -71,6 +71,13 @@ test "$(uname -s)" = Linux
 test "$(uname -m)" = x86_64
 test -c /dev/kvm
 test -f dist/cli.js
+# Matrix jobs use separate runners, so every sample must use the same size.
+guest_cpus=4
+detected_guest_cpus=$(sudo node -p 'require("./dist/nvx/launch-plan").getNvxVcpuCount()')
+if [ "$detected_guest_cpus" != "$guest_cpus" ]; then
+  echo "canary requires $guest_cpus guest vCPUs; NVX would select $detected_guest_cpus" >&2
+  exit 1
+fi
 sudo sync
 sudo sh -c 'echo 3 > /proc/sys/vm/drop_caches'
 
@@ -153,7 +160,7 @@ else
     --cloud-hypervisor-artifact-manifest "$GH_AW_CLOUD_HYPERVISOR_ARTIFACT_MANIFEST"
     --cloud-hypervisor-artifact-manifest-bundle "$GH_AW_CLOUD_HYPERVISOR_ARTIFACT_MANIFEST_BUNDLE"
     --cloud-hypervisor-artifact-release-tag v0.28.54
-    --cloud-hypervisor-vcpus 1
+    --cloud-hypervisor-vcpus "$guest_cpus"
     --cloud-hypervisor-memory-mib 4096
   )
 fi
@@ -593,11 +600,12 @@ resource_limits=false
 # Both launchers add 256 MiB of host-runtime headroom to the matched 4 GiB
 # guest limit.
 expected_memory_max=4563402752
+expected_cpu_quota=$(((guest_cpus + 1) * 100000))
 if [ -n "$observed_cgroup" ] && [ "$observed_pids_max" = 256 ]; then
   read -r cpu_quota cpu_period <<<"$observed_cpu_max"
   if [ "$observed_memory_max" = "$expected_memory_max" ] &&
      [ "$cpu_period" = 100000 ] &&
-     [ "$cpu_quota" = 200000 ]; then
+     [ "$cpu_quota" = "$expected_cpu_quota" ]; then
     resource_limits=true
   fi
 fi

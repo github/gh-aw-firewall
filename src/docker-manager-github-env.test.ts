@@ -6,7 +6,7 @@ import {
 } from './github-env';
 import * as fs from 'fs';
 import * as path from 'path';
-import * as os from 'os';
+import { withEnv } from './services/service-test-setup.test-utils';
 import { useTempDir } from './test-helpers/docker-test-fixtures.test-utils';
 
 describe('docker-manager GitHub env utilities', () => {
@@ -14,122 +14,51 @@ describe('docker-manager GitHub env utilities', () => {
     const { getDir } = useTempDir('awf-github-path-', null);
 
     it('should return empty array when GITHUB_PATH is not set', () => {
-      const originalGithubPath = process.env.GITHUB_PATH;
-      delete process.env.GITHUB_PATH;
-
-      try {
-        const result = readGitHubPathEntries();
-        expect(result).toEqual([]);
-      } finally {
-        if (originalGithubPath !== undefined) {
-          process.env.GITHUB_PATH = originalGithubPath;
-        }
-      }
+      expect(withEnv({ GITHUB_PATH: undefined }, readGitHubPathEntries)).toEqual([]);
     });
 
     it('should return empty array when GITHUB_PATH file does not exist', () => {
-      const originalGithubPath = process.env.GITHUB_PATH;
-      process.env.GITHUB_PATH = '/nonexistent/path/to/github_path_file';
-
-      try {
-        const result = readGitHubPathEntries();
-        expect(result).toEqual([]);
-      } finally {
-        if (originalGithubPath !== undefined) {
-          process.env.GITHUB_PATH = originalGithubPath;
-        } else {
-          delete process.env.GITHUB_PATH;
-        }
-      }
+      const result = withEnv({ GITHUB_PATH: '/nonexistent/path/to/github_path_file' }, readGitHubPathEntries);
+      expect(result).toEqual([]);
     });
 
     it('should read path entries from GITHUB_PATH file', () => {
       const pathFile = path.join(getDir(), 'add_path');
       fs.writeFileSync(pathFile, '/opt/hostedtoolcache/Ruby/3.3.10/x64/bin\n/opt/hostedtoolcache/Python/3.12.0/x64/bin\n');
 
-      const originalGithubPath = process.env.GITHUB_PATH;
-      process.env.GITHUB_PATH = pathFile;
-
-      try {
-        const result = readGitHubPathEntries();
-        expect(result).toEqual([
-          '/opt/hostedtoolcache/Ruby/3.3.10/x64/bin',
-          '/opt/hostedtoolcache/Python/3.12.0/x64/bin',
-        ]);
-      } finally {
-        if (originalGithubPath !== undefined) {
-          process.env.GITHUB_PATH = originalGithubPath;
-        } else {
-          delete process.env.GITHUB_PATH;
-        }
-      }
+      const result = withEnv({ GITHUB_PATH: pathFile }, readGitHubPathEntries);
+      expect(result).toEqual([
+        '/opt/hostedtoolcache/Ruby/3.3.10/x64/bin',
+        '/opt/hostedtoolcache/Python/3.12.0/x64/bin',
+      ]);
     });
 
     it('should handle empty lines and whitespace in GITHUB_PATH file', () => {
       const pathFile = path.join(getDir(), 'add_path');
       fs.writeFileSync(pathFile, '  /opt/hostedtoolcache/Ruby/3.3.10/x64/bin  \n\n  \n/opt/dart-sdk/bin\n');
 
-      const originalGithubPath = process.env.GITHUB_PATH;
-      process.env.GITHUB_PATH = pathFile;
-
-      try {
-        const result = readGitHubPathEntries();
-        expect(result).toEqual([
-          '/opt/hostedtoolcache/Ruby/3.3.10/x64/bin',
-          '/opt/dart-sdk/bin',
-        ]);
-      } finally {
-        if (originalGithubPath !== undefined) {
-          process.env.GITHUB_PATH = originalGithubPath;
-        } else {
-          delete process.env.GITHUB_PATH;
-        }
-      }
+      const result = withEnv({ GITHUB_PATH: pathFile }, readGitHubPathEntries);
+      expect(result).toEqual([
+        '/opt/hostedtoolcache/Ruby/3.3.10/x64/bin',
+        '/opt/dart-sdk/bin',
+      ]);
     });
 
     it('should handle empty GITHUB_PATH file', () => {
       const pathFile = path.join(getDir(), 'add_path');
       fs.writeFileSync(pathFile, '');
 
-      const originalGithubPath = process.env.GITHUB_PATH;
-      process.env.GITHUB_PATH = pathFile;
-
-      try {
-        const result = readGitHubPathEntries();
-        expect(result).toEqual([]);
-      } finally {
-        if (originalGithubPath !== undefined) {
-          process.env.GITHUB_PATH = originalGithubPath;
-        } else {
-          delete process.env.GITHUB_PATH;
-        }
-      }
+      expect(withEnv({ GITHUB_PATH: pathFile }, readGitHubPathEntries)).toEqual([]);
     });
   });
 
   describe('parseGitHubEnvFile (via readGitHubEnvEntries)', () => {
-    let tmpDir: string;
-    let originalGithubEnv: string | undefined;
-
-    beforeEach(() => {
-      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-parse-env-'));
-      originalGithubEnv = process.env.GITHUB_ENV;
-    });
-
-    afterEach(() => {
-      if (originalGithubEnv !== undefined) {
-        process.env.GITHUB_ENV = originalGithubEnv;
-      } else {
-        delete process.env.GITHUB_ENV;
-      }
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    });
+    const { getDir } = useTempDir('awf-parse-env-', null);
 
     function parseViaPublicApi(content: string): Record<string, string> {
-      const envFile = path.join(tmpDir, 'env');
+      const envFile = path.join(getDir(), 'env');
       fs.writeFileSync(envFile, content);
-      process.env.GITHUB_ENV = envFile;
-      return readGitHubEnvEntries();
+      return withEnv({ GITHUB_ENV: envFile }, readGitHubEnvEntries);
     }
 
     it('should parse simple KEY=VALUE entries', () => {
@@ -189,45 +118,20 @@ describe('docker-manager GitHub env utilities', () => {
     const { getDir } = useTempDir('awf-github-env-', null);
 
     it('should return empty object when GITHUB_ENV is not set', () => {
-      const original = process.env.GITHUB_ENV;
-      delete process.env.GITHUB_ENV;
-
-      try {
-        const result = readGitHubEnvEntries();
-        expect(result).toEqual({});
-      } finally {
-        if (original !== undefined) process.env.GITHUB_ENV = original;
-        else delete process.env.GITHUB_ENV;
-      }
+      expect(withEnv({ GITHUB_ENV: undefined }, readGitHubEnvEntries)).toEqual({});
     });
 
     it('should read entries from GITHUB_ENV file', () => {
-      const original = process.env.GITHUB_ENV;
       const envFile = path.join(getDir(), 'github_env');
       fs.writeFileSync(envFile, 'GOROOT=/usr/local/go\nCARGO_HOME=/home/.cargo\n');
-      process.env.GITHUB_ENV = envFile;
 
-      try {
-        const result = readGitHubEnvEntries();
-        expect(result.GOROOT).toBe('/usr/local/go');
-        expect(result.CARGO_HOME).toBe('/home/.cargo');
-      } finally {
-        if (original !== undefined) process.env.GITHUB_ENV = original;
-        else delete process.env.GITHUB_ENV;
-      }
+      const result = withEnv({ GITHUB_ENV: envFile }, readGitHubEnvEntries);
+      expect(result.GOROOT).toBe('/usr/local/go');
+      expect(result.CARGO_HOME).toBe('/home/.cargo');
     });
 
     it('should return empty object when file does not exist', () => {
-      const original = process.env.GITHUB_ENV;
-      process.env.GITHUB_ENV = '/nonexistent/path/github_env';
-
-      try {
-        const result = readGitHubEnvEntries();
-        expect(result).toEqual({});
-      } finally {
-        if (original !== undefined) process.env.GITHUB_ENV = original;
-        else delete process.env.GITHUB_ENV;
-      }
+      expect(withEnv({ GITHUB_ENV: '/nonexistent/path/github_env' }, readGitHubEnvEntries)).toEqual({});
     });
   });
 

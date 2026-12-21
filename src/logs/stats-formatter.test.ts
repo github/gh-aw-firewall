@@ -194,11 +194,12 @@ describe('stats-formatter', () => {
       expect(output).toMatch(/^\s*evil\.com\s+3 allowed, 2 denied$/m);
     });
 
-    it('should include time range when available', () => {
+    it('should format the time range from Unix seconds as UTC timestamps', () => {
       const stats = createSampleStats();
+      stats.timeRange = { start: 1700000000.125, end: 1700000061.5 };
       const output = formatStats(stats, 'pretty', false);
 
-      expect(output).toContain('Time Range:');
+      expect(output).toContain('Time Range: 2023-11-14T22:13:20.125Z - 2023-11-14T22:14:21.500Z');
     });
 
     it('should work with colorize enabled', () => {

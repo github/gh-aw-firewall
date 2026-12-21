@@ -1,4 +1,4 @@
-import { generateDockerCompose, WrapperConfig, baseConfig, mockNetworkConfig, useTempWorkDir } from './service-test-setup.test-utils';
+import { generateDockerCompose, WrapperConfig, baseConfig, mockNetworkConfig, useTempWorkDir, withEnv } from './service-test-setup.test-utils';
 import { mockNetworkConfigWithProxy } from './api-proxy-service.test-utils';
 import { getSafeHostGid, getSafeHostUid } from '../host-identity';
 
@@ -292,11 +292,7 @@ describe('API proxy sidecar: service configuration', () => {
       });
 
       it('should set ANTHROPIC_BASE_URL in agent for Anthropic github-oidc auth without static key', () => {
-        const originalAuthType = process.env.AWF_AUTH_TYPE;
-        const originalAuthProvider = process.env.AWF_AUTH_PROVIDER;
-        process.env.AWF_AUTH_TYPE = 'github-oidc';
-        process.env.AWF_AUTH_PROVIDER = 'anthropic';
-        try {
+        withEnv({ AWF_AUTH_TYPE: 'github-oidc', AWF_AUTH_PROVIDER: 'anthropic' }, () => {
           const configWithProxy = { ...mockConfig, enableApiProxy: true };
           const result = generateDockerCompose(configWithProxy, mockNetworkConfigWithProxy);
           const agent = result.services.agent;
@@ -304,18 +300,7 @@ describe('API proxy sidecar: service configuration', () => {
           expect(env.ANTHROPIC_BASE_URL).toBe('http://172.30.0.30:10001');
           expect(env.ANTHROPIC_AUTH_TOKEN).toBe('sk-ant-placeholder-key-for-credential-isolation');
           expect(env.CLAUDE_CODE_API_KEY_HELPER).toBe('/usr/local/bin/get-claude-key.sh');
-        } finally {
-          if (originalAuthType !== undefined) {
-            process.env.AWF_AUTH_TYPE = originalAuthType;
-          } else {
-            delete process.env.AWF_AUTH_TYPE;
-          }
-          if (originalAuthProvider !== undefined) {
-            process.env.AWF_AUTH_PROVIDER = originalAuthProvider;
-          } else {
-            delete process.env.AWF_AUTH_PROVIDER;
-          }
-        }
+        });
       });
 
       it('should set both ANTHROPIC_BASE_URL and OPENAI_BASE_URL when both keys are provided', () => {
@@ -391,16 +376,12 @@ describe('API proxy sidecar: service configuration', () => {
           openaiApiKey: 'sk-test-key',
           additionalEnv: { AWF_PROVIDER_SESSION_ID: 'run-from-config' },
         };
-        const savedEnv = process.env.AWF_PROVIDER_SESSION_ID;
-        delete process.env.AWF_PROVIDER_SESSION_ID;
-        try {
+        withEnv({ AWF_PROVIDER_SESSION_ID: undefined }, () => {
           const result = generateDockerCompose(configWithProxy, mockNetworkConfigWithProxy);
           const proxy = result.services['api-proxy'];
           const env = proxy.environment as Record<string, string>;
           expect(env.AWF_PROVIDER_SESSION_ID).toBe('run-from-config');
-        } finally {
-          if (savedEnv !== undefined) process.env.AWF_PROVIDER_SESSION_ID = savedEnv;
-        }
+        });
       });
 
       it('should prefer additionalEnv AWF_PROVIDER_SESSION_ID over process.env', () => {
@@ -410,17 +391,12 @@ describe('API proxy sidecar: service configuration', () => {
           openaiApiKey: 'sk-test-key',
           additionalEnv: { AWF_PROVIDER_SESSION_ID: 'run-from-config' },
         };
-        const savedEnv = process.env.AWF_PROVIDER_SESSION_ID;
-        process.env.AWF_PROVIDER_SESSION_ID = 'run-from-process-env';
-        try {
+        withEnv({ AWF_PROVIDER_SESSION_ID: 'run-from-process-env' }, () => {
           const result = generateDockerCompose(configWithProxy, mockNetworkConfigWithProxy);
           const proxy = result.services['api-proxy'];
           const env = proxy.environment as Record<string, string>;
           expect(env.AWF_PROVIDER_SESSION_ID).toBe('run-from-config');
-        } finally {
-          if (savedEnv !== undefined) process.env.AWF_PROVIDER_SESSION_ID = savedEnv;
-          else delete process.env.AWF_PROVIDER_SESSION_ID;
-        }
+        });
       });
 
       it('should forward AWF_API_PROXY_SHUTDOWN_TIMEOUT_MS from additionalEnv to api-proxy', () => {
