@@ -45,6 +45,7 @@ safe-outputs:
     github-token-for-extra-empty-commit: none
     fallback-as-issue: false
     allowed-files:
+      - "src/*.ts"
       - "src/**/*.ts"
       - "containers/**/*.js"
       - "containers/**/*.cjs"

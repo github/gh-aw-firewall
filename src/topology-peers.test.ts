@@ -38,6 +38,13 @@ describe('resolveTopologyPeerHosts', () => {
     ).toEqual(['awmg-cli-proxy']);
   });
 
+  it('keeps the IPv4 loopback DIFC peer unchanged', () => {
+    expect(resolveTopologyPeerHosts({
+      networkIsolation: true,
+      difcProxyHost: '127.0.0.1:18443',
+    })).toEqual(['127.0.0.1']);
+  });
+
   it('deduplicates when the DIFC host is also in topologyAttach', () => {
     expect(
       resolveTopologyPeerHosts({
