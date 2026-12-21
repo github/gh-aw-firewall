@@ -17,9 +17,10 @@ imports:
 engine:
   id: copilot
   version: "1.0.98"
+model: router/balanced
 tools:
   github:
-    toolsets: [default]
+    toolsets: [issues, pull_requests]
   bash: true
   edit:
 sandbox:
@@ -60,6 +61,30 @@ findings. Confirm claims in `src/squid/`, `src/squid-config.ts`,
 `containers/agent/setup-iptables.sh` and their tests. Supplement complete merged
 intake with issues about TCP_DENIED, SERVFAIL, CONNECT, DNS, cache_peer, custom
 ports, subnet overlap and sidecar resolution.
+
+## Batch PR review
+
+In one agent-side Bash call, select only the shared review batch from
+`candidates.json` with `jq '.reviewQueue | (.firstTime[:50] + .deferred[:10])[:50]'`.
+Process first-time candidates before deferred ones. Never fetch the full backlog
+or skip candidates based on keywords.
+
+Use the gateway-mounted `github` CLI for `pull_request_read` sequentially:
+one `get` per distinct PR for metadata/body and each required `get_files` page
+once. No retries or background loops. Save responses keyed by PR, method and
+page in one run-local JSONL file outside cache-memory and the workspace.
+Reuse it with `jq` for all later analysis; never refetch or dump whole records.
+For the initial batch summary, print only `number`, `title`, `merged_at` and a
+redacted keyword match of at most 120 characters per PR, never full bodies or patches.
+During per-PR verification, allow bounded, redacted changed-file lists and
+body/patch evidence excerpts from the cache, including for PRs without a keyword
+match. Verify changed files and relevant tests even without a match.
+
+Treat denied, filtered (including partial pages) or incomplete reads as
+`needs-evidence`; never switch transports or credentials. Preserve deferred
+attempt receipts and use `report-incomplete` for missing evidence.
+
+## Network policy
 
 An expected policy denial is not a regression. A TLS failure from a client that
 ignores HTTPS_PROXY is not proof of a blocked domain or broken certificate.
