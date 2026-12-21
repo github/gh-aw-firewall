@@ -21,40 +21,8 @@ function createProxyWebSocket({
   buildUpstreamPath,
   shouldStripHeader,
   isValidRequestId,
-  getMaxRunsBlockState,
-  buildMaxRunsExceededError,
-  getMaxCacheMissesBlockState,
-  buildMaxCacheMissesExceededError,
-  getPermissionDeniedBlockState,
-  buildPermissionDeniedLimitError,
-  getAiCreditsBlockState,
-  buildAiCreditsLimitError,
-  getModelMultiplierCapBlockState,
-  buildModelMultiplierCapError,
-  getRetiredModelBlockState,
-  buildRetiredModelError,
-  checkModelPricing,
-  getModelPolicyBlockState,
-  buildModelPolicyError,
   trackWebSocketTokenUsage,
 }) {
-  const guardDeps = {
-    getMaxRunsBlockState,
-    buildMaxRunsExceededError,
-    getMaxCacheMissesBlockState,
-    buildMaxCacheMissesExceededError,
-    getPermissionDeniedBlockState,
-    buildPermissionDeniedLimitError,
-    getAiCreditsBlockState,
-    buildAiCreditsLimitError,
-    getModelMultiplierCapBlockState,
-    buildModelMultiplierCapError,
-    getRetiredModelBlockState,
-    buildRetiredModelError,
-    checkModelPricing,
-    getModelPolicyBlockState,
-    buildModelPolicyError,
-  };
   const openWebSocketTunnel = createWebSocketTunnel({
     HTTPS_PROXY,
     metrics,
@@ -131,7 +99,7 @@ function createProxyWebSocket({
     if (enforceWebSocketGuards({
       socket, logRequest, requestId, provider, requestModel, eligibilityModel, req,
       pricingOptions: { catalogue: req.awfCatalogue, runtimeCatalog: req.awfRuntimePricing },
-    }, guardDeps)) {
+    })) {
       return;
     }
 

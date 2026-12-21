@@ -1,7 +1,7 @@
 'use strict';
 
 const { Readable, Writable } = require('stream');
-const { getCurrentGuardChecks } = require('./proxy-guards');
+const { getCurrentGuardChecks } = require('./guards/current-guard-checks');
 const {
   isDecisionEndpointRejection, parseModelEndpointBlockedFromBody, parseModelNotSupportedFromBody, parseUpstreamRejection,
 } = require('./upstream-error-classification');

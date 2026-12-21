@@ -1,6 +1,6 @@
 'use strict';
 
-const { buildCommonGuardChecks } = require('./guards/common-guard-checks');
+const { getCurrentGuardChecks } = require('./guards/current-guard-checks');
 const { evaluateModelEligibility, buildEligibilityError } = require('./model-eligibility');
 
 /** Maps numeric status codes used by guards to HTTP/1.1 reason phrases. */
@@ -19,10 +19,8 @@ const HTTP_STATUS_LINES = {
 function enforceWebSocketGuards({
   socket, logRequest, requestId, provider, requestModel = null, pricingOptions, req = {},
   eligibilityModel = requestModel ? { model: requestModel, location: 'query' } : null,
-}, guardDeps) {
-  const deps = pricingOptions ? { ...guardDeps, checkModelPricing: (model, route) =>
-    guardDeps.checkModelPricing(model, route, pricingOptions) } : guardDeps;
-  const guardChecks = buildCommonGuardChecks(deps, requestModel, provider);
+}) {
+  const guardChecks = getCurrentGuardChecks(requestModel, provider, pricingOptions);
 
   for (const guard of guardChecks) {
     if (!guard.isBlocked(guard.block)) continue;

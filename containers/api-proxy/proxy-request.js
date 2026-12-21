@@ -30,23 +30,17 @@ const { createRateLimitChecker } = require('./rate-limit');
 const { createProxyWebSocket } = require('./websocket-proxy');
 const {
   applyMaxRunsInvocation,
-  getMaxRunsBlockState,
   getMaxRunsReflectState,
   resetMaxRunsGuardForTests,
-  buildMaxRunsExceededError,
 } = require('./guards/max-runs-guard');
 const {
-  getMaxCacheMissesBlockState,
   getMaxCacheMissesReflectState,
   resetMaxCacheMissesGuardForTests,
-  buildMaxCacheMissesExceededError,
 } = require('./guards/max-cache-misses-guard');
 const {
   applyPermissionDenied,
-  getPermissionDeniedBlockState,
   getPermissionDeniedReflectState,
   resetPermissionDeniedGuardForTests,
-  buildPermissionDeniedLimitError,
 } = require('./guards/max-permission-denied-guard');
 const {
   getAndClearPendingTimeoutSteeringMessage,
@@ -54,26 +48,13 @@ const {
   resetTimeoutSteeringForTests,
 } = require('./guards/timeout-steering');
 const {
-  getModelMultiplierCapBlockState,
-  buildModelMultiplierCapError,
   resetMaxModelMultiplierGuardForTests,
 } = require('./guards/max-model-multiplier-guard');
 const {
   getAiCreditsReflectState,
-  getAiCreditsBlockState,
-  buildAiCreditsLimitError,
-  checkModelPricing,
   resetAiCreditsGuardForTests,
 } = require('./guards/ai-credits-guard');
-const {
-  getRetiredModelBlockState,
-  buildRetiredModelError,
-} = require('./guards/retired-model-guard');
-const {
-  getModelPolicyBlockState,
-  buildModelPolicyError,
-} = require('./guards/model-policy-guard');
-const { getCurrentGuardChecks } = require('./proxy-guards');
+const { getCurrentGuardChecks } = require('./guards/current-guard-checks');
 const { pinRequestContext } = require('./proxy-request-context');
 const { startRequestTelemetry, recordRequestFailure } = require('./proxy-request-telemetry');
 const { getTransformErrorResponse } = require('./proxy-request-transform-error');
@@ -143,21 +124,6 @@ const proxyWebSocket = createProxyWebSocket({
   buildUpstreamPath,
   shouldStripHeader,
   isValidRequestId,
-  getMaxRunsBlockState,
-  buildMaxRunsExceededError,
-  getMaxCacheMissesBlockState,
-  buildMaxCacheMissesExceededError,
-  getPermissionDeniedBlockState,
-  buildPermissionDeniedLimitError,
-  getAiCreditsBlockState,
-  buildAiCreditsLimitError,
-  getModelMultiplierCapBlockState,
-  buildModelMultiplierCapError,
-  getRetiredModelBlockState,
-  buildRetiredModelError,
-  checkModelPricing,
-  getModelPolicyBlockState,
-  buildModelPolicyError,
   trackWebSocketTokenUsage,
 });
 

@@ -11,14 +11,9 @@ function makeSocket() {
 describe('websocket-guards', () => {
   it.each(['?effort=high', '/opaque'])('does not reject opaque handshake model %s as harness-incompatible', requestModel => {
     const socket = makeSocket();
-    const deps = Object.fromEntries([
-      'getMaxRunsBlockState', 'getMaxCacheMissesBlockState', 'getPermissionDeniedBlockState',
-      'getAiCreditsBlockState', 'getModelMultiplierCapBlockState', 'getRetiredModelBlockState',
-      'getModelPolicyBlockState', 'checkModelPricing',
-    ].map(name => [name, () => null]));
     expect(enforceWebSocketGuards({
       socket, logRequest: jest.fn(), requestId: 'opaque-handshake', provider: 'openai', requestModel,
-    }, deps)).toBe(false);
+    })).toBe(false);
     expect(socket.write).not.toHaveBeenCalled();
     expect(socket.destroy).not.toHaveBeenCalled();
   });
