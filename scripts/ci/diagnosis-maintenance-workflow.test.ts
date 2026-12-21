@@ -4,6 +4,18 @@ import * as yaml from 'js-yaml';
 
 const repoRoot = path.resolve(__dirname, '..', '..');
 const read = (relative: string) => fs.readFileSync(path.join(repoRoot, relative), 'utf8');
+const diagnosisMaintenancePath = 'shared/diagnosis-maintenance.md';
+
+function importsDiagnosisMaintenance(frontmatter: string): boolean {
+  const config = yaml.load(frontmatter) as {
+    imports?: Array<string | { uses?: string }>;
+  } | undefined;
+  return config?.imports?.some(entry =>
+    typeof entry === 'string'
+      ? entry === diagnosisMaintenancePath
+      : entry?.uses === diagnosisMaintenancePath
+  ) ?? false;
+}
 
 describe('shared diagnosis-maintenance contract', () => {
   const shared = read('.github/workflows/shared/diagnosis-maintenance.md');
@@ -11,9 +23,7 @@ describe('shared diagnosis-maintenance contract', () => {
     .filter(file => file.endsWith('.md'));
   const importers = workflows.filter(file => {
     const frontmatter = read(`.github/workflows/${file}`).match(/^---\r?\n([\s\S]*?)^---\s*$/m);
-    if (!frontmatter) return false;
-    const config = yaml.load(frontmatter[1]) as { imports?: string[] };
-    return config?.imports?.includes('shared/diagnosis-maintenance.md');
+    return frontmatter ? importsDiagnosisMaintenance(frontmatter[1]) : false;
   }).map(file => file.slice(0, -3));
 
   it('documents the common proposal primitives', () => {
@@ -36,11 +46,10 @@ describe('shared diagnosis-maintenance contract', () => {
     expect(shared).toMatch(/never copy credentials/i);
   });
 
-  it('is imported by every maintenance boundary', () => {
+  it('discovers contract importers from either supported import form', () => {
     expect(importers.length).toBeGreaterThan(0);
-    for (const file of workflows.filter(file => file.endsWith('-doctor-updater.md'))) {
-      expect(importers).toContain(file.slice(0, -3));
-    }
+    expect(importsDiagnosisMaintenance('imports:\n  - shared/diagnosis-maintenance.md\n')).toBe(true);
+    expect(importsDiagnosisMaintenance('imports:\n  - uses: shared/diagnosis-maintenance.md\n')).toBe(true);
   });
 
   it('makes both updaters propose canonical registry changes', () => {

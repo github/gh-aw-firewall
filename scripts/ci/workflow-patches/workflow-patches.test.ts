@@ -206,6 +206,13 @@ describe('standalone workflow patch domains', () => {
     const command = 'copilot --add-dir /tmp/gh-aw/cache-memory/ --model test';
     expect(restrictDiagnosisCacheContext(diagnosisImport + command).content).toMatch(/copilot\s+--model test$/);
     expect(restrictDiagnosisCacheContext(command).content).toBe(command);
+    const sdkArgs = ['--headless', '--add-dir', '/tmp/gh-aw/cache-memory/', '--model', 'test'];
+    const sdkContent = `${diagnosisImport}\nGH_AW_COPILOT_SDK_SERVER_ARGS: '${JSON.stringify(sdkArgs)}'`;
+    const sanitizedSdk = restrictDiagnosisCacheContext(sdkContent).content;
+    expect(sanitizedSdk).toContain(
+      `GH_AW_COPILOT_SDK_SERVER_ARGS: '${JSON.stringify(['--headless', '--model', 'test'])}'`
+    );
+    expect(sanitizedSdk).not.toContain('/tmp/gh-aw/cache-memory/');
   });
 
   it('sanitizes diagnosis receipts before cache commit and fails closed on sanitizer errors', () => {

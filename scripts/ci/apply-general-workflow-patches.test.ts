@@ -234,6 +234,48 @@ describe('diagnosis updater cache persistence and diagnostics', () => {
     expect(content).toContain('--add-dir /tmp/gh-aw/cache-memory/');
   });
 
+  it('applies daily TTL keys in both jobs for policy-scoped split cache workflows', () => {
+    const compiled = [
+      'jobs:',
+      '  agent:',
+      '    steps:',
+      '      - name: Create cache-memory directory',
+      '        run: bash "${RUNNER_TEMP}/gh-aw/actions/create_cache_memory_dir.sh"',
+      '      - name: Restore cache-memory file share data',
+      '        uses: actions/cache/restore@abcdef',
+      '        with:',
+      '          key: memory-unapproved-6b090c15-${{ env.GH_AW_WORKFLOW_ID_SANITIZED }}-${{ github.run_id }}',
+      '          restore-keys: |',
+      '            memory-unapproved-6b090c15-${{ env.GH_AW_WORKFLOW_ID_SANITIZED }}-',
+      '  update_cache_memory:',
+      '    steps:',
+      '      - name: Save cache-memory to cache (default)',
+      '        uses: actions/cache/save@abcdef',
+      '        with:',
+      '          key: memory-unapproved-6b090c15-${{ env.GH_AW_WORKFLOW_ID_SANITIZED }}-${{ github.run_id }}',
+      '          path: /tmp/gh-aw/cache-memory',
+      '',
+    ].join('\n');
+    const path = '/tmp/workflows/network-doctor-updater.lock.yml';
+    const first = applyGeneralWorkflowPatches(compiled, path);
+
+    expect(first.content).toContain(
+      'memory-unapproved-6b090c15-${{ env.GH_AW_WORKFLOW_ID_SANITIZED }}-${{ env.CACHE_MEMORY_DATE }}-${{ github.run_id }}'
+    );
+    expect(first.content).toContain(
+      'memory-unapproved-6b090c15-${{ env.GH_AW_WORKFLOW_ID_SANITIZED }}-${{ env.CACHE_MEMORY_DATE }}-\n'
+    );
+    expect(first.content).toContain(
+      'key: memory-unapproved-6b090c15-${{ env.GH_AW_WORKFLOW_ID_SANITIZED }}-${{ needs.agent.outputs.cache_memory_date }}-${{ github.run_id }}'
+    );
+    const saveJob = first.content.slice(first.content.indexOf('  update_cache_memory:'));
+    expect(saveJob).toContain('needs.agent.outputs.cache_memory_date');
+    const agentJob = first.content.slice(first.content.indexOf('  agent:'), first.content.indexOf('  update_cache_memory:'));
+    expect(agentJob).toContain('cache_memory_date: ${{ steps.cache_memory_date.outputs.date }}');
+    expect(agentJob).toContain('id: cache_memory_date');
+    expect(applyGeneralWorkflowPatches(first.content, path).content).toBe(first.content);
+  });
+
   it.each([
     ...workflows,
     'code-health-architecture.lock.yml',
