@@ -68,7 +68,7 @@
       "title": "CHROME_CONFIG_HOME precedence, storage lifetime and override failures"
     }
   ],
-  "related": ["RT-007", "RT-009"],
+  "related": ["RT-007", "RT-009", "RT-016", "RT-017"],
   "owner": "@github/gh-aw-firewall-maintainers",
   "reviewBy": "2027-03-11"
 }

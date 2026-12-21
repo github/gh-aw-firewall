@@ -1,0 +1,71 @@
+{
+  "$schema": "../../schema.json",
+  "id": "RT-018",
+  "boundary": "runtime",
+  "title": "Compose rejects the agent volumes as non-unique when a mount is passed with and without the /host prefix",
+  "symptoms": [
+    "validating <workDir>/docker-compose.yml: services.agent.volumes array items[N,M] must be unique",
+    "docker compose up and the following docker compose down -v both fail with exit code 15 before any container starts"
+  ],
+  "conditions": [
+    "The same path is passed to --mount twice, once as <path>:<path>:ro and once as <path>:/host<path>:ro, as a caller may emit for RUNNER_TEMP/gh-aw",
+    "The Docker Compose version applies strict schema validation with uniqueItems on services.<name>.volumes",
+    "Before the fix both entries normalized to the identical /host-prefixed volume spec and were emitted twice"
+  ],
+  "affects": {
+    "runner": "self-hosted",
+    "runtime": "docker",
+    "provider": "any",
+    "authMode": "any"
+  },
+  "versions": {
+    "introduced": "unknown",
+    "fixed": "unknown"
+  },
+  "status": "fixed",
+  "rootCause": "buildCustomVolumeMounts() in src/services/agent-volumes/workspace-mounts.ts normalizes an un-prefixed and a /host-prefixed target to the same chroot destination but returned one entry per input, so buildAgentVolumes() pushed duplicate volume specs into the agent service. Strict Compose validation rejects duplicate array items before startup and cleanup. The fix on the default branch (#13370) keys custom mounts by normalized destination and keeps the last source and access mode, applied identically to the daemon and runner-local lists so their index alignment on ARC/DinD is preserved; targetless entries are kept by index. The fix is on the default branch via #13370; release scope and hosted or self-hosted acceptance are not verified here. A Compose-version-specific validation difference is the reporter's observation and is not verified.",
+  "probe": {
+    "command": "grep -nE \"services\\.agent\\.volumes array items\\[[0-9]+,[0-9]+\\] must be unique\" path/to/awf-stderr.log",
+    "expect": "Run against the saved AWF stderr or step log of the failing job. A match identifies the duplicate-volume validation failure; the two item indexes refer to the generated docker-compose.yml. Then compare the --mount arguments for a path passed both with and without the /host prefix. On fixed source the paired entries collapse to one volume whose source and mode come from the last --mount. Finding the string does not identify which caller emitted the mounts. Read-only: it searches one log file for one fixed pattern and does not start a container, dump the environment or read credentials.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Use source containing the last-target-wins deduplication in buildCustomVolumeMounts() (#13370). When two --mount entries resolve to one destination, the last one sets both source and access mode, so order a read-write override after a read-only default deliberately. Do not hand-edit the generated docker-compose.yml or relax Compose validation. If the error persists on fixed source, collect the full validation line and the redacted --mount list before asserting a cause.",
+  "references": [
+    {
+      "kind": "pull-request",
+      "ref": "https://github.com/github/gh-aw-firewall/pull/13370",
+      "title": "Deduplicate custom volume mounts after /host normalization"
+    },
+    {
+      "kind": "issue",
+      "ref": "https://github.com/github/gh-aw-firewall/issues/13358",
+      "title": "Deduplicate custom volume mounts after /host normalization to avoid Docker Compose uniqueItems validation failure (closed by #13370)"
+    },
+    {
+      "kind": "code",
+      "ref": "src/services/agent-volumes/workspace-mounts.ts",
+      "title": "buildCustomVolumeMounts() keys mounts by normalized target; last mount wins"
+    },
+    {
+      "kind": "test",
+      "ref": "src/services/agent-volumes/volume-builder.test.ts",
+      "title": "Paired plain and /host-prefixed mounts and conflicting overrides"
+    },
+    {
+      "kind": "test",
+      "ref": "src/commands/main-action-config-artifacts.test.ts",
+      "title": "Config artifact coverage for the deduplicated mounts"
+    },
+    {
+      "kind": "doc",
+      "ref": "docs/environment.md",
+      "title": "--mount and read-only vs. writable output paths: last mount wins for one destination"
+    }
+  ],
+  "related": [
+    "RT-016"
+  ],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-21"
+}

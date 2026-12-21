@@ -321,6 +321,9 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | RT-013 | runtime | Self-hosted Cloud Hypervisor run stops at host preflight instead of falling back to Docker | needs-evidence | [`findings/runtime/RT-013.json`](./findings/runtime/RT-013.json) |
 | RT-014 | runtime | Cloud Hypervisor server enclave startup failure crashes AWF with an unhandled vsock stream error | fixed | [`findings/runtime/RT-014.json`](./findings/runtime/RT-014.json) |
 | RT-015 | runtime | Enclave backend differs from the primary sandbox backend; a default HTTP server enclave rejects a Docker primary | workaround | [`findings/runtime/RT-015.json`](./findings/runtime/RT-015.json) |
+| RT-016 | runtime | Agent HOME bind becomes read-only when a protected executable directory is missing | fixed | [`findings/runtime/RT-016.json`](./findings/runtime/RT-016.json) |
+| RT-017 | runtime | Agent entrypoint exits before the command when the sandbox /tmp is not writable | fixed | [`findings/runtime/RT-017.json`](./findings/runtime/RT-017.json) |
+| RT-018 | runtime | Compose rejects the agent volumes as non-unique when a mount is passed with and without the /host prefix | fixed | [`findings/runtime/RT-018.json`](./findings/runtime/RT-018.json) |
 | NET-001 | network | Squid denies a request because the domain is not in the allowlist | workaround | [`findings/network/NET-001.json`](./findings/network/NET-001.json) |
 | NET-002 | network | DNS resolution fails because the resolver is not in the trusted DNS server list | workaround | [`findings/network/NET-002.json`](./findings/network/NET-002.json) |
 | NET-003 | network | Custom provider upstream port is lost or rejected by Squid | fixed | [`findings/network/NET-003.json`](./findings/network/NET-003.json) |
@@ -452,6 +455,13 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | Enclave server backend "cloud-hypervisor" differs from primary backend "docker"; one sandbox backend is required per run; no runtime fallback | RT-015 | runtime | workaround |
 | Enclave <kind> backend "<runtime>" differs from primary backend "<backend>"; one sandbox backend is required per run; no runtime fallback | RT-015 | runtime | workaround |
 | Cloud Hypervisor primary-agent execution with enclaves is reserved until the real end-to-end isolation acceptance completes; no runtime fallback is permitted | RT-015 | runtime | workaround |
+| Protecting host executable path <home>/.docker/cli-plugins makes bind <source>:<target> read-only; sibling tool data may no longer be writable. | RT-016 | runtime | fixed |
+| Copilot CLI fails at startup with ENOENT: no such file or directory, mkdir '<home>/.cache/copilot' | RT-016 | runtime | fixed |
+| Tools cannot create any file under the agent HOME on a freshly created home directory | RT-016 | runtime | fixed |
+| mktemp: failed to create directory via template '/tmp/awf-chromium.XXXXXX' in the agent entrypoint output, followed by the agent command never starting | RT-017 | runtime | fixed |
+| The agent harness never starts on a self-hosted ARC/DinD runner, including for workflows that never use Chromium | RT-017 | runtime | fixed |
+| validating <workDir>/docker-compose.yml: services.agent.volumes array items[N,M] must be unique | RT-018 | runtime | fixed |
+| docker compose up and the following docker compose down -v both fail with exit code 15 before any container starts | RT-018 | runtime | fixed |
 | TCP_DENIED | NET-001 | network | workaround |
 | 403 Forbidden returned by the proxy for an outbound request | NET-001 | network | workaround |
 | curl: (56) Received HTTP code 403 from proxy after CONNECT | NET-001 | network | workaround |
