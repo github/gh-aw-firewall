@@ -79,9 +79,9 @@ proxy-aware, so it cannot be transparently rerouted through Squid.
 - **MCP tools are "mounted as CLIs."** gh-aw generates PATH wrapper CLIs (`mcp-cli/bin`,
   "Mount MCP servers as CLIs" step) that hit the gateway; their proxy-awareness is a gh-aw
   internal detail, but it's moot given the gh blocker.
-- **Squid *can* be configured to reach host services** (per-port `Safe_ports`, `CONNECT`
-  to non-443 Safe_ports, `localnet src 172.16.0.0/12` accepts any `awf-net` client —
-  `src/squid/config-sections.ts:90-120`, `src/squid/config-generator.ts:115,135`), **but
+- **Squid *can* be configured to reach host services** (per-port `Safe_ports`, scoped
+  non-443 `CONNECT` exceptions, `localnet src 172.16.0.0/12` matching `awf-net` clients —
+  `src/squid/port-acl-sections.ts:14-70`, `src/squid/config-generator.ts:129-136,146-151`), **but
   squid routing ≠ clients using it**: the raw-TCP gh tunnel never consults a proxy, and
   squid-to-host routing reintroduces a `host-gateway` dependency that is itself unreliable
   under ARC/DinD.

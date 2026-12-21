@@ -15,7 +15,7 @@
   "affects": { "runner": "any", "runtime": "any", "provider": "any", "authMode": "any" },
   "versions": { "introduced": "unknown", "fixed": "unknown" },
   "status": "fixed",
-  "rootCause": "A Squid dst ACL without -n resolves a hostname destination before matching it against an IP, so evaluating the exception ahead of the domain deny issued a DNS query for an unlisted name even though HTTP access was then refused. dst -n matches literal IPs only, so a hostname is never resolved and does not inherit the IP exception. Current main emits dst -n for the API-proxy and explicit-IP exceptions (config-sections.ts), the SSL-bump SNI guard (ssl-bump.ts) and IP-literal API-proxy upstream, broker splice and broker logging ACLs (api-proxy-upstreams.ts); hostname upstreams use dstdom_regex -i -n instead. The emitter changes were verified only by generated-configuration tests, not by observing Squid lookups, and the release range containing them is unknown.",
+  "rootCause": "A Squid dst ACL without -n resolves a hostname destination before matching it against an IP, so evaluating the exception ahead of the domain deny issued a DNS query for an unlisted name even though HTTP access was then refused. dst -n matches literal IPs only, so a hostname is never resolved and does not inherit the IP exception. Current main emits dst -n for the API-proxy and explicit-IP exceptions (port-acl-sections.ts), the SSL-bump SNI guard (ssl-bump.ts) and IP-literal API-proxy upstream, broker splice and broker logging ACLs (api-proxy-upstreams.ts); hostname upstreams use dstdom_regex -i -n instead. The emitter changes were verified only by generated-configuration tests, not by observing Squid lookups, and the release range containing them is unknown.",
   "probe": {
     "command": "grep -nE '^acl [A-Za-z0-9_]+ dst ' path/to/squid.conf",
     "expect": "Every matched ACL line carries -n (for example 'dst -n 172.30.0.30'), including TLS SNI guard and broker access, splice and logging ACLs. A line without -n identifies an unscoped destination-IP ACL. This checks emitted configuration only, not runtime lookup behavior; no traffic is sent and no credentials or environment are read. Redact paths before sharing.",
@@ -27,7 +27,8 @@
     { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/11562", "title": "Prevent DNS leaks from Squid IP access exceptions" },
     { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/11561" },
     { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/12119", "title": "Make remaining destination-IP ACLs numeric-only" },
-    { "kind": "code", "ref": "src/squid/config-sections.ts", "title": "generateApiProxySection() and generateAllowedIpSection() emit dst -n" },
+    { "kind": "code", "ref": "src/squid/port-acl-sections.ts", "title": "generatePortAclsAndRules() and generateAllowedIpSection() emit dst -n" },
+    { "kind": "code", "ref": "src/squid/config-sections.ts", "title": "generateApiProxySection() allows the API-proxy IP before raw-IP deny rules" },
     { "kind": "test", "ref": "src/squid/config-sections.test.ts", "title": "Literal-only api-proxy and allowlisted-IP ACL assertions" },
     { "kind": "code", "ref": "src/squid/ssl-bump.ts", "title": "SNI guard tls_sni_guard_allowed_ip emits dst -n" },
     { "kind": "code", "ref": "src/squid/api-proxy-upstreams.ts", "title": "destinationAcl() emits dst -n for IP-literal upstream, broker splice and broker logging ACLs" },

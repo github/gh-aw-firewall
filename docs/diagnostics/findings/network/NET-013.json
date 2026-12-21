@@ -40,7 +40,7 @@
     },
     {
       "kind": "code",
-      "ref": "src/squid/config-sections.ts",
+      "ref": "src/squid/port-acl-sections.ts",
       "title": "Scoped API sidecar and OTLP CONNECT exceptions precede http_access deny CONNECT !SSL_ports"
     },
     {

@@ -227,7 +227,7 @@ Reviewed against default-branch source revision `754d1a9`. Added NET-012
 `src/services/agent-environment-proxy.test.ts`) and NET-013 (merged
 [#13333](https://github.com/github/gh-aw-firewall/pull/13333), non-TLS CONNECT
 deny with scoped API sidecar and HTTPS OTLP exceptions, backed by
-`src/squid/config-sections.ts`, `src/squid/config-sections.test.ts` and
+`src/squid/port-acl-sections.ts`, `src/squid/config-sections.test.ts` and
 `src/squid/policy-manifest.test.ts`). Fixed release versions remain `unknown`.
 Both records are due for evidence review on 2027-06-17. Existing NET-001 to
 NET-011 had no overdue `reviewBy`.
