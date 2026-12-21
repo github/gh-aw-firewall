@@ -14,6 +14,7 @@ export type { NvxCgroupDependencies } from './cgroup';
 export {
   bindNvxNetworkPlan,
   buildSupervisedNvxArguments,
+  getNvxVcpuCount,
   buildNvxPhase3dLaunchPlan,
   createNvxNetworkPlan,
 } from './launch-plan';
