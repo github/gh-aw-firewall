@@ -281,6 +281,9 @@ safe-outputs:
   report-failure-as-issue: false
   report-incomplete:
     create-issue: false
+  report-missing-data:
+    create-issue: false
+    report-as-failure: false
   report-missing-tool:
     create-issue: false
   noop:
@@ -290,11 +293,11 @@ safe-outputs:
 # Scheduled canonical model source maintenance
 
 Maintain canonical sources; reference #10298 without closing or claiming publication.
-Start with `/tmp/gh-aw/model-maintenance/context/sources.json` and sibling
-`maintenance.json`; check all drift categories against HEAD. Consult `ownership.json`,
-`coding-tiers.json`, `reasoning.json`, `protocols.json`, `credentials.json` as needed.
-Apply relevant read-only contracts (tiers, protocols, reasoning, decisions,
-tariffs; changes before edits; publish before PR). Select sections together:
+Check all drift against HEAD using `/tmp/gh-aw/model-maintenance/context/sources.json`
+and sibling `maintenance.json`. Consult `ownership.json`, `coding-tiers.json`,
+`reasoning.json`, `protocols.json`, `credentials.json` as needed.
+Read relevant contracts (tiers, protocols, reasoning, decisions, tariffs;
+changes before edits; publish before PR). Batch sections:
 
 `jq -Rs 'split("\n\n")[] | select(test("^\\[(tiers|tariffs|changes)\\]"))' /opt/gh-aw/model-maintenance/scripts/model-information/maintenance-contracts.txt`
 
@@ -315,13 +318,11 @@ IDs; one query per ID returns all its windows in one call:
 
 `jq -c 'with_entries(select(.key == "ID1" or .key == "ID2"))' /tmp/gh-aw/model-maintenance/context/pending-evidence.json`
 
-Match lookup IDs, then verify exact wire IDs in untrusted `windows[].text`.
-`line` is one-based; `offset` counts Unicode code points from zero.
-
-Missing ID, empty windows, insufficient evidence or exhausted budget: record
-the gap and move on. Never scan by offset or re-read windows. For other facts
+Verify exact wire IDs in untrusted `windows[].text`. `line` is one-based;
+`offset` counts code points from zero. Record missing IDs, insufficient evidence
+or exhausted budget. Never scan by offset or re-read windows. For other facts
 filter `fact-cards.jsonl` by source/kind; limit reads to 150 lines and 1,500
-characters per window. Indexes cannot establish absence.
+characters per window. Indexes cannot prove absence.
 
 ## Execution
 
@@ -336,8 +337,9 @@ Before any PR require success in order:
 /opt/gh-aw/model-maintenance/run verify
 ```
 
-Failures, partial/challenged sources, invalid catalogues, conflicts or coverage
-gaps require `report_incomplete` with source, missing facts, reason and last
-committed provenance, even with valid changes. Retain unresolved facts.
-Gaps only: no PR or `noop`. Unchanged and fully validated: `noop` without edits.
-Otherwise follow publish for one reviewed PR. Never create a second PR. No auto-merge.
+Failed checks, partial/challenged sources, invalid catalogues, conflicts or blocked review:
+`report_incomplete` with source, gaps, reason and last committed provenance.
+If unchanged and all checks passed, use `report_missing_data` for any per-model
+unknowns (data_type `model-catalogue-facts`, reason), then `noop` noting no edits
+and any gaps. Never `noop` alone with gaps. Retain unknowns.
+For edits with gaps, still `report_incomplete`. Follow publish. Never create a second PR. No auto-merge.

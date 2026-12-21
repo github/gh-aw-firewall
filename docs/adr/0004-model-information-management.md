@@ -1075,8 +1075,11 @@ blocks pushes when no maintenance PR exists. Multiple matching PRs fail visibly.
 PR is created only when none is open, with a run-unique reserved branch. Equal
 facts (including equal normalized imported prices despite formatting/order
 changes) leave source captures, timestamps, reports and pending PRs untouched.
-Source/API layout changes, conflicting human edits, unknown evidence or failed
-checks are incomplete runs, not successful no-ops.
+When all checks pass and sources are unchanged, unresolved individual model
+facts stay unknown and are reported with `report_missing_data` alongside the
+terminal `noop`; the validation summary still lists missing coding-tier facts.
+Source/API layout changes, conflicting human edits, blocked reviews and failed
+checks remain incomplete runs, not successful no-ops.
 
 This updater is scheduled reviewed source upkeep only: no automatic merge,
 runtime refresh/cache or activation of staged corrections. A separate ordinary

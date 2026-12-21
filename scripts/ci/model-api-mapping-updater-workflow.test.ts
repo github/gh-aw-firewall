@@ -346,8 +346,14 @@ describe('scheduled canonical model source maintenance', () => {
     const manifest = JSON.parse(manifestLine.slice('# gh-aw-manifest: '.length));
     const safeTools = manifest.mcp_servers.find((server: any) => server.name === 'safeoutputs').tools;
     expect(safeTools).toEqual(expect.arrayContaining([
-      'noop', 'report_incomplete', 'create_pull_request', 'push_to_pull_request_branch',
+      'noop', 'report_missing_data', 'report_incomplete', 'create_pull_request', 'push_to_pull_request_branch',
     ]));
+    const failureHandler = lock.jobs.conclusion.steps.find((step: { id?: string }) =>
+      step.id === 'handle_agent_failure');
+    expect(failureHandler.env).toMatchObject({
+      GH_AW_MISSING_DATA_REPORT_AS_FAILURE: 'false',
+      GH_AW_MISSING_TOOL_REPORT_AS_FAILURE: 'true',
+    });
     expect(safeTools).not.toContain('merge_pull_request');
     expect(safeTools).not.toContain('create_release');
     expect(safeTools).not.toContain('create_issue');

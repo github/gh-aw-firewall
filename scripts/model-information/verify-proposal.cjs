@@ -87,8 +87,16 @@ function verifyProposal(cwd, artifact, evidence, options) {
       throw new Error('Missing or stale maintenance impact report for the published bundle');
     }
     const codingTierGaps = expected?.codingTierGaps ?? codingTiers.coverage(candidate, evidence, documentText);
-    if (codingTierGaps.length && (output.items.some(item => item.type === 'noop') ||
-        !output.items.some(item => item.type === 'report_incomplete' && typeof item.reason === 'string' && item.reason.trim()))) {
+    const noop = output.items.some(item => item.type === 'noop');
+    const missingData = output.items.filter(item => item.type === 'report_missing_data');
+    const hasReason = item => typeof item.reason === 'string' && item.reason.trim();
+    if (missingData.length && (!noop || writes.length ||
+        missingData.some(item => item.data_type !== 'model-catalogue-facts' || !hasReason(item)))) {
+      throw new Error('Only named model catalogue facts with a reason may accompany a no-write noop');
+    }
+    if (codingTierGaps.length && (noop
+      ? !missingData.length || codingTierGaps.some(gap => gap.source)
+      : !output.items.some(item => item.type === 'report_incomplete' && hasReason(item)))) {
       throw new Error(`Report incomplete coding tier coverage: ${JSON.stringify(codingTierGaps)}`);
     }
     if (!expected) return { head, changed: false, codingTierGaps };

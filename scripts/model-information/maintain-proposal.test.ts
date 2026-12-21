@@ -303,15 +303,22 @@ describe('offline scheduled source maintenance: proposal', () => {
       expect(git(cwd, 'status', '--porcelain')).toBe('');
     });
 
-    it('reports an undated model on a no-write run and rejects a clean no-op for that same baseline', () => {
+    it('accepts a missing-facts report for an undated model but rejects a clean no-op', () => {
       const current = JSON.parse(fs.readFileSync(path.join(cwd, tiers.file), 'utf8'));
       current.entries.push(undatedKimi);
       write(cwd, tiers.file, json(current));
       commitBaseline();
       output('noop');
       expect(() => verifyProposal(cwd, artifact(), evidence, options())).toThrow('kimi-k3');
-      write(artifact(), 'agent_output.json', json({ items: [{ type: 'report_incomplete',
-        reason: 'No verified first-announcement date for kimi-k3' }] }));
+      const missingFact = { type: 'report_missing_data',
+        data_type: 'model-catalogue-facts',
+        reason: 'No verified first-announcement date for kimi-k3' };
+      write(artifact(), 'agent_output.json', json({ items: [missingFact] }));
+      expect(() => verifyProposal(cwd, artifact(), evidence, options())).toThrow('no-write noop');
+      const noop = { type: 'noop', message: 'No edits; the release date remains unknown.' };
+      write(artifact(), 'agent_output.json', json({ items: [{ ...missingFact, reason: ' ' }, noop] }));
+      expect(() => verifyProposal(cwd, artifact(), evidence, options())).toThrow('with a reason');
+      write(artifact(), 'agent_output.json', json({ items: [missingFact, noop] }));
       const verified = verifyProposal(cwd, artifact(), evidence, options());
       expect(verified).toMatchObject({ changed: false,
         codingTierGaps: [{ lookupId: 'kimi-k3', missing: ['releaseDate'] }] });
@@ -319,6 +326,33 @@ describe('offline scheduled source maintenance: proposal', () => {
       writeTierSummary(summary, verified.codingTierGaps);
       expect(fs.readFileSync(summary, 'utf8')).toContain('kimi-k3: releaseDate');
       expect(git(cwd, 'status', '--porcelain')).toBe('');
+    });
+
+    it('requires an incomplete result when the supported-model table is missing', async () => {
+      await captureSources(evidence, (url: string) => url.includes('/supported-models')
+        ? new Response('<html><body>The model reference describes availability in prose but does not publish a supported-model table.</body></html>')
+        : fakeFetch()(url));
+      write(artifact(), 'agent_output.json', json({ items: [
+        { type: 'report_missing_data', data_type: 'model-catalogue-facts', reason: 'Supported-model table missing' },
+        { type: 'noop' },
+      ] }));
+      expect(() => verifyProposal(cwd, artifact(), evidence, options())).toThrow('supported model table');
+      write(artifact(), 'agent_output.json', json({ items: [{ type: 'report_incomplete',
+        reason: 'Supported-model table missing' }] }));
+      expect(verifyProposal(cwd, artifact(), evidence, options()).codingTierGaps).toContainEqual({
+        source: 'copilot-models', missing: ['supported model table'],
+      });
+    });
+
+    it('rejects a nonfatal missing-facts report alongside a write', () => {
+      prepare();
+      bundle();
+      write(artifact(), 'agent_output.json', json({ items: [
+        { type: 'create_pull_request' },
+        { type: 'report_missing_data', data_type: 'model-catalogue-facts', reason: 'Some facts remain unknown' },
+        { type: 'noop' },
+      ] }));
+      expect(() => verifyProposal(cwd, artifact(), evidence, options())).toThrow('no-write');
     });
 
     it('validates updates to the selected PR and leaves its pending report unchanged on a subsequent no-op', () => {
