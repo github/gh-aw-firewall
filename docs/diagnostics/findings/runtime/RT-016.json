@@ -15,7 +15,7 @@
   ],
   "affects": {
     "runner": "any",
-    "runtime": "docker|chroot",
+    "runtime": "docker|chroot|gvisor",
     "provider": "any",
     "authMode": "any"
   },

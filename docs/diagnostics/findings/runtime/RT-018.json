@@ -14,7 +14,7 @@
   ],
   "affects": {
     "runner": "self-hosted",
-    "runtime": "docker",
+    "runtime": "docker|chroot|gvisor",
     "provider": "any",
     "authMode": "any"
   },
