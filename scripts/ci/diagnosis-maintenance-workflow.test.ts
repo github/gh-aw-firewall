@@ -106,6 +106,21 @@ describe('shared diagnosis-maintenance contract', () => {
     }
   });
 
+  it('bounds network review and keeps PR and issue reads behind the gateway', () => {
+    const source = read('.github/workflows/network-doctor-updater.md');
+    const lock = read('.github/workflows/network-doctor-updater.lock.yml');
+    expect(source).toContain('(.firstTime[:50] + .deferred[:10])[:50]');
+    expect(source).toContain('one `get` per distinct PR');
+    expect(source).toContain('No retries or background loops');
+    expect(source).toContain('one run-local JSONL file');
+    expect(source).toContain('never full bodies or patches');
+    expect(lock).toContain('"requested":"router/balanced"');
+    expect(lock).toContain('"GITHUB_TOOLSETS": "issues,pull_requests"');
+    expect(lock).toContain('"GITHUB_READ_ONLY": "1"');
+    expect(lock).toContain('"min-integrity": "$GITHUB_MCP_GUARD_MIN_INTEGRITY"');
+    expect(lock).toContain(`GH_AW_MCP_CLI_MOUNT_SERVERS: '["github","safeoutputs"]'`);
+  });
+
   it('gates runtime dispositions on PR and current default-branch source evidence', () => {
     const runtime = read('.github/workflows/runtime-enclave-doctor-updater.md');
     expect(runtime).toContain('Before assigning\n`covered`, `no-impact` or `proposed`');
