@@ -1,4 +1,6 @@
 import { isExternalDifcProxyHost, normalizeLoopbackDifcHost } from './cli-proxy-service';
+import { program } from '../cli-options';
+import { validateOptions } from '../commands/validate-options';
 import { getSafeHostGid, getSafeHostUid } from '../host-identity';
 import { generateDockerCompose, WrapperConfig, baseConfig, mockNetworkConfig, useTempWorkDir, withEnv } from './service-test-setup.test-utils';
 
@@ -179,6 +181,29 @@ describe('CLI proxy sidecar (external DIFC proxy)', () => {
         const env = proxy.environment as Record<string, string>;
         expect(env.AWF_DIFC_PROXY_HOST).toBe('host.docker.internal');
         expect(env.AWF_DIFC_PROXY_PORT).toBe('18443');
+      });
+
+      it('routes isolated IPv6 loopback through the DIFC relay after real domain validation', () => {
+        const exit = jest.spyOn(process, 'exit').mockImplementation(() => {
+          throw new Error('Unexpected validation failure');
+        });
+        try {
+          const options = program.parse([
+            '--network-isolation', '--difc-proxy-host', '[::1]:18443', '--topology-attach', 'awmg-mcpg',
+          ], { from: 'user' }).opts();
+          const config = validateOptions(options, 'echo hi');
+          expect(config.allowedDomains).toContain('awmg-mcpg');
+          expect(config.allowedDomains).not.toContain('::1');
+          expect(config.allowedDomains).not.toContain('host.docker.internal');
+          const { services } = generateDockerCompose({ ...config, workDir: mockConfig.workDir }, mockNetworkConfigWithCliProxy);
+          expect(services['cli-proxy'].environment).toMatchObject({ AWF_DIFC_PROXY_HOST: 'cli-proxy-egress' });
+          expect(services['cli-proxy-egress'].environment).toMatchObject({
+            AWF_DIFC_PROXY_HOST: 'host.docker.internal',
+            AWF_DIFC_PROXY_PORT: '18443',
+          });
+        } finally {
+          exit.mockRestore();
+        }
       });
 
       it('should normalize localhost and 127.0.0.1 difcProxyHost to host.docker.internal', () => {
