@@ -127,6 +127,7 @@ test.each([199999, 200000, 200001])('provider whole/partial tiers %s retain comp
   expect(priced.pricingTier).toBe(tokens > 200000 ? 'long_context' : 'default');
   expect(priced.aiCreditsThisResponse).toBeCloseTo(tokens * (tokens > 200000 ? 6 : 1) / 10000, 6);
   const resolution = resolvePricing.mock.results[0].value;
+  expect(resolution.missingModelPricing).toBe(false);
   expect(resolution.componentSources.cachedInput.source).toBe('configured_default');
   expect(resolution.result.pricing.cacheWrite).toBe(tokens > 200000 ? 0 : null);
 });
@@ -288,6 +289,36 @@ test.each(['gpt-6-luna-decisions', 'GPT-6-LUNA-DECISIONS', 'gpt-6-luna-decisions
     expect(charge('gpt-6-luna').pricingSource).toBe('curated');
   },
 );
+
+test('configured defaults charge cached BYOK requests without missing-price or feed fallback logs', () => {
+  process.env.AWF_DEFAULT_AI_CREDITS_PRICING = JSON.stringify({
+    input: 0.15, output: 0.6, cachedInput: 0.003, cacheWrite: 0.15,
+  });
+  const options = { catalogue: central() };
+  for (const [input_tokens, output_tokens, cache_read_tokens, credits] of [
+    [2405878, 55952, 2028416, 9.6275748],
+    [339789, 1417, 288256, 0.9444918],
+  ]) {
+    const usage = applyAiCreditsUsage({
+      input_tokens, output_tokens, cache_read_tokens, input_tokens_include_cache: true,
+    }, 'deepseek-v4.1-flash', 'byok', options);
+    expect(usage.pricingSource).toBe('configured_default');
+    expect(usage.aiCreditsThisResponse).toBeCloseTo(credits, 6);
+  }
+  expect(logs.lines.filter(line => line.event === 'unknown_model_ai_credits_pricing')).toHaveLength(0);
+  expect(logs.lines.filter(line => line.event === 'central_feed_pricing_fallback')).toHaveLength(0);
+});
+
+test('feed fallback logs distinguish catalogue tariffs from estimates and policy rates', () => {
+  const options = { catalogue: central() };
+  expect(charge('gpt-6-luna', options).pricingSource).toBe('curated');
+  expect(charge('concrete-unpriced', options).pricingSource).toBe('median_estimate');
+  expect(charge('auto', options).pricingSource).toBe('dynamic_selector_fallback');
+  expect(charge('unknown', options).pricingSource).toBe('builtin_fallback');
+  expect(logs.lines.filter(line => line.event === 'central_feed_pricing_fallback')).toEqual([
+    expect.objectContaining({ fallback_source: 'curated' }),
+  ]);
+});
 
 test('selector/default/sentinel and concrete-unpriced accounting retain warnings and budget behavior', () => {
   const selector = charge('auto');

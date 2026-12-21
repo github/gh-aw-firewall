@@ -264,9 +264,8 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
     logRequest('warn', 'unknown_model_ai_credits_pricing', {
       modelProvided: Boolean(model),
       report_url: PRICING_REPORT_URL,
-      message: 'Model-specific pricing is unavailable from the pricing catalogs. ' +
-        'Configured defaultAiCreditsPricing will be used if available; otherwise, without eligible same-backend median donors, ' +
-        'unpriced usage is excluded from AI-credit totals and budget enforcement may undercount spending.',
+      message: 'Neither model-specific pricing nor defaultAiCreditsPricing is available. ' +
+        'Unpriced usage is excluded from AI-credit totals and budget enforcement may undercount spending.',
     });
     state.warnedUnknownModels.add(model);
   }
