@@ -6,6 +6,7 @@
  */
 
 const https = require('https');
+const zlib = require('zlib');
 const {
   makeReq: makeReqFactory,
   makeRes,
@@ -90,6 +91,59 @@ describe('proxyRequest anthropic deprecated beta handling', () => {
         remaining_values: ['other-beta'],
       }),
     ]));
+  });
+
+  const rejectionText = 'Unexpected value(s) `old-beta` for the `anthropic-beta` header';
+
+  it.each([
+    ['gzip', zlib.gzipSync],
+    ['deflate', zlib.deflateSync],
+    ['br', zlib.brotliCompressSync],
+  ])('retries and learns a beta rejection compressed with %s', async (encoding, compress) => {
+    const headers = { 'accept-encoding': encoding, 'anthropic-beta': 'old-beta,other-beta' };
+    const req = makeReq(headers);
+    proxyRequest(req, makeRes(), 'api.anthropic.com', { 'x-api-key': 'sk-ant-test' }, 'anthropic');
+    req.emit('end');
+    await flushPromises();
+    expect(capturedOptions[0].headers).toMatchObject(headers);
+
+    const rejection = makeProxyRes(400, { 'content-encoding': encoding });
+    responseHandlers[0](rejection);
+    rejection.emit('data', compress(rejectionText));
+    rejection.emit('end');
+    expect(capturedOptions).toHaveLength(2);
+    expect(capturedOptions[1].headers['anthropic-beta']).toBe('other-beta');
+    const success = makeProxyRes(200);
+    responseHandlers[1](success);
+    success.emit('end');
+
+    const next = makeReq(headers);
+    proxyRequest(next, makeRes(), 'api.anthropic.com', { 'x-api-key': 'sk-ant-test' }, 'anthropic');
+    next.emit('end');
+    await flushPromises();
+    expect(capturedOptions[2].headers['anthropic-beta']).toBe('other-beta');
+  });
+
+  it.each([
+    ['unrelated', zlib.gzipSync('Invalid request')],
+    ['malformed', Buffer.from(rejectionText)],
+    ['oversized after decoding', zlib.gzipSync(rejectionText + ' '.repeat(64 * 1024))],
+  ])('forwards gzip 400 bytes unchanged when the body is %s', async (_, body) => {
+    const req = makeReq({ 'accept-encoding': 'gzip', 'anthropic-beta': 'old-beta,other-beta' });
+    const res = makeRes();
+    proxyRequest(req, res, 'api.anthropic.com', { 'x-api-key': 'sk-ant-test' }, 'anthropic');
+    req.emit('end');
+    await flushPromises();
+
+    const rejection = makeProxyRes(400, { 'content-encoding': 'gzip' });
+    responseHandlers[0](rejection);
+    rejection.emit('data', body);
+    rejection.emit('end');
+    expect(capturedOptions).toHaveLength(1);
+    expect(res.writeHead).toHaveBeenCalledWith(400, expect.objectContaining({
+      'content-encoding': 'gzip', 'content-length': String(body.length),
+    }));
+    expect(res.end).toHaveBeenCalledWith(body);
   });
 
   it('proactively strips learned deprecated anthropic-beta values on later requests', async () => {

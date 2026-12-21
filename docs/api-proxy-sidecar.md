@@ -705,6 +705,7 @@ The Node.js proxy automatically:
 
 The proxy automatically detects and corrects deprecated `anthropic-beta` header values:
 - **Automatic retry**: When Anthropic returns a 400 error indicating a deprecated `anthropic-beta` value (e.g., `context-1m-2025-08-07`), the proxy removes the deprecated value and retries the request without affecting other beta values
+- **Compressed errors**: The proxy checks gzip, deflate, and Brotli responses for deprecated values when both the encoded and decoded bodies fit within 64 KiB. If decoding fails or exceeds the limit, the proxy skips this retry.
 - **Learning**: After detecting a deprecated value in one request, the proxy proactively strips it from all subsequent requests in the same run
 - **Transparent**: This retry and correction happens automatically without requiring any changes to client code
 
