@@ -148,10 +148,10 @@ function resolvePricing(capture) {
         const tokens = runtime ? 0 : inputTokens;
         const preferredTier = runtime?.tier;
         for (const name of ['curated', 'imported', 'selector', 'configuredDefault', 'median', 'sentinel']) {
-          if (name === 'configuredDefault') missingModelPricing = true;
           if (name === 'median' && !Object.hasOwn(sources, name)) continue;
           result = selectPricingFact(reached(sources, name), tokens, preferredTier);
           if (result) break;
+          if (name === 'configuredDefault') missingModelPricing = true;
         }
         if (runtime) {
           const pricing = {};
