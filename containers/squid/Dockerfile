@@ -1,4 +1,4 @@
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS squid-builder
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS squid-builder
 
 # Keep the source version aligned with the runtime package below.
 ARG SQUID_VERSION=7.8
@@ -33,7 +33,7 @@ RUN patch -p1 < clienthello-eof.patch && \
     make -j2 && \
     make DESTDIR=/install install-strip
 
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 ARG SQUID_VERSION=7.8
 
 # Install Squid and supporting tools needed by runtime health checks and diagnostics.
