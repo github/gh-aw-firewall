@@ -8,7 +8,6 @@ const {
 const { createRoutingError } = require('./routing-errors');
 const { isNativeAdapter } = require('./routing-catalogue');
 const { ADMISSION_MODES, evaluateModelAdmission } = require('./model-admission');
-const { DECISIONS_PATH, SYSTEM_ONE_PATH } = require('./proxy-utils');
 const { isStreamingResponse } = require('./token-parsers');
 
 const MAX_CLASSIFIER_RESPONSE_BYTES = 1_048_576;
@@ -128,8 +127,7 @@ function createRoutingProviderExecutor({
         return Promise.reject(createRoutingError('routing_configuration_error', 'The provider executor requires a trusted routing purpose'));
       }
       const provider = request.provider || 'copilot';
-      const isDecision = (provider === 'copilot' && request.path === SYSTEM_ONE_PATH) ||
-        ((provider === 'copilot' || provider === 'openai') && request.path === DECISIONS_PATH);
+      const isDecision = request.classifierKind === 'decision';
       const adapter = resolveAdapter(provider);
       if (!isNativeAdapter(adapter, provider)) {
         return Promise.reject(createRoutingError('provider_unavailable', 'The selected native provider is not configured'));

@@ -1,5 +1,9 @@
 'use strict';
 
+const { buildRoutingCandidates } = require('./routing-candidates');
+const { PURPOSE, runClassifierAttempts } = require('./routing-classifier-attempts');
+const { VALID_CLASSIFICATION, classifierBody } = require('./routing-controller.helpers');
+const { createSystemClock } = require('./routing-planner');
 const { MAX_CLASSIFIER_RESPONSE_BYTES, createRoutingProviderExecutor } = require('./routing-provider-executor');
 
 function createAdapter(overrides = {}) {
@@ -29,7 +33,8 @@ function respond(res, statusCode, body) {
   res.end(Buffer.from(body));
 }
 
-const request = { purpose: 'routing_classification', path: '/chat/completions', body: { model: 'gpt-5.4', messages: [] } };
+const request = { purpose: PURPOSE, classifierKind: 'generative', path: '/chat/completions', body: { model: 'gpt-5.4', messages: [] } };
+const systemOneRequest = { ...request, classifierKind: 'decision', path: '/v1/systemone' };
 
 describe('routing provider executor', () => {
   it('requires a complete dependency set', () => {
@@ -229,14 +234,35 @@ describe('routing provider executor', () => {
     }
   });
 
-  it('rejects responses which exceed the classifier response bound', async () => {
+  it.each(['/chat/completions', '/v1/systemone'])('rejects oversized generative responses on %s', async path => {
     const executor = createExecutor({
       proxyRequest: (req, res) => {
         res.writeHead(200, {});
         res.end(Buffer.alloc(MAX_CLASSIFIER_RESPONSE_BYTES + 1, 0x61));
       },
     });
-    await expect(executor.execute(request)).rejects.toMatchObject({ code: 'routing_contract_error' });
+    await expect(executor.execute({ ...request, path })).rejects.toMatchObject({ code: 'routing_contract_error' });
+  });
+
+  it('falls back after an oversized decision response on an unfamiliar path', async () => {
+    const pool = buildRoutingCandidates({ catalogue: {
+      provider: 'copilot', configured: true, discovery: 'complete',
+      models: [{ id: 'a-test', efforts: ['low'], protocols: ['responses'], contextWindow: 128_000 }],
+    } });
+    const proxyRequest = jest.fn()
+      .mockImplementationOnce((_req, res) => respond(res, 200, Buffer.alloc(MAX_CLASSIFIER_RESPONSE_BYTES + 1)))
+      .mockImplementationOnce((_req, res) => respond(res, 200, classifierBody(JSON.stringify(VALID_CLASSIFICATION))));
+    const result = await runClassifierAttempts({
+      classifierPlan: { system_prompt: 'classify', prompt: 'task', ranked_choices: pool.choices },
+      decisionCandidate: {
+        mapping: { choice: { model: 'github-copilot/test-decision' }, provider: 'copilot' },
+        protocol: 'test-decision', request: { path: '/test-decision', body: { model: 'test-decision' } },
+      },
+      pool, executor: createExecutor({ proxyRequest }), observer: { record: jest.fn() }, eligibilityRequest: {},
+      clock: createSystemClock(), deadline: Date.now() + 90_000, attemptTimeoutMs: 30_000, maxAttempts: 2, purpose: PURPOSE,
+    });
+    expect(proxyRequest.mock.calls.map(([req]) => req.url)).toEqual(['/test-decision', '/responses']);
+    expect(result).toMatchObject({ actualAttempts: 2, classification: VALID_CLASSIFICATION, degradedReason: null });
   });
 
   it.each([
@@ -255,7 +281,7 @@ describe('routing provider executor', () => {
     [503, { code: 'service_unavailable' }, false],
   ])('admits only a model or endpoint rejection to System One fallback (%s, %p)', async (status, error, mayFallback) => {
     const executor = createExecutor({ proxyRequest: (_req, res) => respond(res, status, JSON.stringify({ error })) });
-    const result = await executor.execute({ ...request, path: '/v1/systemone' });
+    const result = await executor.execute(systemOneRequest);
     if (mayFallback) expect(result).toMatchObject({ availabilityFailure: true });
     else expect(result).toMatchObject({ terminal: { code: error.code || error.type || 'provider_unavailable' } });
   });
@@ -267,7 +293,7 @@ describe('routing provider executor', () => {
     const body = JSON.stringify({ pad: padding + 'x'.repeat(extra) });
     expect(Buffer.byteLength(body)).toBe(limit + extra);
     const executor = createExecutor({ proxyRequest: (_req, res) => respond(res, 200, body) });
-    const result = await executor.execute({ ...request, path: '/v1/systemone' });
+    const result = await executor.execute(systemOneRequest);
     if (extra === 0) expect(result.body.toString()).toBe(body);
     else expect(result).toEqual({ statusCode: 200, responseTooLarge: true });
   });
@@ -284,7 +310,7 @@ describe('routing provider executor', () => {
         res.write(Buffer.alloc(MAX_CLASSIFIER_RESPONSE_BYTES + 1), written);
       },
     });
-    await expect(executor.execute({ ...request, path: '/v1/systemone' }))
+    await expect(executor.execute(systemOneRequest))
       .resolves.toEqual({ statusCode: 200, responseTooLarge: true });
     expect(written).toHaveBeenCalledWith(expect.objectContaining({ code: 'routing_contract_error' }));
   });
