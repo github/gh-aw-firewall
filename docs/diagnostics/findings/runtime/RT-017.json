@@ -1,0 +1,83 @@
+{
+  "$schema": "../../schema.json",
+  "id": "RT-017",
+  "boundary": "runtime",
+  "title": "Agent entrypoint exits before the command when the sandbox /tmp is not writable",
+  "symptoms": [
+    "mktemp: failed to create directory via template '/tmp/awf-chromium.XXXXXX' in the agent entrypoint output, followed by the agent command never starting",
+    "The agent harness never starts on a self-hosted ARC/DinD runner, including for workflows that never use Chromium"
+  ],
+  "conditions": [
+    "CHROME_CONFIG_HOME is unset so the entrypoint tries to create a private /tmp/awf-chromium.* directory",
+    "The container /tmp is not writable, as on an ARC/DinD runner where only /tmp/gh-aw and the agent home are writable mounts",
+    "Before the fix configure_chromium_config returned failure and the caller ran configure_chromium_config || exit 1, so the entrypoint aborted before the user command",
+    "Distinguish from an explicit CHROME_CONFIG_HOME: an unusable explicit override still fails startup with an actionable diagnostic by design"
+  ],
+  "affects": {
+    "runner": "self-hosted",
+    "runtime": "docker|chroot|gvisor",
+    "provider": "any",
+    "authMode": "any"
+  },
+  "versions": {
+    "introduced": "unknown",
+    "fixed": "unknown"
+  },
+  "status": "fixed",
+  "rootCause": "configure_chromium_config() in containers/agent/lib/agent-config.sh, added by #12717 for RT-011, treated failure of mktemp -d /tmp/awf-chromium.XXXXXX as fatal, and both execution.sh and chroot-env.sh run it as configure_chromium_config || exit 1 before the command. A non-writable /tmp therefore stopped every agent run, even those that never launch a browser. The fix on the default branch (#13367) makes the automatic default best-effort: if mktemp fails the function returns success with CHROME_CONFIG_HOME left unset. An explicit CHROME_CONFIG_HOME is still validated and an unusable value still fails startup. The caller-side exit-1 handling is unchanged. The fix is on the default branch via #13367; release scope and hosted or self-hosted acceptance are not verified here, and why the sandbox /tmp was unwritable is a separate cause.",
+  "probe": {
+    "command": "grep -nF \"/tmp/awf-chromium.\" path/to/awf-agent-or-step.log",
+    "expect": "Run against the saved agent container or step log of the failing job. A mktemp failure naming /tmp/awf-chromium.XXXXXX immediately before the agent command should have started identifies the pre-fix abort. On fixed source the failure is suppressed and the command starts without CHROME_CONFIG_HOME. Finding the string identifies only the masking abort, not why /tmp was unwritable. Read-only: it searches one log file for one fixed string and does not start a container, dump the environment or read credentials.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Use source containing the best-effort default in configure_chromium_config() in containers/agent/lib/agent-config.sh (#13367). If a browser is needed on a runner whose /tmp is not writable, set CHROME_CONFIG_HOME to an absolute directory on a writable sandbox mount (for example a path under the writable /tmp/gh-aw handoff) rather than mapping the host /tmp or widening mounts. Do not remove the entrypoint check or the explicit-override validation. If the abort persists on fixed source, collect the first entrypoint error line and whether CHROME_CONFIG_HOME is set before asserting a cause.",
+  "references": [
+    {
+      "kind": "pull-request",
+      "ref": "https://github.com/github/gh-aw-firewall/pull/13367",
+      "title": "Make automatic Chromium configuration non-fatal when /tmp is unwritable"
+    },
+    {
+      "kind": "issue",
+      "ref": "https://github.com/github/gh-aw-firewall/issues/13363",
+      "title": "Agent entrypoint aborts when /tmp is not writable and CHROME_CONFIG_HOME is unset (closed by #13367)"
+    },
+    {
+      "kind": "pull-request",
+      "ref": "https://github.com/github/gh-aw-firewall/pull/12717",
+      "title": "Give Chromium private writable config without weakening executable protection"
+    },
+    {
+      "kind": "code",
+      "ref": "containers/agent/lib/agent-config.sh",
+      "title": "configure_chromium_config() returns success when the automatic mktemp fails"
+    },
+    {
+      "kind": "code",
+      "ref": "containers/agent/lib/chroot-env.sh",
+      "title": "Runs configure_chromium_config || exit 1 in the chroot command script"
+    },
+    {
+      "kind": "code",
+      "ref": "containers/agent/lib/execution.sh",
+      "title": "Runs configure_chromium_config || exit 1 before the non-chroot user command"
+    },
+    {
+      "kind": "test",
+      "ref": "src/agent-chromium-config.test.ts",
+      "title": "Starts without a Chrome override when private /tmp is unwritable; explicit overrides still validated"
+    },
+    {
+      "kind": "doc",
+      "ref": "docs/environment.md",
+      "title": "Chromium configuration: best-effort default and explicit CHROME_CONFIG_HOME"
+    }
+  ],
+  "related": [
+    "RT-011",
+    "RT-016"
+  ],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-21"
+}

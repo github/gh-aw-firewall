@@ -1,0 +1,83 @@
+{
+  "$schema": "../../schema.json",
+  "id": "RT-016",
+  "boundary": "runtime",
+  "title": "Agent HOME bind becomes read-only when a protected executable directory is missing",
+  "symptoms": [
+    "Protecting host executable path <home>/.docker/cli-plugins makes bind <source>:<target> read-only; sibling tool data may no longer be writable.",
+    "Copilot CLI fails at startup with ENOENT: no such file or directory, mkdir '<home>/.cache/copilot'",
+    "Tools cannot create any file under the agent HOME on a freshly created home directory"
+  ],
+  "conditions": [
+    "The agent HOME (or a workspace or custom bind) is a writable bind that contains a protected executable path such as <home>/.docker/cli-plugins",
+    "The first child of that bind on the protected path (for example .docker) does not exist yet, as on a fresh per-job home such as RUNNER_TEMP/gh-aw/home on ARC/DinD",
+    "Before the fix a missing or symlinked first child made the whole containing bind read-only, so every sibling directory under HOME was unwritable"
+  ],
+  "affects": {
+    "runner": "any",
+    "runtime": "docker|chroot|gvisor",
+    "provider": "any",
+    "authMode": "any"
+  },
+  "versions": {
+    "introduced": "unknown",
+    "fixed": "unknown"
+  },
+  "status": "fixed",
+  "rootCause": "protectHostExecutables() in src/services/agent-volumes/host-executables.ts protects a root beneath a writable bind by overlaying the bind's first child read-only. When that child was absent (ENOENT) or a symlink it fell back to making the entire bind read-only, which blocked all writes under the agent HOME. The fix on the default branch (#13366) creates a missing intermediate child as a mode-0700 directory owned by the bind owner, anchored to an opened bind directory, then overlays it read-only so sibling directories such as .cache stay writable. The whole-bind read-only fallback is retained, fail-closed, for a symlinked child, a missing child that is itself the protected path (possibly a file), a bind not owned by the invoking user, a failed directory creation, an absent bind source, and any explicit --home or workspace/custom bind overlap (reservation is skipped so a reused --home does not gain a .docker directory that later credential validation would reject). The fix is on the default branch via #13366; release scope and hosted or self-hosted acceptance are not verified here. This is a different mechanism from RT-011, which concerned Chromium's default config root under a read-only covering .config bind.",
+  "probe": {
+    "command": "grep -nE \"Protecting host executable path .* makes bind .* read-only|ENOENT: no such file or directory, mkdir .*/\\.cache/\" path/to/awf-stderr.log",
+    "expect": "Run against the saved AWF stderr or step log of the failing job. A 'Protecting host executable path ... makes bind <source>:<target> read-only' warning names the protected path and the downgraded bind; compare the bind with the agent HOME to confirm the home was made read-only. On fixed source the warning still appears for a symlinked child, a protected path that is itself missing, a non-owned bind, a failed directory creation or an explicit --home or workspace/custom bind, but not for a fresh owned home with a missing intermediate directory. The ENOENT mkdir line only shows the downstream tool failure and does not identify the cause by itself. Read-only: it searches one log file for two fixed patterns and does not start a container, dump the environment or read credentials.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Use source containing reserveExecutableParent() in src/services/agent-volumes/host-executables.ts (#13366). If the warning persists, check why the fallback applied: a symlinked or file-typed child, a bind not owned by the invoking user, an explicit --home or workspace/custom bind overlapping the home, or a failed mkdir. Pre-creating the missing directory as the bind owner (for example mkdir -p \"$RUNNER_TEMP/gh-aw/home/.docker\") lets AWF overlay only that directory. Do not chmod or chown host directories to bypass the ownership check, mount the host home read-write, or remove the executable protection to make HOME writable. If the failure persists on fixed source, collect the full warning line, the bind owner and whether --home is set before asserting a cause.",
+  "references": [
+    {
+      "kind": "pull-request",
+      "ref": "https://github.com/github/gh-aw-firewall/pull/13366",
+      "title": "fix: keep agent HOME writable when protected executable directories are missing"
+    },
+    {
+      "kind": "issue",
+      "ref": "https://github.com/github/gh-aw-firewall/issues/13364",
+      "title": "protectHostExecutables makes the whole agent HOME read-only when HOME/.docker does not exist (closed by #13366)"
+    },
+    {
+      "kind": "pull-request",
+      "ref": "https://github.com/github/gh-aw-firewall/pull/12560",
+      "title": "Protect host AWF installs and helper lookup from sandbox tampering"
+    },
+    {
+      "kind": "code",
+      "ref": "src/services/agent-volumes/host-executables.ts",
+      "title": "reserveExecutableParent() and the fail-closed read-only fallback in protectHostExecutables()"
+    },
+    {
+      "kind": "code",
+      "ref": "src/services/agent-volumes/volume-builder.ts",
+      "title": "Skips reservation inside an explicit --home so a reused home stays valid"
+    },
+    {
+      "kind": "test",
+      "ref": "src/services/agent-volumes/host-executables.test.ts",
+      "title": "Reservation failure, missing bind source and root-owned sudo workspace stay fail-closed"
+    },
+    {
+      "kind": "test",
+      "ref": "src/compose-generator-arc-dind.test.ts",
+      "title": "Sysroot-stage home stays rw with a read-only .docker overlay; explicit --home stays read-only and unchanged"
+    },
+    {
+      "kind": "doc",
+      "ref": "docs/filesystem-sharing-contract.md",
+      "title": "Reserving missing protected-path parents and the read-only fallback cases"
+    }
+  ],
+  "related": [
+    "RT-011",
+    "RT-017"
+  ],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-21"
+}

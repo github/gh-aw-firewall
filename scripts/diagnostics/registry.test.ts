@@ -181,6 +181,17 @@ describe('diagnosis registry', () => {
     expect(finding.rootCause).toContain('corepack EAI_AGAIN cause remains unverified');
   });
 
+  it('routes the read-only HOME warning in gVisor to RT-016', () => {
+    const text = 'Protecting host executable path <home>/.docker/cli-plugins makes bind <source>:<target> read-only; sibling tool data may no longer be writable.';
+    expect(searchFindings(loaded, { text, runtime: 'gvisor', boundary: 'runtime' })[0]?.id).toBe('RT-016');
+  });
+
+  it.each(['gvisor', 'chroot'])('routes duplicate Compose volumes in %s to RT-018', (runtime) => {
+    const text = 'validating <workDir>/docker-compose.yml: services.agent.volumes array items[N,M] must be unique';
+    const matches = searchFindings(loaded, { text, runner: 'self-hosted', runtime, boundary: 'runtime' });
+    expect(matches[0]?.id).toBe('RT-018');
+  });
+
   it('keeps every probe read-only and secret-safe', () => {
     for (const { finding } of loaded) {
       expect(finding.probe.readOnly).toBe(true);
