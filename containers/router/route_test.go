@@ -420,3 +420,34 @@ func TestBundledProfilesRouteAndClassify(t *testing.T) {
 		t.Error("classify did not keep the classifier order")
 	}
 }
+
+// The shipped fallback order comes from direct classifier evidence: Claude Sonnet 5 at max effort
+// spends its output allowance on reasoning, so it classifies first only when nothing else is offered.
+func TestBundledClassifierOrderPrefersSonnet5HighOverMax(t *testing.T) {
+	s, err := LoadService("routing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, provider := range []string{"anthropic", "github-copilot"} {
+		model := provider + "/claude-sonnet-5"
+		offer := func(efforts ...Effort) List[ModelChoice] {
+			var models List[ModelChoice]
+			for _, e := range efforts {
+				models = append(models, ModelChoice{ID: string(e), Model: model, Effort: e})
+			}
+			return models
+		}
+		for want, models := range map[string]List[ModelChoice]{
+			"high": offer(EffortLow, EffortMedium, EffortHigh, EffortXHigh, EffortMax),
+			"max":  offer(EffortMax),
+		} {
+			resp, err := s.Classify(&ClassifyRequest{Conversation: List[Message]{userText("Classify this request")}, Models: models}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := resp.RankedChoices[0].ID; got != want {
+				t.Errorf("%s with %d efforts: first classifier %s, want %s", model, len(models), got, want)
+			}
+		}
+	}
+}
