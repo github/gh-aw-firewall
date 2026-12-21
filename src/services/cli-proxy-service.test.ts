@@ -1,6 +1,6 @@
 import { isExternalDifcProxyHost, normalizeLoopbackDifcHost } from './cli-proxy-service';
 import { getSafeHostGid, getSafeHostUid } from '../host-identity';
-import { generateDockerCompose, WrapperConfig, baseConfig, mockNetworkConfig, useTempWorkDir } from './service-test-setup.test-utils';
+import { generateDockerCompose, WrapperConfig, baseConfig, mockNetworkConfig, useTempWorkDir, withEnv } from './service-test-setup.test-utils';
 
 // Create mock functions (must remain per-file — jest.mock() is hoisted before imports)
 
@@ -115,9 +115,7 @@ describe('CLI proxy sidecar (external DIFC proxy)', () => {
       });
 
       it('should route cli-proxy through a credential-free relay for an external topology target', () => {
-        const originalGhToken = process.env.GH_TOKEN;
-        try {
-          process.env.GH_TOKEN = 'ghp_cli_proxy_test_token';
+        withEnv({ GH_TOKEN: 'ghp_cli_proxy_test_token' }, () => {
           const configWithCliProxy = {
             ...mockConfig,
             networkIsolation: true,
@@ -146,13 +144,7 @@ describe('CLI proxy sidecar (external DIFC proxy)', () => {
           expect(relay.volumes).toBeUndefined();
           expect(relay.read_only).toBe(true);
           expect(relay.cap_drop).toEqual(['ALL']);
-        } finally {
-          if (originalGhToken !== undefined) {
-            process.env.GH_TOKEN = originalGhToken;
-          } else {
-            delete process.env.GH_TOKEN;
-          }
-        }
+        });
       });
 
       it('should not create an egress relay for an attached topology sibling', () => {
@@ -327,73 +319,35 @@ describe('CLI proxy sidecar (external DIFC proxy)', () => {
       });
 
       it('should use a non-secret placeholder instead of GH_TOKEN', () => {
-        const originalGhToken = process.env.GH_TOKEN;
-        try {
-          process.env.GH_TOKEN = 'ghp_cli_proxy_test_token';
+        withEnv({ GH_TOKEN: 'ghp_cli_proxy_test_token' }, () => {
           const configWithCliProxy = { ...mockConfig, difcProxyHost: 'host.docker.internal:18443' };
           const result = generateDockerCompose(configWithCliProxy, mockNetworkConfigWithCliProxy);
           const proxy = result.services['cli-proxy'];
           const env = proxy.environment as Record<string, string>;
           expect(env.GH_TOKEN).toBe('awf-cli-proxy-placeholder');
           expect(JSON.stringify(proxy)).not.toContain('ghp_cli_proxy_test_token');
-        } finally {
-          if (originalGhToken !== undefined) {
-            process.env.GH_TOKEN = originalGhToken;
-          } else {
-            delete process.env.GH_TOKEN;
-          }
-        }
+        });
       });
 
       it('should not copy GITHUB_TOKEN into cli-proxy when GH_TOKEN is absent', () => {
-        const originalGhToken = process.env.GH_TOKEN;
-        const originalGithubToken = process.env.GITHUB_TOKEN;
-        try {
-          delete process.env.GH_TOKEN;
-          process.env.GITHUB_TOKEN = 'ghp_github_token_fallback';
+        withEnv({ GH_TOKEN: undefined, GITHUB_TOKEN: 'ghp_github_token_fallback' }, () => {
           const configWithCliProxy = { ...mockConfig, difcProxyHost: 'host.docker.internal:18443' };
           const result = generateDockerCompose(configWithCliProxy, mockNetworkConfigWithCliProxy);
           const proxy = result.services['cli-proxy'];
           const env = proxy.environment as Record<string, string>;
           expect(env.GH_TOKEN).toBe('awf-cli-proxy-placeholder');
           expect(JSON.stringify(proxy)).not.toContain('ghp_github_token_fallback');
-        } finally {
-          if (originalGhToken !== undefined) {
-            process.env.GH_TOKEN = originalGhToken;
-          } else {
-            delete process.env.GH_TOKEN;
-          }
-          if (originalGithubToken !== undefined) {
-            process.env.GITHUB_TOKEN = originalGithubToken;
-          } else {
-            delete process.env.GITHUB_TOKEN;
-          }
-        }
+        });
       });
 
       it('should use the placeholder when no ambient GitHub token is set', () => {
-        const originalGhToken = process.env.GH_TOKEN;
-        const originalGithubToken = process.env.GITHUB_TOKEN;
-        try {
-          delete process.env.GH_TOKEN;
-          delete process.env.GITHUB_TOKEN;
+        withEnv({ GH_TOKEN: undefined, GITHUB_TOKEN: undefined }, () => {
           const configWithCliProxy = { ...mockConfig, difcProxyHost: 'host.docker.internal:18443' };
           const result = generateDockerCompose(configWithCliProxy, mockNetworkConfigWithCliProxy);
           const proxy = result.services['cli-proxy'];
           const env = proxy.environment as Record<string, string>;
           expect(env.GH_TOKEN).toBe('awf-cli-proxy-placeholder');
-        } finally {
-          if (originalGhToken !== undefined) {
-            process.env.GH_TOKEN = originalGhToken;
-          } else {
-            delete process.env.GH_TOKEN;
-          }
-          if (originalGithubToken !== undefined) {
-            process.env.GITHUB_TOKEN = originalGithubToken;
-          } else {
-            delete process.env.GITHUB_TOKEN;
-          }
-        }
+        });
       });
   describe('isExternalDifcProxyHost', () => {
     it('treats host gateway, non-subnet IPs and dotted names as external', () => {

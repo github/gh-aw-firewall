@@ -14,8 +14,56 @@ export { generateDockerCompose } from '../compose-generator';
 export type { WrapperConfig } from '../types';
 export { baseConfig, mockNetworkConfig, useTempWorkDir } from '../test-helpers/docker-test-fixtures.test-utils';
 
+import { isPromise } from 'node:util/types';
 import type { WrapperConfig } from '../types';
 import { baseConfig, useTempWorkDir } from '../test-helpers/docker-test-fixtures.test-utils';
+
+type EnvPatch = Record<string, string | undefined>;
+
+let envScopeActive = false;
+
+function setEnv(key: string, value: string | undefined): void {
+  if (value === undefined) {
+    delete process.env[key];
+  } else {
+    process.env[key] = value;
+  }
+}
+
+/** Restore overrides once the callback settles; overlapping scopes are not supported. */
+export function withEnv<T>(envPatch: EnvPatch, fn: () => Promise<T>): Promise<T>;
+export function withEnv<T>(envPatch: EnvPatch, fn: () => T): T;
+export function withEnv<T>(envPatch: EnvPatch, fn: () => T | Promise<T>): T | Promise<T> {
+  if (envScopeActive) {
+    throw new Error('withEnv does not support overlapping scopes');
+  }
+  envScopeActive = true;
+  const saved = new Map<string, string | undefined>();
+  const restore = () => {
+    try {
+      saved.forEach((value, key) => setEnv(key, value));
+    } finally {
+      envScopeActive = false;
+    }
+  };
+
+  let result: T | Promise<T>;
+  try {
+    for (const [key, value] of Object.entries(envPatch)) {
+      saved.set(key, process.env[key]);
+      setEnv(key, value);
+    }
+    result = fn();
+  } catch (error) {
+    restore();
+    throw error;
+  }
+  if (isPromise(result)) {
+    return result.finally(restore);
+  }
+  restore();
+  return result;
+}
 
 /**
  * Encapsulates the repeated `let mockConfig` + `useTempWorkDir(baseConfig, …)`
@@ -32,36 +80,6 @@ import { baseConfig, useTempWorkDir } from '../test-helpers/docker-test-fixtures
  * });
  * ```
  */
-/**
- * Temporarily patches `process.env`, runs `fn`, then restores the original values.
- *
- * Pass `undefined` as the value for a key to delete it for the duration of the call.
- */
-export function withEnv(envPatch: Record<string, string | undefined>, fn: () => void): void {
-  const saved: Record<string, string | undefined> = {};
-
-  for (const [key, value] of Object.entries(envPatch)) {
-    saved[key] = process.env[key];
-    if (value !== undefined) {
-      process.env[key] = value;
-    } else {
-      delete process.env[key];
-    }
-  }
-
-  try {
-    fn();
-  } finally {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value !== undefined) {
-        process.env[key] = value;
-      } else {
-        delete process.env[key];
-      }
-    }
-  }
-}
-
 export function useAgentVolumesTestConfig(): { getConfig: () => WrapperConfig } {
   let mockConfig: WrapperConfig | undefined;
   const getConfig = (): WrapperConfig => {
