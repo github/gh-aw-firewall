@@ -3,7 +3,7 @@
 const { parseBodyAsObject } = require('./body-utils');
 const { getRuntimeModels } = require('./runtime-model-catalog');
 const { getRetiredModelBlockState } = require('./guards/retired-model-guard');
-const { getCurrentGuardChecks } = require('./proxy-guards');
+const { getCurrentGuardChecks } = require('./guards/current-guard-checks');
 const { getFallbackModels } = require('./model-fallback-chain');
 const { sanitizeForLog } = require('./logging');
 const { MODEL_FALLBACK } = require('./model-config');

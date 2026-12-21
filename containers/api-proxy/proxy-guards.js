@@ -13,39 +13,13 @@ const metrics = require('./metrics');
 const { posix } = require('path');
 const { logRequest, sanitizeForLog } = require('./logging');
 const { writeBlockedRequestDiag } = require('./blocked-request-diagnostics');
-const { buildCommonGuardChecks } = require('./guards/common-guard-checks');
+const { getCurrentGuardChecks } = require('./guards/current-guard-checks');
 const { evaluateModelEligibility, buildEligibilityError, getAliasEligibilityRejection } = require('./model-eligibility');
 const { getRequestModel } = require('./model-fallback-chain');
 const { getPricingEndpoint } = require('./proxy-utils');
 const { isInferenceRequest } = require('./upstream-log');
 const { getReasoningScope } = require('./model-reasoning');
 const {
-  getMaxRunsBlockState,
-  buildMaxRunsExceededError,
-} = require('./guards/max-runs-guard');
-const {
-  getMaxCacheMissesBlockState,
-  buildMaxCacheMissesExceededError,
-} = require('./guards/max-cache-misses-guard');
-const {
-  getPermissionDeniedBlockState,
-  buildPermissionDeniedLimitError,
-} = require('./guards/max-permission-denied-guard');
-const {
-  getAiCreditsBlockState,
-  buildAiCreditsLimitError,
-  checkModelPricing,
-} = require('./guards/ai-credits-guard');
-const {
-  getModelMultiplierCapBlockState,
-  buildModelMultiplierCapError,
-} = require('./guards/max-model-multiplier-guard');
-const {
-  getRetiredModelBlockState,
-  buildRetiredModelError,
-} = require('./guards/retired-model-guard');
-const {
-  getModelPolicyBlockState,
   buildModelPolicyError,
   ALLOWED_MODELS,
   DISALLOWED_MODELS,
@@ -170,26 +144,6 @@ function sendGuardBlockedResponse(block, {
  *           inboundBytes: number }} ctx
  * @returns {boolean}
  */
-function getCurrentGuardChecks(model, provider, pricingOptions) {
-  return buildCommonGuardChecks({
-    getMaxRunsBlockState,
-    buildMaxRunsExceededError,
-    getMaxCacheMissesBlockState,
-    buildMaxCacheMissesExceededError,
-    getPermissionDeniedBlockState,
-    buildPermissionDeniedLimitError,
-    getAiCreditsBlockState,
-    buildAiCreditsLimitError,
-    getModelMultiplierCapBlockState,
-    buildModelMultiplierCapError,
-    getRetiredModelBlockState,
-    buildRetiredModelError,
-    checkModelPricing: (candidate, route) => checkModelPricing(candidate, route, pricingOptions),
-    getModelPolicyBlockState,
-    buildModelPolicyError,
-  }, model, provider);
-}
-
 function enforceGuards({ body, provider, req, res, requestId, startTime, span, inboundBytes, upstreamPath, targetHost, targetScheme = 'https' }) {
   const checkModelMultiplier = req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH';
   const requestPath = upstreamPath || req.url;
@@ -293,6 +247,5 @@ function enforceGuards({ body, provider, req, res, requestId, startTime, span, i
 
 module.exports = {
   sendGuardBlockedResponse,
-  getCurrentGuardChecks,
   enforceGuards,
 };

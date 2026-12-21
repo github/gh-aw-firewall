@@ -16,7 +16,7 @@ const {
   buildRetiredModelError,
 } = require('./guards/retired-model-guard');
 const { evaluateModelEligibility, buildEligibilityError } = require('./model-eligibility');
-const { getCurrentGuardChecks } = require('./proxy-guards');
+const { getCurrentGuardChecks } = require('./guards/current-guard-checks');
 
 const ADMISSION_MODES = Object.freeze({
   STATIC: 'static',

@@ -8,7 +8,7 @@
 const http = require('http');
 const tls = require('tls');
 const { EventEmitter } = require('events');
-const { setupServerTestEnv } = require('./test-helpers/server-mock-factories');
+const { makeRes, setupServerTestEnv } = require('./test-helpers/server-mock-factories');
 const { collectLogOutput } = require('./test-helpers/log-test-helpers');
 
 let proxyWebSocket;
@@ -443,7 +443,7 @@ describe('proxyWebSocket', () => {
 // technique used in guards/*.test.js unit tests).
 
 describe('proxyWebSocket security guards', () => {
-  let wsProxy;
+  let wsProxy, getGuardChecks;
   let applyMaxRunsInvocation, resetMaxRunsGuardForTests;
   let applyMaxCacheMissesUsage, resetMaxCacheMissesGuardForTests;
   let applyPermissionDenied, resetPermissionDeniedGuardForTests;
@@ -452,6 +452,7 @@ describe('proxyWebSocket security guards', () => {
 
   beforeAll(() => {
     jest.resetModules();
+    getGuardChecks = jest.spyOn(require('./guards/current-guard-checks'), 'getCurrentGuardChecks');
     wsProxy = require('./server').proxyWebSocket;
     ({ applyMaxRunsInvocation, resetMaxRunsGuardForTests } = require('./guards/max-runs-guard'));
     ({ applyMaxCacheMissesUsage, resetMaxCacheMissesGuardForTests } = require('./guards/max-cache-misses-guard'));
@@ -478,16 +479,40 @@ describe('proxyWebSocket security guards', () => {
     jest.restoreAllMocks();
   });
 
-  it('blocks with 429 when max-runs limit is exceeded', () => {
+  it('shares the max-runs block across upgrades, HTTP and fallback with per-request pricing', () => {
     process.env.AWF_MAX_RUNS = '1';
     applyMaxRunsInvocation(); // consume the single allowed run
 
     const socket = makeMockSocket();
-    wsProxy(makeUpgradeReq(), socket, Buffer.alloc(0), 'api.openai.com', {}, 'openai');
+    const upgrade = makeUpgradeReq();
+    wsProxy(upgrade, socket, Buffer.alloc(0), 'api.openai.com', {}, 'openai');
 
     expect(socket.write).toHaveBeenCalledWith(expect.stringContaining('HTTP/1.1 429 Too Many Requests'));
     expect(socket.write).toHaveBeenCalledWith(expect.stringContaining('"max_runs_exceeded"'));
     expect(socket.destroy).toHaveBeenCalled();
+    expect(getGuardChecks).toHaveBeenLastCalledWith(null, 'openai', {
+      catalogue: upgrade.awfCatalogue, runtimeCatalog: upgrade.awfRuntimePricing,
+    });
+
+    const { enforceGuards } = require('./proxy-guards');
+    const req = { method: 'POST', url: '/v1/responses', awfCatalogue: {}, awfRuntimePricing: {} };
+    const res = makeRes();
+    expect(enforceGuards({
+      req, res, provider: 'openai', requestId: 'quota', startTime: Date.now(),
+      body: Buffer.from('{"model":"gpt-4o"}'),
+    })).toBe(true);
+    expect(res.writeHead).toHaveBeenCalledWith(429, expect.any(Object));
+    expect(res.end).toHaveBeenCalledWith(socket.write.mock.calls[1][0]);
+    expect(getGuardChecks).toHaveBeenLastCalledWith('gpt-4o', 'openai', {
+      catalogue: req.awfCatalogue, runtimeCatalog: req.awfRuntimePricing,
+    });
+
+    const { evaluateModelAdmission, ADMISSION_MODES } = require('./model-admission');
+    const pricingOptions = { allowMedianEstimate: false };
+    expect(evaluateModelAdmission('gpt-4.1', 'openai', {
+      mode: ADMISSION_MODES.LIVE, pricingOptions,
+    })).toMatchObject({ admitted: false, code: 'max_runs_exceeded' });
+    expect(getGuardChecks).toHaveBeenLastCalledWith('gpt-4.1', 'openai', pricingOptions);
   });
 
   it('blocks with 403 when max-cache-misses limit is exceeded', () => {

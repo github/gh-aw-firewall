@@ -627,7 +627,7 @@ async function main() {
   assert.equal(enforceWebSocketGuards({
     socket: { write: text => { response += text; }, destroy: () => { destroyed = true; } },
     logRequest: log, requestId: 'smoke-ws-failure', provider: 'copilot', requestModel: 'gpt-5-mini',
-  }, deps), true);
+  }), true);
   assert.match(response, /500 Internal Server Error/);
   assert.match(response, /pricing_resolution_error/);
   assert.equal(destroyed, true);
