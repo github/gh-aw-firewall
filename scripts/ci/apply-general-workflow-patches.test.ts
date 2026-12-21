@@ -215,6 +215,25 @@ describe('diagnosis updater cache persistence and diagnostics', () => {
   const diagnosisImport = '            {{#runtime-import .github/workflows/shared/diagnosis-maintenance.md}}';
   const workflows = ['auth-doctor-updater.lock.yml', 'renamed-intake.lock.yml'];
 
+  it('keeps the daily TTL when a former updater only mentions the import in a comment', () => {
+    const compiled = [
+      `# ${diagnosisImport}`,
+      '      - name: Create cache-memory directory',
+      '        run: bash "${RUNNER_TEMP}/gh-aw/actions/create_cache_memory_dir.sh"',
+      '      - name: Restore cache-memory file share data',
+      '        with:',
+      '          key: memory-none-nopolicy-example-${{ github.run_id }}',
+      '          restore-keys: |',
+      '            memory-none-nopolicy-example-',
+      '      - run: copilot --add-dir /tmp/gh-aw/cache-memory/',
+      '',
+    ].join('\n');
+    const { content } = applyGeneralWorkflowPatches(compiled, '/tmp/network-doctor-updater.lock.yml');
+    expect(content).toContain('memory-none-nopolicy-example-${{ env.CACHE_MEMORY_DATE }}-${{ github.run_id }}');
+    expect(content).toContain('memory-none-nopolicy-example-${{ env.CACHE_MEMORY_DATE }}-\n');
+    expect(content).toContain('--add-dir /tmp/gh-aw/cache-memory/');
+  });
+
   it.each([
     ...workflows,
     'code-health-architecture.lock.yml',
