@@ -21,53 +21,28 @@ describe('agent environment: options', () => {
   );
 
   it('should forward DOCKER_HOST into agent container when set (TCP address)', () => {
-    const originalDockerHost = process.env.DOCKER_HOST;
-    process.env.DOCKER_HOST = 'tcp://localhost:2375';
-
-    try {
+    withEnv({ DOCKER_HOST: 'tcp://localhost:2375' }, () => {
       const result = generateDockerCompose(mockConfig, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
       // Agent must receive the original DOCKER_HOST so it can reach the DinD daemon
       expect(env.DOCKER_HOST).toBe('tcp://localhost:2375');
-    } finally {
-      if (originalDockerHost !== undefined) {
-        process.env.DOCKER_HOST = originalDockerHost;
-      } else {
-        delete process.env.DOCKER_HOST;
-      }
-    }
+    });
   });
 
   it('should forward DOCKER_HOST into agent container when set (unix socket)', () => {
-    const originalDockerHost = process.env.DOCKER_HOST;
-    process.env.DOCKER_HOST = 'unix:///var/run/docker.sock';
-
-    try {
+    withEnv({ DOCKER_HOST: 'unix:///var/run/docker.sock' }, () => {
       const result = generateDockerCompose(mockConfig, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
       expect(env.DOCKER_HOST).toBe('unix:///var/run/docker.sock');
-    } finally {
-      if (originalDockerHost !== undefined) {
-        process.env.DOCKER_HOST = originalDockerHost;
-      } else {
-        delete process.env.DOCKER_HOST;
-      }
-    }
+    });
   });
 
   it('should not set DOCKER_HOST in agent container when not in host environment', () => {
-    const originalDockerHost = process.env.DOCKER_HOST;
-    delete process.env.DOCKER_HOST;
-
-    try {
+    withEnv({ DOCKER_HOST: undefined }, () => {
       const result = generateDockerCompose(mockConfig, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
       expect(env.DOCKER_HOST).toBeUndefined();
-    } finally {
-      if (originalDockerHost !== undefined) {
-        process.env.DOCKER_HOST = originalDockerHost;
-      }
-    }
+    });
   });
 
   it('should add additional environment variables from config', () => {
@@ -173,10 +148,7 @@ describe('agent environment: options', () => {
 
   it('should exclude system variables when envAll is enabled', () => {
     const originalPath = process.env.PATH;
-    const originalCustomHostVar = process.env.CUSTOM_HOST_VAR;
-    process.env.CUSTOM_HOST_VAR = 'test_value';
-
-    try {
+    withEnv({ CUSTOM_HOST_VAR: 'test_value' }, () => {
       const configWithEnvAll = { ...mockConfig, envAll: true };
       const result = generateDockerCompose(configWithEnvAll, mockNetworkConfig);
       const agent = result.services.agent;
@@ -188,19 +160,11 @@ describe('agent environment: options', () => {
 
       // Should pass through non-excluded vars
       expect(env.CUSTOM_HOST_VAR).toBe('test_value');
-    } finally {
-      if (originalCustomHostVar !== undefined) process.env.CUSTOM_HOST_VAR = originalCustomHostVar;
-      else delete process.env.CUSTOM_HOST_VAR;
-    }
+    });
   });
 
   it('should exclude specified variables when excludeEnv is set with envAll', () => {
-    const originalCustomHostVar = process.env.CUSTOM_HOST_VAR;
-    const originalSecretToken = process.env.SECRET_TOKEN;
-    process.env.CUSTOM_HOST_VAR = 'test_value';
-    process.env.SECRET_TOKEN = 'super-secret';
-
-    try {
+    withEnv({ CUSTOM_HOST_VAR: 'test_value', SECRET_TOKEN: 'super-secret' }, () => {
       const configWithExcludeEnv = { ...mockConfig, envAll: true, excludeEnv: ['SECRET_TOKEN'] };
       const result = generateDockerCompose(configWithExcludeEnv, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
@@ -209,12 +173,7 @@ describe('agent environment: options', () => {
       expect(env.CUSTOM_HOST_VAR).toBe('test_value');
       // Should NOT pass through excluded var
       expect(env.SECRET_TOKEN).toBeUndefined();
-    } finally {
-      if (originalCustomHostVar !== undefined) process.env.CUSTOM_HOST_VAR = originalCustomHostVar;
-      else delete process.env.CUSTOM_HOST_VAR;
-      if (originalSecretToken !== undefined) process.env.SECRET_TOKEN = originalSecretToken;
-      else delete process.env.SECRET_TOKEN;
-    }
+    });
   });
 
   it('does not pass enclave GitHub MCP handoff material with envAll', () => {
@@ -224,34 +183,17 @@ describe('agent environment: options', () => {
       AWF_ENCLAVE_MCP_GATEWAY_IDENTITY: 'primaryAgentId0123456789abcdef012345',
       AWF_ENCLAVE_GITHUB_MCP_AGENT_ID: 'enclaveAgentId0123456789abcdef012345',
     };
-    const original = Object.fromEntries(
-      Object.keys(handoff).map(name => [name, process.env[name]]),
-    );
-    Object.assign(process.env, handoff);
-
-    try {
+    withEnv(handoff, () => {
       const result = generateDockerCompose({ ...mockConfig, envAll: true }, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
       for (const name of Object.keys(handoff)) {
         expect(env[name]).toBeUndefined();
       }
-    } finally {
-      for (const [name, value] of Object.entries(original)) {
-        if (value === undefined) delete process.env[name];
-        else process.env[name] = value;
-      }
-    }
+    });
   });
 
   it('should exclude multiple variables when excludeEnv contains multiple names', () => {
-    const originalTokenA = process.env.TOKEN_A;
-    const originalTokenB = process.env.TOKEN_B;
-    const originalSafeVar = process.env.SAFE_VAR;
-    process.env.TOKEN_A = 'value-a';
-    process.env.TOKEN_B = 'value-b';
-    process.env.SAFE_VAR = 'safe';
-
-    try {
+    withEnv({ TOKEN_A: 'value-a', TOKEN_B: 'value-b', SAFE_VAR: 'safe' }, () => {
       const configWithExcludeEnv = { ...mockConfig, envAll: true, excludeEnv: ['TOKEN_A', 'TOKEN_B'] };
       const result = generateDockerCompose(configWithExcludeEnv, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
@@ -259,43 +201,24 @@ describe('agent environment: options', () => {
       expect(env.TOKEN_A).toBeUndefined();
       expect(env.TOKEN_B).toBeUndefined();
       expect(env.SAFE_VAR).toBe('safe');
-    } finally {
-      if (originalTokenA !== undefined) process.env.TOKEN_A = originalTokenA;
-      else delete process.env.TOKEN_A;
-      if (originalTokenB !== undefined) process.env.TOKEN_B = originalTokenB;
-      else delete process.env.TOKEN_B;
-      if (originalSafeVar !== undefined) process.env.SAFE_VAR = originalSafeVar;
-      else delete process.env.SAFE_VAR;
-    }
+    });
   });
 
   it('should have no effect when excludeEnv is set but envAll is false', () => {
-    const originalSecretToken = process.env.SECRET_TOKEN;
-    process.env.SECRET_TOKEN = 'super-secret';
-
-    try {
+    withEnv({ SECRET_TOKEN: 'super-secret' }, () => {
       const configWithExcludeEnv = { ...mockConfig, envAll: false, excludeEnv: ['SECRET_TOKEN'] };
       const result = generateDockerCompose(configWithExcludeEnv, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
 
       // envAll is false so SECRET_TOKEN was never going to be injected anyway
       expect(env.SECRET_TOKEN).toBeUndefined();
-    } finally {
-      if (originalSecretToken !== undefined) process.env.SECRET_TOKEN = originalSecretToken;
-      else delete process.env.SECRET_TOKEN;
-    }
+    });
   });
 
   it('should exclude host proxy env vars from env-all passthrough to prevent routing conflicts', () => {
-    const saved: Record<string, string | undefined> = {};
     const proxyVars = ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy', 'NO_PROXY', 'no_proxy'];
-
-    for (const v of proxyVars) {
-      saved[v] = process.env[v];
-      process.env[v] = `http://host-proxy.corp.com:3128`;
-    }
-
-    try {
+    const hostProxies = Object.fromEntries(proxyVars.map(name => [name, 'http://host-proxy.corp.com:3128']));
+    withEnv(hostProxies, () => {
       const configWithEnvAll = { ...mockConfig, envAll: true };
       const result = generateDockerCompose(configWithEnvAll, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
@@ -307,28 +230,17 @@ describe('agent environment: options', () => {
           expect(env[v]).not.toBe('http://host-proxy.corp.com:3128');
         }
       }
-    } finally {
-      for (const v of proxyVars) {
-        if (saved[v] !== undefined) process.env[v] = saved[v];
-        else delete process.env[v];
-      }
-    }
+    });
   });
 
   it('should exclude host routing control vars from env-all passthrough', () => {
-    const original = process.env.AWF_ROUTING_CONFIG;
-    process.env.AWF_ROUTING_CONFIG = '{"task":{"conversationFile":"/host/forged.json"}}';
-
-    try {
+    withEnv({ AWF_ROUTING_CONFIG: '{"task":{"conversationFile":"/host/forged.json"}}' }, () => {
       const configWithEnvAll = { ...mockConfig, envAll: true };
       const result = generateDockerCompose(configWithEnvAll, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
 
       expect(env.AWF_ROUTING_CONFIG).toBeUndefined();
-    } finally {
-      if (original !== undefined) process.env.AWF_ROUTING_CONFIG = original;
-      else delete process.env.AWF_ROUTING_CONFIG;
-    }
+    });
   });
 
   it.each(['host', 'env', 'env-file'])('does not pass AWF_CONFIG from %s to the agent', (source) => {
@@ -351,99 +263,58 @@ describe('agent environment: options', () => {
 
   it('should skip env vars exceeding MAX_ENV_VALUE_SIZE from env-all passthrough', () => {
     const largeVarName = 'AWF_TEST_OVERSIZED_VAR';
-    const saved = process.env[largeVarName];
     // Create a value larger than 64KB
-    process.env[largeVarName] = 'x'.repeat(65 * 1024);
-
-    try {
+    withEnv({ [largeVarName]: 'x'.repeat(65 * 1024) }, () => {
       const configWithEnvAll = { ...mockConfig, envAll: true };
       const result = generateDockerCompose(configWithEnvAll, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
 
       // Oversized var should be skipped
       expect(env[largeVarName]).toBeUndefined();
-    } finally {
-      if (saved !== undefined) process.env[largeVarName] = saved;
-      else delete process.env[largeVarName];
-    }
+    });
   });
 
   it('should pass env vars under MAX_ENV_VALUE_SIZE from env-all passthrough', () => {
     const normalVarName = 'AWF_TEST_NORMAL_VAR';
-    const saved = process.env[normalVarName];
-    process.env[normalVarName] = 'normal_value';
-
-    try {
+    withEnv({ [normalVarName]: 'normal_value' }, () => {
       const configWithEnvAll = { ...mockConfig, envAll: true };
       const result = generateDockerCompose(configWithEnvAll, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
 
       expect(env[normalVarName]).toBe('normal_value');
-    } finally {
-      if (saved !== undefined) process.env[normalVarName] = saved;
-      else delete process.env[normalVarName];
-    }
+    });
   });
 
   it('should auto-inject GH_HOST from GITHUB_SERVER_URL when envAll is true', () => {
-    const prevServerUrl = process.env.GITHUB_SERVER_URL;
-    const prevGhHost = process.env.GH_HOST;
-    process.env.GITHUB_SERVER_URL = 'https://mycompany.ghe.com';
-    delete process.env.GH_HOST;
-
-    try {
+    withEnv({ GITHUB_SERVER_URL: 'https://mycompany.ghe.com', GH_HOST: undefined }, () => {
       const configWithEnvAll = { ...mockConfig, envAll: true };
       const result = generateDockerCompose(configWithEnvAll, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
 
       expect(env.GH_HOST).toBe('mycompany.ghe.com');
-    } finally {
-      if (prevServerUrl !== undefined) process.env.GITHUB_SERVER_URL = prevServerUrl;
-      else delete process.env.GITHUB_SERVER_URL;
-      if (prevGhHost !== undefined) process.env.GH_HOST = prevGhHost;
-    }
+    });
   });
 
   it('should override proxy-rewritten GH_HOST from env-all with GITHUB_SERVER_URL-derived value', () => {
-    const prevServerUrl = process.env.GITHUB_SERVER_URL;
-    const prevGhHost = process.env.GH_HOST;
-    process.env.GITHUB_SERVER_URL = 'https://mycompany.ghe.com';
-    process.env.GH_HOST = 'localhost:18443'; // proxy-rewritten value
-
-    try {
+    withEnv({ GITHUB_SERVER_URL: 'https://mycompany.ghe.com', GH_HOST: 'localhost:18443' }, () => {
       const configWithEnvAll = { ...mockConfig, envAll: true };
       const result = generateDockerCompose(configWithEnvAll, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
 
       // GH_HOST should be derived from GITHUB_SERVER_URL, not the proxy value
       expect(env.GH_HOST).toBe('mycompany.ghe.com');
-    } finally {
-      if (prevServerUrl !== undefined) process.env.GITHUB_SERVER_URL = prevServerUrl;
-      else delete process.env.GITHUB_SERVER_URL;
-      if (prevGhHost !== undefined) process.env.GH_HOST = prevGhHost;
-      else delete process.env.GH_HOST;
-    }
+    });
   });
 
   it('should remove proxy-rewritten GH_HOST on github.com', () => {
-    const prevServerUrl = process.env.GITHUB_SERVER_URL;
-    const prevGhHost = process.env.GH_HOST;
-    process.env.GITHUB_SERVER_URL = 'https://github.com';
-    process.env.GH_HOST = 'localhost:18443'; // proxy-rewritten value
-
-    try {
+    withEnv({ GITHUB_SERVER_URL: 'https://github.com', GH_HOST: 'localhost:18443' }, () => {
       const configWithEnvAll = { ...mockConfig, envAll: true };
       const result = generateDockerCompose(configWithEnvAll, mockNetworkConfig);
       const env = result.services.agent.environment as Record<string, string>;
 
       // GH_HOST should be removed — gh CLI defaults to github.com
       expect(env.GH_HOST).toBeUndefined();
-    } finally {
-      if (prevServerUrl !== undefined) process.env.GITHUB_SERVER_URL = prevServerUrl;
-      else delete process.env.GITHUB_SERVER_URL;
-      if (prevGhHost !== undefined) process.env.GH_HOST = prevGhHost;
-      else delete process.env.GH_HOST;
-    }
+    });
   });
 
   describe('envFile option', () => {
@@ -710,10 +581,7 @@ describe('agent environment: options', () => {
   });
 
   it('should override environment variables with additionalEnv', () => {
-    const originalEnv = process.env.GITHUB_TOKEN;
-    process.env.GITHUB_TOKEN = 'original_token';
-
-    try {
+    withEnv({ GITHUB_TOKEN: 'original_token' }, () => {
       const configWithOverride = {
         ...mockConfig,
         additionalEnv: {
@@ -725,13 +593,7 @@ describe('agent environment: options', () => {
 
       // additionalEnv should win
       expect(env.GITHUB_TOKEN).toBe('overridden_token');
-    } finally {
-      if (originalEnv !== undefined) {
-        process.env.GITHUB_TOKEN = originalEnv;
-      } else {
-        delete process.env.GITHUB_TOKEN;
-      }
-    }
+    });
   });
 
   describe('dnsServers option', () => {

@@ -1,4 +1,4 @@
-import { baseConfig } from '../test-helpers/docker-test-fixtures.test-utils';
+import { baseConfig, withEnv } from './service-test-setup.test-utils';
 import { saveAndClearOidcEnvironment } from './api-proxy-service.test-utils';
 import {
   testHelpers,
@@ -325,26 +325,17 @@ describe('buildProviderRoutingEnv', () => {
   });
 
   it('forwards GITHUB_SERVER_URL from process.env when set', () => {
-    const saved = process.env.GITHUB_SERVER_URL;
-    process.env.GITHUB_SERVER_URL = 'https://github.mycompany.com';
-    try {
+    withEnv({ GITHUB_SERVER_URL: 'https://github.mycompany.com' }, () => {
       const env = buildProviderRoutingEnv({ ...baseConfig, workDir: '/tmp/awf-test' });
       expect(env.GITHUB_SERVER_URL).toBe('https://github.mycompany.com');
-    } finally {
-      if (saved !== undefined) process.env.GITHUB_SERVER_URL = saved;
-      else delete process.env.GITHUB_SERVER_URL;
-    }
+    });
   });
 
   it('omits GITHUB_SERVER_URL when not set', () => {
-    const saved = process.env.GITHUB_SERVER_URL;
-    delete process.env.GITHUB_SERVER_URL;
-    try {
+    withEnv({ GITHUB_SERVER_URL: undefined }, () => {
       const env = buildProviderRoutingEnv({ ...baseConfig, workDir: '/tmp/awf-test' });
       expect(env.GITHUB_SERVER_URL).toBeUndefined();
-    } finally {
-      if (saved !== undefined) process.env.GITHUB_SERVER_URL = saved;
-    }
+    });
   });
 
   it('forwards AWF_PLATFORM_TYPE when set on config', () => {
@@ -353,31 +344,18 @@ describe('buildProviderRoutingEnv', () => {
   });
 
   it('forwards GITHUB_API_URL from process.env when set', () => {
-    const saved = process.env.GITHUB_API_URL;
-    process.env.GITHUB_API_URL = 'https://api.mycompany.ghe.com';
-    try {
+    withEnv({ GITHUB_API_URL: 'https://api.mycompany.ghe.com' }, () => {
       const env = buildProviderRoutingEnv({ ...baseConfig, workDir: '/tmp/awf-test' });
       expect(env.GITHUB_API_URL).toBe('https://api.mycompany.ghe.com');
-    } finally {
-      if (saved !== undefined) process.env.GITHUB_API_URL = saved;
-      else delete process.env.GITHUB_API_URL;
-    }
+    });
   });
 
   it('forwards GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT from process.env when set', () => {
-    const saved = { id: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT };
-    process.env.GITHUB_RUN_ID = '12345';
-    process.env.GITHUB_RUN_ATTEMPT = '2';
-    try {
+    withEnv({ GITHUB_RUN_ID: '12345', GITHUB_RUN_ATTEMPT: '2' }, () => {
       const env = buildProviderRoutingEnv({ ...baseConfig, workDir: '/tmp/awf-test' });
       expect(env.GITHUB_RUN_ID).toBe('12345');
       expect(env.GITHUB_RUN_ATTEMPT).toBe('2');
-    } finally {
-      if (saved.id !== undefined) process.env.GITHUB_RUN_ID = saved.id;
-      else delete process.env.GITHUB_RUN_ID;
-      if (saved.attempt !== undefined) process.env.GITHUB_RUN_ATTEMPT = saved.attempt;
-      else delete process.env.GITHUB_RUN_ATTEMPT;
-    }
+    });
   });
 
   it('forwards COPILOT_INTEGRATION_ID trimmed when set in additionalEnv', () => {
@@ -390,17 +368,13 @@ describe('buildProviderRoutingEnv', () => {
   });
 
   it.each(['GITHUB_REPOSITORY', 'GITHUB_WORKFLOW_REF'])('forwards nonempty %s for routing evidence', (key) => {
-    const saved = process.env[key];
-    try {
-      process.env[key] = '  owner/repo  ';
+    withEnv({ [key]: '  owner/repo  ' }, () => {
       expect(buildProviderRoutingEnv({ ...baseConfig, workDir: '/tmp/awf-test' })[key]).toBe('owner/repo');
-      process.env[key] = '   ';
-      expect(buildProviderRoutingEnv({ ...baseConfig, workDir: '/tmp/awf-test' })[key]).toBeUndefined();
-      delete process.env[key];
-      expect(buildProviderRoutingEnv({ ...baseConfig, workDir: '/tmp/awf-test' })[key]).toBeUndefined();
-    } finally {
-      if (saved !== undefined) process.env[key] = saved;
-      else delete process.env[key];
+    });
+    for (const value of ['   ', undefined]) {
+      withEnv({ [key]: value }, () => {
+        expect(buildProviderRoutingEnv({ ...baseConfig, workDir: '/tmp/awf-test' })[key]).toBeUndefined();
+      });
     }
   });
 
@@ -428,21 +402,14 @@ describe('buildProviderRoutingEnv', () => {
   });
 
   it('forwards OPENAI_ENDPOINT_OVERRIDE from process.env when set', () => {
-    const saved = process.env.OPENAI_ENDPOINT_OVERRIDE;
-    process.env.OPENAI_ENDPOINT_OVERRIDE = '  https://secret-router.example.com/internal/path  ';
-    try {
+    withEnv({ OPENAI_ENDPOINT_OVERRIDE: '  https://secret-router.example.com/internal/path  ' }, () => {
       const env = buildProviderRoutingEnv({ ...baseConfig, workDir: '/tmp/awf-test' });
       expect(env.OPENAI_ENDPOINT_OVERRIDE).toBe('https://secret-router.example.com/internal/path');
-    } finally {
-      if (saved !== undefined) process.env.OPENAI_ENDPOINT_OVERRIDE = saved;
-      else delete process.env.OPENAI_ENDPOINT_OVERRIDE;
-    }
+    });
   });
 
   it('routes a secret-backed base URL (openaiBaseUrlEnv) to the sidecar target and base path', () => {
-    const saved = process.env.CODEX_LB_BASE_URL;
-    process.env.CODEX_LB_BASE_URL = 'https://lb.internal.example.com/v1';
-    try {
+    withEnv({ CODEX_LB_BASE_URL: 'https://lb.internal.example.com/v1' }, () => {
       const env = buildProviderRoutingEnv({
         ...baseConfig,
         workDir: '/tmp/awf-test',
@@ -451,40 +418,28 @@ describe('buildProviderRoutingEnv', () => {
       expect(env.OPENAI_API_TARGET).toBe('lb.internal.example.com');
       expect(env.OPENAI_API_BASE_PATH).toBe('/v1');
       expect(env.AWF_SENSITIVE_OPENAI_TARGET).toBe('lb.internal.example.com');
-    } finally {
-      if (saved !== undefined) process.env.CODEX_LB_BASE_URL = saved;
-      else delete process.env.CODEX_LB_BASE_URL;
-    }
+    });
   });
 
   it('fails fast when the configured openaiBaseUrlEnv variable is unset', () => {
-    const saved = process.env.CODEX_LB_BASE_URL;
-    delete process.env.CODEX_LB_BASE_URL;
-    try {
+    withEnv({ CODEX_LB_BASE_URL: undefined }, () => {
       expect(() => buildProviderRoutingEnv({
         ...baseConfig,
         workDir: '/tmp/awf-test',
         openaiBaseUrlEnv: 'CODEX_LB_BASE_URL',
       })).toThrow(/is not set/);
-    } finally {
-      if (saved !== undefined) process.env.CODEX_LB_BASE_URL = saved;
-    }
+    });
   });
 
   it('prefers OPENAI_ENDPOINT_OVERRIDE from additionalEnv over process.env', () => {
-    const saved = process.env.OPENAI_ENDPOINT_OVERRIDE;
-    process.env.OPENAI_ENDPOINT_OVERRIDE = 'https://process-env-router.example.com';
-    try {
+    withEnv({ OPENAI_ENDPOINT_OVERRIDE: 'https://process-env-router.example.com' }, () => {
       const env = buildProviderRoutingEnv({
         ...baseConfig,
         workDir: '/tmp/awf-test',
         additionalEnv: { OPENAI_ENDPOINT_OVERRIDE: 'https://additional-env-router.example.com' },
       });
       expect(env.OPENAI_ENDPOINT_OVERRIDE).toBe('https://additional-env-router.example.com');
-    } finally {
-      if (saved !== undefined) process.env.OPENAI_ENDPOINT_OVERRIDE = saved;
-      else delete process.env.OPENAI_ENDPOINT_OVERRIDE;
-    }
+    });
   });
 });
 
@@ -727,21 +682,19 @@ describe('buildRateLimitEnv', () => {
 describe('buildModelPolicyEnv', () => {
   it('trims the host cyber program and honors empty explicit overrides', () => {
     const key = 'AWF_OPENAI_CYBER_ACCESS_PROGRAM';
-    const previous = process.env[key];
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-cyber-env-'));
     try {
-      process.env[key] = '  daybreak_blue  ';
-      const config = { ...baseConfig, workDir: '/tmp/awf-test' };
-      expect(buildModelPolicyEnv(config)[key]).toBe('daybreak_blue');
-      expect(buildModelPolicyEnv({ ...config, additionalEnv: { [key]: '' } })[key]).toBeUndefined();
-      const envFile = path.join(dir, 'env');
-      fs.writeFileSync(envFile, `${key}=\n`);
-      expect(buildModelPolicyEnv({ ...config, envFile })[key]).toBeUndefined();
-      expect(buildModelPolicyEnv({ ...config, envFile, additionalEnv: { [key]: 'daybreak_blue' } })[key])
-        .toBe('daybreak_blue');
+      withEnv({ [key]: '  daybreak_blue  ' }, () => {
+        const config = { ...baseConfig, workDir: '/tmp/awf-test' };
+        expect(buildModelPolicyEnv(config)[key]).toBe('daybreak_blue');
+        expect(buildModelPolicyEnv({ ...config, additionalEnv: { [key]: '' } })[key]).toBeUndefined();
+        const envFile = path.join(dir, 'env');
+        fs.writeFileSync(envFile, `${key}=\n`);
+        expect(buildModelPolicyEnv({ ...config, envFile })[key]).toBeUndefined();
+        expect(buildModelPolicyEnv({ ...config, envFile, additionalEnv: { [key]: 'daybreak_blue' } })[key])
+          .toBe('daybreak_blue');
+      });
     } finally {
-      if (previous === undefined) delete process.env[key];
-      else process.env[key] = previous;
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });

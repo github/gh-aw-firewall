@@ -1,4 +1,4 @@
-import { generateDockerCompose, mockNetworkConfig, useAgentVolumesTestConfig } from './service-test-setup.test-utils';
+import { generateDockerCompose, mockNetworkConfig, useAgentVolumesTestConfig, withEnv } from './service-test-setup.test-utils';
 import * as fs from 'fs';
 import * as path from 'path';
 import { stageHostFile } from './agent-volumes/docker-host-staging';
@@ -196,13 +196,11 @@ describe('agent service', () => {
   });
 
   it('should auto-stage the ARC/DinD manual bootstrap files under a shared /tmp docker-host-path-prefix', () => {
-    const originalPath = process.env.PATH;
     const sharedTmpPrefix = fs.mkdtempSync(path.join('/tmp', 'gh-aw-'));
     const fakeBinDir = path.join(getConfig().workDir, 'fake-bin');
     fs.mkdirSync(fakeBinDir, { recursive: true });
     const fakeCopilotPath = path.join(fakeBinDir, 'copilot');
     fs.writeFileSync(fakeCopilotPath, '#!/bin/sh\necho copilot\n', { mode: 0o755 });
-    process.env.PATH = `${fakeBinDir}${path.delimiter}${originalPath || ''}`;
     mockExecaSync.mockImplementation((command: string, args?: string[]) => {
       if (command === 'docker' && args?.[0] === 'network' && args[1] === 'inspect') {
         return { stdout: '172.17.0.1', stderr: '', exitCode: 0 };
@@ -217,7 +215,9 @@ describe('agent service', () => {
         agentCommand: 'copilot --version',
         enableHostAccess: true,
       };
-      const result = generateDockerCompose(configWithTmpPrefix, mockNetworkConfig);
+      const result = withEnv({ PATH: `${fakeBinDir}${path.delimiter}${process.env.PATH || ''}` }, () =>
+        generateDockerCompose(configWithTmpPrefix, mockNetworkConfig),
+      );
       const volumes = result.services.agent.volumes as string[];
       const stageRoot = path.join(sharedTmpPrefix, 'awf-docker-host-stage');
       const stagedBinaryPath = path.join(stageRoot, 'bin/copilot');
@@ -254,17 +254,11 @@ describe('agent service', () => {
       expect(volumes.some((v: string) => v.includes(`${sharedTmpPrefix}/arc-tools/`))).toBe(false);
     } finally {
       mockExecaSync.mockReset();
-      if (originalPath !== undefined) {
-        process.env.PATH = originalPath;
-      } else {
-        delete process.env.PATH;
-      }
       fs.rmSync(sharedTmpPrefix, { recursive: true, force: true });
     }
   });
 
   it('should skip non-executable PATH candidates when staging the runner binary', () => {
-    const originalPath = process.env.PATH;
     const stagePrefix = fs.mkdtempSync(path.join('/tmp', 'gh-aw-'));
     const nonExecutableDir = path.join(getConfig().workDir, 'fake-bin-nonexec');
     const executableDir = path.join(getConfig().workDir, 'fake-bin-exec');
@@ -272,32 +266,26 @@ describe('agent service', () => {
     fs.mkdirSync(executableDir, { recursive: true });
     fs.writeFileSync(path.join(nonExecutableDir, 'copilot'), '#!/bin/sh\necho wrong\n', { mode: 0o644 });
     fs.writeFileSync(path.join(executableDir, 'copilot'), '#!/bin/sh\necho correct\n', { mode: 0o755 });
-    process.env.PATH = `${nonExecutableDir}${path.delimiter}${executableDir}${path.delimiter}${originalPath || ''}`;
+    const searchPath = [nonExecutableDir, executableDir, process.env.PATH].join(path.delimiter);
 
     try {
-      generateDockerCompose(
+      withEnv({ PATH: searchPath }, () => generateDockerCompose(
         {
           ...getConfig(),
           dockerHostPathPrefix: stagePrefix,
           agentCommand: 'copilot --version',
         },
         mockNetworkConfig,
-      );
+      ));
 
       const stagedBinaryPath = path.join(stagePrefix, 'awf-docker-host-stage/bin/copilot');
       expect(fs.readFileSync(stagedBinaryPath, 'utf8')).toContain('correct');
     } finally {
-      if (originalPath !== undefined) {
-        process.env.PATH = originalPath;
-      } else {
-        delete process.env.PATH;
-      }
       fs.rmSync(stagePrefix, { recursive: true, force: true });
     }
   });
 
   it('should prefer an explicit command path when staging the runner binary', () => {
-    const originalPath = process.env.PATH;
     const stagePrefix = fs.mkdtempSync(path.join('/tmp', 'gh-aw-'));
     const fakeBinDir = path.join(getConfig().workDir, 'fake-bin-path');
     const explicitBinDir = path.join(getConfig().workDir, 'explicit-bin');
@@ -306,26 +294,20 @@ describe('agent service', () => {
     fs.writeFileSync(path.join(fakeBinDir, 'copilot'), '#!/bin/sh\necho path\n', { mode: 0o755 });
     const explicitBinaryPath = path.join(explicitBinDir, 'copilot');
     fs.writeFileSync(explicitBinaryPath, '#!/bin/sh\necho explicit\n', { mode: 0o755 });
-    process.env.PATH = `${fakeBinDir}${path.delimiter}${originalPath || ''}`;
 
     try {
-      generateDockerCompose(
+      withEnv({ PATH: `${fakeBinDir}${path.delimiter}${process.env.PATH || ''}` }, () => generateDockerCompose(
         {
           ...getConfig(),
           dockerHostPathPrefix: stagePrefix,
           agentCommand: `${explicitBinaryPath} --version`,
         },
         mockNetworkConfig,
-      );
+      ));
 
       const stagedBinaryPath = path.join(stagePrefix, 'awf-docker-host-stage/bin/copilot');
       expect(fs.readFileSync(stagedBinaryPath, 'utf8')).toContain('explicit');
     } finally {
-      if (originalPath !== undefined) {
-        process.env.PATH = originalPath;
-      } else {
-        delete process.env.PATH;
-      }
       fs.rmSync(stagePrefix, { recursive: true, force: true });
     }
   });

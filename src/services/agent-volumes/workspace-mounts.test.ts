@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { withEnv } from '../service-test-setup.test-utils';
 import { buildWorkspaceMounts, buildCustomVolumeMounts } from './workspace-mounts';
 import { makeAgentVolumeConfig } from './agent-volumes.test-utils';
 import { WrapperConfig } from '../../types';
@@ -151,21 +152,13 @@ describe('buildWorkspaceMounts', () => {
       // stageHostFile should not be called since binarySourcePath will be undefined
       const stageHostFileSpy = jest.spyOn(dockerHostStaging, 'stageHostFile');
 
-      const origPath = process.env.PATH;
-      process.env.PATH = '/tmp/empty-dir-that-does-not-exist';
-      try {
+      withEnv({ PATH: '/tmp/empty-dir-that-does-not-exist' }, () => {
         const config = makeAgentVolumeConfig({ agentCommand: 'nonexistent-binary-xyz', dockerHostPathPrefix: '/tmp' });
         const mounts = buildWorkspaceMounts(makeParams(config, tmpDir));
 
         expect(mounts.some(m => m.includes('awf-runner-bin'))).toBe(false);
         expect(stageHostFileSpy).not.toHaveBeenCalled();
-      } finally {
-        if (origPath !== undefined) {
-          process.env.PATH = origPath;
-        } else {
-          delete process.env.PATH;
-        }
-      }
+      });
     });
   });
 

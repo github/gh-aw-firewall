@@ -2,6 +2,7 @@ import { normalizeEnclavesConfig } from '../parsers/enclave-parser';
 import { parseImageTag } from '../image-tag';
 import type { WrapperConfig } from '../types';
 import { buildEnclaveMcpService } from './enclave-mcp-service';
+import { withEnv } from './service-test-setup.test-utils';
 import { buildExclusionSet } from './agent-environment/excluded-vars';
 import { typedDynamicEnclavePolicyFixture } from '../enclave/dynamic-policy.test-utils';
 import {
@@ -59,15 +60,11 @@ function staticConfig(): WrapperConfig {
 }
 
 function build(config: WrapperConfig) {
-  const env = { ...process.env };
-  process.env.AWF_ENCLAVE_MCP_GATEWAY_CONTAINER = 'awmg-mcpg';
-  process.env.AWF_ENCLAVE_MCP_GATEWAY_ENDPOINT = 'http://127.0.0.1:8080/mcp/awf-enclave';
-  process.env.AWF_ENCLAVE_MCP_GATEWAY_IDENTITY = 'gh-aw-42-1-build';
-  try {
-    return buildEnclaveMcpService({ config, imageConfig: ghcr, networkConfig });
-  } finally {
-    process.env = env;
-  }
+  return withEnv({
+    AWF_ENCLAVE_MCP_GATEWAY_CONTAINER: 'awmg-mcpg',
+    AWF_ENCLAVE_MCP_GATEWAY_ENDPOINT: 'http://127.0.0.1:8080/mcp/awf-enclave',
+    AWF_ENCLAVE_MCP_GATEWAY_IDENTITY: 'gh-aw-42-1-build',
+  }, () => buildEnclaveMcpService({ config, imageConfig: ghcr, networkConfig }));
 }
 
 describe('dynamic enclave compose topology', () => {
