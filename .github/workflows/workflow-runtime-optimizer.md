@@ -27,7 +27,7 @@ tools:
   github:
     mode: gh-proxy
     github-token: ${{ secrets.GITHUB_TOKEN }}
-    toolsets: [actions, issues, pull_requests, repos]
+    toolsets: [actions, issues, pull_requests]
 safe-outputs:
   create-issue:
     title-prefix: "[Workflow Runtime Optimization] "
@@ -136,6 +136,99 @@ steps:
           } : null,
           open_recommendations: recommendations,
         }));
+  - name: Collect candidate run timelines
+    uses: actions/github-script@v9.0.0
+    with:
+      script: |
+        const fs = require('fs');
+        const dir = '/tmp/gh-aw/runtime-optimization';
+        const { report, open_recommendations } = JSON.parse(fs.readFileSync(`${dir}/context.json`, 'utf8'));
+        const timelines = [];
+        const tracked = new Set(open_recommendations.map(r => r.target_path));
+        const candidates = (report?.candidates ?? []).filter(c =>
+          !tracked.has(c.workflow_path) && c.successful_runs >= 3).slice(0, 3);
+        const toApi = s => s.replace(/\.\d{3}Z$/, 'Z');
+        for (const { workflow_id, workflow_path, evidence } of candidates) {
+          const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+            ...context.repo, workflow_id, status: 'success', per_page: 100,
+            created: `${toApi(report.window_start)}..${toApi(report.window_end)}`,
+          });
+          const recent = runs.filter(r => r.workflow_id === workflow_id &&
+            r.path.split('@')[0] === workflow_path && r.conclusion === 'success' &&
+            Date.parse(r.created_at) >= Date.parse(report.window_start) &&
+            Date.parse(r.created_at) <= Date.parse(report.window_end))
+            .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).slice(0, 10);
+          // Rank only: approximate missing audit durations without fetching extra jobs.
+          const rank = r => evidence.find(e => e.run_id === r.id && e.attempt === r.run_attempt)
+            ?.elapsed_seconds ?? (Date.parse(r.updated_at) - Date.parse(r.run_started_at)) / 1000;
+          recent.sort((a, b) => rank(a) - rank(b));
+          const local = require('child_process').execFileSync('git',
+            ['ls-tree', '--format=%(objectname)', 'HEAD', '--', workflow_path], { encoding: 'utf8' }).trim();
+          const localTree = require('child_process').execFileSync('git',
+            ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim();
+          if (!local || !localTree) continue;
+          const revisions = new Map();
+          const eligible = [];
+          for (const run of recent) {
+            if (!revisions.has(run.head_sha)) {
+              let workflow;
+              try {
+                workflow = await github.rest.repos.getContent({
+                  ...context.repo, path: workflow_path, ref: run.head_sha,
+                });
+              } catch (error) {
+                if (error.status === 404) {
+                  revisions.set(run.head_sha, false);
+                  continue;
+                }
+                throw error;
+              }
+              const workflowSource = require('buffer').Buffer
+                .from(workflow.data.content ?? '', 'base64').toString('utf8');
+              const reusableWorkflows = [...workflowSource.matchAll(/^\s*uses:\s*([^\s#]+)/gm)]
+                .map(([, ref]) => ref).filter(ref => ref.includes('/.github/workflows/'));
+              if (workflow.data.sha !== local || !workflowSource ||
+                  reusableWorkflows.some(ref => !ref.startsWith('./') && !/@[a-f0-9]{40}$/i.test(ref))) {
+                revisions.set(run.head_sha, false);
+                continue;
+              }
+              const { data: commit } = await github.rest.repos.getCommit({
+                ...context.repo, ref: run.head_sha,
+              });
+              revisions.set(run.head_sha, commit.commit.tree.sha === localTree);
+            }
+            if (revisions.get(run.head_sha)) eligible.push(run);
+          }
+          const last = eligible.length - 1;
+          const sample = eligible.length <= 5 ? eligible :
+            [0, 1, 2, 3, 4].map(i => eligible[Math.round(i * last / 4)]);
+          if (!sample.length) continue;
+          for (const run of sample) {
+            const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
+              ...context.repo, run_id: run.id, attempt_number: run.run_attempt, per_page: 100,
+            });
+            const executed = jobs.filter(j => j.conclusion !== 'skipped');
+            if (!executed.length || !executed.every(j => j.status === 'completed' &&
+                Date.parse(j.completed_at) >= Date.parse(j.started_at))) continue;
+            const first = Math.min(...executed.map(j => Date.parse(j.started_at)));
+            const end = Math.max(...executed.map(j => Date.parse(j.completed_at)));
+            timelines.push({
+              workflow_id, workflow_path, run_id: run.id, attempt: run.run_attempt,
+              head_sha: run.head_sha, matches_checkout: true,
+              event: run.event, branch: run.head_branch,
+              elapsed_seconds: (end - first) / 1000,
+              initial_queue_seconds: run.run_attempt === 1 ? (first - Date.parse(run.created_at)) / 1000 : null,
+              jobs: executed.map(({ name, labels, started_at, completed_at, conclusion, steps }) => ({
+                name, labels, started_at, completed_at, conclusion,
+                steps: steps?.filter(s => s.conclusion !== 'skipped').map(s => ({
+                  name: s.name, conclusion: s.conclusion,
+                  seconds: (Date.parse(s.completed_at) - Date.parse(s.started_at)) / 1000,
+                })),
+              })),
+            });
+          }
+        }
+        fs.writeFileSync(`${dir}/timelines.json`, JSON.stringify(timelines));
 ---
 
 # Workflow Runtime Optimizer
@@ -171,39 +264,23 @@ insufficiently sampled, or have no actionable improvement, call `noop`.
 
 ## Establish the baseline and bottleneck
 
-Use `gh api`/`gh run view` via the read-only GitHub proxy. Inspect only the selected
-candidate's metadata, jobs, and relevant log excerpts:
+Use only `context.json` and `/tmp/gh-aw/runtime-optimization/timelines.json` for
+runtime evidence. Filter by exact workflow ID/path. Timelines cover
+at most five representative runs per candidate. Require three comparable `matches_checkout`
+successes (event, runner, matrix, commit); these samples have matching workflow
+blobs and repository trees, so local reusable workflows and scripts also match.
+Exclude remote reusable workflows unless pinned to a full commit SHA. Distinguish
+reruns and cold caches.
+Use `elapsed_seconds` separately from `initial_queue_seconds` (null on reruns).
 
-- Verify the report's workflow ID/path against the Actions API. Fetch up to ten
-  successful runs in the report's exact UTC creation window; paginate if necessary.
-  Inspect job/step timelines for at most five representative runs, including a
-  median-like run and a slow run, using the exact run attempt endpoint
-  `/repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs`.
-  Record run URLs, attempts, commits, event, branch, runner labels, matrix
-  dimensions, and relevant job/step names and durations.
-- Separate initial runner queue delay from execution. Measure elapsed runtime
-  from first executed job start to last executed job completion, not `updated_at`.
-  Compare equivalent event, runner, matrix, and commit cohorts; distinguish cold
-  caches, reruns, failures, and infrastructure incidents. When a comparable cohort
-  has fewer than three usable successes, flag the gap and do not claim a reliable
-  expected improvement.
-- Read the workflow definition at the sampled revision when it differs from
-  checked-out `main`. For `.lock.yml` workflows, read the corresponding `.md`,
-  imports, and repository postprocessor; propose edits to source, not generated
-  YAML. For ordinary `.yml`/`.yaml`, read that file, reusable workflows, composite
-  actions, and only the called scripts relevant to the bottleneck.
-- Reconstruct the `needs` dependency graph, matrix expansion, and timing overlap.
-  Identify the critical path and serial waits. Sum only sequential work;
-  concurrent job savings do not automatically reduce end-to-end latency.
-- Look for repeated installs/builds/image pulls, missing or ineffective caches,
-  redundant compilation/downloads, overly broad matrices/triggers, unnecessary
-  serialization, polling/sleeps/retries, and deterministic work inside agents.
-  Cite measured step/job evidence and exact file/line locations for each claim.
+Trace `needs`, matrix overlap and serial waits in the checkout to identify the
+critical path. Count only non-overlapping savings. For `.lock.yml`, inspect the
+matching `.md`, imports and postprocessor; recommend source edits, not generated
+YAML. Follow only relevant reusable workflows, actions and scripts.
 
-Do not download all repository logs, run builds or experiments, or install tools.
-Inspect at most two targeted job log excerpts per candidate if timelines alone
-cannot establish the cause. If logs are unavailable, say so; never fabricate data.
-API/auth failures must be surfaced as incomplete analysis, not an empty success.
+Use read-only `gh api` only for paginated open `/repos/{owner}/{repo}/pulls`
+and `/repos/{owner}/{repo}/issues` checks. Do not fetch runs, jobs or logs,
+run experiments or install tools. Surface API/auth failures as incomplete analysis.
 
 ## Create an implementation-ready issue
 
