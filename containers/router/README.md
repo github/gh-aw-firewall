@@ -94,6 +94,13 @@ methods. Schema violations name the failing fields without echoing submitted val
 [Serving](#serving) for the request limits. Clients must also handle connection failures and
 enforce their own timeouts.
 
+The bundled tables for router `0.6.2` come from training release
+`2026-12-21-v3-classifier-standard-gate-candidate` (training revision `89917fe`), screened blind
+before release. Their fallback classifier order ranks each model and effort from direct
+classifier evidence under AWF's output allowance and deadlines. A native or Copilot Claude
+Sonnet 5 pool classifies with `high` effort rather than `max`, while a pool offering only `max`
+still uses it.
+
 Classification follows the table's embedded `classification_choices` list and prefers its first
 eligible offered choice. Routing filters the table's ordered identities against the request. Both
 operations preserve the caller's exact choices. Models with effort settings are eligible only

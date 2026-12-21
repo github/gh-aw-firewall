@@ -420,3 +420,50 @@ func TestBundledProfilesRouteAndClassify(t *testing.T) {
 		t.Error("classify did not keep the classifier order")
 	}
 }
+
+// The shipped fallback order comes from direct classifier evidence under AWF's output allowance
+// and deadlines. These pools pin choices that differ from the earlier agent-derived order, for
+// Copilot and native providers, and check that an explicitly preferred classifier still wins.
+func TestBundledClassifierOrderFollowsClassifierEvidence(t *testing.T) {
+	s, err := LoadService("routing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	every := func(model string) []Pair {
+		var pairs []Pair
+		for _, p := range s.primary.Classification {
+			if p.Model == model {
+				pairs = append(pairs, p)
+			}
+		}
+		return pairs
+	}
+	for _, tc := range []struct {
+		name    string
+		offered []Pair
+		want    Pair
+	}{
+		{"native Sonnet 5", every("anthropic/claude-sonnet-5"), Pair{"anthropic/claude-sonnet-5", EffortHigh}},
+		{"native Sonnet 5 at max only", []Pair{{"anthropic/claude-sonnet-5", EffortMax}}, Pair{"anthropic/claude-sonnet-5", EffortMax}},
+		{"Copilot Sonnet 5", every("github-copilot/claude-sonnet-5"), Pair{"github-copilot/claude-sonnet-5", EffortHigh}},
+		{"Copilot two models at medium", []Pair{{"github-copilot/gpt-6.1-terra", EffortMedium}, {"github-copilot/gpt-6.2-sol", EffortMedium}}, Pair{"github-copilot/gpt-6.2-sol", EffortMedium}},
+		{"Copilot two models at xhigh", []Pair{{"github-copilot/claude-haiku-5.5", EffortXHigh}, {"github-copilot/claude-sonnet-5.5", EffortXHigh}}, Pair{"github-copilot/claude-sonnet-5.5", EffortXHigh}},
+		{"native GPT-6 Astra", every("openai/gpt-6-astra"), Pair{"openai/gpt-6-astra", EffortMedium}},
+		{"native OpenAI two models at medium", []Pair{{"openai/gpt-6.1-terra", EffortMedium}, {"openai/gpt-6.2-sol", EffortMedium}}, Pair{"openai/gpt-6.2-sol", EffortMedium}},
+		{"native Gemini 4 Hydrogen", every("google/gemini-4-hydrogen"), Pair{"google/gemini-4-hydrogen", EffortLow}},
+		{"native Google two models at low", []Pair{{"google/gemini-4-carbon", EffortLow}, {"google/gemini-4-hydrogen", EffortLow}}, Pair{"google/gemini-4-hydrogen", EffortLow}},
+		{"preferred classifier still wins", []Pair{{"github-copilot/gpt-6.2-sol", EffortMedium}, {"github-copilot/claude-haiku-5.5", EffortHigh}}, Pair{"github-copilot/claude-haiku-5.5", EffortHigh}},
+	} {
+		var models List[ModelChoice]
+		for _, p := range tc.offered {
+			models = append(models, ModelChoice{ID: p.String(), Model: p.Model, Effort: p.Effort})
+		}
+		resp, err := s.Classify(&ClassifyRequest{Conversation: List[Message]{userText("Classify this request")}, Models: models}, false)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := resp.RankedChoices[0].ID; got != tc.want.String() {
+			t.Errorf("%s: first classifier %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
