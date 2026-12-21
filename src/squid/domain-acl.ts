@@ -2,10 +2,12 @@ import { parseDomainList, isDomainMatchedByPattern } from '../domain-matchers';
 import { PlainDomainEntry, DomainPattern } from '../domain-patterns';
 import { SQUID_DANGEROUS_CHARS } from '../domain-validation';
 
+export const IPV4_REGEX = /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/;
+
 /**
  * Groups domains by their protocol restriction
  */
-interface DomainsByProtocol {
+export interface DomainsByProtocol {
   http: string[];
   https: string[];
   both: string[];
@@ -14,7 +16,7 @@ interface DomainsByProtocol {
 /**
  * Groups patterns by their protocol restriction
  */
-interface PatternsByProtocol {
+export interface PatternsByProtocol {
   http: DomainPattern[];
   https: DomainPattern[];
   both: DomainPattern[];
