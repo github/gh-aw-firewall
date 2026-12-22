@@ -15,6 +15,8 @@ permissions:
 max-turns: 10
 max-ai-credits: 1000
 
+# Keep scheduled triage independent of classifier availability.
+model-routing: false
 engine:
   id: copilot
   version: 1.0.101
