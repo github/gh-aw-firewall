@@ -120,6 +120,30 @@ describe('Decision classifiers', () => {
     expect(calls.route[0].classification).toEqual(VALID_CLASSIFICATION);
   });
 
+  it.each([
+    ['a rate limit', async () => ({ statusCode: 429 })],
+    ['a server error', async () => ({ statusCode: 503 })],
+    ['an unexpected error', async () => { throw new Error('socket hang up'); }],
+  ])('keeps routing after %s, with or without another working classifier', async (_name, fail) => {
+    const run = async executeResult => {
+      const { controller, calls } = createHarness({
+        models: [...generativeModels, decisionModel(MICROSOFT)], classifyResponse: req => plan(req.models), executeResult,
+      });
+      const result = await controller.run();
+      expect(calls.execute.map(req => req.body.model)).toEqual([MICROSOFT, 'a-test']);
+      return { result, routed: calls.route[0] };
+    };
+    const recovered = await run(attempt => attempt === 1 ? fail() : generativeSuccess());
+    expect(recovered.result).toMatchObject({ ok: true, degradedClassification: false });
+    expect(recovered.routed.classification).toEqual(VALID_CLASSIFICATION);
+
+    const unclassified = await run(fail);
+    expect(unclassified.result).toMatchObject({
+      ok: true, degradedClassification: true, selection: { selection_source: 'router' },
+    });
+    expect(unclassified.routed).not.toHaveProperty('classification');
+  });
+
   it.each(['missing tariff', 'noncanonical path', 'oversized', 'unsupported endpoint', 'policy exclusion'])(
     'leaves both generative attempts after a %s skip', async reason => {
       if (reason === 'missing tariff' || reason === 'noncanonical path') {

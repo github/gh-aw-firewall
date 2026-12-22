@@ -871,9 +871,8 @@ test('the production classifier executor uses the controller pin rather than ref
     provider: 'copilot', purpose: 'routing_classification', path: '/chat/completions',
     body: { model: 'gpt-6-sol', messages: [] }, awfEligibility: pin,
   });
-  expect(result).toMatchObject({
-    statusCode: 400, terminal: { code: 'model_harness_incompatible' },
-  });
+  expect(result.statusCode).toBe(400);
+  expect(JSON.parse(result.body).error.code).toBe('model_harness_incompatible');
   expect(requests).toHaveLength(0);
 });
 
