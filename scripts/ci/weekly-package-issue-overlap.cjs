@@ -57,7 +57,7 @@ function findOverlaps(issues, candidates) {
       fileTerms.push(key.slice('extract:'.length));
     }
     const identifiers = new Set(symbols);
-    const overlaps = issues.filter(([, title, body]) => [title, body].some(text =>
+    const overlaps = issues.filter(([, ...fields]) => fields.some(text =>
       fileTerms.some(term => text.includes(term)) ||
       text.match(/[$\w]+/g)?.some(word => identifiers.has(word)),
     ));
@@ -65,4 +65,68 @@ function findOverlaps(issues, candidates) {
   });
 }
 
-module.exports = { findOverlaps, loadOpenIssues, snapshotDigest };
+async function scanPullRequests(graphql, { owner, repo }, candidates) {
+  const prefix = '[weekly-architecture]';
+  const portfolio = `repo:${owner}/${repo} is:pr in:title "${prefix}"`;
+  const { repository, active, history } = await graphql(`
+    query($owner: String!, $repo: String!, $active: String!, $history: String!) {
+      repository(owner: $owner, name: $repo) {
+        pullRequests(states: OPEN, first: 100) {
+          totalCount
+          nodes {
+            number title body
+            files(first: 100) { totalCount nodes { path } }
+          }
+        }
+      }
+      active: search(type: ISSUE, query: $active, first: 100) {
+        issueCount nodes { ... on PullRequest { number title } }
+      }
+      history: search(type: ISSUE, query: $history, first: 100) {
+        issueCount nodes { ... on PullRequest { number title body merged } }
+      }
+    }`, {
+    owner, repo,
+    active: `${portfolio} is:open author:app/copilot-swe-agent`,
+    history: `${portfolio} is:closed sort:updated-desc`,
+  });
+
+  function checked(page, count) {
+    if (!Array.isArray(page?.nodes) || page.nodes.length !== count ||
+        new Set(page.nodes.map(pr => pr?.number)).size !== count ||
+        page.nodes.some(pr => !Number.isSafeInteger(pr?.number) || pr.number < 1 || typeof pr.title !== 'string')) {
+      throw new Error('Incomplete or invalid PR overlap scan');
+    }
+    return page.nodes;
+  }
+  const open = checked(repository.pullRequests, repository.pullRequests.totalCount);
+  const hasPrefix = pr => pr.title.startsWith(prefix);
+  const portfolioNumbers = checked(active, active.issueCount).filter(hasPrefix).map(pr => pr.number);
+  const closed = checked(history, Math.min(history.issueCount, 100)).filter(hasPrefix).slice(0, 20);
+  if ((history.issueCount > 100 && closed.length < 20) || closed.some(pr => typeof pr.merged !== 'boolean')) {
+    throw new Error('Incomplete portfolio PR history');
+  }
+  function record(pr) {
+    if (typeof pr.body !== 'string') throw new Error('Missing PR body');
+    return [pr.number, pr.title, pr.body];
+  }
+  const records = open.map(pr => {
+    const { files } = pr;
+    if (!Array.isArray(files?.nodes) || files.nodes.length !== files.totalCount ||
+        files.nodes.some(file => typeof file?.path !== 'string')) {
+      throw new Error('Incomplete open PR file list');
+    }
+    return [...record(pr), ...files.nodes.map(file => file.path)];
+  });
+  const openNumbers = new Set(open.map(pr => pr.number));
+  if (closed.some(pr => openNumbers.has(pr.number))) throw new Error('PR state changed during scan');
+  return {
+    portfolioNumbers,
+    history: closed.map(({ number, merged }) => ({ number, merged })),
+    overlaps: findOverlaps(records.concat(closed.map(record)), candidates).map(({ key, issues }) => ({
+      key, open: issues.filter(n => openNumbers.has(n)), closed: issues.filter(n => !openNumbers.has(n)),
+    })),
+  };
+}
+
+module.exports = { findOverlaps, loadOpenIssues, scanPullRequests, snapshotDigest };

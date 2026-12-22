@@ -1,9 +1,51 @@
 const {
-  findOverlaps, loadOpenIssues, snapshotDigest,
+  findOverlaps, loadOpenIssues, scanPullRequests, snapshotDigest,
 } = require('./weekly-package-issue-overlap.cjs');
 
 const repo = { owner: 'github', repo: 'gh-aw-firewall' };
 const issue = (number: number, title: string, body = '') => ({ number, title, body });
+
+function prSnapshot() {
+  const files = { totalCount: 1, nodes: [{ path: 'src/pkg/example.ts' }] };
+  return {
+    repository: { pullRequests: { totalCount: 2, nodes: [
+      { ...issue(1, 'Untrusted text'), files },
+      { ...issue(2, 'Other', 'Calls readBoundary'), files: { totalCount: 0, nodes: [] } },
+    ] } },
+    active: { issueCount: 2, nodes: [issue(3, '[weekly-architecture] active'), issue(4, 'Not [weekly-architecture]')] },
+    history: { issueCount: 21, nodes: Array.from({ length: 21 }, (_, i) => ({
+      ...issue(i + 10, '[weekly-architecture] previous', 'Rework readBoundary'), merged: false,
+    })) },
+  };
+}
+
+it('projects open file and symbol matches, trusted portfolio numbers and only 20 closed PRs', async () => {
+  const graphql = jest.fn().mockResolvedValue(prSnapshot());
+  const report = await scanPullRequests(graphql, repo, [
+    { key: 'extract:src/pkg', files: ['src/pkg/example.ts'], symbols: ['readBoundary'] },
+  ]);
+  expect(graphql.mock.calls[0][1].active).toContain('is:open author:app/copilot-swe-agent');
+  const closed = Array.from({ length: 20 }, (_, i) => i + 10);
+  expect(report).toEqual({
+    portfolioNumbers: [3],
+    history: closed.map(number => ({ number, merged: false })),
+    overlaps: [{ key: 'extract:src/pkg', open: [1, 2], closed }],
+  });
+});
+
+it('rejects truncated open PR, file and history results', async () => {
+  const snapshot = prSnapshot();
+  const open = snapshot.repository.pullRequests;
+  const scan = () => scanPullRequests(async () => snapshot, repo, []);
+  open.totalCount++;
+  await expect(scan()).rejects.toThrow('Incomplete');
+  open.totalCount--;
+  open.nodes[0].files.totalCount++;
+  await expect(scan()).rejects.toThrow('Incomplete');
+  open.nodes[0].files.totalCount--;
+  snapshot.history.issueCount++;
+  await expect(scan()).rejects.toThrow('Incomplete');
+});
 
 function page(totalCount: number, nodes: ReturnType<typeof issue>[], endCursor: string | null = null) {
   return { repository: { issues: {
