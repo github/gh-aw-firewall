@@ -56,6 +56,15 @@ describe('Copilot model routing migration', () => {
 });
 
 describe('Copilot model routing', () => {
+  it('starts the firewall issue dispatcher without a classifier dependency', () => {
+    const { source, lock } = readWorkflow('firewall-issue-dispatcher');
+    expect(yaml.load(source.split(/^---\r?$/m)[1])).toMatchObject({ 'model-routing': false });
+    expect(lock).not.toContain('ghcr.io/github/gh-aw-firewall/router:');
+    expect(lock).toContain(
+      "COPILOT_MODEL: ${{ vars.GH_AW_MODEL_AGENT_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'auto' }}"
+    );
+  });
+
   it.each([
     'auth-doctor-updater',
     'claude-token-optimizer',
