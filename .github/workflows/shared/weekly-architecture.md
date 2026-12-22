@@ -12,14 +12,22 @@ steps:
     run: |
       mkdir -p /tmp/gh-aw/agent
       git rev-parse HEAD > /tmp/gh-aw/agent/architecture-revision.txt
-      node_modules/.bin/tsx scripts/ci/weekly-architecture.ts > /tmp/gh-aw/agent/architecture-candidates.json
+      context=()
+      if [[ "$GITHUB_WORKFLOW" == "Weekly Package Boundaries" ]]; then
+        context=(--boundary-context)
+      fi
+      node_modules/.bin/tsx scripts/ci/weekly-architecture.ts "${context[@]}" > /tmp/gh-aw/agent/architecture-candidates.json
 ---
 
 # Shared Weekly Architecture Contract
 
 Improve one structural problem in the checked-out default-branch revision, not
 the historical counts or alleged defects in the original analysis. Scheduled
-and manual runs have the same scope. Read repository contribution instructions,
+and manual runs have the same scope. Follow repository contribution instructions.
+For `CLAUDE.md`, run `rg -n '^## ' CLAUDE.md`, then view only testing and
+packaging sections. Always use `view_range` of at most 120 lines per `view`;
+in tests, search for imported symbols and view only their imports and uses.
+Read
 `/tmp/gh-aw/agent/architecture-revision.txt`, and
 `/tmp/gh-aw/agent/architecture-candidates.json` first. The collector uses the
 TypeScript AST and a static relative-import graph, excludes tests and generated
@@ -38,12 +46,14 @@ Do not introduce a registry, helper, directory, or configuration unless it
 reduces measured coupling, drift, repetitive wiring, or unchecked runtime code.
 Do not split files merely to meet a size threshold.
 
-Before editing, use read-only GitHub queries in this repository to inspect open
+Before editing, use this workflow's precomputed reports where specified;
+otherwise use read-only GitHub queries in this repository to inspect open
 PRs and issues for the candidate's symbol/path and any open PR authored by the
 trusted publisher (`author:app/copilot-swe-agent`) whose title starts with
 `[weekly-architecture]`. Use paginated queries bounded to 100 items; if a result
 is truncated and overlap cannot be ruled out, report incomplete.
-Inspect the latest 20 closed PRs with that prefix for rejection/reversal feedback.
+Inspect the latest 20 closed PRs with that prefix for rejection/reversal feedback
+using the workflow's history report if provided.
 Do not repeat a rejected proposal without new evidence that resolves the
 objection. Existing GitHub outputs are the durable history; no cache or separate
 memory/dreaming workflow is needed.

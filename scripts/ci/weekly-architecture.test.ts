@@ -1,6 +1,25 @@
-import { boundarySymbols, collectCandidates, isProductionSource } from './weekly-architecture';
+import { boundaryContext, boundarySymbols, collectCandidates, isProductionSource } from './weekly-architecture';
 
 describe('weekly architecture candidate collector', () => {
+  it('indexes only the first three boundaries and bounds test import locations without test bodies', () => {
+    const candidates = [1, 2, 3, 4].map(n => ({
+      key: `group${n}`, files: [`src/a${n}.ts`, `src/b${n}.ts`], score: 1, evidence: {},
+    }));
+    const context = boundaryContext(candidates, [
+      ...candidates.flatMap(({ files }) => [
+        { path: files[0], text: `import './${files[1].slice(4, -3)}.js';\nexport const a = 1;` },
+        { path: files[1], text: 'export const b = 1;' },
+      ]),
+      ...Array.from({ length: 9 }, (_, i) => ({ path: `src/${i}.test.ts`, text: "// private\nimport './a1';" })),
+      { path: 'src/__tests__/caller.js', text: "require('../b3');" },
+    ]);
+    expect(context).toContain('src/a1.ts (2 lines); internal imports: src/b1.ts');
+    expect(context).toContain('src/0.test.ts:2');
+    expect(context).toContain('(+1 more)');
+    expect(context).toContain('src/__tests__/caller.js:1');
+    expect(context).not.toMatch(/group4|private|8\.test/);
+  });
+
   it('excludes direct CommonJS aliases but retains locally declared symbols', () => {
     expect(boundarySymbols([{ path: 'src/group.js', text: `
 const path = require('node:path'), https = require('https');

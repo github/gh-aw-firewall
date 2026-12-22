@@ -1,5 +1,5 @@
 import { execFileSync } from 'child_process';
-import { readFileSync } from 'fs';
+import { readFileSync, writeFileSync } from 'fs';
 import path from 'path';
 import ts from 'typescript';
 
@@ -132,6 +132,14 @@ function inspectSource(input: SourceInput): ModuleInfo {
   };
 }
 
+function resolveImport(file: string, specifier: string, paths: { has(path: string): boolean }) {
+  if (!specifier.startsWith('.')) return;
+  const base = path.posix.join(path.posix.dirname(file), specifier);
+  return [base, `${base}.ts`, `${base}.js`, `${base}.cjs`,
+    base.replace(/\.js$/, '.ts'), `${base}/index.ts`, `${base}/index.js`, `${base}/index.cjs`]
+    .find(candidate => paths.has(candidate));
+}
+
 export function collectCandidates(inputs: SourceInput[]) {
   const modules = inputs.filter(input => isProductionSource(input.path))
     .filter(input => !/automatically generated|@generated|DO NOT EDIT/i.test(input.text.slice(0, 500)))
@@ -140,11 +148,8 @@ export function collectCandidates(inputs: SourceInput[]) {
   const edges = new Map<string, Set<string>>();
   for (const module of modules) {
     const dependencies = new Set<string>();
-    for (const specifier of module.imports.filter(value => value.startsWith('.'))) {
-      const base = path.posix.normalize(path.posix.join(path.posix.dirname(module.path), specifier));
-      const resolved = [base, `${base}.ts`, `${base}.js`, `${base}.cjs`,
-        base.replace(/\.js$/, '.ts'), `${base}/index.ts`, `${base}/index.js`, `${base}/index.cjs`]
-        .find(candidate => byPath.has(candidate));
+    for (const specifier of module.imports) {
+      const resolved = resolveImport(module.path, specifier, byPath);
       if (resolved) dependencies.add(resolved);
     }
     edges.set(module.path, dependencies);
@@ -275,10 +280,47 @@ export function collectCandidates(inputs: SourceInput[]) {
   };
 }
 
-export function readArchitectureCandidates() {
+const testSource = /(?:\.(?:test|spec)|\/__tests__\/.+)\.(?:ts|js|cjs)$/;
+
+export function boundaryContext(boundaries: Candidate[], inputs: SourceInput[]) {
+  const top = boundaries.slice(0, 3);
+  const members = new Set(top.flatMap(candidate => candidate.files));
+  const tests = new Map<string, Set<string>>();
+  const modules = new Map<string, ModuleInfo>();
+  for (const input of inputs) {
+    if (members.has(input.path)) modules.set(input.path, inspectSource(input));
+    if (!testSource.test(input.path)) continue;
+    for (const { fileName, pos } of ts.preProcessFile(input.text, true, true).importedFiles) {
+      const target = resolveImport(input.path, fileName, members);
+      if (!target) continue;
+      const locations = tests.get(target) ?? new Set<string>();
+      locations.add(`${input.path}:${input.text.slice(0, pos).split('\n').length}`);
+      tests.set(target, locations);
+    }
+  }
+  const lines = [];
+  for (const { key, files } of top) {
+    lines.push(`## ${key}`);
+    const siblings = new Set(files);
+    for (const file of files) {
+      const module = modules.get(file)!;
+      const neighbors = module.imports.map(name => resolveImport(file, name, siblings)).filter(Boolean);
+      const locations = [...(tests.get(file) ?? [])].sort(compare);
+      lines.push(`- ${file} (${module.lines} lines); internal imports: ${neighbors.join(', ') || 'none'}`,
+        `  Test imports: ${locations.slice(0, 8).join(', ') || 'none'}${locations.length > 8 ? ` (+${locations.length - 8} more)` : ''}`);
+    }
+  }
+  return lines.join('\n') + '\n';
+}
+
+export function readArchitectureCandidates(includeContext = false) {
   const files = execFileSync('git', ['ls-files', '-z', '--', 'src', 'containers', 'scripts/ci'], { encoding: 'utf8' })
-    .split('\0').filter(isProductionSource);
-  return collectCandidates(files.map(file => ({ path: file, text: readFileSync(file, 'utf8') })));
+    .split('\0').filter(file => isProductionSource(file) ||
+      (includeContext && testSource.test(file)));
+  const inputs = files.map(file => ({ path: file, text: readFileSync(file, 'utf8') }));
+  const report = collectCandidates(inputs);
+  if (includeContext) writeFileSync('/tmp/gh-aw/agent/candidate-context.md', boundaryContext(report.boundaries, inputs));
+  return report;
 }
 
 export function boundarySymbols(inputs: SourceInput[]): string[] {
@@ -311,5 +353,5 @@ export function readBoundaryOverlapCandidates() {
 }
 
 if (require.main === module) {
-  process.stdout.write(`${JSON.stringify(readArchitectureCandidates(), null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify(readArchitectureCandidates(process.argv.includes('--boundary-context')), null, 2)}\n`);
 }

@@ -562,6 +562,11 @@ describe('applyGeneralWorkflowPatches published AWF maintenance workflows', () =
     expect(jobs.agent.if).toContain("needs.scan_open_issues.result == 'success'");
     const checkout = jobs.agent.steps.find(step => step.uses?.startsWith('actions/checkout@'));
     expect(checkout?.with?.ref).toBe('${{ needs.scan_open_issues.outputs.revision }}');
+    expect(checkout?.with).toMatchObject({ 'fetch-depth': 128 });
+    expect(jobs.agent.steps.find(step => step.name === 'Fetch additional refs')?.run)
+      .toContain('+refs/heads/main:refs/remotes/origin/main');
+    expect(jobs.agent.steps.find(step => step.name === 'Rank structural candidates deterministically')?.run)
+      .toContain('--boundary-context');
     expect(jobs.agent.steps.find(step => step.name === 'Provide sanitized issue overlap results')?.run)
       .toContain('$(git rev-parse HEAD)" != "$ISSUE_OVERLAP_REVISION"');
     expect(jobs.verify_issue_snapshot.needs).toEqual(expect.arrayContaining(['scan_open_issues', 'agent', 'detection']));
