@@ -12,11 +12,17 @@ describe('weekly architecture candidate collector', () => {
       ]),
       ...Array.from({ length: 9 }, (_, i) => ({ path: `src/${i}.test.ts`, text: "// private\nimport './a1';" })),
       { path: 'src/__tests__/caller.js', text: "require('../b3');" },
+      { path: 'src/caller.test-utils.ts', text: "import './b2';" },
+      { path: 'scripts/diagnostics/caller.test.ts', text: "import '../../src/b2';" },
+      { path: 'tests/integration/caller.test.ts', text: "import '../../src/b2';" },
     ]);
     expect(context).toContain('src/a1.ts (2 lines); internal imports: src/b1.ts');
     expect(context).toContain('src/0.test.ts:2');
     expect(context).toContain('(+1 more)');
     expect(context).toContain('src/__tests__/caller.js:1');
+    expect(context).toContain('src/caller.test-utils.ts:1');
+    expect(context).toContain('scripts/diagnostics/caller.test.ts:1');
+    expect(context).toContain('tests/integration/caller.test.ts:1');
     expect(context).not.toMatch(/group4|private|8\.test/);
   });
 

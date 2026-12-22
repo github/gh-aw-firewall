@@ -280,7 +280,7 @@ export function collectCandidates(inputs: SourceInput[]) {
   };
 }
 
-const testSource = /(?:\.(?:test|spec)|\/__tests__\/.+)\.(?:ts|js|cjs)$/;
+const testSource = /(?:\.(?:test|spec|test-utils|test-helpers)|\/__tests__\/.+)\.(?:ts|js|cjs)$/;
 
 export function boundaryContext(boundaries: Candidate[], inputs: SourceInput[]) {
   const top = boundaries.slice(0, 3);
@@ -314,7 +314,8 @@ export function boundaryContext(boundaries: Candidate[], inputs: SourceInput[]) 
 }
 
 export function readArchitectureCandidates(includeContext = false) {
-  const files = execFileSync('git', ['ls-files', '-z', '--', 'src', 'containers', 'scripts/ci'], { encoding: 'utf8' })
+  const roots = includeContext ? ['src', 'containers', 'scripts', 'tests'] : ['src', 'containers', 'scripts/ci'];
+  const files = execFileSync('git', ['ls-files', '-z', '--', ...roots], { encoding: 'utf8' })
     .split('\0').filter(file => isProductionSource(file) ||
       (includeContext && testSource.test(file)));
   const inputs = files.map(file => ({ path: file, text: readFileSync(file, 'utf8') }));

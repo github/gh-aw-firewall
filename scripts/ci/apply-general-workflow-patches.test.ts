@@ -572,6 +572,7 @@ describe('applyGeneralWorkflowPatches published AWF maintenance workflows', () =
     expect(jobs.verify_issue_snapshot.needs).toEqual(expect.arrayContaining(['scan_open_issues', 'agent', 'detection']));
     expect(jobs.verify_issue_snapshot.if).toContain("needs.detection.outputs.detection_success == 'true'");
     expect(jobs.scan_open_issues.permissions).toEqual({ contents: 'read', issues: 'read', 'pull-requests': 'read' });
+    expect(lock).toContain('scanPullRequests(github.graphql, github.rest.pulls.listFiles, context.repo, candidates)');
     expect(jobs.verify_issue_snapshot.permissions).toEqual({ contents: 'read', issues: 'read' });
     expect(jobs.agent.steps.find(step => step.name === 'Provide sanitized issue overlap results')?.run)
       .toContain('/tmp/gh-aw/agent/package-pr-overlap.json');

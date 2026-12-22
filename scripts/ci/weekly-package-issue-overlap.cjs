@@ -3,6 +3,8 @@ const path = require('node:path');
 
 const pageSize = 50;
 const maxIssues = 500;
+const maxPullRequests = 500;
+const maxPullRequestFiles = 3000;
 
 async function loadOpenIssues(graphql, { owner, repo }) {
   const issues = new Map();
@@ -57,28 +59,19 @@ function findOverlaps(issues, candidates) {
       fileTerms.push(key.slice('extract:'.length));
     }
     const identifiers = new Set(symbols);
-    const overlaps = issues.filter(([, ...fields]) => fields.some(text =>
-      fileTerms.some(term => text.includes(term)) ||
-      text.match(/[$\w]+/g)?.some(word => identifiers.has(word)),
-    ));
+    const overlaps = issues.filter(([, title, body, ...files]) =>
+      [title, body, ...files].some(text => fileTerms.some(term => text.includes(term))) ||
+      [title, body].some(text => text.match(/[$\w]+/g)?.some(word => identifiers.has(word))),
+    );
     return { key, issues: overlaps.map(([number]) => number) };
   });
 }
 
-async function scanPullRequests(graphql, { owner, repo }, candidates) {
+async function scanPullRequests(graphql, listFiles, { owner, repo }, candidates) {
   const prefix = '[weekly-architecture]';
   const portfolio = `repo:${owner}/${repo} is:pr in:title "${prefix}"`;
-  const { repository, active, history } = await graphql(`
-    query($owner: String!, $repo: String!, $active: String!, $history: String!) {
-      repository(owner: $owner, name: $repo) {
-        pullRequests(states: OPEN, first: 100) {
-          totalCount
-          nodes {
-            number title body
-            files(first: 100) { totalCount nodes { path } }
-          }
-        }
-      }
+  const { active, history } = await graphql(`
+    query($active: String!, $history: String!) {
       active: search(type: ISSUE, query: $active, first: 100) {
         issueCount nodes { ... on PullRequest { number title } }
       }
@@ -86,7 +79,6 @@ async function scanPullRequests(graphql, { owner, repo }, candidates) {
         issueCount nodes { ... on PullRequest { number title body merged } }
       }
     }`, {
-    owner, repo,
     active: `${portfolio} is:open author:app/copilot-swe-agent`,
     history: `${portfolio} is:closed sort:updated-desc`,
   });
@@ -99,7 +91,46 @@ async function scanPullRequests(graphql, { owner, repo }, candidates) {
     }
     return page.nodes;
   }
-  const open = checked(repository.pullRequests, repository.pullRequests.totalCount);
+  const open = [];
+  const seen = new Set();
+  const cursors = new Set();
+  let after = null;
+  let totalCount;
+  for (;;) {
+    const result = await graphql(`
+      query($owner: String!, $repo: String!, $after: String) {
+        repository(owner: $owner, name: $repo) {
+          pullRequests(states: OPEN, first: 100, after: $after) {
+            totalCount pageInfo { hasNextPage endCursor }
+            nodes { number title body changedFiles }
+          }
+        }
+      }`, { owner, repo, after });
+    const page = result.repository?.pullRequests;
+    if (!Number.isInteger(page?.totalCount) || page.totalCount < 0 ||
+        page.totalCount > maxPullRequests || !Array.isArray(page.nodes) ||
+        typeof page.pageInfo?.hasNextPage !== 'boolean') {
+      throw new Error('Incomplete or oversized open PR scan');
+    }
+    totalCount ??= page.totalCount;
+    if (page.totalCount !== totalCount) throw new Error('Open PR count changed during pagination');
+    for (const pr of page.nodes) {
+      if (!Number.isSafeInteger(pr?.number) || pr.number < 1 || seen.has(pr.number) ||
+          typeof pr.title !== 'string' || typeof pr.body !== 'string' ||
+          !Number.isInteger(pr.changedFiles) || pr.changedFiles < 0 || pr.changedFiles > maxPullRequestFiles) {
+        throw new Error('Incomplete or invalid open PR data');
+      }
+      seen.add(pr.number);
+      open.push(pr);
+    }
+    if (!page.pageInfo.hasNextPage) break;
+    after = page.pageInfo.endCursor;
+    if (!page.nodes.length || open.length >= totalCount || typeof after !== 'string' || !after || cursors.has(after)) {
+      throw new Error('Open PR scan could not advance to the next page');
+    }
+    cursors.add(after);
+  }
+  if (open.length !== totalCount) throw new Error('Incomplete open PR scan');
   const hasPrefix = pr => pr.title.startsWith(prefix);
   const portfolioNumbers = checked(active, active.issueCount).filter(hasPrefix).map(pr => pr.number);
   const closed = checked(history, Math.min(history.issueCount, 100)).filter(hasPrefix).slice(0, 20);
@@ -110,14 +141,32 @@ async function scanPullRequests(graphql, { owner, repo }, candidates) {
     if (typeof pr.body !== 'string') throw new Error('Missing PR body');
     return [pr.number, pr.title, pr.body];
   }
-  const records = open.map(pr => {
-    const { files } = pr;
-    if (!Array.isArray(files?.nodes) || files.nodes.length !== files.totalCount ||
-        files.nodes.some(file => typeof file?.path !== 'string')) {
-      throw new Error('Incomplete open PR file list');
+  const records = [];
+  for (const pr of open) {
+    const paths = [];
+    const filenames = new Set();
+    for (let page = 1; filenames.size < pr.changedFiles; page++) {
+      const response = await listFiles({ owner, repo, pull_number: pr.number, per_page: 100, page });
+      if (!Array.isArray(response.data) || !response.data.length || response.data.length > 100) {
+        throw new Error('Incomplete open PR file list');
+      }
+      for (const file of response.data) {
+        if (typeof file?.filename !== 'string' || !file.filename || filenames.has(file.filename) ||
+            (file.previous_filename != null && typeof file.previous_filename !== 'string') ||
+            (file.status === 'renamed' && (typeof file.previous_filename !== 'string' || !file.previous_filename))) {
+          throw new Error('Incomplete or invalid open PR file list');
+        }
+        filenames.add(file.filename);
+        paths.push(file.filename);
+        if (file.previous_filename) paths.push(file.previous_filename);
+      }
+      if (filenames.size > pr.changedFiles || (response.data.length < 100 && filenames.size < pr.changedFiles)) {
+        throw new Error('Incomplete open PR file list');
+      }
+      if (filenames.size === pr.changedFiles) break;
     }
-    return [...record(pr), ...files.nodes.map(file => file.path)];
-  });
+    records.push([...record(pr), ...paths]);
+  }
   const openNumbers = new Set(open.map(pr => pr.number));
   if (closed.some(pr => openNumbers.has(pr.number))) throw new Error('PR state changed during scan');
   return {
