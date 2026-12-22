@@ -230,7 +230,7 @@ Use the authenticated GitHub MCP tools for repository evidence within the config
 
 Supplement intake only for a specific open question from the selected batch or an overdue auth record. Use `search_pull_requests` for auth-relevant pull requests updated since the scan date, scoped to one allowed repository and the affected feature. Skip routine `auth` or `github-oidc` sweeps. Do not treat broad keyword-search results as a second exhaustive merged-PR intake.
 
-Count partially filtered searches toward the three-read stop. Do not treat a filtered search as proof of absence or retry it. Report the coverage gap separately; below the stop threshold, optional discovery alone does not block completion. If required evidence is missing, including for an upstream claim, call `report-incomplete`. Verify shipped behavior on `main`, not from proposals. Before describing OIDC isolation, check github/gh-aw-firewall#6894 and github/gh-aw#50054 (the fix for github/gh-aw#50053).
+Count partially filtered searches toward the three-read stop. Do not treat a filtered search as proof of absence or retry it. Report the coverage gap separately; below the stop threshold, optional discovery alone does not block completion. Optional-only search gaps are exempt from the receipt rule above: do not create a `needs-evidence` receipt or change a candidate's disposition solely because of such a gap. If required evidence is missing, including for an upstream claim, call `report-incomplete`. Verify shipped behavior on `main`, not from proposals. Before describing OIDC isolation, check github/gh-aw-firewall#6894 and github/gh-aw#50054 (the fix for github/gh-aw#50053).
 
 ## Step 3 — Check Official Provider Guidance
 
