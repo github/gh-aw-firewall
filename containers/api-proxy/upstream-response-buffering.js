@@ -89,6 +89,7 @@ function handleBufferedResponse(proxyRes, requestHeaders, {
         modelNotSupportedRetryCount, maxModelNotSupportedRetries: MAX_MODEL_NOT_SUPPORTED_RETRIES, onModelNotSupportedRetry,
         onModelEndpointBlockedRetry, onWireApiEndpointRetry, onModelFallback,
         parseDeprecatedHeaderFromBody(body) {
+          if (proxyRes.awfOriginalEncodedBytes > MAX_FALLBACK_INSPECTION_BYTES) return null;
           const decoded = decodeForInspection(body, proxyRes.headers?.['content-encoding']);
           return decoded && parseDeprecatedHeaderFromBody(decoded);
         },

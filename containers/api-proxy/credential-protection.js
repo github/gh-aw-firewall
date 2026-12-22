@@ -188,6 +188,15 @@ function protectUpstreamResponse(source, req) {
   const output = new PassThrough();
   output.statusCode = source.statusCode;
   output.headers = headers;
+  if (source.statusCode === 400) {
+    output.awfOriginalEncodedBytes = 0;
+    transforms.unshift(new Transform({
+      transform(chunk, _encoding, callback) {
+        output.awfOriginalEncodedBytes += chunk.length;
+        callback(null, chunk);
+      },
+    }));
+  }
   // The response handler owns the output's error event and client error response.
   pipeline(source, ...transforms, output, () => {});
   return output;
