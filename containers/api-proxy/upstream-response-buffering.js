@@ -1,5 +1,6 @@
 'use strict';
 
+const zlib = require('zlib');
 const { handle400WithRetry, handleFallbackEligibleResponse } = require('./upstream-retry');
 const {
   parseModelNotSupportedFromBody,
@@ -52,6 +53,22 @@ function getBufferingPolicy(statusCode, {
   };
 }
 
+function decodeForInspection(body, contentEncoding) {
+  const options = { maxOutputLength: MAX_FALLBACK_INSPECTION_BYTES };
+  try {
+    switch (String(contentEncoding || 'identity').trim().toLowerCase()) {
+      case 'identity': return body;
+      case 'gzip': return zlib.gunzipSync(body, options);
+      case 'deflate': return zlib.inflateSync(body, options);
+      case 'br': return zlib.brotliDecompressSync(body, options);
+      default: return null;
+    }
+  } catch {
+    // Malformed or oversized bodies must still be forwarded in their original encoding.
+    return null;
+  }
+}
+
 function handleBufferedResponse(proxyRes, requestHeaders, {
   provider, hasRetried, onRetry, onModelNotSupportedRetry, onModelEndpointBlockedRetry, onWireApiEndpointRetry,
 }, {
@@ -71,7 +88,12 @@ function handleBufferedResponse(proxyRes, requestHeaders, {
         ...responseCtx, provider, hasRetried, onRetry,
         modelNotSupportedRetryCount, maxModelNotSupportedRetries: MAX_MODEL_NOT_SUPPORTED_RETRIES, onModelNotSupportedRetry,
         onModelEndpointBlockedRetry, onWireApiEndpointRetry, onModelFallback,
-        parseDeprecatedHeaderFromBody, learnAndStripDeprecatedHeaderValue,
+        parseDeprecatedHeaderFromBody(body) {
+          if (proxyRes.awfOriginalEncodedBytes > MAX_FALLBACK_INSPECTION_BYTES) return null;
+          const decoded = decodeForInspection(body, proxyRes.headers?.['content-encoding']);
+          return decoded && parseDeprecatedHeaderFromBody(decoded);
+        },
+        learnAndStripDeprecatedHeaderValue,
         parseModelNotSupportedFromBody, parseModelEndpointBlockedFromBody, logRequest, sanitizeForLog,
       });
     },

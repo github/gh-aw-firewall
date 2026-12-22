@@ -76,6 +76,7 @@ describe('upstream credential isolation (real provider server and CONNECT proxy)
   beforeEach(() => {
     seen = [];
     logLines = [];
+    require('./deprecated-header-tracker').resetDeprecatedHeaderValuesForTests();
     logSpy = jest.spyOn(process.stdout, 'write').mockImplementation(line => {
       logLines.push(String(line));
       return true;
@@ -95,7 +96,7 @@ describe('upstream credential isolation (real provider server and CONNECT proxy)
     jest.resetModules();
   });
 
-  async function request(adapter, path = '/v1/chat/completions', { body, method = 'POST', onData } = {}) {
+  async function request(adapter, path = '/v1/chat/completions', { body, method = 'POST', onData, headers = {} } = {}) {
     const port = await listen(createProviderServer(adapter));
     return new Promise((resolve, reject) => {
       const req = http.request({
@@ -114,6 +115,7 @@ describe('upstream credential isolation (real provider server and CONNECT proxy)
           body: Buffer.concat(chunks).toString('utf8'),
         }));
       });
+      for (const [name, value] of Object.entries(headers)) req.setHeader(name, value);
       req.on('error', reject);
       req.on('timeout', () => req.destroy(new Error('local credential isolation test timed out')));
       req.end(['GET', 'HEAD'].includes(method) ? undefined : JSON.stringify(body || { messages: [{ role: 'user', content: 'hi' }] }));
@@ -203,6 +205,126 @@ describe('upstream credential isolation (real provider server and CONNECT proxy)
     expect(response.headers['content-length']).toBeUndefined();
     expect(response.headers.digest).toBeUndefined();
     expect(decompress(response.bytes).toString()).toBe(original.replace(secret, '*'.repeat(secret.length)));
+    expect(logLines.join('')).not.toContain(secret);
+  });
+
+  it.each([
+    ['gzip', zlib.gzipSync],
+    ['deflate', zlib.deflateSync],
+    ['br', zlib.brotliCompressSync],
+  ])('retries and learns from a protected %s rejection', async (encoding, compress) => {
+    const secret = 'Retry-DUMMY-Credential';
+    const headers = { 'anthropic-beta': 'old-beta,other-beta', 'accept-encoding': encoding };
+    const rejection = compress(`Unexpected value(s) \`old-beta\` for the \`anthropic-beta\` header; ${secret}`);
+    respond = (_req, res) => {
+      if (seen.length === 1) {
+        res.writeHead(400, { 'content-encoding': encoding, 'content-length': rejection.length });
+        res.end(rejection);
+      } else {
+        res.writeHead(200, { 'content-type': 'text/plain' });
+        res.end(`ok ${secret}`);
+      }
+    };
+    const adapter = adapters.anthropic({ ANTHROPIC_API_KEY: secret, ANTHROPIC_API_TARGET: target() });
+    const first = await request(adapter, '/v1/messages', { headers });
+    const next = await request(adapter, '/v1/messages', { headers });
+    expect(seen.map(item => item['anthropic-beta'])).toEqual(['old-beta,other-beta', 'other-beta', 'other-beta']);
+    expect(seen.every(item => item['x-api-key'] === secret)).toBe(true);
+    expect(first.status).toBe(200);
+    expect(next.status).toBe(200);
+    expect(first.body).toBe(`ok ${'*'.repeat(secret.length)}`);
+    expect(next.body).toBe(first.body);
+    expect(logLines.join('')).not.toContain(secret);
+  });
+
+  it.each([
+    ['gzip', zlib.gzipSync, zlib.gunzipSync],
+    ['deflate', zlib.deflateSync, zlib.inflateSync],
+    ['br', zlib.brotliCompressSync, zlib.brotliDecompressSync],
+  ])('forwards a protected unrelated %s 400 with valid framing', async (encoding, compress, decompress) => {
+    const secret = 'Forward-DUMMY-Credential';
+    const original = `Invalid request: ${secret}`;
+    const encoded = compress(original);
+    respond = (_req, res) => {
+      res.writeHead(400, { 'content-encoding': encoding, 'content-length': encoded.length, 'x-diagnostic': secret });
+      res.end(encoded);
+    };
+    const response = await request(adapters.anthropic({
+      ANTHROPIC_API_KEY: secret, ANTHROPIC_API_TARGET: target(),
+    }), '/v1/messages', { headers: { 'anthropic-beta': 'old-beta,other-beta' } });
+    expect(seen).toHaveLength(1);
+    expect(response.status).toBe(400);
+    expect(response.headers['content-encoding']).toBe(encoding);
+    expect(response.headers['content-length']).toBe(String(response.bytes.length));
+    expect(response.headers['x-diagnostic']).toBe('*'.repeat(secret.length));
+    expect(decompress(response.bytes).toString()).toBe(original.replace(secret, '*'.repeat(secret.length)));
+    expect(logLines.join('')).not.toContain(secret);
+  });
+
+  it('does not retry or learn when the original encoded 400 exceeds the inspection limit', async () => {
+    const secret = 'Oversized-DUMMY-Credential';
+    const prefix = `Unexpected value(s) \`old-beta\` for the \`anthropic-beta\` header; ${secret}`;
+    const original = prefix + ' '.repeat(65530 - Buffer.byteLength(prefix));
+    const encoded = zlib.gzipSync(original, { level: 0 });
+    expect(encoded.length).toBeGreaterThan(64 * 1024);
+    respond = (_req, res) => {
+      if (seen.length === 1) {
+        res.writeHead(400, { 'content-encoding': 'gzip', 'content-length': encoded.length });
+        res.end(encoded);
+      } else {
+        res.writeHead(200);
+        res.end('ok');
+      }
+    };
+    const adapter = adapters.anthropic({ ANTHROPIC_API_KEY: secret, ANTHROPIC_API_TARGET: target() });
+    const headers = { 'anthropic-beta': 'old-beta,other-beta' };
+    const response = await request(adapter, '/v1/messages', { headers });
+    expect(response.status).toBe(400);
+    expect(response.bytes.length).toBeLessThan(64 * 1024);
+    expect(response.headers['content-length']).toBe(String(response.bytes.length));
+    expect(zlib.gunzipSync(response.bytes).toString()).toBe(original.replace(secret, '*'.repeat(secret.length)));
+    await request(adapter, '/v1/messages', { headers });
+    expect(seen.map(item => item['anthropic-beta'])).toEqual(['old-beta,other-beta', 'old-beta,other-beta']);
+    expect(logLines.join('')).not.toContain(secret);
+  });
+
+  it('does not retry or learn when a compressed 400 exceeds the decoded inspection limit', async () => {
+    const secret = 'Decoded-DUMMY-Credential';
+    const original = `Unexpected value(s) \`old-beta\` for the \`anthropic-beta\` header; ${secret}` + ' '.repeat(65536);
+    const encoded = zlib.gzipSync(original);
+    respond = (_req, res) => {
+      if (seen.length === 1) {
+        res.writeHead(400, { 'content-encoding': 'gzip', 'content-length': encoded.length });
+        res.end(encoded);
+      } else {
+        res.writeHead(200);
+        res.end('ok');
+      }
+    };
+    const adapter = adapters.anthropic({ ANTHROPIC_API_KEY: secret, ANTHROPIC_API_TARGET: target() });
+    const headers = { 'anthropic-beta': 'old-beta,other-beta' };
+    const response = await request(adapter, '/v1/messages', { headers });
+    expect(response.status).toBe(400);
+    expect(response.headers['content-length']).toBe(String(response.bytes.length));
+    expect(zlib.gunzipSync(response.bytes).toString()).toBe(original.replace(secret, '*'.repeat(secret.length)));
+    await request(adapter, '/v1/messages', { headers });
+    expect(seen.map(item => item['anthropic-beta'])).toEqual(['old-beta,other-beta', 'old-beta,other-beta']);
+    expect(logLines.join('')).not.toContain(secret);
+  });
+
+  it('fails closed on a malformed compressed 400 with injected credentials', async () => {
+    const secret = 'Malformed-DUMMY-Credential';
+    respond = (_req, res) => {
+      res.writeHead(400, { 'content-encoding': 'gzip' });
+      res.end(`not gzip: ${secret}`);
+    };
+    const received = [];
+    const response = await request(adapters.anthropic({
+      ANTHROPIC_API_KEY: secret, ANTHROPIC_API_TARGET: target(),
+    }), '/v1/messages', { headers: { 'anthropic-beta': 'old-beta' }, onData: chunk => received.push(chunk) });
+    expect(response.status).toBe(502);
+    expect(seen).toHaveLength(1);
+    expect(Buffer.concat(received).toString()).not.toContain(secret);
     expect(logLines.join('')).not.toContain(secret);
   });
 
