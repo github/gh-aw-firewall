@@ -1,0 +1,83 @@
+{
+  "$schema": "../../schema.json",
+  "id": "RT-019",
+  "boundary": "runtime",
+  "title": "Testcontainers enclave rejects image builds: builds:true fails preflight and /build is denied by the broker",
+  "symptoms": [
+    "enclaves[].testcontainers.builds requires a disposable per-run builder; the runner's Docker daemon cannot isolate build cache. Set builds to false.",
+    "AWF testcontainers broker denied: image builds and BuildKit sessions require an isolated per-run builder",
+    "docker build or a Testcontainers ImageFromDockerfile call inside the agent fails with HTTP 403 from the scoped broker at /run/awf-docker/docker.sock",
+    "AWF testcontainers broker denied: endpoint <METHOD> <path> is not permitted"
+  ],
+  "conditions": [
+    "The run declares an enclaves[].testcontainers entry (on-demand Testcontainers broker, which must be the only enclaves entry)",
+    "Either enclaves[].testcontainers.builds is set to true (rejected at preflight before the broker starts, on both runtimes) or agent code sends POST /build, /session or /grpc (including /build/prune) through DOCKER_HOST to the broker",
+    "The failure is an intentional fail-closed policy decision, not a Docker daemon or network error: builds default to false and no current Testcontainers runtime provides a disposable per-run builder"
+  ],
+  "affects": {
+    "runner": "any",
+    "runtime": "docker",
+    "provider": "any",
+    "authMode": "any"
+  },
+  "versions": {
+    "introduced": "unknown",
+    "fixed": "unknown"
+  },
+  "status": "workaround",
+  "rootCause": "Intentional fail-closed design on the default branch (#13392). validateEnclaveTestcontainers() in src/enclave/preflight-testcontainers.ts rejects any builds value other than false before the broker starts, because the Docker runtime uses the runner daemon whose BuildKit cache cannot be isolated or cleaned per run and the cloud-hypervisor runtime for Testcontainers is not implemented (it is rejected with 'is not implemented yet; use \"docker\"'). handleRequest() in src/enclave/testcontainers-broker-routes.ts denies /build, /session and /grpc with 403 before forwarding any build context upstream, so there is no session-less or FROM scratch exception. The same change excludes run-labelled images from listings, refuses inspection or creation of images labelled with another run, and pins container creation to the inspected image ID. Starting containers from allowed images (allowed_images and allowed_registries) is unaffected. The broker introduced in #13328 never supported builds; this record documents the explicit policy rather than a regression. A release containing the policy, live Docker acceptance and any future per-run builder are not verified here.",
+  "probe": {
+    "command": "grep -nE \"testcontainers\\.builds requires a disposable per-run builder|image builds and BuildKit sessions require an isolated per-run builder\" path/to/awf-stderr.log path/to/agent-output.log",
+    "expect": "Run against the saved AWF stderr and the agent step output of the failing job. The first pattern is the preflight rejection of builds:true and appears before any broker or container starts. The second is the broker 403 body returned to a Docker client that attempted /build, /session or /grpc. A match identifies the intentional build policy only, not a defect in the broker, the Docker daemon or egress. Also check the AWF config for enclaves[].testcontainers.builds. Read-only: it searches two log files for two fixed patterns and does not start a container, dump the environment or read credentials.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Set enclaves[].testcontainers.builds to false (or omit it) and use pre-built images listed in enclaves[].testcontainers.allowed_images from an allowed registry, publishing or pulling the image outside the sandboxed run. Do not mount the host Docker socket, combine the enclave with --enable-dind, run a privileged buildx builder, relax the broker deny rule, or widen allowed registries or images to work around the denial. Use docs/awf-config-spec.md section 14.1c for the runtime restrictions and the disposable-daemon prerequisite for any future build support. If a 403 for a different endpoint appears ('endpoint <METHOD> <path> is not permitted'), collect the redacted full message and the Testcontainers client version before asserting a cause.",
+  "references": [
+    {
+      "kind": "issue",
+      "ref": "https://github.com/github/gh-aw-firewall/issues/13372",
+      "title": "Support scoped image builds through the Testcontainers broker (closed by #13392)"
+    },
+    {
+      "kind": "pull-request",
+      "ref": "https://github.com/github/gh-aw-firewall/pull/13392",
+      "title": "Define fail-closed Testcontainers build policy and enforce image ownership"
+    },
+    {
+      "kind": "pull-request",
+      "ref": "https://github.com/github/gh-aw-firewall/pull/13328",
+      "title": "feat(docker): add Testcontainers enclave with scoped Docker API broker"
+    },
+    {
+      "kind": "code",
+      "ref": "src/enclave/preflight-testcontainers.ts",
+      "title": "validateEnclaveTestcontainers() rejects builds other than false and the unimplemented cloud-hypervisor runtime"
+    },
+    {
+      "kind": "code",
+      "ref": "src/enclave/testcontainers-broker-routes.ts",
+      "title": "handleRequest() denies /build, /session and /grpc before forwarding"
+    },
+    {
+      "kind": "code",
+      "ref": "src/enclave/testcontainers-broker-upstream.ts",
+      "title": "deny() returns 403 with the 'AWF testcontainers broker denied' message and records a receipt"
+    },
+    {
+      "kind": "test",
+      "ref": "src/enclave/testcontainers-broker.test.ts",
+      "title": "Fails closed for builds:true on both runtimes; refuses session-less builds, /session, /grpc and mid-upload cancellation without forwarding upstream"
+    },
+    {
+      "kind": "doc",
+      "ref": "docs/awf-config-spec.md",
+      "title": "Section 14.1c Testcontainers image builds"
+    }
+  ],
+  "related": [
+    "RT-015"
+  ],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-22"
+}
