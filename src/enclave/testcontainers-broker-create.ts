@@ -111,8 +111,10 @@ export async function handleContainerCreate(
     ...Object.keys(body.ExposedPorts ?? {}),
     ...Object.keys(hostConfig.PortBindings ?? {}),
   ]);
-  hardenContainer(ctx, body, netMode, requestedMem);
-  await createContainer(ctx, res, rawUrl, body, [...exposedPortKeys]);
+  const portKeys = [...exposedPortKeys];
+  const hasTcpPort = portKeys.some((key) => !key.includes('/') || key.endsWith('/tcp'));
+  hardenContainer(ctx, body, netMode, requestedMem, hasTcpPort);
+  await createContainer(ctx, res, rawUrl, body, portKeys);
 }
 
 function validateHostConfig(hostConfig: Record<string, unknown>): string | undefined {
@@ -139,7 +141,7 @@ function validateHostConfig(hostConfig: Record<string, unknown>): string | undef
   return undefined;
 }
 
-function hardenContainer(ctx: BrokerContext, body: any, netMode: string, requestedMem: number): void {
+function hardenContainer(ctx: BrokerContext, body: any, netMode: string, requestedMem: number, hasTcpPort: boolean): void {
   const hostConfig = body.HostConfig;
   body.Labels = {
     ...(body.Labels ?? {}),
@@ -150,17 +152,23 @@ function hardenContainer(ctx: BrokerContext, body: any, netMode: string, request
     ? 'none'
     : (ctx.ownedNetworks.has(netMode) ? netMode : ctx.opts.networkName);
   hostConfig.NetworkMode = effectiveNetwork;
+  const endpoints = body.NetworkingConfig?.EndpointsConfig;
+  const needsProxyNetwork = hasTcpPort && effectiveNetwork !== ctx.opts.networkName;
   if (effectiveNetwork === 'none') {
     delete body.NetworkingConfig;
-  } else if (body.NetworkingConfig?.EndpointsConfig && typeof body.NetworkingConfig.EndpointsConfig === 'object') {
+  } else if (needsProxyNetwork || (endpoints && typeof endpoints === 'object')) {
     const cleanedEndpoints: Record<string, unknown> = {};
-    for (const [epName, epCfg] of Object.entries(body.NetworkingConfig.EndpointsConfig)) {
+    for (const [epName, epCfg] of Object.entries(endpoints ?? {})) {
       if (epName === effectiveNetwork || ctx.ownedNetworks.has(epName)) {
         cleanedEndpoints[epName] = epCfg;
       }
     }
     if (!cleanedEndpoints[effectiveNetwork]) {
       cleanedEndpoints[effectiveNetwork] = {};
+    }
+    // The proxy targets the service's address on the run's internal network.
+    if (needsProxyNetwork) {
+      cleanedEndpoints[ctx.opts.networkName] = {};
     }
     body.NetworkingConfig = { EndpointsConfig: cleanedEndpoints };
   }

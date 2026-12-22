@@ -252,11 +252,15 @@ describe('TestcontainersBroker policy & port proxy', () => {
         if (req.method === 'POST' && apiPath === '/containers/create') {
           lastCreateBody = body;
           const id = `tc-container-${++seq}`;
+          const networks = new Set([body.HostConfig.NetworkMode, ...Object.keys(body.NetworkingConfig?.EndpointsConfig ?? {})]);
           fakeContainers.set(id, {
             Id: id,
             Config: { Labels: body.Labels ?? {} },
             NetworkSettings: {
-              Networks: { 'awf-tc-testrun': { IPAddress: '127.0.0.1' } },
+              Networks: Object.fromEntries([...networks].map((name) => [
+                name === 'owned-network-id' ? 'owned-network' : name,
+                { IPAddress: name === 'awf-tc-testrun' ? '127.0.0.1' : '127.0.0.2' },
+              ])),
               Ports: {},
             },
           });
@@ -555,7 +559,40 @@ describe('TestcontainersBroker policy & port proxy', () => {
       });
       expect(container.status).toBe(201);
       expect(lastCreateBody.HostConfig.NetworkMode).toBe(networkMode);
+      expect(lastCreateBody.NetworkingConfig).toBeUndefined();
     }
+  });
+
+  it.each(['name', 'ID'])('forwards TCP on a run-owned network selected by %s', async (selector) => {
+    const network = await requestUnix(brokerSocket, 'POST', '/v1.45/networks/create', { Name: 'owned-network' });
+    expect(network.status).toBe(201);
+    const mode = selector === 'name' ? 'owned-network' : network.data.Id;
+    const endpoint = { Aliases: ['service'] };
+    const container = await requestUnix(brokerSocket, 'POST', '/v1.45/containers/create', {
+      Image: 'postgres:16-alpine',
+      ExposedPorts: { [`${echoPort}/tcp`]: {} },
+      HostConfig: { NetworkMode: mode, PublishAllPorts: true },
+      NetworkingConfig: selector === 'name' ? { EndpointsConfig: { [mode]: endpoint, foreign: {} } } : undefined,
+    });
+    expect(container.status).toBe(201);
+    expect(lastCreateBody.HostConfig).toMatchObject({ NetworkMode: mode, PortBindings: {}, PublishAllPorts: false });
+    expect(lastCreateBody.NetworkingConfig?.EndpointsConfig).toEqual({
+      [mode]: selector === 'name' ? endpoint : {},
+      'awf-tc-testrun': {},
+    });
+    await expectTcpForwarding(container.data.Id);
+  });
+
+  it('keeps network mode none isolated even with exposed TCP ports', async () => {
+    const container = await requestUnix(brokerSocket, 'POST', '/v1.45/containers/create', {
+      Image: 'postgres:16-alpine',
+      ExposedPorts: { [`${echoPort}/tcp`]: {} },
+      HostConfig: { NetworkMode: 'none' },
+      NetworkingConfig: { EndpointsConfig: { 'awf-tc-testrun': {} } },
+    });
+    expect(container.status).toBe(201);
+    expect(lastCreateBody.HostConfig.NetworkMode).toBe('none');
+    expect(lastCreateBody.NetworkingConfig).toBeUndefined();
   });
 
   it('allows created volumes in both mount formats and rejects foreign volumes', async () => {
@@ -604,10 +641,14 @@ describe('TestcontainersBroker policy & port proxy', () => {
     expect(lastCreateBody.HostConfig.PortBindings).toEqual({});
     expect(lastCreateBody.Labels[TESTCONTAINERS_RUN_LABEL]).toBe('run-123');
 
-    const startRes = await requestUnix(brokerSocket, 'POST', `/v1.45/containers/${ryukRes.data.Id}/start`);
+    await expectTcpForwarding(ryukRes.data.Id);
+  });
+
+  async function expectTcpForwarding(id: string): Promise<void> {
+    const startRes = await requestUnix(brokerSocket, 'POST', `/v1.45/containers/${id}/start`);
     expect(startRes.status).toBe(204);
 
-    const inspectRes = await requestUnix(brokerSocket, 'GET', `/v1.45/containers/${ryukRes.data.Id}/json`);
+    const inspectRes = await requestUnix(brokerSocket, 'GET', `/v1.45/containers/${id}/json`);
     expect(inspectRes.status).toBe(200);
     const mapped = inspectRes.data.NetworkSettings.Ports[`${echoPort}/tcp`][0];
     expect(mapped.HostIp).toBe('127.0.0.1');
@@ -622,9 +663,10 @@ describe('TestcontainersBroker policy & port proxy', () => {
         resolve(chunk.toString('utf8'));
       });
       sock.on('error', reject);
+      sock.once('close', () => reject(new Error('Proxy closed before echoing data')));
     });
     expect(echoed).toBe('hello-tc');
-  });
+  }
 
   it('enforces concurrent container quota (maxContainers)', async () => {
     const c1 = await requestUnix(brokerSocket, 'POST', '/v1.45/containers/create', { Image: 'postgres:16-alpine' });
