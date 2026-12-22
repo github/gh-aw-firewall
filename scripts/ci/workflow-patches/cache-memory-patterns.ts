@@ -33,13 +33,11 @@ export const createCacheDirStepRegex =
   /^(\s+)(- name: Create cache-memory directory\n\1  run: bash "\$\{RUNNER_TEMP\}\/gh-aw\/actions\/create_cache_memory_dir\.sh"\n)(\1- name: (?:Cache|Restore) cache-memory file share data\n)/m;
 export const cacheDateStepSentinel = '- name: Compute cache-memory TTL date key';
 // Matches cache-memory key lines so we can insert the date env var for TTL.
-// Handles both forms:
-//   key: memory-none-nopolicy-${{ env.GH_AW_WORKFLOW_ID_SANITIZED }}-${{ github.run_id }}
-//   key: memory-none-nopolicy-issue-duplication-detector-${{ github.run_id }}
+// Handles policy-scoped and unscoped keys with workflow-ID or named scopes.
 export const cacheMemoryKeyLineRegex =
-  /(key: memory-none-nopolicy-(?:\$\{\{ env\.GH_AW_WORKFLOW_ID_SANITIZED \}\}|[a-z0-9-]+)-)\$\{\{ github\.run_id \}\}/g;
+  /(key: memory-[a-z0-9-]+-(?:\$\{\{ env\.GH_AW_WORKFLOW_ID_SANITIZED \}\}|[a-z0-9-]+)-)\$\{\{ github\.run_id \}\}/g;
 // Matches the restore-keys prefix line for cache-memory so we can insert the
 // date env var between the workflow-ID segment and the trailing dash.
 export const cacheRestoreKeyPrefixRegex =
-  /(memory-none-nopolicy-(?:\$\{\{ env\.GH_AW_WORKFLOW_ID_SANITIZED \}\}|[a-z0-9-]+)-)(\n)/g;
+  /(memory-[a-z0-9-]+-(?:\$\{\{ env\.GH_AW_WORKFLOW_ID_SANITIZED \}\}|[a-z0-9-]+)-)(\n)/g;
 export const cacheDateRestoreKeySentinel = 'env.CACHE_MEMORY_DATE }}';

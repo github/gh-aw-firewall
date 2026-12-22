@@ -26,15 +26,9 @@ function buildHardenedScanInjectionStep(indent: string): string {
     .replace(grepCommand, 'grep -liZE "$INJECTION_PATTERN"');
 }
 
-const diagnosisMaintenanceCacheWorkflowLockFiles = new Set([
-  'auth-doctor-updater.lock.yml',
-  'ci-integration-doctor-updater.lock.yml',
-  'network-doctor-updater.lock.yml',
-  'runtime-enclave-doctor-updater.lock.yml',
-  'self-hosted-runner-doctor-updater.lock.yml',
-]);
+const diagnosisMaintenanceImport =
+  /^[ \t]*\{\{#runtime-import \.github\/workflows\/shared\/diagnosis-maintenance\.md\}\}[ \t]*$/m;
 const dateIndependentCacheWorkflowLockFiles = new Set([
-  ...diagnosisMaintenanceCacheWorkflowLockFiles,
   // The sampler expires each reviewed path after 14 or 30 days, not at midnight.
   'code-health-architecture.lock.yml',
   'code-health-contracts.lock.yml',
@@ -121,14 +115,113 @@ function guardStepOnReceiptSanitization(content: string, stepName: string, requi
   return stepFound ? output.join('\n') : content;
 }
 
-export function restrictDiagnosisCacheContext(content: string, { workflowFile }: PatchContext): TransformResult {
+function propagateCacheDateToSaveJob(content: string): { content: string; updated: boolean } {
+  const saveJob = /^  update_cache_memory:[ \t]*$/m.exec(content);
+  if (!saveJob) return { content, updated: false };
+  const afterSaveJobHeader = saveJob.index + saveJob[0].length;
+  const nextSaveJob = /^  [a-zA-Z0-9_-]+:[ \t]*$/m.exec(content.slice(afterSaveJobHeader));
+  const saveJobEnd = nextSaveJob ? afterSaveJobHeader + nextSaveJob.index : content.length;
+  let saveJobContent = content.slice(saveJob.index, saveJobEnd);
+  if (!/^[ \t]+uses: actions\/cache\/save@/m.test(saveJobContent) || !saveJobContent.includes('cache-memory')) {
+    return { content, updated: false };
+  }
+
+  const agentJob = /^  agent:[ \t]*$/m.exec(content);
+  if (!agentJob) return { content, updated: false };
+  const afterAgentJobHeader = agentJob.index + agentJob[0].length;
+  const nextAgentJob = /^  [a-zA-Z0-9_-]+:[ \t]*$/m.exec(content.slice(afterAgentJobHeader));
+  const agentJobEnd = nextAgentJob ? afterAgentJobHeader + nextAgentJob.index : content.length;
+  const agentLines = content.slice(agentJob.index, agentJobEnd).split('\n');
+  const dateStepIndex = agentLines.findIndex(line => line.includes(cacheDateStepSentinel));
+  if (dateStepIndex < 0) return { content, updated: false };
+
+  const exportStepName = '- name: Export cache-memory TTL date for save job';
+  let updated = false;
+  if (!agentLines.some(line => line.includes(exportStepName))) {
+    const dateIndent = agentLines[dateStepIndex].slice(0, agentLines[dateStepIndex].indexOf('-'));
+    let dateStepEnd = dateStepIndex + 1;
+    while (dateStepEnd < agentLines.length && !agentLines[dateStepEnd].startsWith(`${dateIndent}- `)) {
+      dateStepEnd++;
+    }
+    agentLines.splice(
+      dateStepEnd,
+      0,
+      `${dateIndent}${exportStepName}`,
+      `${dateIndent}  id: cache_memory_date`,
+      `${dateIndent}  run: echo "date=$CACHE_MEMORY_DATE" >> "$GITHUB_OUTPUT"`
+    );
+    updated = true;
+  }
+
+  if (!agentLines.some(line => /^\s+cache_memory_date:\s*\$\{\{ steps\.cache_memory_date\.outputs\.date \}\}\s*$/.test(line))) {
+    const outputsIndex = agentLines.findIndex(line => /^    outputs:[ \t]*$/.test(line));
+    if (outputsIndex >= 0) {
+      agentLines.splice(outputsIndex + 1, 0, '      cache_memory_date: ${{ steps.cache_memory_date.outputs.date }}');
+    } else {
+      agentLines.splice(
+        1,
+        0,
+        '    outputs:',
+        '      cache_memory_date: ${{ steps.cache_memory_date.outputs.date }}'
+      );
+    }
+    updated = true;
+  }
+
+  content = content.slice(0, agentJob.index) + agentLines.join('\n') + content.slice(agentJobEnd);
+  const updatedSaveJob = /^  update_cache_memory:[ \t]*$/m.exec(content)!;
+  const updatedAfterHeader = updatedSaveJob.index + updatedSaveJob[0].length;
+  const updatedNextJob = /^  [a-zA-Z0-9_-]+:[ \t]*$/m.exec(content.slice(updatedAfterHeader));
+  const updatedSaveJobEnd = updatedNextJob ? updatedAfterHeader + updatedNextJob.index : content.length;
+  saveJobContent = content.slice(updatedSaveJob.index, updatedSaveJobEnd);
+  const propagatedSaveJob = saveJobContent.replace(
+    /\$\{\{ env\.CACHE_MEMORY_DATE \}\}/g,
+    '${{ needs.agent.outputs.cache_memory_date }}'
+  );
+  if (propagatedSaveJob !== saveJobContent) {
+    content = content.slice(0, updatedSaveJob.index) + propagatedSaveJob + content.slice(updatedSaveJobEnd);
+    updated = true;
+  }
+  return { content, updated };
+}
+
+export function restrictDiagnosisCacheContext(content: string): TransformResult {
   const messages: string[] = [];
   // Diagnosis-maintenance caches retain intake checkpoints and review receipts across daily runs.
-  if (workflowFile !== undefined && diagnosisMaintenanceCacheWorkflowLockFiles.has(workflowFile)) {
+  if (diagnosisMaintenanceImport.test(content)) {
     const rewritten = content.replace(/(^|\s)--add-dir(?:\s+|=)["']?\/tmp\/gh-aw\/cache-memory\/?["']?(?=\s|$)/g, '$1');
     if (rewritten !== content) {
       content = rewritten;
       messages.push('  Kept persistent cache-memory out of the diagnosis updater agent context');
+    }
+
+    const sdkArgsLine = /^([ \t]*GH_AW_COPILOT_SDK_SERVER_ARGS:\s*)'((?:[^']|'')*)'([ \t]*)$/m.exec(content);
+    if (sdkArgsLine) {
+      const args = JSON.parse(sdkArgsLine[2].replace(/''/g, "'")) as unknown;
+      if (!Array.isArray(args) || !args.every(argument => typeof argument === 'string')) {
+        throw new Error('Could not parse Copilot SDK server arguments for diagnosis cache isolation');
+      }
+      const filtered: string[] = [];
+      const isCacheMemoryDirectory = (argument: string | undefined): boolean =>
+        argument?.replace(/\/+$/, '') === '/tmp/gh-aw/cache-memory';
+      for (let index = 0; index < args.length; index++) {
+        const argument = args[index] as string;
+        if (argument === '--add-dir' && isCacheMemoryDirectory(args[index + 1])) {
+          index++;
+        } else if (argument.startsWith('--add-dir=') &&
+          isCacheMemoryDirectory(argument.slice('--add-dir='.length))) {
+          continue;
+        } else {
+          filtered.push(argument);
+        }
+      }
+      content = content.replace(
+        sdkArgsLine[0],
+        `${sdkArgsLine[1]}'${JSON.stringify(filtered).replace(/'/g, "''")}'${sdkArgsLine[3]}`
+      );
+      if (args.length !== filtered.length) {
+        messages.push('  Kept persistent cache-memory out of the diagnosis updater agent context');
+      }
     }
   }
   return { content, messages };
@@ -136,6 +229,7 @@ export function restrictDiagnosisCacheContext(content: string, { workflowFile }:
 
 export function hardenCacheMemory(content: string, { workflowFile }: PatchContext): TransformResult {
   const messages: string[] = [];
+  const isDiagnosisMaintenance = diagnosisMaintenanceImport.test(content);
   const updateCacheSetupMatches = content.match(updateCacheSetupScriptRegex);
   if (updateCacheSetupMatches) {
     content = content.replace(updateCacheSetupScriptRegex, '$2');
@@ -182,7 +276,7 @@ export function hardenCacheMemory(content: string, { workflowFile }: PatchContex
     messages.push(`  'Scan cache-memory for instruction-injection' step already present (new version)`);
   }
 
-  if (workflowFile !== undefined && diagnosisMaintenanceCacheWorkflowLockFiles.has(workflowFile)) {
+  if (isDiagnosisMaintenance) {
     if (!content.includes(diagnosisReceiptSanitizerStepName)) {
       const scanStep = content.match(/^([ \t]+)- name: Scan cache-memory for instruction-injection content\n/m);
       const commitStep = content.match(cacheMemoryCommitStepRegex);
@@ -222,7 +316,7 @@ export function hardenCacheMemory(content: string, { workflowFile }: PatchContex
     }
   }
 
-  if (workflowFile !== undefined && dateIndependentCacheWorkflowLockFiles.has(workflowFile)) {
+  if (isDiagnosisMaintenance || (workflowFile !== undefined && dateIndependentCacheWorkflowLockFiles.has(workflowFile))) {
     const before = content;
     content = content.replace(
       /^(\s+)-\x20name:\x20Compute\x20cache-memory\x20TTL\x20date\x20key\n\1\x20\x20run:\x20echo\x20"CACHE_MEMORY_DATE=[^\n]*\n/m,
@@ -274,6 +368,11 @@ export function hardenCacheMemory(content: string, { workflowFile }: PatchContex
       }
     } else if (content.includes(cacheDateRestoreKeySentinel)) {
       messages.push(`  Cache key/restore-keys already include CACHE_MEMORY_DATE`);
+    }
+    const propagatedDate = propagateCacheDateToSaveJob(content);
+    if (propagatedDate.updated) {
+      content = propagatedDate.content;
+      messages.push(`  Propagated the cache-memory TTL date to the cache save job`);
     }
   }
   return { content, messages };
