@@ -16,7 +16,7 @@
   ],
   "affects": {
     "runner": "any",
-    "runtime": "docker",
+    "runtime": "docker|cloud-hypervisor",
     "provider": "any",
     "authMode": "any"
   },
@@ -32,7 +32,7 @@
     "readOnly": true,
     "secretSafe": true
   },
-  "action": "Set enclaves[].testcontainers.builds to false (or omit it) and use pre-built images listed in enclaves[].testcontainers.allowed_images from an allowed registry, publishing or pulling the image outside the sandboxed run. Do not mount the host Docker socket, combine the enclave with --enable-dind, run a privileged buildx builder, relax the broker deny rule, or widen allowed registries or images to work around the denial. Use docs/awf-config-spec.md section 14.1c for the runtime restrictions and the disposable-daemon prerequisite for any future build support. If a 403 for a different endpoint appears ('endpoint <METHOD> <path> is not permitted'), collect the redacted full message and the Testcontainers client version before asserting a cause.",
+  "action": "Set enclaves[].testcontainers.builds to false (or omit it) and use pre-built images listed in enclaves[].testcontainers.allowed_images from an allowed registry, publishing or pulling the image outside the sandboxed run. If using the unimplemented cloud-hypervisor Testcontainers runtime, switch to the supported docker runtime. Do not mount the host Docker socket, combine the enclave with --enable-dind, run a privileged buildx builder, relax the broker deny rule, or widen allowed registries or images to work around the denial. Use docs/awf-config-spec.md section 14.1c for the runtime restrictions and the disposable-daemon prerequisite for any future build support. If a 403 for a different endpoint appears ('endpoint <METHOD> <path> is not permitted'), collect the redacted full message and the Testcontainers client version before asserting a cause.",
   "references": [
     {
       "kind": "issue",
