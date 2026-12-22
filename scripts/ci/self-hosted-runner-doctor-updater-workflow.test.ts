@@ -49,7 +49,7 @@ describe('runner doctor updater workflow config', () => {
       .toBeLessThan(lock.indexOf('Install AWF binary'));
     expect(lock).toContain('GH_AW_INFO_AGENT_RUNTIME: ""');
     expect(lock).not.toContain('--container-runtime cloud-hypervisor');
-    expect(lock).toMatch(/github\/gh-aw-actions\/setup@[a-f0-9]{40} # v1\.5\.0/);
+    expect(lock).toMatch(/github\/gh-aw-actions\/setup@[a-f0-9]{40} # v1\.5\.2/);
     const manifestLine = lock.split('\n').find((line) => line.startsWith('# gh-aw-manifest: '))!;
     const manifest = JSON.parse(manifestLine.slice('# gh-aw-manifest: '.length)) as {
       mcp_servers: { name: string; tools: string[] }[];

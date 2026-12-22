@@ -65,15 +65,15 @@
       "version": "v10.4.2",
       "sha": "36300bab3f61b84e19f32b6bd26b7897f3c7e951"
     },
-    "github/gh-aw-actions/setup-cli@v1.5.0": {
+    "github/gh-aw-actions/setup-cli@v1.5.2": {
       "repo": "github/gh-aw-actions/setup-cli",
-      "version": "v1.5.0",
-      "sha": "6d77ef24e7a61c131f257a3ce1b03d7cca24e34b"
+      "version": "v1.5.2",
+      "sha": "4bcc7135c236032df66ab735a059a9e6f0c23ac2"
     },
-    "github/gh-aw-actions/setup@v1.5.0": {
+    "github/gh-aw-actions/setup@v1.5.2": {
       "repo": "github/gh-aw-actions/setup",
-      "version": "v1.5.0",
-      "sha": "6d77ef24e7a61c131f257a3ce1b03d7cca24e34b"
+      "version": "v1.5.2",
+      "sha": "4bcc7135c236032df66ab735a059a9e6f0c23ac2"
     }
   },
   "containers": {
@@ -81,11 +81,6 @@
       "image": "alpine:latest",
       "digest": "sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a",
       "pinned_image": "alpine:latest@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a"
-    },
-    "busybox:latest": {
-      "image": "busybox:latest",
-      "digest": "sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4",
-      "pinned_image": "busybox:latest@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4"
     },
     "ghcr.io/github/gh-aw-firewall/agent:0.27.44": {
       "image": "ghcr.io/github/gh-aw-firewall/agent:0.27.44",
@@ -1287,10 +1282,15 @@
       "digest": "sha256:1ee08ba84b321ff231ca905b73e6e7da8f5fd177bcc6433a56631fce2b5a0f2f",
       "pinned_image": "ghcr.io/github/gh-aw-node@sha256:1ee08ba84b321ff231ca905b73e6e7da8f5fd177bcc6433a56631fce2b5a0f2f"
     },
-    "ghcr.io/github/github-mcp-server:v2.3.0": {
-      "image": "ghcr.io/github/github-mcp-server:v2.3.0",
-      "digest": "sha256:f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6",
-      "pinned_image": "ghcr.io/github/github-mcp-server:v2.3.0@sha256:f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6"
+    "ghcr.io/github/github-mcp-server:v2.4.1": {
+      "image": "ghcr.io/github/github-mcp-server:v2.4.1",
+      "digest": "sha256:7eae7f2c66ead4304e5695676cdcb17469fbf3eaa557c1fcb664adb934af7bf6",
+      "pinned_image": "ghcr.io/github/github-mcp-server:v2.4.1@sha256:7eae7f2c66ead4304e5695676cdcb17469fbf3eaa557c1fcb664adb934af7bf6"
+    },
+    "mirror.gcr.io/library/busybox:latest": {
+      "image": "mirror.gcr.io/library/busybox:latest",
+      "digest": "sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5",
+      "pinned_image": "mirror.gcr.io/library/busybox:latest@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
     }
   }
 }
