@@ -52,6 +52,13 @@ describe('auth doctor updater workflow config', () => {
     expect(source).toContain('without exceeding 10 total');
     expect(source).toContain('This smaller cap overrides the shared 50-candidate default');
     expect(source).toContain('auth-relevant pull requests updated since the scan date');
+    expect(source).toContain('only for a specific open question from the selected batch or an overdue auth record');
+    expect(source).toContain('Count partially filtered searches toward the three-read stop');
+    expect(source).toContain('Do not treat a filtered search as proof of absence');
+    expect(source).toContain('optional discovery alone does not block completion');
+    expect(source).toContain('If required evidence is missing, including for an upstream claim, call `report-incomplete`');
+    expect(source).toContain('If this required duplicate check is filtered or fails, call `report-incomplete`');
+    expect(source).toContain('PR number, exact missing check and smallest safe follow-up in both `report-incomplete` and the final summary');
     expect(source).not.toContain('`issue_read`');
     expect(source).toContain('Do not treat broad keyword-search results as a second exhaustive merged-PR intake.');
   });
