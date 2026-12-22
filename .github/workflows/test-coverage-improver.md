@@ -21,6 +21,8 @@ permissions:
 
 env:
   COPILOT_MODEL: claude-haiku-4-5
+  # Neither npm ci should install the pre-commit build: dist is read-only in the agent.
+  HUSKY: "0"
 
 engine:
   id: copilot
