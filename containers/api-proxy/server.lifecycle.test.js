@@ -7,6 +7,7 @@
 const http = require('http');
 const https = require('https');
 const { EventEmitter } = require('events');
+const { Readable } = require('stream');
 
 const { fetchStartupModels, healthResponse, createProviderServer, resetModelCacheState } = require('./server');
 const { createCopilotAdapter } = require('./providers/copilot');
@@ -350,21 +351,18 @@ describe('createProviderServer', () => {
 
   /**
    * Build a minimal mock for https.request that immediately calls back with a
-   * response of the given status code.  The mock proxyRes emits 'end' after
-   * the callback so request_complete is also logged.
+   * readable response of the given status code.
    */
-  function mockHttpsWithStatus(statusCode) {
+  function mockHttpsWithStatus(statusCode, onWrite) {
     return jest.spyOn(https, 'request').mockImplementation((options, callback) => {
       const proxyReq = new EventEmitter();
-      proxyReq.write = jest.fn();
+      proxyReq.write = jest.fn(onWrite);
       proxyReq.end = jest.fn(() => {
         setImmediate(() => {
-          const proxyRes = new EventEmitter();
+          const proxyRes = Readable.from([Buffer.from('{}')], { objectMode: false });
           proxyRes.statusCode = statusCode;
           proxyRes.headers = { 'content-type': 'application/json' };
-          proxyRes.pipe = jest.fn((destRes) => { destRes.end('{}'); });
           callback(proxyRes);
-          setImmediate(() => proxyRes.emit('end'));
         });
       });
       proxyReq.destroy = jest.fn();
@@ -417,9 +415,10 @@ describe('createProviderServer', () => {
     mockHttpsWithStatus(status);
     const adapter = makeCopilotAdapter({ targetHost, authHeaderValue });
     const port = await startAdapter(adapter);
-    await fetch(port, '/v1/chat/completions', { method: 'POST', body: '{"model":"gpt-4o","messages":[]}' });
+    const response = await fetch(port, '/v1/chat/completions', { method: 'POST', body: '{"model":"gpt-4o","messages":[]}' });
     jest.restoreAllMocks();
     spy.mockRestore();
+    expect(response.status).toBe(status);
     return lines;
   }
 
@@ -436,23 +435,8 @@ describe('createProviderServer', () => {
   it('normalizes null tool_call type before forwarding when upstream returns 400', async () => {
     const { lines, spy } = collectLogOutput();
     let writtenBody = null;
-    jest.spyOn(https, 'request').mockImplementation((options, callback) => {
-      const proxyReq = new EventEmitter();
-      proxyReq.write = jest.fn((chunk) => {
-        writtenBody = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
-      });
-      proxyReq.end = jest.fn(() => {
-        setImmediate(() => {
-          const proxyRes = new EventEmitter();
-          proxyRes.statusCode = 400;
-          proxyRes.headers = { 'content-type': 'application/json' };
-          proxyRes.pipe = jest.fn((destRes) => { destRes.end('{}'); });
-          callback(proxyRes);
-          setImmediate(() => proxyRes.emit('end'));
-        });
-      });
-      proxyReq.destroy = jest.fn();
-      return proxyReq;
+    mockHttpsWithStatus(400, (chunk) => {
+      writtenBody = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
     });
 
     const adapter = createCopilotAdapter({ COPILOT_PROVIDER_API_KEY: 'sk-test' });
@@ -472,7 +456,7 @@ describe('createProviderServer', () => {
         },
       ],
     };
-    await fetch(port, '/v1/chat/completions', {
+    const response = await fetch(port, '/v1/chat/completions', {
       method: 'POST',
       body: JSON.stringify(body),
       headers: { 'content-type': 'application/json' },
@@ -481,6 +465,7 @@ describe('createProviderServer', () => {
     jest.restoreAllMocks();
     spy.mockRestore();
 
+    expect(response.status).toBe(400);
     const forwarded = JSON.parse(writtenBody);
     expect(forwarded.messages[0].tool_calls[0].type).toBe('function');
     const authErrLog = lines.find(l => l.event === 'upstream_auth_error' && l.status === 400);
