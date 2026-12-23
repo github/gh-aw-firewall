@@ -7,10 +7,10 @@ export const issuesSourcePath = path.join(workflowsDir, 'smoke-enclave-issues-re
 export const issuesLockPath = path.join(workflowsDir, 'smoke-enclave-issues-read.lock.yml');
 export const dynamicSourcePath = path.join(workflowsDir, 'smoke-enclave-dynamic-issues-read.md');
 export const dynamicLockPath = path.join(workflowsDir, 'smoke-enclave-dynamic-issues-read.lock.yml');
-export const compilerVersion = 'v1.5.0';
+export const compilerVersion = 'v1.5.5';
 export const sourceDocumentedCompilerVersion = 'v1.2.3';
 export const setupAction =
-  'github/gh-aw-actions/setup@6d77ef24e7a61c131f257a3ce1b03d7cca24e34b';
+  'github/gh-aw-actions/setup@950c2444aa14cde04ddf5550a1e082fca3ae7811';
 export const gatewayImage =
   'ghcr.io/github/gh-aw-mcpg:v0.6.0@sha256:5eee4c6cbe6185ae729019e070470a82a915297bf8c8fb26702f79636185e630';
 
