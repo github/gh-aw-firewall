@@ -119,5 +119,5 @@ async function callPlannerWithRetry(operation, options) {
 
 module.exports = {
   PLANNER_ATTEMPT_TIMEOUT_MS, PLANNER_MAX_ATTEMPTS, callPlannerWithRetry,
-  createSystemClock, isRetryablePlannerError, runBoundedOperation,
+  createSystemClock, ensureActive, isRetryablePlannerError, runBoundedOperation,
 };
