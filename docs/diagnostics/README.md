@@ -324,6 +324,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | RT-016 | runtime | Agent HOME bind becomes read-only when a protected executable directory is missing | fixed | [`findings/runtime/RT-016.json`](./findings/runtime/RT-016.json) |
 | RT-017 | runtime | Agent entrypoint exits before the command when the sandbox /tmp is not writable | fixed | [`findings/runtime/RT-017.json`](./findings/runtime/RT-017.json) |
 | RT-018 | runtime | Compose rejects the agent volumes as non-unique when a mount is passed with and without the /host prefix | fixed | [`findings/runtime/RT-018.json`](./findings/runtime/RT-018.json) |
+| RT-019 | runtime | Testcontainers enclave rejects image builds: builds:true fails preflight and /build is denied by the broker | workaround | [`findings/runtime/RT-019.json`](./findings/runtime/RT-019.json) |
 | NET-001 | network | Squid denies a request because the domain is not in the allowlist | workaround | [`findings/network/NET-001.json`](./findings/network/NET-001.json) |
 | NET-002 | network | DNS resolution fails because the resolver is not in the trusted DNS server list | workaround | [`findings/network/NET-002.json`](./findings/network/NET-002.json) |
 | NET-003 | network | Custom provider upstream port is lost or rejected by Squid | fixed | [`findings/network/NET-003.json`](./findings/network/NET-003.json) |
@@ -462,6 +463,10 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | The agent harness never starts on a self-hosted ARC/DinD runner, including for workflows that never use Chromium | RT-017 | runtime | fixed |
 | validating <workDir>/docker-compose.yml: services.agent.volumes array items[N,M] must be unique | RT-018 | runtime | fixed |
 | docker compose up and the following docker compose down -v both fail with exit code 15 before any container starts | RT-018 | runtime | fixed |
+| enclaves[].testcontainers.builds requires a disposable per-run builder; the runner's Docker daemon cannot isolate build cache. Set builds to false. | RT-019 | runtime | workaround |
+| AWF testcontainers broker denied: image builds and BuildKit sessions require an isolated per-run builder | RT-019 | runtime | workaround |
+| docker build or a Testcontainers ImageFromDockerfile call inside the agent fails with HTTP 403 from the scoped broker at /run/awf-docker/docker.sock | RT-019 | runtime | workaround |
+| AWF testcontainers broker denied: endpoint <METHOD> <path> is not permitted | RT-019 | runtime | workaround |
 | TCP_DENIED | NET-001 | network | workaround |
 | 403 Forbidden returned by the proxy for an outbound request | NET-001 | network | workaround |
 | curl: (56) Received HTTP code 403 from proxy after CONNECT | NET-001 | network | workaround |

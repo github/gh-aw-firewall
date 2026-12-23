@@ -192,6 +192,11 @@ describe('diagnosis registry', () => {
     expect(matches[0]?.id).toBe('RT-018');
   });
 
+  it.each(['docker', 'cloud-hypervisor'])('routes Testcontainers build rejection in %s to RT-019', (runtime) => {
+    const text = "enclaves[].testcontainers.builds requires a disposable per-run builder; the runner's Docker daemon cannot isolate build cache. Set builds to false.";
+    expect(searchFindings(loaded, { text, runtime, boundary: 'runtime' })[0]?.id).toBe('RT-019');
+  });
+
   it('keeps every probe read-only and secret-safe', () => {
     for (const { finding } of loaded) {
       expect(finding.probe.readOnly).toBe(true);
