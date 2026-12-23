@@ -1,5 +1,5 @@
 import { execFileSync } from 'child_process';
-import { readFileSync, writeFileSync } from 'fs';
+import { closeSync, constants, fchmodSync, fstatSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs';
 import path from 'path';
 import ts from 'typescript';
 
@@ -313,6 +313,30 @@ export function boundaryContext(boundaries: Candidate[], inputs: SourceInput[]) 
   return lines.join('\n') + '\n';
 }
 
+export function writeBoundaryContext(directory: string, context: string) {
+  // Secure the parents top-down before creating or replacing the handoff file.
+  for (const dir of [path.dirname(directory), directory]) {
+    const fd = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    try {
+      const stat = fstatSync(fd);
+      if (!stat.isDirectory() || stat.uid !== process.getuid?.()) {
+        throw new Error(`Unsafe boundary context directory: ${dir}`);
+      }
+      if (stat.mode & 0o022) fchmodSync(fd, stat.mode & 0o755);
+    } finally {
+      closeSync(fd);
+    }
+  }
+  const temporaryDirectory = mkdtempSync(path.join(directory, '.candidate-context-'));
+  try {
+    const temporaryFile = path.join(temporaryDirectory, 'context.md');
+    writeFileSync(temporaryFile, context, { mode: 0o600, flag: 'wx' });
+    renameSync(temporaryFile, path.join(directory, 'candidate-context.md'));
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+}
+
 export function readArchitectureCandidates(includeContext = false) {
   const roots = includeContext ? ['src', 'containers', 'scripts', 'tests'] : ['src', 'containers', 'scripts/ci'];
   const files = execFileSync('git', ['ls-files', '-z', '--', ...roots], { encoding: 'utf8' })
@@ -320,7 +344,7 @@ export function readArchitectureCandidates(includeContext = false) {
       (includeContext && testSource.test(file)));
   const inputs = files.map(file => ({ path: file, text: readFileSync(file, 'utf8') }));
   const report = collectCandidates(inputs);
-  if (includeContext) writeFileSync('/tmp/gh-aw/agent/candidate-context.md', boundaryContext(report.boundaries, inputs));
+  if (includeContext) writeBoundaryContext('/tmp/gh-aw/agent', boundaryContext(report.boundaries, inputs));
   return report;
 }
 
