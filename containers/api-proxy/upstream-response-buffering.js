@@ -80,18 +80,21 @@ function handleBufferedResponse(proxyRes, requestHeaders, {
   bufferUpstreamResponse(proxyRes, {
     res: responseCtx.res, requestId: responseCtx.requestId, capture,
     onBuffered: (responseBody) => {
+      // Only 400/404 classification needs the body. Keep the wire bytes for forwarding.
+      const encodedBytes = proxyRes.awfOriginalEncodedBytes ?? responseBody.length;
+      const inspectionBody = (buffer400 || proxyRes.statusCode === 404) && encodedBytes <= MAX_FALLBACK_INSPECTION_BYTES
+        ? decodeForInspection(responseBody, proxyRes.headers?.['content-encoding'])
+        : null;
       if (!buffer400) {
-        handleFallbackEligibleResponse(proxyRes, responseBody, { ...responseCtx, onModelFallback });
+        handleFallbackEligibleResponse(proxyRes, responseBody, { ...responseCtx, onModelFallback, inspectionBody });
         return;
       }
       handle400WithRetry(proxyRes, requestHeaders, responseBody, {
         ...responseCtx, provider, hasRetried, onRetry,
         modelNotSupportedRetryCount, maxModelNotSupportedRetries: MAX_MODEL_NOT_SUPPORTED_RETRIES, onModelNotSupportedRetry,
-        onModelEndpointBlockedRetry, onWireApiEndpointRetry, onModelFallback,
-        parseDeprecatedHeaderFromBody(body) {
-          if (proxyRes.awfOriginalEncodedBytes > MAX_FALLBACK_INSPECTION_BYTES) return null;
-          const decoded = decodeForInspection(body, proxyRes.headers?.['content-encoding']);
-          return decoded && parseDeprecatedHeaderFromBody(decoded);
+        onModelEndpointBlockedRetry, onWireApiEndpointRetry, onModelFallback, inspectionBody,
+        parseDeprecatedHeaderFromBody() {
+          return inspectionBody && parseDeprecatedHeaderFromBody(inspectionBody);
         },
         learnAndStripDeprecatedHeaderValue,
         parseModelNotSupportedFromBody, parseModelEndpointBlockedFromBody, logRequest, sanitizeForLog,
