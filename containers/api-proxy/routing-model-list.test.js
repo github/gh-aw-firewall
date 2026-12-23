@@ -106,11 +106,17 @@ describe('ensureModelList', () => {
     expect(discovery.fetchJson).toHaveBeenCalledTimes(1);
   });
 
-  test('stops waiting for the second request at the routing deadline', async () => {
+  test('stops waiting at the routing deadline and does not report a list that arrives later', async () => {
     await startUp({ lists: [null] });
-    discovery.fetchJson.mockReturnValueOnce(new Promise(() => {}));
-    const { done } = ensure({ deadline: Date.now() + 50 });
+    let answer;
+    discovery.fetchJson.mockReturnValueOnce(new Promise(resolve => { answer = resolve; }));
+    const { options, done } = ensure({ deadline: Date.now() + 50 });
     await expect(done).resolves.toEqual({ attempts: 2, result: 'error' });
+
+    answer(LIVE_LIST);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(validation.cachedModels.copilot).toEqual(['gpt-5.3-codex']);
+    expect(options.onReloaded).not.toHaveBeenCalled();
   });
 
   test('reports nothing for a provider that was never asked', async () => {

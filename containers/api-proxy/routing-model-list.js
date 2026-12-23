@@ -29,7 +29,8 @@ async function ensureModelList({ provider, adapter, signal, deadline, onReloaded
         await clock.sleep(MODEL_LIST_RETRY_DELAY_MS, retrySignal);
         attempts = 2;
         await refreshProviderModelsForResolution(provider);
-        onReloaded?.();
+        // A list that arrives after routing gave up must not contradict the recorded failure.
+        if (!retrySignal.aborted) onReloaded?.();
       }, { signal, deadline, clock, timeoutMs: deadline - clock.now() });
     } catch {
       // Routing runs next and reports a missing list, cancellation, or expired deadline itself.
