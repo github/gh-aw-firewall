@@ -447,6 +447,9 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | Self-hosted Cloud Hypervisor requires enabled Landlock | RT-013 | runtime | needs-evidence |
 | Self-hosted Cloud Hypervisor requires a rootful Docker Engine without userns-remap and with valid security options | RT-013 | runtime | needs-evidence |
 | Self-hosted Cloud Hypervisor requires an operator UID and GID that are not remapped | RT-013 | runtime | needs-evidence |
+| Self-hosted Cloud Hypervisor requires a local Docker Unix socket without DOCKER_CONTEXT | RT-013 | runtime | needs-evidence |
+| Self-hosted microVM runtimes do not support a split runner/Docker filesystem | RT-013 | runtime | needs-evidence |
+| Self-hosted microVM runtimes could not verify the shared runner/Docker filesystem | RT-013 | runtime | needs-evidence |
 | Self-hosted Cloud Hypervisor requires a Cloud Hypervisor primary agent without enclaves | RT-013 | runtime | needs-evidence |
 | Self-hosted Cloud Hypervisor requires attested release artifacts | RT-013 | runtime | needs-evidence |
 | /dev/kvm must be a character device | RT-013 | runtime | needs-evidence |
