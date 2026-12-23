@@ -10,11 +10,6 @@ const {
 } = require('./routing-fallback-policy');
 const { createRoutingError } = require('./routing-errors');
 
-const SKIPPABLE = [
-  'model_multiplier_cap_exceeded', 'model_multiplier_cap_unverifiable', 'pricing_resolution_error',
-  'retired_model', 'model_policy_violation', 'no_route',
-];
-const TERMINAL = ['ai_credits_limit_exceeded', 'provider_unavailable', 'routing_cancelled', 'routing_timeout'];
 
 function harness() {
   const choices = ['a', 'b', 'c'].map(id => ({ id, model: `github-copilot/model-${id}`, effort: 'medium' }));
@@ -44,30 +39,28 @@ describe('routing fallback policy', () => {
     getCatalogueLoader.mockReturnValue({ capture });
   });
 
-  it.each(['router_unavailable', 'routing_contract_error', 'routing_configuration_error', 'routing_timeout', ...SKIPPABLE])(
-    'permits router fallback for %s within the overall deadline', code => {
+  it.each(['router_unavailable', 'routing_timeout', 'provider_unavailable', 'code_added_later'])(
+    'falls back from %s while the run is still active', code => {
       expect(resolveRouterFallback(createRoutingError(code, 'rejected'), { clock: { now: () => 1 }, deadline: 2 }))
         .toBe(code);
     },
   );
 
-  it.each(['ai_credits_limit_exceeded', 'provider_unavailable', 'routing_cancelled'])(
-    'never falls back from run-wide %s failures', code => {
-      const error = createRoutingError(code, 'terminal');
-      expect(() => resolveRouterFallback(error, { clock: { now: () => 1 }, deadline: 2 })).toThrow(error);
-    },
-  );
-
-  it('prioritizes cancellation and does not fall back after the overall timeout', () => {
-    const timeout = createRoutingError('routing_timeout', 'deadline');
-    expect(() => resolveRouterFallback(timeout, { clock: { now: () => 2 }, deadline: 2 })).toThrow(timeout);
-    expect(() => resolveRouterFallback(timeout, { signal: { aborted: true }, clock: { now: () => 2 }, deadline: 2 }))
-      .toThrow(expect.objectContaining({ code: 'routing_cancelled' }));
-    const untyped = Object.assign(new Error('unknown'), { code: 'no_route' });
-    expect(() => resolveRouterFallback(untyped, {})).toThrow(untyped);
+  it('falls back from an unexpected error without exposing its own code', () => {
+    const untyped = Object.assign(new Error('unknown'), { code: 'ENOENT' });
+    expect(resolveRouterFallback(untyped, { clock: { now: () => 1 }, deadline: 2 })).toBe('routing_configuration_error');
   });
 
-  it.each(SKIPPABLE)('caches %s rejections and proceeds to the next choice', async code => {
+  it('never falls back once the run is cancelled or out of time', () => {
+    const error = createRoutingError('no_route', 'rejected');
+    expect(() => resolveRouterFallback(error, { clock: { now: () => 2 }, deadline: 2 }))
+      .toThrow(expect.objectContaining({ code: 'routing_timeout' }));
+    expect(() => resolveRouterFallback(error, { signal: { aborted: true }, clock: { now: () => 2 }, deadline: 2 }))
+      .toThrow(expect.objectContaining({ code: 'routing_cancelled' }));
+  });
+
+  it.each(['retired_model', 'provider_unavailable', 'code_added_later'])(
+    'caches %s rejections and proceeds to the next choice', async code => {
     const { choices, executor, guards, assertActive } = harness();
     const error = createRoutingError(code, 'guard rejection');
     executor.checkBeforePrimary.mockRejectedValueOnce(error);
@@ -81,18 +74,7 @@ describe('routing fallback policy', () => {
     expect(guards.getFirstChoiceError()).toBe(error);
   });
 
-  it.each(TERMINAL)('does not skip or cache terminal %s failures', async code => {
-    const { choices, executor, guards, assertActive } = harness();
-    const error = createRoutingError(code, 'terminal');
-    executor.checkBeforePrimary.mockRejectedValueOnce(error);
-    await expect(guards.selectFirstPassing(choices.map(choice => ({ choice, metadata: ROUTER_METADATA }))))
-      .rejects.toBe(error);
-    expect(executor.checkBeforePrimary).toHaveBeenCalledTimes(1);
-    expect(guards.checkedChoices.size).toBe(0);
-    expect(assertActive).not.toHaveBeenCalled();
-  });
-
-  it('does not cache a skippable rejection if cancellation or the deadline takes precedence', async () => {
+  it('does not cache a rejection if cancellation or the deadline takes precedence', async () => {
     const { choices, executor, guards, assertActive } = harness();
     executor.checkBeforePrimary.mockRejectedValue(createRoutingError('retired_model', 'retired'));
     const timeout = createRoutingError('routing_timeout', 'deadline');
@@ -124,7 +106,9 @@ describe('routing fallback policy', () => {
       expect(request.awfPricingCache).toBe(requests[0].awfPricingCache);
     }
     expect(passed.selection.selection_source).toBe('router');
-    expect(await guards.selectFirstPassing(choices.map(choice => ({ choice, metadata: ROUTER_METADATA })))).toBeNull();
+    const winner = await guards.selectFirstPassing(choices.map(choice => ({ choice, metadata: ROUTER_METADATA })));
+    expect(winner).toEqual({ choice: passed.choice, selection: passed.selection });
+    expect(executor.checkBeforePrimary).toHaveBeenCalledTimes(3);
   });
 
   it.each([

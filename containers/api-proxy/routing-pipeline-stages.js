@@ -56,7 +56,7 @@ async function planRoute(state, dependencies) {
     ({ route, resolvedTopKRank } = await routerStages.getRoute(planner, config, pool, conversation, classification));
   } catch (error) {
     fallbackReason = resolveRouterFallback(error, { signal, clock, deadline });
-    if (actualAttempts > 0 && degradedReason === null) degradedReason = error.code;
+    if (actualAttempts > 0 && degradedReason === null) degradedReason = fallbackReason;
     route = null;
     resolvedTopKRank = null;
   }
