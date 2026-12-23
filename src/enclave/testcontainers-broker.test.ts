@@ -601,6 +601,7 @@ describe('TestcontainersBroker policy & port proxy', () => {
   });
 
   it('keeps TCP services on their selected networks instead of sharing the proxy bridge', async () => {
+    const connect = jest.spyOn(portProxy, 'connectToNetwork');
     for (const name of ['network-a', 'network-b']) {
       const network = await requestUnix(brokerSocket, 'POST', '/v1.45/networks/create', { Name: name });
       expect(network.status).toBe(201);
@@ -616,7 +617,7 @@ describe('TestcontainersBroker policy & port proxy', () => {
       expect([...Object.keys(fakeContainers.get(container.data.Id).NetworkSettings.Networks)]).toEqual([name]);
       expect(Object.keys(lastCreateBody.NetworkingConfig.EndpointsConfig)).toEqual([name]);
     }
-    expect(jest.spyOn(portProxy, 'connectToNetwork').mock.calls).toEqual([['network-a'], ['network-b']]);
+    expect(connect.mock.calls).toEqual([['network-a'], ['network-b']]);
   });
 
   it('removes a created container if the proxy cannot connect to its selected network', async () => {
