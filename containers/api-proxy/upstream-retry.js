@@ -51,7 +51,8 @@ function sendBufferedUpstreamResponse(proxyRes, responseBody, {
  * @returns {boolean} true when a fallback request was dispatched.
  */
 function handleFallbackEligibleResponse(proxyRes, responseBody, ctx) {
-  const reason = getFallbackReason(proxyRes.statusCode, responseBody);
+  const { inspectionBody = responseBody } = ctx;
+  const reason = getFallbackReason(proxyRes.statusCode, inspectionBody);
   if (reason && typeof ctx.onModelFallback === 'function' &&
       ctx.onModelFallback({
         statusCode: proxyRes.statusCode,
@@ -73,9 +74,9 @@ function handle400WithRetry(proxyRes, requestHeaders, responseBody, options) {
   // Prefer a compatible replacement to repeatedly sending a model the
   // provider has already rejected. Without catalogue evidence or an explicit
   // chain, retain the bounded transient retry below.
-  const { onModelFallback } = options;
+  const { onModelFallback, inspectionBody = responseBody } = options;
   if (typeof onModelFallback === 'function') {
-    const reason = getFallbackReason(proxyRes.statusCode, responseBody);
+    const reason = getFallbackReason(proxyRes.statusCode, inspectionBody);
     const abandon = () => endpointBlocked ? handle400WithRetry(proxyRes, requestHeaders, responseBody, {
       ...options, hasRetried: true, onModelEndpointBlockedRetry: null, onWireApiEndpointRetry: null,
       onModelFallback: null, onModelNotSupportedRetry: null, endpointCompatibilityError: compatibilityError,
