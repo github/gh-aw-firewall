@@ -68,13 +68,15 @@ function handleFallbackEligibleResponse(proxyRes, responseBody, ctx) {
 function handle400WithRetry(proxyRes, requestHeaders, responseBody, options) {
   if (retryDeprecatedHeader(requestHeaders, responseBody, options)) return true;
 
-  const { retried, endpointBlocked, compatibilityError } = retryBlockedEndpoint(responseBody, options);
+  const { onModelFallback, inspectionBody = responseBody } = options;
+  const { retried, endpointBlocked, compatibilityError } = inspectionBody
+    ? retryBlockedEndpoint(inspectionBody, options)
+    : {};
   if (retried) return true;
 
   // Prefer a compatible replacement to repeatedly sending a model the
   // provider has already rejected. Without catalogue evidence or an explicit
   // chain, retain the bounded transient retry below.
-  const { onModelFallback, inspectionBody = responseBody } = options;
   if (typeof onModelFallback === 'function') {
     const reason = getFallbackReason(proxyRes.statusCode, inspectionBody);
     const abandon = () => endpointBlocked ? handle400WithRetry(proxyRes, requestHeaders, responseBody, {

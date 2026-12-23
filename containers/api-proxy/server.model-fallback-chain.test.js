@@ -128,6 +128,42 @@ describe('proxyRequest ordered model fallback chain', () => {
   });
 
   it.each([
+    ['gzip', zlib.gzipSync],
+    ['deflate', zlib.deflateSync],
+    ['br', zlib.brotliCompressSync],
+  ])('retries the same Copilot model on the alternate endpoint before fallback for %s errors', async (encoding, compress) => {
+    const cfg = PROVIDERS[2];
+    const { res } = await startRequest({ ...cfg, requestHeaders: { 'accept-encoding': encoding } });
+    const body = compress(cfg.modelError);
+    respond(0, 400, body, { 'content-encoding': encoding });
+    await flushPromises();
+
+    expect(capturedOptions).toHaveLength(2);
+    expect(sentModel(1)).toBe('primary');
+    expect(capturedOptions[1].path).toBe('/responses');
+    expect(res.writeHead).not.toHaveBeenCalled();
+
+    respond(1, 400, body, { 'content-encoding': encoding });
+    await flushPromises();
+    expect(capturedOptions).toHaveLength(3);
+    expect(sentModel(2)).toBe('fallback-a');
+  });
+
+  it('forwards an undecodable Copilot endpoint error without retrying', async () => {
+    const cfg = PROVIDERS[2];
+    const body = Buffer.from(cfg.modelError);
+    const { res } = await startRequest({ ...cfg, requestHeaders: { 'accept-encoding': 'gzip' } });
+    respond(0, 400, body, { 'content-encoding': 'gzip' });
+    await flushPromises();
+
+    expect(capturedOptions).toHaveLength(1);
+    expect(res.writeHead).toHaveBeenCalledWith(400, expect.objectContaining({
+      'content-encoding': 'gzip', 'content-length': String(body.length),
+    }));
+    expect(res.end).toHaveBeenCalledWith(body);
+  });
+
+  it.each([
     [400, zlib.gzipSync('{"error":"invalid tool schema"}')],
     [404, zlib.gzipSync('model_not_found'.padEnd(65537))],
     [404, Buffer.from('model_not_found')],
