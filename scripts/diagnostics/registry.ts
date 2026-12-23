@@ -350,13 +350,16 @@ export function searchFindings(loaded: LoadedFinding[], query: SearchQuery): Sea
     if (finding.status === 'superseded') continue;
 
     let score = 0;
+    let exactIpv6SymptomMatch = false;
     if (text) {
       for (const symptom of finding.symptoms) {
         const normalized = normalize(symptom);
         if (text.includes(normalized)) {
-          score += 5;
+          score += normalized.includes('::1') ? 10 : 5;
+          if (normalized.includes('::1')) exactIpv6SymptomMatch = true;
           continue;
         }
+        if (normalized.includes('::1')) continue;
         const words = tokenize(normalized, 3);
         const overlap = words.filter((word) => text.includes(word)).length;
         if (words.length > 0 && overlap / words.length >= 0.6) score += 3;
@@ -366,6 +369,9 @@ export function searchFindings(loaded: LoadedFinding[], query: SearchQuery): Sea
         const overlap = words.filter((word) => text.includes(word)).length;
         if (words.length > 0 && overlap / words.length >= 0.5) score += 1;
       }
+    }
+    if (finding.symptoms.some((symptom) => symptom.includes('::1')) && !exactIpv6SymptomMatch) {
+      continue;
     }
 
     const dimensionScores = [

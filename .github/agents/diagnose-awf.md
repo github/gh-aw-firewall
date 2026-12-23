@@ -114,6 +114,8 @@ Reuse these instead of duplicating their commands:
 | EACCES reading mcp-config/mcp-servers.json | B39 | runner | needs-evidence |
 | EACCES during redaction of token-tracker-audit.jsonl | B39 | runner | needs-evidence |
 | Failed to transfer safeoutputs ownership to chroot user | B39 | runner | needs-evidence |
+| domain "::1": | B40 | runner | fixed |
+| domain ::1: | B40 | runner | fixed |
 | 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
 | Release provenance lookup failed | C11 | runner | fixed |
 | Self-hosted Cloud Hypervisor requires Ubuntu 24.04 | D17 | runner | workaround |
@@ -424,6 +426,19 @@ Reuse these instead of duplicating their commands:
 - **Safe probe:** `docker info --format '{{json .SecurityOptions}}'` → Look for name=rootless on the daemon AWF uses. A successful list without it points away from B39; check B24 for native root without SUDO_UID. A failed probe is inconclusive.
 - **Action:** No upstream fix has shipped. Use an approved rootful Docker daemon if available. Track github/gh-aw-firewall#13075 rather than relying on the fork. After upgrading, repeat the probe and record the released version and whether input access and redaction succeed.
 - **Provenance:** issue: Run the sidecars and the agent as container root under a rootless Docker daemon (https://github.com/github/gh-aw-firewall/issues/13075) · code: getSafeHostUid() resolves the runner UID without checking the daemon's UID mapping (src/host-identity.ts)
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
+
+### B40 — Explicit network isolation rejects an IPv6-loopback DIFC proxy host before the agent starts
+
+- **Boundary:** runner · **Status:** fixed
+- **Affects:** runner=any, runtime=docker|gvisor|runsc, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** domain "::1": · domain ::1:
+- **Discriminating conditions:** --network-isolation together with --difc-proxy-host '[::1]:<port>' · The DIFC proxy upstream is on host loopback. IPv4 127.0.0.1 and hostname spellings are unaffected.
+- **Root cause:** resolveTopologyPeerHosts added the parsed DIFC host ::1 to Squid's trusted-peer allowlist. During validateAllowedDomains, checkDomainSyntax rejected the colons as port separators. The CLI proxy already maps ::1 to host.docker.internal through normalizeLoopbackDifcHost, so neither belongs in the ACL.
+- **Safe probe:** `grep -nFo -e '--network-isolation' -e '--difc-proxy-host' -e '[::1]:' .github/workflows/*.lock.yml` → Look for both flags in the same AWF invocation with [::1]:<port>. Missing flags or config-file values are inconclusive. Do not print environment files or the process environment.
+- **Action:** Upgrade to a build containing github/gh-aw-firewall#13646 (merged on main 2026-12-21; release not verified). Confirm src/topology-peers.ts skips ::1. Until then use a hostname or 127.0.0.1:<port> for --difc-proxy-host. For failures after domain validation, see runner modes B13, B5/B12 and C7.
+- **Provenance:** issue: https://github.com/github/gh-aw-firewall/issues/13620 · pull-request: https://github.com/github/gh-aw-firewall/pull/13646 · code: src/topology-peers.ts · code: src/domain-validation.ts · test: src/topology-peers.test.ts · test: src/services/cli-proxy-service.test.ts
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
 
 ### C11 — GHE.com installs fail with 401 when public github.com release and attestation lookups carry an enterprise token
