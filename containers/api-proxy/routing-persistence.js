@@ -11,7 +11,7 @@ const FIELDS = new Set([
   'selected_provider', 'selected_endpoint', 'wire_model', 'endpoint', 'effort',
   'selection_source', 'fallback_reason', 'fallback_tier',
   'degraded_classification', 'degraded_reason', 'classifier_attempts',
-  'eligible_choices', 'catalogue_overlap', 'latency_ms', 'labels', 'mode',
+  'eligible_choices', 'catalogue_overlap', 'model_list_attempts', 'model_list_result', 'latency_ms', 'labels', 'mode',
   'router', 'ranked_choices', 'conversation_sha256', 'phase', 'code', 'detail',
   'request_id', 'routed', 'deviations', 'unavailable', 'method', 'pathname',
   'requested_model', 'requested_effort', 'requested_endpoint', 'upstream_endpoint', 'outcome', 'status',

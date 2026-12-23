@@ -6,7 +6,7 @@
  * drains on shutdown.
  *
  * Session lifecycle:
- *   start()            → plan → write selection.json
+ *   start()            → load the model list again if it is missing → plan → write selection.json
  *   observation        → advisory: record requested vs. selected model per request
  *   shutdown()         → abort in-flight work, drain, then write complete.json
  */
@@ -15,6 +15,7 @@
 
 const { parseRoutingConfig } = require('./routing-config');
 const { createRoutingError, RoutingError, toRoutingFailure } = require('./routing-errors');
+const { ensureModelList } = require('./routing-model-list');
 const { createRoutingObservation } = require('./routing-observation');
 const { recordSubagentSelection } = require('./routing-observation-records');
 const { createRoutingRouterClient } = require('./routing-router-client');
@@ -118,11 +119,11 @@ function createProductionRoutingSession({
     getSelection, recordFailure: failureState.recordFailure, recordSuccess: failureState.recordSuccess, observer,
   });
 
-  async function executeMain() {
+  async function executeMain(modelList) {
     try {
       assertFreshRoutingOutput(outputDir);
       const controller = createController({ rawConfig, getAdapter, getCopilotAdapter, observer, routerTransport, routerTracing });
-      result = await controller.run({ signal: abortController.signal, jobDeadlineMs: deadline });
+      result = await controller.run({ signal: abortController.signal, jobDeadlineMs: deadline, modelList });
       if (result.ok) {
         // The bounded options are host-only; do not attach them to the live selection.
         publishRoutingResult(outputDir, 'selection.json', result.routeOptions
@@ -150,16 +151,24 @@ function createProductionRoutingSession({
     return result;
   }
 
-  async function execute() {
-    const mainPromise = hasMainRouting ? executeMain() : Promise.resolve(null);
+  async function execute({ onModelListReloaded } = {}) {
+    // Sub-agent classification reads the same list, so it waits for this too.
+    const modelList = parsedConfig?.task ? await ensureModelList({
+      provider: parsedConfig.provider,
+      adapter: getAdapter?.(parsedConfig.provider),
+      signal: abortController.signal,
+      deadline,
+      onReloaded: onModelListReloaded,
+    }) : undefined;
+    const mainPromise = hasMainRouting ? executeMain(modelList) : Promise.resolve(null);
     const subagentsPromise = hasSubagents ? subagents.execute() : Promise.resolve(null);
     const [mainResult, subagentsResult] = await Promise.all([mainPromise, subagentsPromise]);
     return hasMainRouting ? mainResult : subagentsResult;
   }
 
   return Object.freeze({
-    start() {
-      if (!runPromise) runPromise = execute();
+    start(options) {
+      if (!runPromise) runPromise = execute(options);
       return runPromise;
     },
     async shutdown() {

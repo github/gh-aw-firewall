@@ -14,6 +14,10 @@ function createListenerReadyGate({
 }) {
   const expectedListeners = adaptersToStart.filter(a => a.participatesInValidation).length;
   let readyListeners = 0;
+  const reportModels = () => {
+    writeModelsJson();
+    validateRequestedModel();
+  };
 
   return function onListenerReady() {
     readyListeners++;
@@ -27,10 +31,7 @@ function createListenerReadyGate({
           logRequest('error', 'key_validation_error', { message: 'Unexpected error during key validation', error: String(err) });
           setKeyValidationComplete(true);
         });
-        fetchStartupModels(adaptersToStart).then(() => {
-          writeModelsJson();
-          validateRequestedModel();
-        }).catch((err) => {
+        fetchStartupModels(adaptersToStart).then(reportModels).catch((err) => {
           logRequest('error', 'model_fetch_error', { message: 'Unexpected error fetching startup models', error: String(err) });
           setModelFetchComplete(true);
           writeModelsJson();
@@ -39,7 +40,7 @@ function createListenerReadyGate({
           // catalogue to build candidates, so it waits on both.
           if (routing) {
             await validation;
-            await routing.start();
+            await routing.start({ onModelListReloaded: reportModels });
           }
         }).catch(() => {
           logRequest('error', 'model_routing_bootstrap_error', { message: 'Private model routing bootstrap failed' });

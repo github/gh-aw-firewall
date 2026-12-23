@@ -10,6 +10,10 @@ function safeRecord(observer, record) {
   }
 }
 
+function modelListFields(modelList) {
+  return modelList ? { model_list_attempts: modelList.attempts, model_list_result: modelList.result } : {};
+}
+
 function recordClassifierAttempt(observer, { purpose, attempt, mapping }) {
   safeRecord(observer, {
     stage: 'classification',
@@ -22,7 +26,7 @@ function recordClassifierAttempt(observer, { purpose, attempt, mapping }) {
 
 function recordSelection(observer, {
   config, selection, classification, successfulClassifier, rawCapabilities, route,
-  conversation, degradedReason, actualAttempts, pool, catalogueOverlap, clock, startedAt,
+  conversation, degradedReason, actualAttempts, pool, catalogueOverlap, modelList, clock, startedAt,
 }) {
   const router = rawCapabilities &&
     typeof rawCapabilities.name === 'string' &&
@@ -60,6 +64,7 @@ function recordSelection(observer, {
     classifier_attempts: actualAttempts ?? 0,
     eligible_choices: pool.choices.length,
     catalogue_overlap: catalogueOverlap ?? null,
+    ...modelListFields(modelList),
     latency_ms: Math.max(0, clock.now() - startedAt),
   });
 }
@@ -96,7 +101,7 @@ function recordSubagentSelection(observer, {
   });
 }
 
-function recordFailure(observer, { config, failure, catalogueOverlap, clock, startedAt }) {
+function recordFailure(observer, { config, failure, catalogueOverlap, modelList, clock, startedAt }) {
   safeRecord(observer, {
     stage: 'failure',
     objective: config?.objective ?? null,
@@ -104,6 +109,7 @@ function recordFailure(observer, { config, failure, catalogueOverlap, clock, sta
     // Routing failure details are authored literals, already sanitized by toRoutingFailure.
     detail: failure.detail,
     catalogue_overlap: catalogueOverlap,
+    ...modelListFields(modelList),
     latency_ms: Math.max(0, clock.now() - startedAt),
   });
 }

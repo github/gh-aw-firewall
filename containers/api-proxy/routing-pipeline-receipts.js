@@ -27,7 +27,7 @@ function finalizeSelection(state, dependencies) {
   const {
     winner: { choice: selectedChoice, selection }, adaptiveReceipt, adaptiveOrdinaryChoice,
     resolvedTopKRank, checkedChoices, pool, classification, successfulClassifier,
-    rawCapabilities, route, conversation, degradedReason, actualAttempts, catalogueOverlap, startedAt,
+    rawCapabilities, route, conversation, degradedReason, actualAttempts, catalogueOverlap, modelList, startedAt,
   } = state;
   const useAdaptiveRouteOptions = Boolean(adaptiveReceipt && adaptiveReceipt.role !== 'ordinary');
   let routeOptions;
@@ -46,7 +46,7 @@ function finalizeSelection(state, dependencies) {
   }
   recordSelection(observer, {
     config, selection, classification, successfulClassifier, rawCapabilities, route,
-    conversation, degradedReason, actualAttempts, pool, catalogueOverlap, clock, startedAt,
+    conversation, degradedReason, actualAttempts, pool, catalogueOverlap, modelList, clock, startedAt,
   });
   return Object.freeze({
     ok: true, selection,
@@ -63,7 +63,9 @@ function finalizeFailure(error, state, dependencies) {
     ? error
     : createRoutingError('routing_configuration_error', 'Model routing failed before selection');
   const failure = toRoutingFailure(normalized);
-  recordFailure(observer, { config, failure, catalogueOverlap: state.catalogueOverlap, clock, startedAt: state.startedAt });
+  recordFailure(observer, {
+    config, failure, catalogueOverlap: state.catalogueOverlap, modelList: state.modelList, clock, startedAt: state.startedAt,
+  });
   return Object.freeze({ ok: false, failure });
 }
 

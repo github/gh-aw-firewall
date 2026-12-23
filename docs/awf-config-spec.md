@@ -2852,6 +2852,16 @@ code, an SSE error event, or a prematurely closed response). A request that
 uses another model is not a routing failure, and neither is its upstream
 error or a model-policy rejection of it.
 
+**Second request for the model list.** If the routing provider's model list is
+missing or empty when startup discovery ends, AWF waits two seconds and asks that
+provider once more before routing starts. The wait and the second request count
+toward the overall deadline. If the second request returns models, routing
+continues as normal. Otherwise the run stops with `provider_unavailable`. AWF
+does not ask again when key validation reported a rejected credential, or after
+cancellation. Everything that reads the model list uses the final one, including
+`/reflect`, sub-agent classification, and `models.json`, which AWF writes again
+after the second request. Runs without a routing `task` ask only once.
+
 **Router fallback and selection guarantee.** The API proxy depends on the
 router container with `condition: service_started` rather than
 `service_healthy`, builds the eligible pool before contacting the router, and
@@ -3121,6 +3131,11 @@ Every selection record MUST include:
 - `ranked_choices` in router preference order, each with `model` and `effort`,
   or `null` when the router did not return a validated rank (fallback never
   invents a rank);
+- `model_list_attempts` (`1` or `2`), how many times AWF asked the routing
+  provider for its model list, and `model_list_result`, what the run ended up
+  with: `loaded`, `empty` (the provider offered no models), `error`, or
+  `auth_rejected`. A `failure` record written before a selection carries the same
+  two fields. Both are omitted when the routing provider is not configured;
 - the routing `objective` and configured `provider`;
 - `conversation_sha256`, the SHA-256 digest of the UTF-8 `JSON.stringify`
   serialization of the validated staged conversation;

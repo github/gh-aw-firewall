@@ -33,7 +33,7 @@ function createRoutingPipeline(dependencies) {
     const deadline = Math.min(startedAt + ROUTING_BOOTSTRAP_TIMEOUT_MS, jobDeadline);
     const signal = options.signal;
     return {
-      eligibilityRequest, startedAt, deadline, signal, catalogueOverlap: null,
+      eligibilityRequest, startedAt, deadline, signal, catalogueOverlap: null, modelList: options.modelList,
       stages: createRoutingStages({ signal, deadline, clock, random }),
     };
   }
