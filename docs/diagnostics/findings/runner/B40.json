@@ -1,0 +1,43 @@
+{
+  "$schema": "../../schema.json",
+  "id": "B40",
+  "boundary": "runner",
+  "title": "Explicit network isolation rejects an IPv6-loopback DIFC proxy host before the agent starts",
+  "symptoms": [
+    "::1:",
+    "Invalid domain ::1: ports are not supported in domain entries. Use a bare domain without a port; domain entries do not configure ports."
+  ],
+  "conditions": [
+    "--network-isolation together with --difc-proxy-host '[::1]:<port>'",
+    "The DIFC proxy upstream is on host loopback. IPv4 127.0.0.1 and hostname spellings are unaffected."
+  ],
+  "affects": {
+    "runner": "any",
+    "runtime": "docker",
+    "provider": "any",
+    "authMode": "any"
+  },
+  "versions": {
+    "introduced": "unknown",
+    "fixed": "unknown"
+  },
+  "status": "fixed",
+  "rootCause": "resolveTopologyPeerHosts added the parsed DIFC host ::1 to Squid's trusted-peer allowlist. During validateAllowedDomains, checkDomainSyntax rejected the colons as port separators. The CLI proxy already maps ::1 to host.docker.internal through normalizeLoopbackDifcHost, so neither belongs in the ACL.",
+  "probe": {
+    "command": "grep -nFo -e '--network-isolation' -e '--difc-proxy-host' -e '[::1]:' .github/workflows/*.lock.yml",
+    "expect": "Look for both flags in the same AWF invocation with [::1]:<port>. Missing flags or config-file values are inconclusive. Do not print environment files or the process environment.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Upgrade to a build containing github/gh-aw-firewall#13646 (merged on main 2026-12-21; release not verified). Confirm src/topology-peers.ts skips ::1. Until then use a hostname or 127.0.0.1:<port> for --difc-proxy-host. For failures after domain validation, see runner modes B13, B5/B12 and C7.",
+  "references": [
+    { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/13620" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/13646" },
+    { "kind": "code", "ref": "src/topology-peers.ts" },
+    { "kind": "code", "ref": "src/domain-validation.ts" },
+    { "kind": "test", "ref": "src/topology-peers.test.ts" },
+    { "kind": "test", "ref": "src/services/cli-proxy-service.test.ts" }
+  ],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-31"
+}

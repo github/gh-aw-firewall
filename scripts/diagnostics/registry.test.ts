@@ -589,6 +589,19 @@ describe('diagnosis routing fixtures', () => {
       expected: 'B38',
     },
     {
+      name: 'isolated IPv6 loopback DIFC host rejected before agent startup',
+      query: { text: 'Invalid domain ::1: ports are not supported in domain entries' },
+      expected: 'B40',
+    },
+    {
+      name: 'ordinary allowlist hostname with a port',
+      query: {
+        text: 'Invalid domain example.com:443: ports are not supported in domain entries. Use a bare domain without a port; domain entries do not configure ports.',
+        runtime: 'docker',
+      },
+      expected: 'NET-010',
+    },
+    {
       name: 'rootless Docker agent cannot read MCP inputs',
       query: { text: 'Invalid MCP configuration: EACCES reading /tmp/gh-aw/mcp-config/mcp-servers.json' },
       expected: 'B39',
