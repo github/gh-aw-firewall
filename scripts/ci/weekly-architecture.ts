@@ -344,7 +344,7 @@ export function readArchitectureCandidates(includeContext = false) {
       (includeContext && testSource.test(file)));
   const inputs = files.map(file => ({ path: file, text: readFileSync(file, 'utf8') }));
   const report = collectCandidates(inputs);
-  if (includeContext) writeBoundaryContext('/tmp/gh-aw/agent', boundaryContext(report.boundaries, inputs));
+  if (includeContext) writeBoundaryContext(path.join(process.cwd(), '.gh-aw', 'agent'), boundaryContext(report.boundaries, inputs));
   return report;
 }
 
