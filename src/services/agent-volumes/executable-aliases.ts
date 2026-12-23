@@ -5,7 +5,9 @@ import { contains, MountIdentity, parseSocketMountInfo } from '../../private-hos
 function coordinate(candidate: string, mounts: MountIdentity[]): { device: string; root: string } | undefined {
   const covering = mounts.filter(mount => contains(mount.mountPoint, candidate))
     .sort((left, right) => right.mountPoint.length - left.mountPoint.length)[0];
-  if (covering && mounts.filter(mount => mount.mountPoint === covering.mountPoint).length !== 1) {
+  // WSL2 can stack identical mounts without changing the filesystem coordinate.
+  if (covering && mounts.some(mount => mount.mountPoint === covering.mountPoint &&
+    (mount.device !== covering.device || mount.root !== covering.root))) {
     throw new Error(`Cannot safely protect host executables through stacked mounts: ${candidate}`);
   }
   return covering && {
