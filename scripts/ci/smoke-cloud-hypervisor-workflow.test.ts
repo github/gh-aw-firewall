@@ -202,13 +202,17 @@ describe('Smoke Cloud Hypervisor token-usage verification', () => {
       expect(detection).toContain(`install_awf_binary.sh" ${agent?.version} --checksums-sha256 ${digest} --rootless`);
     });
 
-    it('keeps event-specific inputs at the end of one publishing command', () => {
+    const renderer = frontmatter['post-steps']?.find(step =>
+      step.name === 'Render Cloud Hypervisor smoke outputs')?.run;
+    if (!renderer) throw new Error('Missing smoke result renderer');
+
+    it('pins one event-independent handoff and renders before copy and ingestion', () => {
       const prompt = source.split('\n---\n')[1].trim();
       expect(prompt).toContain('one shell command');
       expect(prompt).not.toContain('--help');
-      expect(prompt.slice(prompt.indexOf('${{'))).toBe(
-        "${{ github.event_name }}' '${{ github.event.pull_request.number }}'\n```"
-      );
+      expect(prompt).not.toMatch(/\$\{\{|add_comment|add_labels|comment-body/);
+      expect(prompt.match(/safeoutputs noop \./g)).toHaveLength(1);
+      expect(lock).toMatch(/name: Render Cloud Hypervisor smoke outputs[\s\S]*name: Copy Safe Outputs[\s\S]*name: Ingest agent output/);
     });
 
     it('bounds comments, labels and noops and fixes the comment target', () => {
@@ -234,23 +238,20 @@ describe('Smoke Cloud Hypervisor token-usage verification', () => {
       ['pull_request', '200', '000', '', ['add_comment'], 'FAIL', 0],
       ['workflow_dispatch', '200', '403', '', ['noop'], 'PASS', 0],
       ['workflow_dispatch', '503', '000', '', ['noop'], 'FAIL', 0],
-      ['pull_request', '200', '403', 'add_comment', ['add_comment'], 'PASS', 9],
-      ['pull_request', '200', '403', 'add_labels', ['add_comment', 'add_labels'], 'PASS', 9],
+      ['pull_request', '200', '403', 'noop', ['noop'], 'PASS', 9],
       ['workflow_dispatch', '200', '403', 'noop', ['noop'], 'PASS', 9],
     ])('reports %s HTTP%s/HTTP%s with %s failure as %j', (event, http, blocked, failedTool, expectedTypes, overall, status) => {
       const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-smoke-outputs-'));
       try {
         const blocks = [...source.matchAll(/```bash\n([\s\S]*?)\n```/g)];
         expect(blocks).toHaveLength(1);
-        const command = blocks[0][1]
-          .split('/tmp/gh-aw/agent').join(directory)
-          .split('${{ github.event_name }}').join(event)
-          .split('${{ github.event.pull_request.number }}').join(event === 'pull_request' ? '10240' : '');
+        const command = blocks[0][1].split('/tmp/gh-aw/agent').join(directory);
         fs.writeFileSync(path.join(directory, 'merged-pr.json'), '[{"number":1,"title":"fixture"}]');
         const records = path.join(directory, 'outputs.jsonl');
         const env = {
           ...process.env, GITHUB_RUN_ID: 'fixture', PROBE_HTTP: http, BLOCKED_HTTP: blocked,
-          FAILED_SAFE_OUTPUT: failedTool, CALLS_FILE: records,
+          FAILED_SAFE_OUTPUT: failedTool, CALLS_FILE: records, OUTPUTS_FILE: records,
+          GITHUB_EVENT_NAME: event, PR_NUMBER: event === 'pull_request' ? '10240' : '',
         };
         const checks = /^( +)-- \/bin\/bash -c '[^\n]*?(AWF_CLOUD_HYPERVISOR_SMOKE_CHECKS=1[\s\S]*?\|\| exit \$\?;) "\$GH_AW_NODE_EXEC"/m.exec(lock);
         if (!checks) throw new Error('Missing compiled guest smoke checks');
@@ -289,14 +290,21 @@ describe('Smoke Cloud Hypervisor token-usage verification', () => {
         });
         expect(result.error).toBeUndefined();
         expect(result.status).toBe(status);
+        if (status !== 0) return;
+        execFileSync('bash', ['-c', renderer], { env, timeout: 10000 });
         const calls = fs.readFileSync(records, 'utf8').trim().split('\n')
           .map(line => JSON.parse(line) as {
             type: string; item_number?: number; body?: string; message?: string; labels?: string[];
           });
         expect(calls.map(call => call.type)).toEqual(expectedTypes);
-        const summary = fs.readFileSync(path.join(directory, 'comment-body.md'), 'utf8');
-        expect(summary).toContain(`Overall: ${overall}`);
-        expect(summary).toContain(`example.com blocked: ${blocked === '403' ? 'PASS' : 'FAIL'} (proxy CONNECT ${blocked})`);
+        const summary = [
+          'Cloud Hypervisor + Copilot smoke test',
+          '1. Merged PR lookup: PASS',
+          `2. github.com connectivity: ${http === '200' ? 'PASS' : 'FAIL'}`,
+          '3. File write/read: PASS',
+          `4. example.com blocked: ${blocked === '403' ? 'PASS' : 'FAIL'}`,
+          `Overall: ${overall}`,
+        ].join('\n');
         expect(calls[0]).toEqual(event === 'pull_request'
           ? { type: 'add_comment', item_number: 10240, body: summary }
           : { type: 'noop', message: summary });
@@ -310,25 +318,31 @@ describe('Smoke Cloud Hypervisor token-usage verification', () => {
       }
     });
 
+    const pass = { merged_pr: true, github: true, file: true, blocked: true, overall: true };
+    const noop = (value: unknown) => ({ type: 'noop', message: JSON.stringify(value) });
     it.each([
-      ['label only', { type: 'add_labels', item_number: 10240, labels: ['smoke-cloud-hypervisor'] }, 1],
-      ['comment name in message', { type: 'noop', message: '"add_comment"' }, 1],
-      ['real comment', { type: 'add_comment', item_number: 10240, body: 'Overall: PASS' }, 0],
-    ])('validates actual output types: %s', (_name, record, status) => {
+      ['missing result', []],
+      ['untrusted label', [noop(pass), { type: 'add_labels', labels: ['smoke-cloud-hypervisor'] }]],
+      ['untrusted comment', [{ type: 'add_comment', body: 'Overall: PASS' }]],
+      ['incomplete', [{ type: 'report_incomplete' }]],
+      ['invalid JSON', [{ type: 'noop', message: 'Overall: PASS' }]],
+      ['missing checks', [noop({ overall: true })]],
+      ['extra fields', [noop({ ...pass, body: 'guest text' })]],
+      ['non-boolean', [noop({ ...pass, github: 'PASS' })]],
+      ['inconsistent overall', [noop({ ...pass, blocked: false })]],
+    ])('rejects %s without leaving publishable records', (_name, records) => {
       const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-smoke-validator-'));
       try {
         const outputs = path.join(directory, 'outputs.jsonl');
-        fs.writeFileSync(outputs, JSON.stringify(record) + '\n');
-        const validator = frontmatter['post-steps']?.find(step =>
-          step.name === 'Validate safe outputs were invoked')?.run;
-        if (!validator) throw new Error('Missing safe-output validator');
-        const result = spawnSync('bash', ['-e', '-c', validator], {
+        fs.writeFileSync(outputs, records.map(record => JSON.stringify(record)).join('\n'));
+        const result = spawnSync('bash', ['-e', '-c', renderer], {
           encoding: 'utf8',
           timeout: 10000,
-          env: { ...process.env, GITHUB_EVENT_NAME: 'pull_request', OUTPUTS_FILE: outputs },
+          env: { ...process.env, GITHUB_EVENT_NAME: 'pull_request', PR_NUMBER: '10240', OUTPUTS_FILE: outputs },
         });
         expect(result.error).toBeUndefined();
-        expect(result.status).toBe(status);
+        expect(result.status).not.toBe(0);
+        expect(fs.readFileSync(outputs, 'utf8')).toBe('');
       } finally {
         fs.rmSync(directory, { recursive: true, force: true });
       }
@@ -353,7 +367,6 @@ describe('Smoke Cloud Hypervisor token-usage verification', () => {
     expect(lock).not.toContain('--allow-all-tools');
     expect(frontmatter.network?.allowed).toEqual(['defaults', 'github']);
     const workflow = fs.readFileSync(workflowFiles[0], 'utf-8');
-    expect(workflow).toContain('Agent did not call add_comment on a pull_request trigger.');
     expect(workflow).toContain('runtime: cloud-hypervisor');
   });
 
@@ -363,23 +376,5 @@ describe('Smoke Cloud Hypervisor token-usage verification', () => {
     ]);
     const lock = fs.readFileSync(workflowFiles[1], 'utf8');
     expect(lock).toContain("github.event.label.name == 'test-cloud-hypervisor-copilot'");
-    expect(lock).toContain('Agent did not call add_comment on a pull_request trigger.');
-  });
-
-  it('encodes a real comment file using the narrowly allowed jq command', () => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-smoke-comment-'));
-    const body = 'PASS: file "quotes" and $literal\nFAIL: network probe\n';
-    const file = path.join(directory, 'comment.md');
-    try {
-      fs.writeFileSync(file, body);
-      const output = execFileSync('jq', [
-        '-Rs', '--argjson', 'item_number', '9445',
-        '{item_number: $item_number, body: .}', file,
-      ], { encoding: 'utf8' });
-      expect(JSON.parse(output)).toEqual({ item_number: 9445, body });
-      expect(loadFrontmatter(workflowFiles[0]).tools?.bash).toEqual(['*']);
-    } finally {
-      fs.rmSync(directory, { recursive: true, force: true });
-    }
   });
 });

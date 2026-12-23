@@ -20,6 +20,20 @@ export function runCloudHypervisorSmokeChecks(
   if (!checksBody) throw new Error('Missing inline Cloud Hypervisor smoke checks');
 
   const marker = ' AWF_CLOUD_HYPERVISOR_SMOKE_CHECKS=1 /bin/bash -c ';
+  // gh-aw normally runs post-steps after ingestion. Only host-rendered records
+  // may reach either the artifact copy or the safe-output collector.
+  const render = content.indexOf('\n        name: Render Cloud Hypervisor smoke outputs\n');
+  const start = content.lastIndexOf('\n      - ', render);
+  const end = content.indexOf('\n      - ', render);
+  const copy = content.indexOf('\n      - name: Copy Safe Outputs\n');
+  const ingest = content.indexOf('\n      - name: Ingest agent output\n');
+  if (render < 0 || start < 0 || end < 0 || copy < 0 || ingest < copy) {
+    throw new Error('Missing Cloud Hypervisor smoke output rendering or ingestion step');
+  }
+  if (render > copy) {
+    content = content.slice(0, copy) + content.slice(start, end) +
+      content.slice(copy, start) + content.slice(end);
+  }
   if (content.includes(marker)) return { content, messages: [] };
   const launcher = /^([ \t]+)(-- \/bin\/bash -c '[^\n]*?)( "\$GH_AW_NODE_EXEC" "\$\{RUNNER_TEMP\}\/gh-aw\/actions\/copilot_harness\.cjs"[^\n]*)$/gm;
   if ([...content.matchAll(launcher)].length !== 1) {

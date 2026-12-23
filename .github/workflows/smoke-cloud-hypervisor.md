@@ -85,10 +85,11 @@ steps:
       BLOCKED_CODE=${BLOCKED_CODE:-000}
       BLOCKED_RESULT=FAIL
       if [ "$BLOCKED_CODE" = 403 ]; then BLOCKED_RESULT=PASS; fi
-      OVERALL_RESULT=PASS
-      if [ "$MERGED_PR_RESULT" != PASS ] || [ "$GITHUB_RESULT" != PASS ] || [ "$FILE_RESULT" != PASS ] || [ "$BLOCKED_RESULT" != PASS ]; then OVERALL_RESULT=FAIL; fi
-      printf 'Cloud Hypervisor + Copilot smoke test\n1. Merged PR lookup: %s\n2. github.com connectivity: %s (HTTP %s)\n3. File write/read: %s\n4. example.com blocked: %s (proxy CONNECT %s)\nOverall: %s\n' \
-        "$MERGED_PR_RESULT" "$GITHUB_RESULT" "$GITHUB_CODE" "$FILE_RESULT" "$BLOCKED_RESULT" "$BLOCKED_CODE" "$OVERALL_RESULT" > "$smoke_dir/comment-body.md"
+      jq -cn --arg merged "$MERGED_PR_RESULT" --arg github "$GITHUB_RESULT" \
+        --arg file "$FILE_RESULT" --arg blocked "$BLOCKED_RESULT" '
+        {merged_pr: $merged, github: $github, file: $file, blocked: $blocked}
+        | map_values(. == "PASS") | .overall = all
+      ' > "$smoke_dir/smoke-result.json"
       SMOKE_CHECKS
 jobs:
   verify_token_usage:
@@ -110,36 +111,42 @@ jobs:
       - name: Token-usage sanity check
         run: node scripts/ci/check-token-usage.js --artifact-root /tmp/gh-aw-agent --engine copilot
 post-steps:
-  - name: Validate safe outputs were invoked
+  - name: Render Cloud Hypervisor smoke outputs
+    if: always()
     env:
       OUTPUTS_FILE: ${{ steps.set-runtime-paths.outputs.GH_AW_SAFE_OUTPUTS }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
     run: |
-      if [ ! -s "$OUTPUTS_FILE" ]; then
-        echo "::error::No safe outputs were invoked."
-        exit 1
-      fi
-      if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && ! jq -se 'any(.[]; .type == "add_comment")' "$OUTPUTS_FILE" >/dev/null; then
-        echo "::error::Agent did not call add_comment on a pull_request trigger."
-        exit 1
-      fi
+      set -eu
+      # Remove untrusted records before validation: ingestion runs even on failure.
+      mv -- "$OUTPUTS_FILE" "$OUTPUTS_FILE.raw"
+      test -f "$OUTPUTS_FILE.raw" && test ! -L "$OUTPUTS_FILE.raw" || exit 1
+      jq -esc '
+        def status: if . then "PASS" else "FAIL" end;
+        select(length == 1 and .[0].type == "noop")
+        | .[0].message | fromjson
+        | select(keys == ["blocked","file","github","merged_pr","overall"])
+        | select(all(.[]; type == "boolean"))
+        | select(.overall == (.merged_pr and .github and .file and .blocked))
+        | (["Cloud Hypervisor + Copilot smoke test",
+            "1. Merged PR lookup: \(.merged_pr | status)",
+            "2. github.com connectivity: \(.github | status)",
+            "3. File write/read: \(.file | status)",
+            "4. example.com blocked: \(.blocked | status)",
+            "Overall: \(.overall | status)"] | join("\n")) as $summary
+        | if env.GITHUB_EVENT_NAME == "pull_request" then
+            (env.PR_NUMBER | tonumber) as $pr
+            | {type: "add_comment", item_number: $pr, body: $summary},
+              (select(.overall) | {type: "add_labels", item_number: $pr, labels: ["smoke-cloud-hypervisor"]})
+          else {type: "noop", message: $summary} end
+      ' "$OUTPUTS_FILE.raw" > "$OUTPUTS_FILE"
 ---
 
-The guest already ran the checks. After any required tool discovery, run this
-block unchanged as one shell command, then stop. Do not inspect or edit the
-summary separately. Always comment on PRs, even on failure.
+The guest ran the checks. Record only the five boolean results for host
+validation. The exact safeoutputs invocation is below; no discovery is needed.
+Run as one shell command, then stop. Do not post comments or labels.
 
 ```bash
-set -e -o pipefail
-summary=/tmp/gh-aw/agent/comment-body.md
-publish() {
-  if [ "$1" != pull_request ]; then
-    jq -Rs '{message: .}' "$summary" | safeoutputs noop .
-    return
-  fi
-  jq -Rs --argjson item_number "$2" '{item_number: $item_number, body: .}' "$summary" | safeoutputs add_comment .
-  if grep -qx 'Overall: PASS' "$summary"; then
-    jq -n --argjson item_number "$2" '{item_number: $item_number, labels: ["smoke-cloud-hypervisor"]}' | safeoutputs add_labels .
-  fi
-}
-publish '${{ github.event_name }}' '${{ github.event.pull_request.number }}'
+set -o pipefail
+jq -ec 'select(keys == ["blocked","file","github","merged_pr","overall"] and all(.[]; type == "boolean")) | {message: tojson}' /tmp/gh-aw/agent/smoke-result.json | safeoutputs noop .
 ```
