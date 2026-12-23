@@ -91,7 +91,7 @@ describe('Cloud Hypervisor smoke artifact bundles', () => {
     expect(major > 0 || minor > 28 || (minor === 28 && patch >= 31)).toBe(true);
 
     const lock = fs.readFileSync(path.join(workflowsDir, `${name}.lock.yml`), 'utf-8');
-    expect(lock).toContain(`GH_AW_AWF_VERSION: ${version}`);
+    expect(lock).toContain(`GH_AW_AWF_VERSION: "${version}"`);
   });
 });
 

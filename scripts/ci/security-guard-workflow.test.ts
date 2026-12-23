@@ -36,7 +36,7 @@ describe('security guard workflow optimization config', () => {
     const lock = fs.readFileSync(securityGuardLockPath, 'utf-8');
 
     expect(lock).toContain('GH_AW_MODEL_ROUTING_ENABLED: "true"');
-    expect(lock).toContain('COPILOT_DUMMY_BYOK: dummy-byok-key-for-offline-mode');
+    expect(lock).toContain('COPILOT_DUMMY_BYOK: "dummy-byok-key-for-offline-mode"');
     expect(lock).not.toContain(`COPILOT_DUMMY_BYOK: ${COPILOT_PLACEHOLDER_TOKEN}`);
     expect(lock).toContain('GH_AW_MAX_TURNS: "10"');
     expect(lock).toMatch(/github\/gh-aw-actions\/setup@[a-f0-9]{40} # v1\.5\.5/);
