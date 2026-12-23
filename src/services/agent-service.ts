@@ -357,6 +357,7 @@ export function buildIptablesInitService(params: IptablesInitServiceParams): any
       AWF_VALID_ALLOW_HOST_PORTS: environment.AWF_VALID_ALLOW_HOST_PORTS || '',
       AWF_VALID_HOST_SERVICE_PORTS: environment.AWF_VALID_HOST_SERVICE_PORTS || '',
       AWF_API_PROXY_IP: environment.AWF_API_PROXY_IP || '',
+      AWF_DOH_ENABLED: environment.AWF_DOH_ENABLED || '',
       AWF_DOH_PROXY_IP: environment.AWF_DOH_PROXY_IP || '',
       AWF_CLI_PROXY_IP: environment.AWF_CLI_PROXY_IP || '',
       AWF_SSL_BUMP_ENABLED: environment.AWF_SSL_BUMP_ENABLED || '',
