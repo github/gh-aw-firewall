@@ -78,7 +78,7 @@ describe('routing controller', () => {
     expect(events).toEqual(['classification', 'guard', 'failure']);
   });
 
-  it('records a persistence exception as a failure, not a selection', async () => {
+  it('starts the run when the adaptive receipt cannot be written', async () => {
     const events = [];
     const { controller } = createHarness({
       checkBeforePrimary: () => { events.push('guard'); },
@@ -88,8 +88,8 @@ describe('routing controller', () => {
         writeAdaptiveReceipt: () => { events.push('persist'); throw new Error('write failed'); },
       },
     });
-    await expect(controller.run()).resolves.toMatchObject({ ok: false, failure: { code: 'routing_configuration_error' } });
-    expect(events).toEqual(['classification', 'guard', 'persist', 'failure']);
+    await expect(controller.run()).resolves.toMatchObject({ ok: true });
+    expect(events).toEqual(['classification', 'guard', 'persist', 'selection']);
   });
 
   it('replays the ordinary route without opt-in: same pick, calls, planning bodies and log shape', async () => {

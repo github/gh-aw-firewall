@@ -45,8 +45,12 @@ function createRoutingPipeline(dependencies) {
       await selectRoute(state, stageDependencies);
       if (state.signal?.aborted) throw createRoutingError('routing_cancelled', 'Model routing was cancelled');
       if (clock.now() >= state.deadline) throw createRoutingError('routing_timeout', 'Model routing exceeded its deadline');
-      finalizeReceipt(state, stageDependencies);
-      persistReceipt(state, stageDependencies);
+      try {
+        finalizeReceipt(state, stageDependencies);
+        persistReceipt(state, stageDependencies);
+      } catch {
+        // A lost receipt costs adaptive routing one sample. It must not cost the run.
+      }
       return finalizeSelection(state, stageDependencies);
     } catch (error) {
       return finalizeFailure(error, state, stageDependencies);

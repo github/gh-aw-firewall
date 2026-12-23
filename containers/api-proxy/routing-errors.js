@@ -35,6 +35,12 @@ function createRoutingError(code, detail) {
   return new RoutingError(code, detail);
 }
 
+function toRoutingError(error) {
+  return error instanceof RoutingError
+    ? error
+    : createRoutingError('routing_configuration_error', 'Model routing failed before selection');
+}
+
 function toRoutingFailure(error) {
   const isPublicRoutingError = error instanceof RoutingError;
   const rawCode = isPublicRoutingError ? error.code : 'routing_configuration_error';
@@ -55,5 +61,6 @@ module.exports = {
   createRoutingError,
   sanitizeFailureCode,
   sanitizeFailureDetail,
+  toRoutingError,
   toRoutingFailure,
 };

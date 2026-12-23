@@ -2845,8 +2845,8 @@ for the workflow-side configuration.
 A genuine routing failure still surfaces as host exit code `78` instead of the
 run silently continuing: no selection could be produced (an empty eligible pool,
 a policy that excludes every model, an unavailable provider catalogue, an
-invalid staged conversation, or a run-wide guard stop such as an exhausted
-budget, cancellation, or the overall deadline), or an upstream failure on a
+invalid staged conversation, a used-up run limit such as an exhausted budget,
+cancellation, or the overall deadline), or an upstream failure on a
 request that used the selected provider and model (a native provider error
 code, an SSE error event, or a prematurely closed response). A request that
 uses another model is not a routing failure, and neither is its upstream
@@ -2868,10 +2868,10 @@ router container with `condition: service_started` rather than
 bounds the router phase so time remains for fallback before the overall
 deadline. Whenever the router returns a valid rank, AWF tries the ranked
 choices in order and selects the first one that passes the pre-primary guards.
-If the router cannot produce a usable rank (unhealthy, unreachable, timeout,
-invalid response, or `422 no_route`) or every router-ranked choice is ruled out
-by a per-model guard, AWF walks the remaining eligible pool in deterministic
-fallback order:
+If ranking fails for any reason while the run is still active (such as an
+unreachable router, a timeout, an invalid response, `422 no_route`, or an error
+AWF does not recognize), or if the guards reject every router-ranked choice, AWF
+walks the remaining eligible pool in deterministic fallback order:
 
 1. Coding tier from `shared/model-information/sources/coding-tiers.json`
    (looked up by normalized lookup ID): `standard`, `premium`, `unclassified`,
@@ -2895,10 +2895,11 @@ whose endpoint evidence comes solely from a family glob pattern (such as
 `gpt-4o-transcribe` under `gpt-4o*`) are skipped; explicitly named models and
 router-ranked choices keep their existing behavior. The guarantee is that a
 selection is made if and only if at least one eligible choice passes its
-guards: per-model guards (such as a multiplier cap or missing pricing) skip
-that choice, while run-wide stops (exhausted budget, max runs, cancellation, or
-the overall deadline) still end the run. Fallback selections do not produce
-`routeOptions` and do not count as router-ranked history.
+guards before the run is cancelled or reaches the overall deadline. A choice
+rejected for any reason is skipped, and if every choice is rejected, the run
+ends with the first reason. A used-up run limit (such as an exhausted budget or
+max runs) rejects every choice, so it still ends the run. Fallback selections do
+not produce `routeOptions` and do not count as router-ranked history.
 
 The agent learns the selected model, effort, and endpoint from the API proxy's
 `GET /reflect` `routing` field (see
@@ -3339,7 +3340,9 @@ component the estimate uses when the model's own tariff is partial, and a pair
 without a cost is never chosen on cost.
 
 An evidence summary changes only which permitted pair runs, never whether a run
-starts. Router-ranked choices rejected by a per-model guard (such as a retired
+starts. If adaptive selection itself fails, AWF runs the ordinary pick and
+records an `ordinary` receipt with reason `selection_rejected`. Router-ranked
+choices rejected by a per-model guard (such as a retired
 or disallowed model, the multiplier cap, pricing resolution, or harness
 eligibility) are excluded before selection, so `ordinary`, live choices,
 observe-mode `would`, and adaptive `topK`
@@ -3356,9 +3359,9 @@ records an `ordinary` receipt with reason `router_fallback`. On both receipts,
 moving the incumbent; and `costs` is `{}`. With a missing or invalid summary,
 ordinary routing (including the router's next passing choice or a fallback pair)
 likewise writes an `ordinary` receipt naming the pair that runs, with reason
-`summary_missing` or `invalid_evidence`. A run-wide stop (such as an exhausted
-credit budget, cancellation, or the overall deadline), or a pool where no pair
-passes, still fails before the primary starts without a receipt. Whenever the
+`summary_missing` or `invalid_evidence`. Cancellation, the overall deadline, or
+a pool where no pair passes (such as after an exhausted credit budget) still
+fails before the primary starts without a receipt. Whenever the
 receipt has role `ordinary`, any `topK` shortlist is computed as ordinary
 routing computes it, from the choice that runs.
 

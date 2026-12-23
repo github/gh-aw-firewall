@@ -2026,7 +2026,7 @@ Selection records describe the decision, not merely the winning model:
 | `selected_model`, `selected_effort`, `selected_provider` | Canonical provider-qualified model, selected effort (or `null`), and provider. |
 | `wire_model`, `endpoint` | Wire model and endpoint advertised in `/reflect` for the selected model. |
 | `selection_source` | `router` when the router's validated rank chose, or `fallback` when AWF walked the eligible pool in coding-tier order. |
-| `fallback_reason` | Routing error code that triggered fallback (such as `no_route`, `router_unavailable`, `routing_contract_error`, `routing_timeout`, or a per-model guard code), or `null` for a router pick. |
+| `fallback_reason` | Routing error code that triggered fallback (such as `no_route`, `router_unavailable`, `routing_contract_error`, `routing_timeout`, or a guard code), or `null` for a router pick. An unexpected error is recorded as `routing_configuration_error`. |
 | `fallback_tier` | Coding tier chosen by fallback (`standard`, `premium`, `unclassified`, `lightweight`, or `none`), or `null` for a router pick. |
 | `labels`, `mode` | Validated classification labels and mode, or `null` when classification did not succeed. |
 | `classifier_model`, `classifier_effort` | Successful classifier's canonical model and effort, or `null` when no classifier succeeded. |

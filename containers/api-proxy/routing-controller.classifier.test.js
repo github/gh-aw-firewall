@@ -39,14 +39,16 @@ describe('routing controller', () => {
     });
   });
 
-  it('fails when every candidate is vetoed by guards and stops immediately on run-wide guards', async () => {
+  it('fails with the first reason when guards veto every candidate', async () => {
     const { controller, calls, records } = replayRank({
       config: { topK: 3 },
       checkBeforePrimary: () => { throw createRoutingError('ai_credits_limit_exceeded', 'Budget exhausted'); },
     });
     await expect(controller.run()).resolves.toMatchObject({ ok: false, failure: { code: 'ai_credits_limit_exceeded' } });
-    expect(calls.checkBeforePrimary).toHaveLength(1);
     expect(calls.checkBeforePrimary[0].selection.choice).toMatchObject(rankFixture.ordinaryPick);
+    const checked = calls.checkBeforePrimary.map(call => call.selection.choice.id);
+    expect(new Set(checked)).toEqual(new Set(rankFixture.fullRank.map(choice => choice.id)));
+    expect(checked).toHaveLength(rankFixture.fullRank.length);
     expect(records.map(r => r.stage)).toEqual(['classification', 'failure']);
   });
 
@@ -503,7 +505,22 @@ describe('routing controller', () => {
       retryable: false,
     });
     expect(calls.execute).toHaveLength(CLASSIFIER_MAX_ATTEMPTS);
-    expect(calls.checkBeforePrimary).toHaveLength(1);
+  });
+
+  it.each([
+    ['capabilities', createRoutingError('code_added_later', 'new failure'), 'code_added_later', null],
+    ['classify', createRoutingError('code_added_later', 'new failure'), 'code_added_later', null],
+    ['route', createRoutingError('code_added_later', 'new failure'), 'code_added_later', 'code_added_later'],
+    ['route', Object.assign(new Error('unexpected'), { code: 'ENOENT' }),
+      'routing_configuration_error', 'routing_configuration_error'],
+  ])('still picks a model when %s fails with %s', async (step, error, fallbackReason, degradedReason) => {
+    const { controller, records } = createHarness({ planner: { [step]: async () => { throw error; } } });
+    const result = await controller.run();
+
+    expect(result).toMatchObject({ ok: true, selection: { wire_model: 'gpt-test', selection_source: 'fallback' } });
+    expect(records.at(-1)).toMatchObject({
+      stage: 'selection', fallback_reason: fallbackReason, degraded_reason: degradedReason,
+    });
   });
 
   it('falls back after one planner attempt when the router name cannot be resolved', async () => {

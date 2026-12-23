@@ -56,7 +56,7 @@ async function planRoute(state, dependencies) {
     ({ route, resolvedTopKRank } = await routerStages.getRoute(planner, config, pool, conversation, classification));
   } catch (error) {
     fallbackReason = resolveRouterFallback(error, { signal, clock, deadline });
-    if (actualAttempts > 0 && degradedReason === null) degradedReason = error.code;
+    if (actualAttempts > 0 && degradedReason === null) degradedReason = fallbackReason;
     route = null;
     resolvedTopKRank = null;
   }
@@ -98,17 +98,22 @@ async function selectRoute(state, dependencies) {
       assertActive();
       const [ordinaryPair, ordinaryWinner] = byPair.entries().next().value;
       adaptiveOrdinaryChoice = ordinaryWinner.choice;
-      const candidateReceipt = selectAdaptive({
-        summary: adaptive.summary,
-        rank: [...byPair.keys()],
-        ordinary: ordinaryPair,
-        job: adaptive.job,
-        price: (pair, tokens) => (byPair.has(pair)
-          ? priceRoute(pool.byId[byPair.get(pair).choice.id], tokens, { catalogue: getPinnedPricingCatalogue() })
-          : null),
-        level: adaptiveLevel,
-      });
-      const adaptiveWinner = byPair.get(candidateReceipt.selected);
+      let candidateReceipt = null;
+      try {
+        candidateReceipt = selectAdaptive({
+          summary: adaptive.summary,
+          rank: [...byPair.keys()],
+          ordinary: ordinaryPair,
+          job: adaptive.job,
+          price: (pair, tokens) => (byPair.has(pair)
+            ? priceRoute(pool.byId[byPair.get(pair).choice.id], tokens, { catalogue: getPinnedPricingCatalogue() })
+            : null),
+          level: adaptiveLevel,
+        });
+      } catch {
+        // Adaptive selection is optional. The ordinary pick below was already checked.
+      }
+      const adaptiveWinner = byPair.get(candidateReceipt?.selected);
       if (adaptiveWinner) {
         winner = { choice: adaptiveWinner.choice, selection: adaptiveWinner.selection };
         adaptiveReceipt = candidateReceipt;

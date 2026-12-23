@@ -647,14 +647,31 @@ describe('routing controller', () => {
       });
     });
 
-    it('fails without a receipt on a run-wide guard or when every pair is rejected', async () => {
+    it('runs the ordinary pick when adaptive selection fails after every pair was checked', async () => {
+      const { controller, calls, records, writeAdaptiveReceipt } = run(summary(), {
+        checkBeforePrimary: ({ selection }) => {
+          if (selection.choice.id === rankFixture.fullRank[0].id) throw createRoutingError('retired_model', 'retired');
+        },
+        dependencies: { priceRoute: () => { throw new Error('unexpected'); } },
+      });
+      const result = await controller.run();
+      const ordinary = rankFixture.fullRank[1];
+      expect(result.selection).toMatchObject({ choice: ordinary, selection_source: 'router', fallback_reason: null });
+      expect(calls.checkBeforePrimary).toHaveLength(rankFixture.fullRank.length);
+      expect(records.at(-1)).toMatchObject({ stage: 'selection', selected_id: ordinary.id });
+      expect(writeAdaptiveReceipt.mock.calls).toEqual([[expect.objectContaining({
+        role: 'ordinary', reason: 'selection_rejected',
+        selected: `${ordinary.model}@${ordinary.effort}`, ordinary: `${ordinary.model}@${ordinary.effort}`,
+      })]]);
+    });
+
+    it('fails without a receipt when a used-up limit or per-model guards reject every pair', async () => {
       const budgetRun = run(summary(), {
         checkBeforePrimary: () => { throw createRoutingError('ai_credits_limit_exceeded', 'Budget exhausted'); },
       });
       const budgetResult = await budgetRun.controller.run();
       expect(budgetResult).toMatchObject({ ok: false, failure: { code: 'ai_credits_limit_exceeded' } });
       expect(budgetResult).not.toHaveProperty('adaptiveReceipt');
-      expect(budgetRun.calls.checkBeforePrimary).toHaveLength(1);
       expect(budgetRun.writeAdaptiveReceipt).not.toHaveBeenCalled();
 
       const allRejectedRun = run(summary(), {
