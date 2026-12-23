@@ -2,9 +2,6 @@
 
 const { Readable, Writable } = require('stream');
 const { getCurrentGuardChecks } = require('./guards/current-guard-checks');
-const {
-  isDecisionEndpointRejection, parseModelEndpointBlockedFromBody, parseModelNotSupportedFromBody, parseUpstreamRejection,
-} = require('./upstream-error-classification');
 const { createRoutingError } = require('./routing-errors');
 const { isNativeAdapter } = require('./routing-catalogue');
 const { ADMISSION_MODES, evaluateModelAdmission } = require('./model-admission');
@@ -67,17 +64,6 @@ class BufferedResponse extends Writable {
     if (this.responseTooLarge) return { statusCode: this.statusCode, responseTooLarge: true };
     return { statusCode: this.statusCode, headers: { ...this.headers }, body: Buffer.concat(this.chunks, this.bytes) };
   }
-}
-
-function normalizeResult(result, isDecision) {
-  if (result.statusCode >= 200 && result.statusCode < 300) return result;
-  const rejection = parseUpstreamRejection(result.body);
-  const mayFallback = isDecision
-    ? isDecisionEndpointRejection(result.statusCode, rejection)
-    : result.statusCode >= 500 || parseModelNotSupportedFromBody(result.body) || parseModelEndpointBlockedFromBody(result.body);
-  if (mayFallback) return { ...result, availabilityFailure: true };
-  const { code } = rejection;
-  return { ...result, terminal: { code, detail: `Classifier execution was rejected with ${code}` } };
 }
 
 function createPrimaryAdmissionCheck({ getGuardChecks = getCurrentGuardChecks } = {}) {
@@ -167,7 +153,7 @@ function createRoutingProviderExecutor({
           if (res.responseTooLarge && error.code === 'routing_contract_error') settle(resolve, res.result());
           else settle(reject, error);
         });
-        res.once('finish', () => settle(resolve, normalizeResult(res.result(), isDecision)));
+        res.once('finish', () => settle(resolve, res.result()));
         const dispatch = (headers) => {
           if (settled) return;
           proxyRequest(

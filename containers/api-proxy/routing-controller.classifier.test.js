@@ -484,17 +484,14 @@ describe('routing controller', () => {
     expect(records.filter(record => record.stage === 'classification')).toHaveLength(2);
   });
 
-  it('stops the decision on a run-wide terminal provider failure', async () => {
+  it('stops on a used-up run limit even though its blocked classifier calls do not', async () => {
     const { controller, calls } = createHarness({
       models: [
         { id: 'a-test', efforts: ['low'], protocols: ['responses'], contextWindow: 128_000 },
         { id: 'b-test', efforts: ['low'], protocols: ['responses'], contextWindow: 128_000 },
       ],
-      executeResult: () => ({
-        statusCode: 403,
-        body: Buffer.from('{}'),
-        terminal: { code: 'ai_credits_limit_exceeded', detail: 'budget exhausted' },
-      }),
+      executeResult: () => ({ statusCode: 403, body: Buffer.from('{}') }),
+      checkBeforePrimary: () => { throw createRoutingError('ai_credits_limit_exceeded', 'budget exhausted'); },
     });
     const result = await controller.run();
 
@@ -505,8 +502,8 @@ describe('routing controller', () => {
       detail: 'budget exhausted',
       retryable: false,
     });
-    expect(calls.execute).toHaveLength(1);
-    expect(calls.route).toHaveLength(0);
+    expect(calls.execute).toHaveLength(CLASSIFIER_MAX_ATTEMPTS);
+    expect(calls.checkBeforePrimary).toHaveLength(1);
   });
 
   it('falls back after one planner attempt when the router name cannot be resolved', async () => {

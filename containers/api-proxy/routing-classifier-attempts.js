@@ -8,7 +8,6 @@ const {
 } = require('./routing-classifier');
 const { decodeDecisionResponse, logDecisionOutcome } = require('./routing-decision-classifier');
 const { validateClassifierOutput } = require('./routing-contract');
-const { createRoutingError, RoutingError } = require('./routing-errors');
 const { recordClassifierAttempt } = require('./routing-observation-records');
 const { runBoundedOperation } = require('./routing-planner');
 
@@ -46,11 +45,6 @@ function computeRouterDeadline(now, deadline) {
   if (remaining <= 1) return deadline;
   const reserve = Math.min(ROUTER_PHASE_RESERVE_MS, Math.max(1, Math.floor(remaining / 4)));
   return Math.max(now + 1, deadline - reserve);
-}
-
-function isClassifierAvailabilityFailure(result) {
-  return result?.availabilityFailure === true ||
-    (Number.isInteger(result?.statusCode) && result.statusCode >= 500);
 }
 
 function classifierTimeoutError() {
@@ -116,34 +110,26 @@ async function runClassifierAttempts({
         },
       );
     } catch (error) {
-      if (error?.code === 'ETIMEDOUT' || error?.code === 'routing_timeout') {
-        if (isDecision) {
-          degradedReason = 'routing_timeout';
-          logDecisionOutcome(mapping.choice.model, 'fallback', degradedReason);
-        }
-        if (error.code === 'ETIMEDOUT') continue;
+      if (error?.code === 'routing_cancelled') throw error;
+      const deadlineReached = error?.code === 'routing_timeout';
+      if (isDecision) {
+        degradedReason = deadlineReached || error?.code === 'ETIMEDOUT'
+          ? 'routing_timeout' : 'decision_classifier_unavailable';
+        logDecisionOutcome(mapping.choice.model, 'fallback', degradedReason);
       }
-      if (error instanceof RoutingError) throw error;
-      throw createRoutingError('provider_unavailable', 'Classifier execution was rejected by the provider path');
+      if (deadlineReached) throw error;
+      continue;
     } finally {
       releaseAttempt?.();
     }
 
-    if (result?.terminal) {
-      throw createRoutingError(
-        result.terminal.code,
-        result.terminal.detail || 'Classifier execution was rejected by a native guard',
-      );
-    }
-    if (isDecision ? result?.availabilityFailure === true : isClassifierAvailabilityFailure(result)) {
+    // A failed call never stops the run. Admission of the selected model still enforces run-wide limits.
+    if (!(result?.statusCode >= 200 && result.statusCode < 300)) {
       if (isDecision) {
         degradedReason = 'decision_classifier_unavailable';
         logDecisionOutcome(mapping.choice.model, 'fallback', degradedReason);
       }
       continue;
-    }
-    if (!Number.isInteger(result?.statusCode) || result.statusCode < 200 || result.statusCode >= 300) {
-      throw createRoutingError('provider_unavailable', 'Classifier execution failed in the provider path');
     }
 
     if (isDecision) {
