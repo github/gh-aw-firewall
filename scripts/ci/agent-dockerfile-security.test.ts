@@ -31,6 +31,12 @@ describe('agent Dockerfile security hardening', () => {
     expect(instruction).toContain('rm -f /tmp/undici-6.29.1.tgz');
   });
 
+  it('replaces template-based npm init and removes its vulnerable dependency in the install layer', () => {
+    const instruction = npmInstallInstruction();
+    expect(instruction).toContain("require('../utils/awf-init-defaults.cjs')");
+    expect(instruction).toContain('rm -rf "$npm_root/node_modules/init-package-json" "$npm_root/node_modules/promzard"');
+  });
+
   it.each(['agent', 'api-proxy', 'cli-proxy'])(
     'pins patched Undici with verified bytes throughout the %s npm installation', image => {
       const source = fs.readFileSync(path.resolve(__dirname, `../../containers/${image}/Dockerfile`), 'utf8');

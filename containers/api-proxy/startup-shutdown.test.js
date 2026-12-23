@@ -40,7 +40,7 @@ describe('createGracefulShutdown', () => {
     });
 
     await Promise.all([shutdown('SIGTERM'), shutdown('SIGINT')]);
-    expect(order).toEqual(['catalogue', 'routing', 'connections', 'close', 'adapter', 'oidc', 'aws', 'logs', 'telemetry', 'complete']);
+    expect(order).toEqual(['catalogue', 'routing', 'connections', 'close', 'adapter', 'oidc', 'aws', 'logs', 'complete', 'telemetry']);
     expect(logRequest).toHaveBeenCalledWith('error', 'model_routing_shutdown_error', expect.any(Object));
     expect(exit).toHaveBeenCalledTimes(1);
     expect(exit).toHaveBeenCalledWith(78);
