@@ -2067,11 +2067,10 @@ WebSocket upgrades identify the model from the query string; response usage
 accounting also checks pricing for the reported model.
 
 **Recognized dynamic selectors.** The Copilot `auto` model (`copilot:auto`) keeps
-its existing conservative accounting. Because its concrete
-runtime model is not known at request time, the proxy accounts it using a
-conservative fallback ceiling (the maximum per-token rate across the curated
-pricing catalog) rather than rejecting the request or silently under-counting
-spend. Token-usage records for these requests set `pricing_source` and
+conservative accounting when the response does not identify the concrete
+model. The fallback uses the highest rate for each token component across
+the curated catalog, including long-context and promotional tiers, subject to
+a static minimum. Token-usage records for these requests set `pricing_source` and
 `accounting_policy` to `dynamic_selector_fallback`, `pricing_tier` to
 `conservative`, `fallback_pricing_used` to `true`, and `dynamic_selector` to
 `copilot:auto`. This dynamic-selector accounting path applies only to the

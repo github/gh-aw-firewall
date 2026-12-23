@@ -91,13 +91,20 @@ describe('DNS-over-HTTPS proxy sidecar', () => {
         expect(agent.dns).toEqual(['172.30.0.40', '127.0.0.11']);
       });
 
-      it('should set AWF_DOH_ENABLED and AWF_DOH_PROXY_IP environment variables', () => {
-        const configWithDoh = { ...mockConfig, dnsOverHttps: 'https://dns.google/dns-query' };
+      it('should pass the same DoH mode and sidecar IP to the agent and iptables-init in legacy mode', () => {
+        const configWithDoh = {
+          ...mockConfig,
+          legacySecurity: true,
+          dnsServers: ['1.1.1.1'],
+          dnsOverHttps: 'https://dns.google/dns-query',
+        };
         const result = generateDockerCompose(configWithDoh, mockNetworkConfigWithDoh);
-        const agent = result.services.agent;
-        const env = agent.environment as Record<string, string>;
-        expect(env.AWF_DOH_ENABLED).toBe('true');
-        expect(env.AWF_DOH_PROXY_IP).toBe('172.30.0.40');
+        for (const service of [result.services.agent, result.services['iptables-init']]) {
+          expect(service.environment).toMatchObject({
+            AWF_DOH_ENABLED: 'true',
+            AWF_DOH_PROXY_IP: mockNetworkConfigWithDoh.dohProxyIp,
+          });
+        }
       });
 
       it('should not set DoH environment variables when dnsOverHttps is not set', () => {

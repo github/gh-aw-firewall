@@ -54,13 +54,15 @@ export function buildSquidSniGuardInit(): string {
 export function buildSquidEntrypoint(logFiles: readonly string[], injectConfig: boolean): string {
   const chownPreflight = buildSquidChownPreflight(logFiles);
   const dropToProxy = buildSquidDropToProxy();
+  // Docker restarts reuse the writable layer and can assign Squid its old PID.
+  const startSquid = 'rm -f /var/run/squid/squid.pid && exec /usr/local/bin/entrypoint.sh';
 
   if (injectConfig) {
     // Decode the config after dropping privileges so squid.conf is proxy-owned
     // and the image entrypoint's later sed -i succeeds.
-    return `${chownPreflight} && ${dropToProxy} 'echo "$$AWF_SQUID_CONFIG_B64" | base64 -d > /etc/squid/squid.conf && ${buildSquidSniGuardInit()} && exec /usr/local/bin/entrypoint.sh'`;
+    return `${chownPreflight} && ${dropToProxy} 'echo "$$AWF_SQUID_CONFIG_B64" | base64 -d > /etc/squid/squid.conf && ${buildSquidSniGuardInit()} && ${startSquid}'`;
   }
 
   // No config injection — just chown + drop + run the image entrypoint.
-  return `${chownPreflight} && ${dropToProxy} 'exec /usr/local/bin/entrypoint.sh'`;
+  return `${chownPreflight} && ${dropToProxy} '${startSquid}'`;
 }

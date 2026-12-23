@@ -33,9 +33,7 @@ const BUILTIN_FALLBACK_PRICING = Object.freeze({
   output: 15.00,
 });
 
-// Static ceiling for recognized dynamic selectors whose concrete runtime model
-// is unknown at accounting time. These rates bound every priced Copilot model
-// in the maintained catalog; retain the ceiling if the catalog is unavailable.
+// Minimum ceiling for dynamic selectors, retained even if catalog rates fall.
 const DYNAMIC_SELECTOR_PRICING_CEILING = Object.freeze({
   input: 10.00,
   cachedInput: 1.00,
@@ -45,12 +43,20 @@ const DYNAMIC_SELECTOR_PRICING_CEILING = Object.freeze({
 
 function buildDynamicSelectorFallbackPricing() {
   const pricing = { ...DYNAMIC_SELECTOR_PRICING_CEILING };
+  function include(field, rate) {
+    if (rate == null || rate.unavailable) return;
+    if (exact.compare(exact.decimal(rate), exact.decimal(pricing[field])) > 0) {
+      pricing[field] = rate;
+    }
+  }
+
+  // Bound every tier independently of which model or tariff is active at startup.
   for (const catalogPricing of Object.values(pricingByModel)) {
     for (const field of Object.keys(pricing)) {
-      if (catalogPricing[field] !== null && catalogPricing[field] !== undefined) {
-        if (exact.compare(exact.decimal(catalogPricing[field]), exact.decimal(pricing[field])) > 0) {
-          pricing[field] = catalogPricing[field];
-        }
+      include(field, catalogPricing[field]);
+      include(field, catalogPricing.longContext?.[field]);
+      for (const tariff of catalogPricing.tariffs || []) {
+        include(field, tariff.components[field]?.price);
       }
     }
   }
