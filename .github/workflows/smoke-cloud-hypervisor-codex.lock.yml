@@ -1139,6 +1139,7 @@ jobs:
         id: agentic_execution
         timeout-minutes: 17
         env:
+          AWF_CLOUD_HYPERVISOR_DEVELOPMENT_ALLOW_UNATTESTED_ARTIFACTS: "1"
           AWF_REFLECT_ENABLED: "1"
           CODEX_API_KEY: ${{ secrets.CODEX_API_KEY || secrets.OPENAI_API_KEY }}
           CODEX_HOME: "/tmp/gh-aw/mcp-config"

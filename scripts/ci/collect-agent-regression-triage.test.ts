@@ -335,7 +335,7 @@ describe('daily regression triage workflow contract', () => {
     expect(source['max-turns']).toBe(24);
     expect(source['timeout-minutes']).toBe(30);
     const lockText = fs.readFileSync(path.join(root, '.github/workflows', `${file}.lock.yml`), 'utf8');
-    expect(lockText).toContain('GH_AW_MAX_TURNS: 24');
+    expect(lockText).toContain('GH_AW_MAX_TURNS: "24"');
     expect(lockText.match(/\\"maxRuns\\":24/g)).toHaveLength(2);
   });
 

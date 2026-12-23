@@ -69,7 +69,7 @@ describe('export audit workflow optimization config', () => {
     expect(lock).not.toContain('push:');
 
     // Rec 2: reduced max-turns
-    expect(lock).toContain('GH_AW_MAX_TURNS: 6');
+    expect(lock).toContain('GH_AW_MAX_TURNS: "6"');
     expect(lock).not.toContain('"agent_model":"auto"');
     expect(lock).toContain(
       "GH_AW_INFO_MODEL: ${{ vars.GH_AW_MODEL_AGENT_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'auto' }}"

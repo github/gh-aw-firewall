@@ -77,7 +77,7 @@ describe('doc maintainer workflow optimization config', () => {
     const lock = fs.readFileSync(lockPath, 'utf-8');
 
     expect(lock).toContain('# Weekly documentation review with a 7-day change gate and 48-hour agent context');
-    expect(lock).toContain('GH_AW_MAX_TURNS: 60');
+    expect(lock).toContain('GH_AW_MAX_TURNS: "60"');
     expect(lock).toContain("(needs.check_relevant_changes.outputs.has_changes == 'true' && needs.check_relevant_changes.outputs.skip_agent != 'true')");
     expect(lock).toContain('Build documentation maintainer context');
     expect(lock).toContain('skip_agent: "${{ steps.check.outputs.skip_agent }}"');

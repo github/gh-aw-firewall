@@ -22,9 +22,8 @@ describe('test coverage reporter workflow token optimization config', () => {
     expect(source).toMatch(/^timeout-minutes: 30$/m);
     expect(execution?.['timeout-minutes']).toBe(32);
     expect(lock).toMatch(/^        timeout-minutes: 32$/m);
-    expect(lock).toMatch(/^          GH_AW_TIMEOUT_MINUTES: 30$/m);
-    expect(lock).toMatch(/^          GH_AW_ENGINE_STEP_TIMEOUT_MINUTES: 30$/m);
     expect(lock).toMatch(/^          GH_AW_TIMEOUT_MINUTES: "30"$/m);
+    expect(lock).toMatch(/^          GH_AW_ENGINE_STEP_TIMEOUT_MINUTES: "30"$/m);
   });
 
   it('hands off the full precomputed report template through an allowed file read', () => {

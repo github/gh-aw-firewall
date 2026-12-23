@@ -57,12 +57,13 @@ export function retryCopilotInstall(content: string, { workflowFile }: PatchCont
     workflowFile === 'dependency-security-monitor.lock.yml'
   ) {
     const copilotInstallStep =
-      /^([ \t]+)- name: Install GitHub Copilot CLI\n\1  run: (bash "\$\{RUNNER_TEMP\}\/gh-aw\/actions\/install_copilot_cli\.sh" [^\n]+)\n/m;
+      /^([ \t]+)- name: Install GitHub Copilot CLI\n((?:\1  env:\n(?:\1    [^\n]+\n)+)?)(?:\1  timeout-minutes: \d+\n)?\1  run: (bash "\$\{RUNNER_TEMP\}\/gh-aw\/actions\/install_copilot_cli\.sh" [^\n]+)\n/m;
     if (copilotInstallStep.test(content)) {
       content = content.replace(
         copilotInstallStep,
-        (_match, indent: string, command: string) =>
+        (_match, indent: string, envBlock: string, command: string) =>
           `${indent}- name: Install GitHub Copilot CLI\n` +
+          envBlock +
           `${indent}  timeout-minutes: 7\n` +
           `${indent}  run: |\n` +
           `${indent}    for attempt in 1 2 3; do\n` +

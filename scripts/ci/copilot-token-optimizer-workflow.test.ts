@@ -12,6 +12,10 @@ const installCommand =
 const retryWorkflows = ['copilot-token-optimizer', 'dependency-security-monitor'];
 const compilerInstallStep =
   '      - name: Install GitHub Copilot CLI\n' +
+  '        env:\n' +
+  '          GH_HOST: "github.com"\n' +
+  '          GITHUB_TOKEN: ${{ github.token }}\n' +
+  '          GH_AW_COPILOT_MIN_VERSION: "1.0.35"\n' +
   `        run: ${installCommand}\n`;
 
 describe('copilot token optimizer inputs', () => {
@@ -104,7 +108,7 @@ describe('copilot token optimizer inputs', () => {
     });
     const lock = fs.readFileSync(path.join(workflowsDir, 'copilot-token-optimizer.lock.yml'), 'utf-8');
     expect(lock).toContain('"min-integrity": "approved"');
-    expect(lock).toContain('GH_AW_TRUSTED_USERS_EXTRA: github-actions[bot]');
+    expect(lock).toContain('GH_AW_TRUSTED_USERS_EXTRA: "github-actions[bot]"');
     expect(lock).toContain('"trusted-users": ${GH_AW_GUARD_TRUSTED_USERS}');
     expect(lock).toContain('"blocked-users": ${GH_AW_GUARD_BLOCKED_USERS}');
     expect(lock).toContain('"write-sink"');
