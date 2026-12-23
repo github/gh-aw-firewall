@@ -203,7 +203,8 @@ async function handleContainers(route: Route): Promise<void> {
       const startRes = await ctx.upstream.callUpstreamJson('POST', rawUrl);
       if (startRes.status >= 200 && startRes.status < 300) {
         const refreshed = await ctx.upstream.callUpstreamJson('GET', `/containers/${encodeURIComponent(fullId)}/json`);
-        const ip = refreshed.data?.NetworkSettings?.Networks?.[ctx.opts.networkName]?.IPAddress;
+        const networkName = ctx.liveContainers.get(fullId)?.networkName ?? ctx.opts.networkName;
+        const ip = refreshed.data?.NetworkSettings?.Networks?.[networkName]?.IPAddress;
         if (typeof ip === 'string' && ip.length > 0) {
           await ctx.opts.portProxy.setTarget(fullId, ip);
         }
@@ -273,8 +274,12 @@ async function handleNetworks(route: Route): Promise<void> {
     };
     const up = await ctx.upstream.callUpstreamJson('POST', rawUrl, body);
     if (up.status === 201 && up.data?.Id) {
-      ctx.ownedNetworks.add(String(up.data.Id));
-      if (typeof body.Name === 'string') ctx.ownedNetworks.add(body.Name);
+      const id = String(up.data.Id);
+      const name = typeof body.Name === 'string' ? body.Name : id;
+      ctx.ownedNetworks.add(id);
+      ctx.ownedNetworks.add(name);
+      ctx.ownedNetworkNames.set(id, name);
+      ctx.ownedNetworkNames.set(name, name);
     }
     res.writeHead(up.status, up.headers);
     res.end(up.raw);

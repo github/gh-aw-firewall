@@ -252,11 +252,15 @@ describe('TestcontainersBroker policy & port proxy', () => {
         if (req.method === 'POST' && apiPath === '/containers/create') {
           lastCreateBody = body;
           const id = `tc-container-${++seq}`;
+          const networks = new Set([body.HostConfig.NetworkMode, ...Object.keys(body.NetworkingConfig?.EndpointsConfig ?? {})]);
           fakeContainers.set(id, {
             Id: id,
             Config: { Labels: body.Labels ?? {} },
             NetworkSettings: {
-              Networks: { 'awf-tc-testrun': { IPAddress: '127.0.0.1' } },
+              Networks: Object.fromEntries([...networks].map((name) => [
+                name === 'owned-network-id' ? 'owned-network' : name,
+                { IPAddress: '127.0.0.1' },
+              ])),
               Ports: {},
             },
           });
@@ -542,6 +546,7 @@ describe('TestcontainersBroker policy & port proxy', () => {
       Internal: false,
       Labels: { custom: 'value', [TESTCONTAINERS_RUN_LABEL]: 'foreign' },
     });
+    const connect = jest.spyOn(portProxy, 'connectToNetwork');
     expect(network.status).toBe(201);
     expect(lastNetworkCreateBody).toMatchObject({
       Name: 'owned-network',
@@ -555,7 +560,88 @@ describe('TestcontainersBroker policy & port proxy', () => {
       });
       expect(container.status).toBe(201);
       expect(lastCreateBody.HostConfig.NetworkMode).toBe(networkMode);
+      expect(lastCreateBody.NetworkingConfig).toBeUndefined();
     }
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it.each(['name', 'ID'])('forwards TCP on a run-owned network selected by %s', async (selector) => {
+    const network = await requestUnix(brokerSocket, 'POST', '/v1.45/networks/create', { Name: 'owned-network' });
+    expect(network.status).toBe(201);
+    const mode = selector === 'name' ? 'owned-network' : network.data.Id;
+    const connect = jest.spyOn(portProxy, 'connectToNetwork');
+    const endpoint = { Aliases: ['service'] };
+    const container = await requestUnix(brokerSocket, 'POST', '/v1.45/containers/create', {
+      Image: 'postgres:16-alpine',
+      ExposedPorts: { [`${echoPort}/tcp`]: {} },
+      HostConfig: { NetworkMode: mode, PublishAllPorts: true },
+      NetworkingConfig: selector === 'name' ? { EndpointsConfig: { [mode]: endpoint, foreign: {} } } : undefined,
+    });
+    expect(container.status).toBe(201);
+    expect(lastCreateBody.HostConfig).toMatchObject({ NetworkMode: mode, PortBindings: {}, PublishAllPorts: false });
+    expect(lastCreateBody.NetworkingConfig?.EndpointsConfig).toEqual(selector === 'name' ? { [mode]: endpoint } : undefined);
+    expect(connect).toHaveBeenCalledWith('owned-network');
+    await expectTcpForwarding(container.data.Id);
+  });
+
+  it('creates TCP services with Docker API v1.43 without adding a second network endpoint', async () => {
+    const network = await requestUnix(brokerSocket, 'POST', '/v1.43/networks/create', { Name: 'legacy-network' });
+    expect(network.status).toBe(201);
+    const connect = jest.spyOn(portProxy, 'connectToNetwork');
+    const container = await requestUnix(brokerSocket, 'POST', '/v1.43/containers/create', {
+      Image: 'postgres:16-alpine',
+      ExposedPorts: { [`${echoPort}/tcp`]: {} },
+      HostConfig: { NetworkMode: 'legacy-network' },
+    });
+    expect(container.status).toBe(201);
+    expect(lastCreateBody.HostConfig.NetworkMode).toBe('legacy-network');
+    expect(lastCreateBody.NetworkingConfig).toBeUndefined();
+    expect(connect).toHaveBeenCalledWith('legacy-network');
+    await expectTcpForwarding(container.data.Id);
+  });
+
+  it('keeps TCP services on their selected networks instead of sharing the proxy bridge', async () => {
+    const connect = jest.spyOn(portProxy, 'connectToNetwork');
+    for (const name of ['network-a', 'network-b']) {
+      const network = await requestUnix(brokerSocket, 'POST', '/v1.45/networks/create', { Name: name });
+      expect(network.status).toBe(201);
+    }
+    for (const name of ['network-a', 'network-b']) {
+      const container = await requestUnix(brokerSocket, 'POST', '/v1.45/containers/create', {
+        Image: 'postgres:16-alpine',
+        ExposedPorts: { [`${echoPort}/tcp`]: {} },
+        HostConfig: { NetworkMode: name },
+        NetworkingConfig: { EndpointsConfig: { 'network-a': {}, 'network-b': {} } },
+      });
+      expect(container.status).toBe(201);
+      expect([...Object.keys(fakeContainers.get(container.data.Id).NetworkSettings.Networks)]).toEqual([name]);
+      expect(Object.keys(lastCreateBody.NetworkingConfig.EndpointsConfig)).toEqual([name]);
+    }
+    expect(connect.mock.calls).toEqual([['network-a'], ['network-b']]);
+  });
+
+  it('removes a created container if the proxy cannot connect to its selected network', async () => {
+    await requestUnix(brokerSocket, 'POST', '/v1.45/networks/create', { Name: 'unreachable-network' });
+    jest.spyOn(portProxy, 'connectToNetwork').mockRejectedValueOnce(new Error('network connect failed'));
+    const container = await requestUnix(brokerSocket, 'POST', '/v1.45/containers/create', {
+      Image: 'postgres:16-alpine',
+      ExposedPorts: { [`${echoPort}/tcp`]: {} },
+      HostConfig: { NetworkMode: 'unreachable-network' },
+    });
+    expect(container.status).toBe(502);
+    expect([...fakeContainers.values()].filter((item) => item.Config.Labels[TESTCONTAINERS_RUN_LABEL] === 'run-123')).toHaveLength(0);
+  });
+
+  it('keeps network mode none isolated even with exposed TCP ports', async () => {
+    const container = await requestUnix(brokerSocket, 'POST', '/v1.45/containers/create', {
+      Image: 'postgres:16-alpine',
+      ExposedPorts: { [`${echoPort}/tcp`]: {} },
+      HostConfig: { NetworkMode: 'none' },
+      NetworkingConfig: { EndpointsConfig: { 'awf-tc-testrun': {} } },
+    });
+    expect(container.status).toBe(201);
+    expect(lastCreateBody.HostConfig.NetworkMode).toBe('none');
+    expect(lastCreateBody.NetworkingConfig).toBeUndefined();
   });
 
   it('allows created volumes in both mount formats and rejects foreign volumes', async () => {
@@ -604,10 +690,14 @@ describe('TestcontainersBroker policy & port proxy', () => {
     expect(lastCreateBody.HostConfig.PortBindings).toEqual({});
     expect(lastCreateBody.Labels[TESTCONTAINERS_RUN_LABEL]).toBe('run-123');
 
-    const startRes = await requestUnix(brokerSocket, 'POST', `/v1.45/containers/${ryukRes.data.Id}/start`);
+    await expectTcpForwarding(ryukRes.data.Id);
+  });
+
+  async function expectTcpForwarding(id: string): Promise<void> {
+    const startRes = await requestUnix(brokerSocket, 'POST', `/v1.45/containers/${id}/start`);
     expect(startRes.status).toBe(204);
 
-    const inspectRes = await requestUnix(brokerSocket, 'GET', `/v1.45/containers/${ryukRes.data.Id}/json`);
+    const inspectRes = await requestUnix(brokerSocket, 'GET', `/v1.45/containers/${id}/json`);
     expect(inspectRes.status).toBe(200);
     const mapped = inspectRes.data.NetworkSettings.Ports[`${echoPort}/tcp`][0];
     expect(mapped.HostIp).toBe('127.0.0.1');
@@ -622,9 +712,10 @@ describe('TestcontainersBroker policy & port proxy', () => {
         resolve(chunk.toString('utf8'));
       });
       sock.on('error', reject);
+      sock.once('close', () => reject(new Error('Proxy closed before echoing data')));
     });
     expect(echoed).toBe('hello-tc');
-  });
+  }
 
   it('enforces concurrent container quota (maxContainers)', async () => {
     const c1 = await requestUnix(brokerSocket, 'POST', '/v1.45/containers/create', { Image: 'postgres:16-alpine' });

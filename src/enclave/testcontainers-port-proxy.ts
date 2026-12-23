@@ -17,6 +17,7 @@ export interface AllocatedPort {
 export interface TestcontainersPortProxyLike {
   readonly hostIp: string;
   allocate(containerId: string, containerPortKeys: string[]): Promise<AllocatedPort[]>;
+  connectToNetwork(networkName: string): Promise<void>;
   setTarget(containerId: string, containerIp: string): void | Promise<void>;
   getDockerPortMap(containerId: string): Record<string, Array<{ HostIp: string; HostPort: string }>>;
   releaseContainer(containerId: string): Promise<void>;
@@ -49,6 +50,10 @@ export class TestcontainersPortProxy implements TestcontainersPortProxyLike {
 
   get hostIp(): string {
     return this.bindIp;
+  }
+
+  connectToNetwork(_networkName: string): Promise<void> {
+    return Promise.resolve();
   }
 
   async allocate(containerId: string, containerPortKeys: string[]): Promise<AllocatedPort[]> {
@@ -310,21 +315,22 @@ export interface ContainerPortProxyOptions {
 }
 
 /**
- * Container-resident TCP port proxy attached solely to the run's internal
- * Testcontainers bridge (`awf-tc-*`). Keeps all Testcontainers traffic
- * container-to-container with zero host TCP ports and works across Docker 29,
- * DinD/ARC, rootless Docker, and sandboxed kernels.
+ * Container-resident TCP port proxy attached to the run's internal
+ * Testcontainers bridge (`awf-tc-*`) and joined to selected service networks
+ * on demand. Keeps traffic container-to-container with zero host TCP ports.
  */
 export class ContainerTestcontainersPortProxy implements TestcontainersPortProxyLike {
   private readonly containerName: string;
   private readonly controlSockPath: string;
   private readonly bindings = new Map<string, Array<{ containerPortKey: string; containerPort: number; hostPort: number }>>();
+  private readonly connectedNetworks = new Set<string>();
   private totalAllocated = 0;
   private proxyIp = '';
 
   constructor(private readonly opts: ContainerPortProxyOptions) {
     this.containerName = `awf-tc-proxy-${opts.runId.slice(0, 12)}`;
     this.controlSockPath = path.join(opts.controlDir, 'ctl.sock');
+    this.connectedNetworks.add(opts.networkName);
   }
 
   get hostIp(): string {
@@ -414,6 +420,14 @@ export class ContainerTestcontainersPortProxy implements TestcontainersPortProxy
       ...item,
       hostIp: this.proxyIp,
     }));
+  }
+
+  async connectToNetwork(networkName: string): Promise<void> {
+    if (this.connectedNetworks.has(networkName)) return;
+    await execa(getAwfDockerBinary(), dockerArgs(this.opts.target, [
+      'network', 'connect', networkName, this.containerName,
+    ]), { env: dockerEnv(this.opts.target), timeout: 15_000 });
+    this.connectedNetworks.add(networkName);
   }
 
   async setTarget(containerId: string, containerIp: string): Promise<void> {
