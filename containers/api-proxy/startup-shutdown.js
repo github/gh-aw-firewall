@@ -41,16 +41,18 @@ function createGracefulShutdown({ catalogue, routing, startedServers, registered
       }
     }
     await closeLogStream();
-    await otelShutdown();
-    clearTimeout(forceExitTimer);
+    // The telemetry flush is best-effort and can outlast the host's stop timeout,
+    // so record completion first or a finished run is reported as failed.
+    let exitCode = 0;
     try {
       routing?.completeShutdown?.();
     } catch {
       // 78 is the routing-failure code the CLI reports to the caller.
-      process.exit(78);
-      return;
+      exitCode = 78;
     }
-    process.exit(0);
+    await otelShutdown();
+    clearTimeout(forceExitTimer);
+    process.exit(exitCode);
   };
 }
 
