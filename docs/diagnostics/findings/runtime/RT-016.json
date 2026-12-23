@@ -55,8 +55,13 @@
     },
     {
       "kind": "code",
-      "ref": "src/services/agent-volumes/volume-builder.ts",
-      "title": "Skips reservation inside an explicit --home so a reused home stays valid"
+      "ref": "src/services/agent-volumes/topology-finalize.ts",
+      "title": "finalizeTopology() skips reservation inside an explicit --home so a reused home stays valid (moved from volume-builder.ts by #13424)"
+    },
+    {
+      "kind": "pull-request",
+      "ref": "https://github.com/github/gh-aw-firewall/pull/13424",
+      "title": "Refactor buildAgentVolumes into explicit mount pipeline phases (behavior-preserving; moved the --home exclusion)"
     },
     {
       "kind": "test",

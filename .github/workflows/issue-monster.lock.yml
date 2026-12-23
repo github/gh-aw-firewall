@@ -55,7 +55,7 @@ on:
     types:
       - opened
   schedule:
-    - cron: "18 */1 * * *"  # Friendly format: every 1h (scattered)
+    - cron: "12 */1 * * *"  # Friendly format: every 1h (scattered)
   # skip-if-match: # Skip-if-match processed as search check in pre-activation job
   # max: 9
   # query: is:pr is:open is:draft author:app/copilot-swe-agent

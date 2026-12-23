@@ -59,7 +59,7 @@
 name: "CI and Integration Doctor Updater"
 on:
   schedule:
-    - cron: "41 22 * * *"  # Friendly format: daily (scattered)
+    - cron: "10 3 * * *"  # Friendly format: daily (scattered)
   # skip-if-match: # Skip-if-match processed as search check in pre-activation job
   # max: 1
   # query: is:pr is:open in:title "[docs] ci-doctor:"

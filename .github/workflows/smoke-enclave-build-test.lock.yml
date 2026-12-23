@@ -56,7 +56,7 @@
 name: "Smoke Enclave Build Test"
 on:
   schedule:
-    - cron: "54 */12 * * *"  # Friendly format: every 12h (scattered)
+    - cron: "18 */12 * * *"  # Friendly format: every 12h (scattered)
   workflow_dispatch:
     inputs:
       aw_context:

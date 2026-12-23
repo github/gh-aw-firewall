@@ -55,7 +55,7 @@
 name: "Daily Workflow Runtime Auditor"
 on:
   schedule:
-    - cron: "11 12 * * *"  # Friendly format: daily (scattered)
+    - cron: "35 22 * * *"  # Friendly format: daily (scattered)
   workflow_dispatch:
     inputs:
       aw_context:

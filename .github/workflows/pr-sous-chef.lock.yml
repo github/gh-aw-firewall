@@ -60,7 +60,7 @@
 name: "PR Sous Chef"
 on:
   schedule:
-    - cron: "3/15 * * * *"  # Friendly format: every 15m (scattered)
+    - cron: "4/15 * * * *"  # Friendly format: every 15m (scattered)
   workflow_dispatch:
     inputs:
       aw_context:

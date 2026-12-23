@@ -35,8 +35,9 @@ export interface TestcontainersBrokerOptions {
 }
 
 class BrokerContext {
-  readonly liveContainers = new Map<string, { memoryBytes: number; exposedPorts: string[] }>();
+  readonly liveContainers = new Map<string, { memoryBytes: number; exposedPorts: string[]; networkName: string }>();
   readonly ownedNetworks = new Set<string>();
+  readonly ownedNetworkNames = new Map<string, string>();
   readonly ownedVolumes = new Set<string>();
   readonly ownedExecs = new Map<string, string>();
   totalCreated = 0;

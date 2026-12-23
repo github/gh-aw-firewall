@@ -59,7 +59,7 @@
 name: "Weekly Proxy Typecheck Ratchet"
 on:
   schedule:
-    - cron: "49 4 * * 4"  # Friendly format: weekly on thursday (scattered)
+    - cron: "37 4 * * 4"  # Friendly format: weekly on thursday (scattered)
   # skip-if-match: is:pr is:open author:app/copilot-swe-agent in:title "[weekly-architecture]" # Skip-if-match processed as search check in pre-activation job
   workflow_dispatch:
     inputs:

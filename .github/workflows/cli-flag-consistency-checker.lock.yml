@@ -51,7 +51,7 @@
 name: "CLI Flag Consistency Checker"
 on:
   schedule:
-    - cron: "52 17 * * 1"  # Friendly format: weekly (scattered)
+    - cron: "5 11 * * 0"  # Friendly format: weekly (scattered)
   workflow_dispatch:
     inputs:
       aw_context:

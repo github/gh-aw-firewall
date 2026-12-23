@@ -12,6 +12,7 @@ describe('test coverage improver workflow token optimization config', () => {
     expect(source).toContain('toolsets: [repos]');
     expect(source).not.toContain('toolsets: [repos, pull_requests]');
     expect(source).toContain('COPILOT_MODEL: claude-haiku-4-5');
+    expect(source).toContain('\n  HUSKY: "0"');
     expect(source).toContain('node:*');
     expect(source).toContain('./node_modules/.bin/jest:*');
     expect(source).toContain('./node_modules/.bin/eslint:*');
@@ -62,6 +63,9 @@ describe('test coverage improver workflow token optimization config', () => {
     const lock = fs.readFileSync(lockPath, 'utf-8');
 
     expect(lock).toContain('COPILOT_MODEL: claude-haiku-4-5');
+    expect(lock).toContain('\n  HUSKY: "0"');
+    expect(lock).toContain('run: npm run build');
+    expect(lock).toContain('run: npm run test:coverage');
     expect(lock).toContain("shell(node:*)");
     expect(lock).toContain("shell(./node_modules/.bin/jest:*)");
     expect(lock).toContain("shell(./node_modules/.bin/eslint:*)");

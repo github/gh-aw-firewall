@@ -19,6 +19,8 @@ strict: true
 timeout-minutes: 40
 checkout:
   ref: ${{ needs.scan_open_issues.outputs.revision }}
+  # A shallow SHA checkout lacks origin/main for gh-aw's offline PR packaging.
+  fetch-depth: 0
 concurrency:
   group: weekly-architecture-${{ github.repository }}
   cancel-in-progress: false
