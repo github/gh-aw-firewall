@@ -42,6 +42,6 @@ describe('schema sync workflow prompt', () => {
     expect(source).toContain('expected cold start; do not report it with');
     expect(source).not.toContain('cache-memory:');
     expect(lock).toContain('push_repo_memory:');
-    expect(lock).toContain('BRANCH_NAME: memory/schema-sync');
+    expect(lock).toContain('BRANCH_NAME: "memory/schema-sync"');
   });
 });

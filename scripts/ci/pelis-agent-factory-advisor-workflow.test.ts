@@ -17,6 +17,6 @@ describe('pelis agent factory advisor workflow config', () => {
     const lock = fs.readFileSync(lockPath, 'utf-8');
 
     expect(lock).toContain('GH_AW_MODEL_ROUTING_ENABLED: "true"');
-    expect(lock).toContain('GH_AW_MAX_TURNS: 4');
+    expect(lock).toContain('GH_AW_MAX_TURNS: "4"');
   });
 });

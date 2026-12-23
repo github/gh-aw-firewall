@@ -304,6 +304,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | B37 | runner | No-sudo self-hosted VM blocked by gh-aw compiler and setup commands | unresolved | [`findings/runner/B37.json`](./findings/runner/B37.json) |
 | B38 | runner | Claude Code apiKeyHelper exits 127 in chroot because config references the host path | fixed | [`findings/runner/B38.json`](./findings/runner/B38.json) |
 | B39 | runner | Rootless Docker sub-UID mapping may block agent input access and audit redaction | needs-evidence | [`findings/runner/B39.json`](./findings/runner/B39.json) |
+| B40 | runner | Explicit network isolation rejects an IPv6-loopback DIFC proxy host before the agent starts | fixed | [`findings/runner/B40.json`](./findings/runner/B40.json) |
 | C11 | runner | GHE.com installs fail with 401 when public github.com release and attestation lookups carry an enterprise token | fixed | [`findings/runner/C11.json`](./findings/runner/C11.json) |
 | D17 | runner | Self-hosted Cloud Hypervisor / NVX run stops at the shared host preflight | workaround | [`findings/runner/D17.json`](./findings/runner/D17.json) |
 | RT-001 | runtime | Alternative container runtime rejects the AWF agent container configuration | needs-evidence | [`findings/runtime/RT-001.json`](./findings/runtime/RT-001.json) |
@@ -401,6 +402,8 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | EACCES reading mcp-config/mcp-servers.json | B39 | runner | needs-evidence |
 | EACCES during redaction of token-tracker-audit.jsonl | B39 | runner | needs-evidence |
 | Failed to transfer safeoutputs ownership to chroot user | B39 | runner | needs-evidence |
+| domain "::1": | B40 | runner | fixed |
+| domain ::1: | B40 | runner | fixed |
 | 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
 | Release provenance lookup failed | C11 | runner | fixed |
 | Self-hosted Cloud Hypervisor requires Ubuntu 24.04 | D17 | runner | workaround |
@@ -410,6 +413,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | Self-hosted Cloud Hypervisor requires a local Docker Unix socket without DOCKER_CONTEXT | D17 | runner | workaround |
 | Self-hosted NVX requires a rootful Docker Engine without userns-remap and with valid security options | D17 | runner | workaround |
 | Self-hosted Cloud Hypervisor requires enabled Landlock | D17 | runner | workaround |
+| Self-hosted microVM runtimes do not support a split runner/Docker filesystem | D17 | runner | workaround |
 | Self-hosted microVM runtimes could not verify the shared runner/Docker filesystem | D17 | runner | workaround |
 | OCI runtime create failed | RT-001 | runtime | needs-evidence |
 | unknown capability reported by the container runtime at start | RT-001 | runtime | needs-evidence |
@@ -447,6 +451,9 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | Self-hosted Cloud Hypervisor requires enabled Landlock | RT-013 | runtime | needs-evidence |
 | Self-hosted Cloud Hypervisor requires a rootful Docker Engine without userns-remap and with valid security options | RT-013 | runtime | needs-evidence |
 | Self-hosted Cloud Hypervisor requires an operator UID and GID that are not remapped | RT-013 | runtime | needs-evidence |
+| Self-hosted Cloud Hypervisor requires a local Docker Unix socket without DOCKER_CONTEXT | RT-013 | runtime | needs-evidence |
+| Self-hosted microVM runtimes do not support a split runner/Docker filesystem | RT-013 | runtime | needs-evidence |
+| Self-hosted microVM runtimes could not verify the shared runner/Docker filesystem | RT-013 | runtime | needs-evidence |
 | Self-hosted Cloud Hypervisor requires a Cloud Hypervisor primary agent without enclaves | RT-013 | runtime | needs-evidence |
 | Self-hosted Cloud Hypervisor requires attested release artifacts | RT-013 | runtime | needs-evidence |
 | /dev/kvm must be a character device | RT-013 | runtime | needs-evidence |

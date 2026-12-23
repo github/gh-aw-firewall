@@ -866,6 +866,14 @@ AWF detects likely ARC/DinD environments at startup and warns when `--docker-hos
 - loopback TCP `DOCKER_HOST` endpoints (`tcp://localhost:*` or `tcp://127.0.0.1:*`) — the standard ARC RunnerScaleSet DinD sidecar configuration
 - `AWF_DIND=1`
 
+## Squid startup on DinD
+
+AWF sets both `nofile` limits to 65,536 for `squid-proxy` only. Squid sizes its
+file descriptor table from the soft limit, so a very high DinD default can
+cause `FATAL: xcalloc` before Squid opens its listener. No daemon-wide limit
+change is needed. On each launch, AWF removes the previous Squid PID file so
+that a restarted container can reuse PID 1.
+
 ## Recommended DinD base image
 
 For ARC DinD chroot workloads, prefer the glibc companion image:

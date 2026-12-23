@@ -29,7 +29,7 @@ describe('copilot token usage analyzer workflow prompt', () => {
     expect(frontmatter['timeout-minutes']).toBe(25);
     expect(execution?.['timeout-minutes']).toBe(frontmatter['timeout-minutes'] + 2);
     expect(detection?.env?.GH_AW_ENGINE_STEP_TIMEOUT_MINUTES)
-      .toBe(frontmatter['timeout-minutes']);
+      .toBe(String(frontmatter['timeout-minutes']));
     expect(compiled.jobs.agent['timeout-minutes']).toBeGreaterThan(frontmatter['timeout-minutes']);
   });
 

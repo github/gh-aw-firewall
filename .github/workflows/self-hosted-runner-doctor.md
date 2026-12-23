@@ -153,6 +153,7 @@ Prefer the narrowest match. Examples:
 
 - `runner.actions.* must ...` or `runner.actions.arcDindChroot requires ...` → A32
 - `Self-hosted ... requires ...` during Cloud Hypervisor or NVX host preflight → D17
+- `Invalid domain ::1: ports are not supported` → B40
 - split filesystem / missing bind-mounted files → A1 or A3
 - `capsh` / musl / `node: command not found` in DinD chroot → A4, A8
 - `mkdirat ... : read-only file system` during chroot agent startup → A12

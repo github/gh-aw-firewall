@@ -92,6 +92,8 @@ export function buildSquidService(params: SquidServiceParams): any {
       start_period: '5s',
     },
     ports: [`${SQUID_PORT}:${SQUID_PORT}`],
+    // Squid sizes its descriptor table from RLIMIT_NOFILE, which can exceed a billion on DinD.
+    ulimits: { nofile: { soft: 65536, hard: 65536 } },
     // Squid runs as PID 1 in the foreground (`exec squid -N`); if the process
     // itself crashes (e.g. transient resource pressure from many concurrent
     // proxied builds), the container exits and its network endpoint is torn

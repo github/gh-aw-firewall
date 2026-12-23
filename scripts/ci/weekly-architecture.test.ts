@@ -1,6 +1,80 @@
-import { boundarySymbols, collectCandidates, isProductionSource } from './weekly-architecture';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import path from 'path';
+import { boundaryContext, boundarySymbols, collectCandidates, isProductionSource, writeBoundaryContext } from './weekly-architecture';
 
 describe('weekly architecture candidate collector', () => {
+  it('writes context atomically without following an existing destination symlink', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'boundary-context-test-'));
+    try {
+      const directory = path.join(root, 'agent');
+      const target = path.join(root, 'target');
+      mkdirSync(directory);
+      writeFileSync(target, 'unchanged');
+      symlinkSync(target, path.join(directory, 'candidate-context.md'));
+
+      writeBoundaryContext(directory, 'context');
+      expect(readFileSync(target, 'utf8')).toBe('unchanged');
+      expect(readFileSync(path.join(directory, 'candidate-context.md'), 'utf8')).toBe('context');
+      expect(lstatSync(path.join(directory, 'candidate-context.md')).mode & 0o777).toBe(0o600);
+      expect(readdirSync(directory)).toEqual(['candidate-context.md']);
+      writeBoundaryContext(directory, 'updated');
+      expect(readFileSync(path.join(directory, 'candidate-context.md'), 'utf8')).toBe('updated');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('restricts owned directories and rejects symlinked context directories', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'boundary-context-test-'));
+    try {
+      const directory = path.join(root, 'agent');
+      mkdirSync(directory);
+      chmodSync(root, 0o777);
+      chmodSync(directory, 0o777);
+      writeBoundaryContext(directory, 'context');
+      expect(lstatSync(root).mode & 0o022).toBe(0);
+      expect(lstatSync(directory).mode & 0o022).toBe(0);
+      const link = path.join(root, 'link');
+      symlinkSync(directory, link);
+      expect(() => writeBoundaryContext(link, 'context')).toThrow();
+      const parentLink = `${root}-link`;
+      symlinkSync(root, parentLink);
+      try {
+        expect(() => writeBoundaryContext(path.join(parentLink, 'agent'), 'context')).toThrow();
+      } finally {
+        rmSync(parentLink);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('indexes only the first three boundaries and bounds test import locations without test bodies', () => {
+    const candidates = [1, 2, 3, 4].map(n => ({
+      key: `group${n}`, files: [`src/a${n}.ts`, `src/b${n}.ts`], score: 1, evidence: {},
+    }));
+    const context = boundaryContext(candidates, [
+      ...candidates.flatMap(({ files }) => [
+        { path: files[0], text: `import './${files[1].slice(4, -3)}.js';\nexport const a = 1;` },
+        { path: files[1], text: 'export const b = 1;' },
+      ]),
+      ...Array.from({ length: 9 }, (_, i) => ({ path: `src/${i}.test.ts`, text: "// private\nimport './a1';" })),
+      { path: 'src/__tests__/caller.js', text: "require('../b3');" },
+      { path: 'src/caller.test-utils.ts', text: "import './b2';" },
+      { path: 'scripts/diagnostics/caller.test.ts', text: "import '../../src/b2';" },
+      { path: 'tests/integration/caller.test.ts', text: "import '../../src/b2';" },
+    ]);
+    expect(context).toContain('src/a1.ts (2 lines); internal imports: src/b1.ts');
+    expect(context).toContain('src/0.test.ts:2');
+    expect(context).toContain('(+1 more)');
+    expect(context).toContain('src/__tests__/caller.js:1');
+    expect(context).toContain('src/caller.test-utils.ts:1');
+    expect(context).toContain('scripts/diagnostics/caller.test.ts:1');
+    expect(context).toContain('tests/integration/caller.test.ts:1');
+    expect(context).not.toMatch(/group4|private|8\.test/);
+  });
+
   it('excludes direct CommonJS aliases but retains locally declared symbols', () => {
     expect(boundarySymbols([{ path: 'src/group.js', text: `
 const path = require('node:path'), https = require('https');

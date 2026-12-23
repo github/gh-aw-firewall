@@ -32,10 +32,8 @@ export function credentialMountPreparationError(error: Error): Error | undefined
  * (1)" for startup-time process exits.
  */
 function isContainerStartupFailureError(errorMsg: string, containerName: string): boolean {
-  if (!errorMsg.includes(containerName)) {
-    return false;
-  }
-  return errorMsg.includes('is unhealthy') || errorMsg.includes('exited (1)');
+  // Compose progress can mention every service before naming the failed dependency.
+  return errorMsg.includes(`${containerName} is unhealthy`) || errorMsg.includes(`${containerName} exited (1)`);
 }
 
 /**

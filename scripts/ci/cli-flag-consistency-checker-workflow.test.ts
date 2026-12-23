@@ -34,9 +34,9 @@ describe('CLI flag consistency checker timeout', () => {
 
     expect(frontmatter['timeout-minutes']).toBe(25);
     expect(execution?.['timeout-minutes']).toBe(27);
-    expect(execution?.env?.GH_AW_TIMEOUT_MINUTES).toBe(25);
+    expect(execution?.env?.GH_AW_TIMEOUT_MINUTES).toBe('25');
     expect(execution?.run).toContain('agentTimeout\\":25');
-    expect(errorDetection?.env?.GH_AW_ENGINE_STEP_TIMEOUT_MINUTES).toBe(25);
+    expect(errorDetection?.env?.GH_AW_ENGINE_STEP_TIMEOUT_MINUTES).toBe('25');
     expect(failureReport?.env?.GH_AW_TIMEOUT_MINUTES).toBe('25');
   });
 });

@@ -5,6 +5,7 @@
  */
 
 const https = require('https');
+const zlib = require('zlib');
 const {
   makeReq: makeReqFactory,
   makeRes,
@@ -91,8 +92,8 @@ describe('proxyRequest ordered model fallback chain', () => {
     return JSON.parse(Buffer.concat(written).toString('utf8')).model;
   }
 
-  async function startRequest({ provider, host, path, headers }, body = { model: 'primary', messages: [] }) {
-    const req = makeReqFactory(path);
+  async function startRequest({ provider, host, path, headers, requestHeaders }, body = { model: 'primary', messages: [] }) {
+    const req = makeReqFactory(path, requestHeaders);
     const res = makeRes();
     proxyRequest(req, res, host, headers, provider);
     req.emit('data', Buffer.from(JSON.stringify(body)));
@@ -101,13 +102,82 @@ describe('proxyRequest ordered model fallback chain', () => {
     return { req, res };
   }
 
-  function respond(index, status, body) {
-    const proxyRes = makeProxyRes(status);
+  function respond(index, status, body, headers) {
+    const proxyRes = makeProxyRes(status, headers);
     responseHandlers[index](proxyRes);
     if (body) proxyRes.emit('data', Buffer.from(body));
     proxyRes.emit('end');
     return proxyRes;
   }
+
+  it.each([
+    [404, 'model_not_found', 'gzip', zlib.gzipSync],
+    [400, 'model_not_supported', 'deflate', zlib.deflateSync],
+    [400, 'model_not_supported', 'br', zlib.brotliCompressSync],
+  ])('falls back on a %i %s error encoded with %s', async (status, code, encoding, compress) => {
+    const { res } = await startRequest({ ...PROVIDERS[0], requestHeaders: { 'accept-encoding': encoding } });
+    expect(capturedOptions[0].headers['accept-encoding']).toBe(encoding);
+    respond(0, status, compress(JSON.stringify({ error: { code } })), { 'content-encoding': encoding });
+    await flushPromises();
+
+    expect(capturedOptions).toHaveLength(2);
+    expect(sentModel(1)).toBe('fallback-a');
+    expect(res.writeHead).not.toHaveBeenCalled();
+    respond(1, 200, '{"ok":true}');
+    expect(res.writeHead).toHaveBeenCalledWith(200, expect.any(Object));
+  });
+
+  it.each([
+    ['gzip', zlib.gzipSync],
+    ['deflate', zlib.deflateSync],
+    ['br', zlib.brotliCompressSync],
+  ])('retries the same Copilot model on the alternate endpoint before fallback for %s errors', async (encoding, compress) => {
+    const cfg = PROVIDERS[2];
+    const { res } = await startRequest({ ...cfg, requestHeaders: { 'accept-encoding': encoding } });
+    const body = compress(cfg.modelError);
+    respond(0, 400, body, { 'content-encoding': encoding });
+    await flushPromises();
+
+    expect(capturedOptions).toHaveLength(2);
+    expect(sentModel(1)).toBe('primary');
+    expect(capturedOptions[1].path).toBe('/responses');
+    expect(res.writeHead).not.toHaveBeenCalled();
+
+    respond(1, 400, body, { 'content-encoding': encoding });
+    await flushPromises();
+    expect(capturedOptions).toHaveLength(3);
+    expect(sentModel(2)).toBe('fallback-a');
+  });
+
+  it('forwards an undecodable Copilot endpoint error without retrying', async () => {
+    const cfg = PROVIDERS[2];
+    const body = Buffer.from(cfg.modelError);
+    const { res } = await startRequest({ ...cfg, requestHeaders: { 'accept-encoding': 'gzip' } });
+    respond(0, 400, body, { 'content-encoding': 'gzip' });
+    await flushPromises();
+
+    expect(capturedOptions).toHaveLength(1);
+    expect(res.writeHead).toHaveBeenCalledWith(400, expect.objectContaining({
+      'content-encoding': 'gzip', 'content-length': String(body.length),
+    }));
+    expect(res.end).toHaveBeenCalledWith(body);
+  });
+
+  it.each([
+    [400, zlib.gzipSync('{"error":"invalid tool schema"}')],
+    [404, zlib.gzipSync('model_not_found'.padEnd(65537))],
+    [404, Buffer.from('model_not_found')],
+  ])('forwards a generic or undecodable gzip %i unchanged', async (status, body) => {
+    const { res } = await startRequest({ ...PROVIDERS[0], requestHeaders: { 'accept-encoding': 'gzip' } });
+    respond(0, status, body, { 'content-encoding': 'gzip' });
+    await flushPromises();
+
+    expect(capturedOptions).toHaveLength(1);
+    expect(res.writeHead).toHaveBeenCalledWith(status, expect.objectContaining({
+      'content-encoding': 'gzip', 'content-length': String(body.length),
+    }));
+    expect(res.end).toHaveBeenCalledWith(body);
+  });
 
   describe.each(PROVIDERS)('$provider adapter', (cfg) => {
     it('falls back to the next model on a 5xx and records the model used', async () => {
