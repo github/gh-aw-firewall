@@ -18,7 +18,7 @@ describe('Squid entrypoint builders', () => {
     expect(entrypoint).toContain(
       `${buildSquidChownPreflight(SQUID_LOG_FILES)} && ${buildSquidDropToProxy()} '`
     );
-    expect(entrypoint.endsWith("exec /usr/local/bin/entrypoint.sh'")).toBe(true);
+    expect(entrypoint.endsWith("rm -f /var/run/squid/squid.pid && exec /usr/local/bin/entrypoint.sh'")).toBe(true);
     expect(entrypoint.includes('$$AWF_SQUID_CONFIG_B64')).toBe(injectConfig);
     expect(entrypoint.includes(buildSquidSniGuardInit())).toBe(injectConfig);
     expect(() => execFileSync('/bin/bash', ['-n', '-c', entrypoint.replace(/\$\$/g, '$')])).not.toThrow();

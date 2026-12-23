@@ -1,4 +1,5 @@
 import { startContainers } from './container-lifecycle';
+import { logger } from './logger';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -443,26 +444,34 @@ describe('startContainers', () => {
   });
 
   it('should throw and dump squid logs when awf-squid fails its health check on both attempts', async () => {
+    const composeError = 'Container awf-api-proxy Created\ndependency failed to start: container awf-squid is unhealthy';
     // 1. docker rm (initial cleanup)
     mockExecaFn.mockResolvedValueOnce({ stdout: '', stderr: '', exitCode: 0 } as any);
     // 2. docker compose up (first attempt - fails with squid unhealthy)
-    mockExecaFn.mockRejectedValueOnce(new Error('dependency failed to start: container awf-squid is unhealthy'));
+    mockExecaFn.mockRejectedValueOnce(new Error(composeError));
     // 3. docker inspect awf-api-proxy (fallback check - not unhealthy)
     mockExecaFn.mockResolvedValueOnce({ stdout: '', stderr: '', exitCode: 0 } as any);
     // 4. docker logs --tail 50 awf-squid (diagnosis before retry)
-    mockExecaFn.mockResolvedValueOnce({ stdout: 'squid logs', stderr: '', exitCode: 0 } as any);
+    mockExecaFn.mockResolvedValueOnce({ stdout: '', stderr: 'FATAL: xcalloc', exitCode: 0 } as any);
     // 5. docker compose down (cleanup before retry)
     mockExecaFn.mockResolvedValueOnce({ stdout: '', stderr: '', exitCode: 0 } as any);
     // 6. docker compose up (retry - also fails with squid unhealthy)
-    mockExecaFn.mockRejectedValueOnce(new Error('dependency failed to start: container awf-squid is unhealthy'));
+    mockExecaFn.mockRejectedValueOnce(new Error(composeError));
     // 7. docker inspect awf-api-proxy (fallback check in retry error handler - not unhealthy)
     mockExecaFn.mockResolvedValueOnce({ stdout: '', stderr: '', exitCode: 0 } as any);
     // 8. docker logs --tail 50 awf-squid (dumped before falling through to diagnostics)
     mockExecaFn.mockResolvedValueOnce({ stdout: 'squid retry logs', stderr: '', exitCode: 0 } as any);
 
-    await expect(startContainers(getDir(), ['github.com'])).rejects.toThrow(
-      'dependency failed to start: container awf-squid is unhealthy'
-    );
+    const errorSpy = jest.spyOn(logger, 'error');
+    try {
+      await expect(startContainers(getDir(), ['github.com'])).rejects.toThrow(
+        'dependency failed to start: container awf-squid is unhealthy'
+      );
+      expect(errorSpy).toHaveBeenCalledWith('awf-squid container logs (last 50 lines):\nFATAL: xcalloc');
+      expect(errorSpy).toHaveBeenCalledWith('awf-squid container logs (last 50 lines):\nsquid retry logs');
+    } finally {
+      errorSpy.mockRestore();
+    }
 
     expectComposeUpAttempts(2);
   });

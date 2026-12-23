@@ -64,6 +64,13 @@ describe('squid service', () => {
       expect(squid.stop_grace_period).toBe('2s');
     });
 
+    it('bounds the Squid descriptor table independently of the Docker daemon default', () => {
+      const result = generateDockerCompose(mockConfig, mockNetworkConfig);
+      expect(result.services['squid-proxy']).toMatchObject({
+        ulimits: { nofile: { soft: 65536, hard: 65536 } },
+      });
+    });
+
     it('should set a bounded restart policy so a transient crash self-heals', () => {
       // Squid runs as PID 1 in the foreground; without a restart policy, a
       // transient crash tears down its network endpoint and peers see a bare
