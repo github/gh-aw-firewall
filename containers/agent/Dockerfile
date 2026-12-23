@@ -108,6 +108,7 @@ FROM ${BASE_IMAGE}
 ARG NPM_CONFIG_REGISTRY=https://packagefeedproxy.microsoft.io/npm/
 
 COPY --from=browser-libs /usr/local/share/awf/ /usr/local/share/awf/
+COPY npm-init-defaults.cjs /usr/local/share/awf/npm-init-defaults.cjs
 
 # Force by-hash on the selected base image's sources before updating its indexes.
 RUN set -eux; \
@@ -266,8 +267,18 @@ RUN set -eux; \
     if [ "$UNDER_QEMU" = "false" ]; then \
         npm --version | grep -qE '^12\.2\.1' || (echo "ERROR: npm 12.2.1 not installed correctly" && exit 1); \
     fi && \
+    # Remove the vulnerable template evaluator (GHSA-fc4x-77cm-c82f) from the image layer.
+    npm_root=/usr/local/lib/node_modules/npm && \
+    npm_init="$npm_root/lib/commands/init.js" && \
+    grep -Fxq "const initJson = require('init-package-json')" "$npm_init" && \
+    sed -i \
+        -e "s|^const initJson = require('init-package-json')$|const initJson = require('../utils/awf-init-defaults.cjs')|" \
+        -e '/^    if (!this\.npm\.config\.get(.*yes.*) && !this\.npm\.config\.get(.*force.*)) {$/,/^    }$/d' \
+        "$npm_init" && \
+    cp /usr/local/share/awf/npm-init-defaults.cjs "$npm_root/lib/utils/awf-init-defaults.cjs" && \
+    rm -rf "$npm_root/node_modules/init-package-json" "$npm_root/node_modules/promzard" && \
     rm -f /tmp/npm-12.2.1.tgz && \
-    npm_dir=/usr/local/lib/node_modules/npm/node_modules && \
+    npm_dir="$npm_root/node_modules" && \
     curl -fsSL --retry 3 --retry-all-errors --retry-max-time 120 --connect-timeout 15 --max-time 60 \
         https://packagefeedproxy.microsoft.io/npm/undici/-/undici-6.29.1.tgz -o /tmp/undici-6.29.1.tgz && \
     echo "29c4b8e0b2d86cb8795571c1959012ce057a14ecfd34858335f47c31e770a04f  /tmp/undici-6.29.1.tgz" | sha256sum -c - && \

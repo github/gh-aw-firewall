@@ -111,7 +111,7 @@ describe('routing classification stage', () => {
 
   it('stops at the attempt limit when every provider attempt is unavailable', async () => {
     const { run, options } = harness();
-    options.executor.execute.mockResolvedValue({ availabilityFailure: true });
+    options.executor.execute.mockResolvedValue({ statusCode: 429 });
     await expect(run()).resolves.toMatchObject({ degradedReason: 'classifier_attempts_exhausted', actualAttempts: 2 });
     expect(options.executor.execute).toHaveBeenCalledTimes(CLASSIFIER_MAX_ATTEMPTS);
   });
@@ -141,13 +141,19 @@ describe('routing classification stage', () => {
   });
 
   it.each([
-    [{ terminal: { code: 'model_policy_violation', detail: 'guard veto' } }, 'model_policy_violation'],
-    [{ statusCode: 403 }, 'provider_unavailable'],
-  ])('does not retry a terminal provider result', async (result, code) => {
+    ['a rate limit', async () => ({ statusCode: 429 })],
+    ['a rejected credential', async () => ({ statusCode: 401 })],
+    ['a rejected request', async () => ({ statusCode: 400 })],
+    ['a closed connection', async () => ({ statusCode: 499 })],
+    ['an oversized reply', async () => { throw createRoutingError('routing_contract_error', 'too large'); }],
+    ['an unexpected error', async () => { throw new Error('socket hang up'); }],
+  ])('moves to the next classifier after %s', async (_name, fail) => {
     const { run, options } = harness();
-    options.executor.execute.mockResolvedValue(result);
-    await expect(run()).rejects.toMatchObject({ code });
-    expect(options.executor.execute).toHaveBeenCalledTimes(1);
+    options.executor.execute.mockImplementationOnce(fail);
+    await expect(run()).resolves.toEqual({
+      classification: CLASSIFICATION, successfulClassifier: { model: 'github-copilot/b-test', effort: 'low' },
+      degradedReason: null, actualAttempts: 2,
+    });
   });
 
   it('preserves routing cancellation from the executor', async () => {
