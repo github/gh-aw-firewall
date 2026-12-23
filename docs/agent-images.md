@@ -56,7 +56,7 @@ The `default` preset image (based on Ubuntu 22.04) includes the following pre-in
 
 | Tool | Version | Package | Notes |
 |------|---------|---------|-------|
-| Node.js | v22.22.0 | — | Includes npm, npx |
+| Node.js | v22.22.0 | — | Includes npm and npx. Use `npm init -y` to create a new manifest with basic defaults; interactive prompts and custom init templates are disabled in the bundled npm. |
 | npm | 10.9.4 | — | — |
 | npx | 10.9.4 | — | — |
 | Python | 3.10.12 | — | No pip installed by default |

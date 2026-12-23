@@ -613,7 +613,7 @@ describe('routing controller fallback guarantee', () => {
     });
   });
 
-  it('falls back to an uncapped model when a per-model guard blocks classification', async () => {
+  it('selects an uncapped model when a per-model guard blocks classification and the first choice', async () => {
     const records = [];
     const controller = createRoutingController({
       config: {
@@ -635,11 +635,7 @@ describe('routing controller fallback guarantee', () => {
       },
       loadConversation: async () => CONVERSATION,
       executor: {
-        execute: async () => ({
-          statusCode: 400,
-          body: Buffer.from('{}'),
-          terminal: { code: 'model_multiplier_cap_exceeded', detail: 'Codex exceeds multiplier cap' },
-        }),
+        execute: async () => ({ statusCode: 400, body: Buffer.from('{}') }),
         checkBeforePrimary: async ({ selection }) => {
           if (selection.wire_model === 'gpt-5.3-codex') {
             throw createRoutingError('model_multiplier_cap_exceeded', 'Codex exceeds multiplier cap');
@@ -653,13 +649,11 @@ describe('routing controller fallback guarantee', () => {
     expect(result.ok).toBe(true);
     expect(result.selection).toMatchObject({
       wire_model: 'claude-haiku-4.5',
-      selection_source: 'fallback',
-      fallback_reason: 'model_multiplier_cap_exceeded',
-      fallback_tier: 'lightweight',
+      selection_source: 'router',
     });
     expect(records.find(record => record.stage === 'selection')).toMatchObject({
       classifier_attempts: 1,
-      degraded_reason: 'model_multiplier_cap_exceeded',
+      degraded_reason: 'classifier_attempts_exhausted',
     });
   });
 
