@@ -402,8 +402,8 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | EACCES reading mcp-config/mcp-servers.json | B39 | runner | needs-evidence |
 | EACCES during redaction of token-tracker-audit.jsonl | B39 | runner | needs-evidence |
 | Failed to transfer safeoutputs ownership to chroot user | B39 | runner | needs-evidence |
-| ::1: | B40 | runner | fixed |
-| Invalid domain ::1: ports are not supported in domain entries. Use a bare domain without a port; domain entries do not configure ports. | B40 | runner | fixed |
+| domain "::1": | B40 | runner | fixed |
+| domain ::1: | B40 | runner | fixed |
 | 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
 | Release provenance lookup failed | C11 | runner | fixed |
 | Self-hosted Cloud Hypervisor requires Ubuntu 24.04 | D17 | runner | workaround |

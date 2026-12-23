@@ -45,8 +45,8 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 | EACCES reading mcp-config/mcp-servers.json | B39 | runner | needs-evidence |
 | EACCES during redaction of token-tracker-audit.jsonl | B39 | runner | needs-evidence |
 | Failed to transfer safeoutputs ownership to chroot user | B39 | runner | needs-evidence |
-| ::1: | B40 | runner | fixed |
-| Invalid domain ::1: ports are not supported in domain entries. Use a bare domain without a port; domain entries do not configure ports. | B40 | runner | fixed |
+| domain "::1": | B40 | runner | fixed |
+| domain ::1: | B40 | runner | fixed |
 | 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
 | Release provenance lookup failed | C11 | runner | fixed |
 | Self-hosted Cloud Hypervisor requires Ubuntu 24.04 | D17 | runner | workaround |
@@ -358,9 +358,9 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 ### B40 — Explicit network isolation rejects an IPv6-loopback DIFC proxy host before the agent starts
 
 - **Boundary:** runner · **Status:** fixed
-- **Affects:** runner=any, runtime=docker, provider=any, auth=any
+- **Affects:** runner=any, runtime=docker|gvisor|runsc, provider=any, auth=any
 - **Versions:** introduced=unknown, fixed=unknown
-- **Symptoms:** ::1: · Invalid domain ::1: ports are not supported in domain entries. Use a bare domain without a port; domain entries do not configure ports.
+- **Symptoms:** domain "::1": · domain ::1:
 - **Discriminating conditions:** --network-isolation together with --difc-proxy-host '[::1]:<port>' · The DIFC proxy upstream is on host loopback. IPv4 127.0.0.1 and hostname spellings are unaffected.
 - **Root cause:** resolveTopologyPeerHosts added the parsed DIFC host ::1 to Squid's trusted-peer allowlist. During validateAllowedDomains, checkDomainSyntax rejected the colons as port separators. The CLI proxy already maps ::1 to host.docker.internal through normalizeLoopbackDifcHost, so neither belongs in the ACL.
 - **Safe probe:** `grep -nFo -e '--network-isolation' -e '--difc-proxy-host' -e '[::1]:' .github/workflows/*.lock.yml` → Look for both flags in the same AWF invocation with [::1]:<port>. Missing flags or config-file values are inconclusive. Do not print environment files or the process environment.

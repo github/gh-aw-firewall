@@ -590,7 +590,36 @@ describe('diagnosis routing fixtures', () => {
     },
     {
       name: 'isolated IPv6 loopback DIFC host rejected before agent startup',
-      query: { text: 'Invalid domain ::1: ports are not supported in domain entries' },
+      query: {
+        text: 'Invalid domain "::1": ports are not supported in domain entries. ' +
+          'Use a bare domain without a port; domain entries do not configure ports.',
+        runtime: 'docker',
+      },
+      expected: 'B40',
+    },
+    {
+      name: 'unquoted IPv6 loopback DIFC host validation error',
+      query: {
+        text: 'Invalid domain ::1: ports are not supported in domain entries. ' +
+          'Use a bare domain without a port; domain entries do not configure ports.',
+        runtime: 'docker',
+      },
+      expected: 'B40',
+    },
+    {
+      name: 'gVisor IPv6 loopback DIFC host validation error',
+      query: {
+        text: 'Invalid domain "::1": ports are not supported in domain entries',
+        runtime: 'gvisor',
+      },
+      expected: 'B40',
+    },
+    {
+      name: 'raw runsc IPv6 loopback DIFC host validation error',
+      query: {
+        text: 'Invalid domain "::1": ports are not supported in domain entries',
+        runtime: 'runsc',
+      },
       expected: 'B40',
     },
     {
@@ -721,6 +750,30 @@ describe('diagnosis routing fixtures', () => {
       expect(matches[0].id).toBe(fixture.expected);
     });
   }
+
+  it('routes the actual quoted IPv6 domain-validator output to B40', () => {
+    let message = '';
+    try {
+      validateDomainOrPattern('::1');
+    } catch (error) {
+      message = (error as Error).message;
+    }
+
+    expect(message).toBe(
+      'Invalid domain "::1": ports are not supported in domain entries. ' +
+        'Use a bare domain without a port; domain entries do not configure ports.'
+    );
+    expect(searchFindings(loaded, { text: message, runtime: 'docker' })[0]?.id).toBe('B40');
+  });
+
+  it('does not route an unrelated IPv6 connection refusal to B40', () => {
+    const matches = searchFindings(loaded, {
+      text: 'connect ECONNREFUSED ::1:18443',
+      runtime: 'docker',
+    });
+
+    expect(matches.map(({ id }) => id)).not.toContain('B40');
+  });
 
   it('returns no match for ambiguous input so the agent asks for a probe', () => {
     expect(searchFindings(loaded, { text: 'something went wrong' })).toEqual([]);

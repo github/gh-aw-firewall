@@ -4,8 +4,8 @@
   "boundary": "runner",
   "title": "Explicit network isolation rejects an IPv6-loopback DIFC proxy host before the agent starts",
   "symptoms": [
-    "::1:",
-    "Invalid domain ::1: ports are not supported in domain entries. Use a bare domain without a port; domain entries do not configure ports."
+    "domain \"::1\":",
+    "domain ::1:"
   ],
   "conditions": [
     "--network-isolation together with --difc-proxy-host '[::1]:<port>'",
@@ -13,7 +13,7 @@
   ],
   "affects": {
     "runner": "any",
-    "runtime": "docker",
+    "runtime": "docker|gvisor|runsc",
     "provider": "any",
     "authMode": "any"
   },
