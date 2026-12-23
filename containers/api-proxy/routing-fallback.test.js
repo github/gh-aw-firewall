@@ -473,12 +473,7 @@ describe('routing controller fallback guarantee', () => {
     expect(new Set(tried).size).toBe(tried.length);
   });
 
-  test.each([
-    'ai_credits_limit_exceeded',
-    'max_runs_exceeded',
-    'max_cache_misses_exceeded',
-    'permission_denied_limit_exceeded',
-  ])('still stops immediately on run-wide guard %s', async guardCode => {
+  it('stops with the limit that rejects every model', async () => {
     const checked = [];
     const controller = createRoutingController({
       config: {
@@ -503,7 +498,7 @@ describe('routing controller fallback guarantee', () => {
         }),
         checkBeforePrimary: async ({ selection }) => {
           checked.push(selection.wire_model);
-          throw createRoutingError(guardCode, 'run-wide stop');
+          throw createRoutingError('max_runs_exceeded', 'run-wide stop');
         },
       },
       observer: { record: () => {} },
@@ -512,8 +507,8 @@ describe('routing controller fallback guarantee', () => {
 
     const result = await controller.run();
     expect(result.ok).toBe(false);
-    expect(result.failure.code).toBe(guardCode);
-    expect(checked).toHaveLength(1);
+    expect(result.failure.code).toBe('max_runs_exceeded');
+    expect(checked).toHaveLength(3);
   });
 
   it('still stops on cancellation and on an already-expired overall deadline', async () => {

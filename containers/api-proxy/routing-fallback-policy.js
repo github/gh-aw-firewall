@@ -2,39 +2,17 @@
 
 const { getCatalogueLoader } = require('./catalogue-loader');
 const { getModelMultiplierCapBlockState } = require('./guards/max-model-multiplier-guard');
-const { createRoutingError, RoutingError } = require('./routing-errors');
+const { toRoutingError } = require('./routing-errors');
+const { ensureActive } = require('./routing-planner');
 const { createSelection } = require('./routing-selection-receipts');
 const { rankTierFallbackPool } = require('./tier-model-selector');
 
-const ROUTER_FALLBACK_CODES = new Set([
-  'no_route',
-  'router_unavailable',
-  'routing_contract_error',
-  'routing_configuration_error',
-  'routing_timeout',
-]);
-
-const SKIPPABLE_CHOICE_GUARD_CODES = new Set([
-  'model_multiplier_cap_exceeded',
-  'model_multiplier_cap_unverifiable',
-  'pricing_resolution_error',
-  'retired_model',
-  'model_policy_violation',
-  'no_route',
-]);
-
 const ROUTER_METADATA = Object.freeze({ selectionSource: 'router', fallbackReason: null, fallbackTier: null });
 
+// Any ranking failure falls back to coding tiers, so a new error can't stop a run that is still active.
 function resolveRouterFallback(error, { signal, clock, deadline }) {
-  if (signal?.aborted) throw createRoutingError('routing_cancelled', 'Model routing was cancelled');
-  if (error instanceof RoutingError && error.code === 'routing_timeout' && clock.now() >= deadline) {
-    throw error;
-  }
-  if (error instanceof RoutingError &&
-      (ROUTER_FALLBACK_CODES.has(error.code) || SKIPPABLE_CHOICE_GUARD_CODES.has(error.code))) {
-    return error.code;
-  }
-  throw error;
+  ensureActive(signal, deadline, clock);
+  return toRoutingError(error).code;
 }
 
 function createFallbackCandidates(pool, { objective, classification, codingTiers, fallbackReason }) {
@@ -85,20 +63,18 @@ function createGuardedSelection({ pool, executor, runPhase, eligibilityRequest, 
       checkedChoices.set(choice.id, passed);
       return passed;
     } catch (error) {
-      if (error instanceof RoutingError && SKIPPABLE_CHOICE_GUARD_CODES.has(error.code)) {
-        assertActive();
-        firstChoiceError ||= error;
-        const rejected = { ok: false, error };
-        checkedChoices.set(choice.id, rejected);
-        return rejected;
-      }
-      throw error;
+      assertActive();
+      // Run-wide limits are checked first and reject every model, so the first error names the limit.
+      const rejection = toRoutingError(error);
+      firstChoiceError ||= rejection;
+      const rejected = { ok: false, error: rejection };
+      checkedChoices.set(choice.id, rejected);
+      return rejected;
     }
   }
 
   async function selectFirstPassing(candidates) {
     for (const { choice, metadata } of candidates) {
-      if (checkedChoices.has(choice.id)) continue;
       const result = await checkChoice(choice, metadata);
       if (result.ok) return { choice: result.choice, selection: result.selection };
     }

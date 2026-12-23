@@ -1,7 +1,7 @@
 'use strict';
 
 const { routingPairName, shortlistPrimaryOptions } = require('./routing-candidates');
-const { createRoutingError, RoutingError, toRoutingFailure } = require('./routing-errors');
+const { toRoutingError, toRoutingFailure } = require('./routing-errors');
 const { withinModelCap } = require('./routing-fallback-policy');
 const { recordSelection, recordFailure } = require('./routing-observation-records');
 const { finalizeAdaptiveReceipt, modelEffortPair } = require('./routing-selection-receipts');
@@ -59,10 +59,7 @@ function finalizeSelection(state, dependencies) {
 
 function finalizeFailure(error, state, dependencies) {
   const { config, observer, clock } = dependencies;
-  const normalized = error instanceof RoutingError
-    ? error
-    : createRoutingError('routing_configuration_error', 'Model routing failed before selection');
-  const failure = toRoutingFailure(normalized);
+  const failure = toRoutingFailure(toRoutingError(error));
   recordFailure(observer, { config, failure, catalogueOverlap: state.catalogueOverlap, clock, startedAt: state.startedAt });
   return Object.freeze({ ok: false, failure });
 }
