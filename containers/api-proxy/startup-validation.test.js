@@ -55,6 +55,10 @@ test('waits for listeners and OIDC, then starts routing only after validation an
   validation.resolve();
   await flush();
   expect(options.routing.start).toHaveBeenCalledTimes(1);
+
+  options.routing.start.mock.calls[0][0].onModelListReloaded();
+  expect(options.writeModelsJson).toHaveBeenCalledTimes(2);
+  expect(options.validateRequestedModel).toHaveBeenCalledTimes(2);
 });
 
 test('marks failed validation and model discovery complete and logs routing failures', async () => {

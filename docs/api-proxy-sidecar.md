@@ -2015,7 +2015,8 @@ reports an authentication rejection, the CLI and the failure record report
 `provider_auth_failed`. For an HTTP 401 or 403, the detail includes the status
 but not the credential or response body. Check that the credential is valid and
 has access to the provider. A failed egress proxy connection does not count as
-provider rejection. Without evidence of rejection, a missing catalogue still
+provider rejection. Without evidence of rejection, the proxy waits two seconds
+and asks for the catalogue once more. If it is still missing or empty, the run
 reports `provider_unavailable`.
 
 Selection records describe the decision, not merely the winning model:
@@ -2031,6 +2032,7 @@ Selection records describe the decision, not merely the winning model:
 | `classifier_model`, `classifier_effort` | Successful classifier's canonical model and effort, or `null` when no classifier succeeded. |
 | `router` | Router identity as `{name, version}`, or `null` when the router could not supply capabilities before fallback. |
 | `ranked_choices` | Ordered router choices, each containing `model` and `effort`, or `null` when the router did not return a validated rank. |
+| `model_list_attempts`, `model_list_result` | How many times the proxy asked the routing provider for its model list (`1` or `2`), and what the run ended up with: `loaded`, `empty`, `error`, or `auth_rejected`. Also on `failure` records written before a selection. |
 | `objective`, `provider` | Routing objective and configured routing provider. |
 | `conversation_sha256` | SHA-256 digest of `JSON.stringify` of the validated staged conversation, not the original file bytes. |
 | `interaction_id` | ID produced by the existing Copilot interaction-ID builder. |

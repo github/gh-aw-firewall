@@ -102,7 +102,7 @@ COPY server.js logging.js metrics.js rate-limiter.js rate-limiter-window.js \
      routing-stages.js routing-classify.js routing-decision-classifier.js routing-observation-records.js \
      routing-classifier-attempts.js routing-fallback-policy.js routing-selection-receipts.js \
      routing-planner.js routing-provider-executor.js routing-router-client.js routing-runtime.js routing-persistence.js \
-     routing-runtime-factories.js routing-runtime-io.js \
+     routing-runtime-factories.js routing-runtime-io.js routing-model-list.js \
      routing-session-failure.js routing-session-reflect.js routing-session-subagents.js \
      routing-subagents.js routing-subagent-workers.js routing-subagent-budget.js \
      model-admission.js tier-model-selector.js tier-selector-discovery.js tier-selector-router.js \
