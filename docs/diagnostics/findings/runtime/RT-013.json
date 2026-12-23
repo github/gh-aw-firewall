@@ -10,6 +10,9 @@
     "Self-hosted Cloud Hypervisor requires enabled Landlock",
     "Self-hosted Cloud Hypervisor requires a rootful Docker Engine without userns-remap and with valid security options",
     "Self-hosted Cloud Hypervisor requires an operator UID and GID that are not remapped",
+    "Self-hosted Cloud Hypervisor requires a local Docker Unix socket without DOCKER_CONTEXT",
+    "Self-hosted microVM runtimes do not support a split runner/Docker filesystem",
+    "Self-hosted microVM runtimes could not verify the shared runner/Docker filesystem",
     "Self-hosted Cloud Hypervisor requires a Cloud Hypervisor primary agent without enclaves",
     "Self-hosted Cloud Hypervisor requires attested release artifacts",
     "/dev/kvm must be a character device",
@@ -31,7 +34,7 @@
     "fixed": "unknown"
   },
   "status": "needs-evidence",
-  "rootCause": "Intentional fail-closed design (#13064). On a self-hosted Actions runner the self-hosted profile is selected automatically (applyDetectedSelfHostedCloudHypervisorProfile) and, unlike the GitHub-hosted profile, the unsupported-host error is not converted into a Docker fallback in runtime-preflight.ts. The profile requires an Ubuntu 24.04 x86_64 runner, a character-device /dev/kvm and /dev/net/tun the AWF process can open, cgroup v2 CPU/memory/PID controllers with a writable subtree_control, enabled Landlock, a rootful local Docker Engine without userns-remap, a non-remapped operator UID/GID, attested release artifacts, a primary agent without enclaves, and no split runner/Docker filesystem. Which specific requirement a given host misses is identified by the single failing message; the failing reason is the signal, not a defect. Source and unit tests on the default branch verify the gates, but live acceptance on a self-hosted runner, shipped release scope and the guest compatibility pin are not verified here, and docs/cloud-hypervisor-runner-guide.md still treats the profile as unqualified until its acceptance checks pass on the target runner image.",
+  "rootCause": "Intentional fail-closed design (#13064; shared with NVX by #13094). On a self-hosted Actions runner the self-hosted profile is selected automatically (applyDetectedSelfHostedCloudHypervisorProfile) and, unlike the GitHub-hosted profile, the unsupported-host error is not converted into a Docker fallback in runtime-preflight.ts. The profile requires an Ubuntu 24.04 x86_64 runner, a character-device /dev/kvm and /dev/net/tun the AWF process can open, cgroup v2 CPU/memory/PID controllers with a writable subtree_control, enabled Landlock, a rootful local Docker Engine without userns-remap, a non-remapped operator UID/GID, attested release artifacts, a primary agent without enclaves, and no split runner/Docker filesystem. Which specific requirement a given host misses is identified by the single failing message; the failing reason is the signal, not a defect. Source and unit tests on the default branch verify the gates, but live acceptance on a self-hosted runner, shipped release scope and the guest compatibility pin are not verified here, and docs/cloud-hypervisor-runner-guide.md still treats the profile as unqualified until its acceptance checks pass on the target runner image.",
   "probe": {
     "command": "sh -c 'test \"${RUNNER_ENVIRONMENT:-}\" = self-hosted && echo self-hosted-runner || echo not-self-hosted; test -c /dev/kvm && echo kvm-char-device || echo no-kvm; test -c /dev/net/tun && echo tun-char-device || echo no-tun; if fs=$(stat -fc %T /sys/fs/cgroup); then test \"$fs\" = cgroup2fs && echo cgroup2 || echo not-cgroup2; else echo cgroup-check-failed; fi; if lsms=$(sudo -n cat /sys/kernel/security/lsm); then case \",$lsms,\" in *,landlock,*) echo landlock ;; *) echo no-landlock ;; esac; else echo landlock-check-failed; fi'",
     "expect": "Run in the Actions job on the failing runner before AWF, with the same non-interactive sudo privileges used to run AWF. Expect self-hosted-runner, kvm-char-device, tun-char-device, cgroup2 and landlock. A failed check means the probe could not determine the prerequisite, not that it is absent; investigate the command error and permissions. Passing does not establish that every gate passes, KVM can be opened read/write, or that a microVM ran. Read-only: it reads one named variable, file metadata and the kernel LSM list, and does not dump the environment, start a VM or container, exchange credentials or read any credential file. Compare the exact failing message with the Minimum requirements table in docs/cloud-hypervisor-runner-guide.md before attributing it to a defect.",
@@ -54,6 +57,16 @@
       "kind": "code",
       "ref": "src/microvm/self-hosted-runner.ts",
       "title": "Self-hosted host checks, rootful Docker security options and local Docker socket resolution"
+    },
+    {
+      "kind": "code",
+      "ref": "src/commands/main-action/docker-host-setup.ts",
+      "title": "Split-filesystem and inconclusive shared-filesystem probe rejection on the self-hosted profile"
+    },
+    {
+      "kind": "test",
+      "ref": "src/commands/main-action/startup-phases.test.ts",
+      "title": "Self-hosted split and inconclusive filesystem probe cases"
     },
     {
       "kind": "code",

@@ -11,6 +11,7 @@
     "Self-hosted Cloud Hypervisor requires a local Docker Unix socket without DOCKER_CONTEXT",
     "Self-hosted NVX requires a rootful Docker Engine without userns-remap and with valid security options",
     "Self-hosted Cloud Hypervisor requires enabled Landlock",
+    "Self-hosted microVM runtimes do not support a split runner/Docker filesystem",
     "Self-hosted microVM runtimes could not verify the shared runner/Docker filesystem"
   ],
   "conditions": [
@@ -20,7 +21,7 @@
   "affects": { "runner": "self-hosted", "runtime": "cloud-hypervisor|nvx", "provider": "any", "authMode": "any" },
   "versions": { "introduced": "unknown", "fixed": "unknown" },
   "status": "workaround",
-  "rootCause": "The host failed selfHostedHostChecks(), assertRootfulDockerSecurityOptions() or a runtime requirement (Landlock for Cloud Hypervisor, seccomp kill_process for NVX). Both runtimes fail closed without Docker fallback. Containerized and ARC/DinD runners are outside the target profile.",
+  "rootCause": "The host failed selfHostedHostChecks(), assertRootfulDockerSecurityOptions(), the shared runner/Docker filesystem check, or a runtime requirement (Landlock for Cloud Hypervisor, seccomp kill_process for NVX). Both runtimes fail closed without Docker fallback. Containerized and ARC/DinD runners are outside the target profile.",
   "probe": {
     "command": "test -c /dev/kvm && test -c /dev/net/tun && docker info --format '{{json .SecurityOptions}}'",
     "expect": "Both devices are character devices and security options contain neither name=rootless nor name=userns. Failure is inconclusive; success does not prove device access, Ubuntu 24.04, cgroups, Landlock, seccomp or a shared filesystem.",
@@ -33,7 +34,9 @@
     { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/13094" },
     { "kind": "doc", "ref": "docs/cloud-hypervisor-runner-guide.md" },
     { "kind": "code", "ref": "src/microvm/self-hosted-runner.ts" },
+    { "kind": "code", "ref": "src/commands/main-action/docker-host-setup.ts" },
     { "kind": "code", "ref": "src/cloud-hypervisor/preflight-host-policy.ts" },
+    { "kind": "test", "ref": "src/commands/main-action/startup-phases.test.ts" },
     { "kind": "test", "ref": "src/microvm/self-hosted-runner.test.ts" }
   ],
   "related": ["B39"],
