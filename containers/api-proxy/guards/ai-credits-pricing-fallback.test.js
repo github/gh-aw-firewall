@@ -649,6 +649,13 @@ describe('AI credit pricing fallback and model resolution', () => {
     });
   });
 
+  it('covers long-context input rates when Copilot auto has no concrete model', () => {
+    const usage = applyAiCreditsUsage({ input_tokens: 300000, output_tokens: 0 }, 'auto', PROVIDER_COPILOT);
+
+    expect(usage.aiCreditsThisResponse).toBeGreaterThanOrEqual(600);
+    expect(usage.pricingSource).toBe('dynamic_selector_fallback');
+  });
+
   it('uses conservative dynamic-selector fallback pricing for Copilot auto', () => {
     process.env.AWF_MAX_AI_CREDITS = '10';
     resetAiCreditsGuardForTests();
@@ -659,7 +666,7 @@ describe('AI credit pricing fallback and model resolution', () => {
     }, 'auto', PROVIDER_COPILOT);
 
     expect(usage).toMatchObject({
-      aiCreditsThisResponse: 3.5,
+      aiCreditsThisResponse: 5.75,
       pricingSource: 'dynamic_selector_fallback',
       pricingTier: 'conservative',
       accountingPolicy: 'dynamic_selector_fallback',
@@ -669,20 +676,20 @@ describe('AI credit pricing fallback and model resolution', () => {
     expect(isRecognizedDynamicSelector('auto', PROVIDER_COPILOT)).toBe(true);
     expect(isRecognizedDynamicSelector('auto', PROVIDER_OPENAI)).toBe(false);
     expect(getAiCreditsReflectState()).toEqual({
-      total: 3.5,
+      total: 5.75,
       max_ai_credits: 10,
       effective_max_ai_credits: 10,
-      percent_used: 35,
+      percent_used: 57.5,
       thresholds_crossed: [],
       thresholds_pending: [],
-      little_left_triggered: false,
+      little_left_triggered: true,
       by_model: {
         auto: {
-          input_credits: 1,
+          input_credits: 2,
           cached_input_credits: 0,
           cache_write_credits: 0,
-          output_credits: 2.5,
-          total: 3.5,
+          output_credits: 3.75,
+          total: 5.75,
           pricing_source: 'dynamic_selector_fallback',
           pricing_tier: 'conservative',
           accounting_policy: 'dynamic_selector_fallback',
