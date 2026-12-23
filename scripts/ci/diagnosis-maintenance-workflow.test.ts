@@ -116,7 +116,7 @@ describe('shared diagnosis-maintenance contract', () => {
     }
   });
 
-  it('bounds network review and keeps PR and issue reads behind the gateway', () => {
+  it('bounds network review and keeps PR metadata and issue reads behind the gateway', () => {
     const source = read('.github/workflows/network-doctor-updater.md');
     const lock = read('.github/workflows/network-doctor-updater.lock.yml');
     expect(source).toContain('(.firstTime[:50] + .deferred[:10])[:50]');
@@ -127,8 +127,26 @@ describe('shared diagnosis-maintenance contract', () => {
     expect(lock).toContain('"requested":"router/balanced"');
     expect(lock).toContain('"GITHUB_TOOLSETS": "issues,pull_requests"');
     expect(lock).toContain('"GITHUB_READ_ONLY": "1"');
-    expect(lock).toContain('"min-integrity": "$GITHUB_MCP_GUARD_MIN_INTEGRITY"');
+    expect(lock).toContain('DIFC_PROXY_POLICY: \'{"allow-only":{"min-integrity":"unapproved","repos":["github/gh-aw-firewall"]}}\'');
     expect(lock).toContain(`GH_AW_MCP_CLI_MOUNT_SERVERS: '["github","safeoutputs"]'`);
+  });
+
+  it('reviews integrated network changes without requesting integrity-filtered PR patches', () => {
+    const source = read('.github/workflows/network-doctor-updater.md');
+    const lock = read('.github/workflows/network-doctor-updater.lock.yml');
+    expect(yaml.load(source.split('---')[1])).toMatchObject({
+      checkout: { ref: 'refs/heads/main', 'fetch-depth': 1000, 'pull-request': false, submodules: 'false', lfs: false },
+    });
+    expect(lock).toContain('DIAGNOSIS_INTAKE_RUNTIME_MERGE_METADATA: "true"');
+    expect(lock).toContain('DIAGNOSIS_INTAKE_RUNTIME_METADATA_BATCH_LIMIT: "50"');
+    expect(lock).toContain('fetch-depth: 1000');
+    expect(source).toContain('Do not request `get_files`, `get_diff`');
+    expect(source).not.toContain('each required `get_files` page');
+    expect(source).toContain('`runtimeMergeMetadata`');
+    expect(source).toContain('`git merge-base --is-ancestor`');
+    expect(source).toContain('first parent using `git diff --no-ext-diff --no-textconv`');
+    expect(source).toContain('stop PR-content reads');
+    expect(source).toContain('`needs-evidence`');
   });
 
   it('gates runtime dispositions on PR and current default-branch source evidence', () => {

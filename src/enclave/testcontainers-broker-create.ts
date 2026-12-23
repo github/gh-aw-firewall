@@ -111,8 +111,10 @@ export async function handleContainerCreate(
     ...Object.keys(body.ExposedPorts ?? {}),
     ...Object.keys(hostConfig.PortBindings ?? {}),
   ]);
-  hardenContainer(ctx, body, netMode, requestedMem);
-  await createContainer(ctx, res, rawUrl, body, [...exposedPortKeys]);
+  const portKeys = [...exposedPortKeys];
+  const hasTcpPort = portKeys.some((key) => !key.includes('/') || key.endsWith('/tcp'));
+  const targetNetwork = hardenContainer(ctx, body, netMode, requestedMem);
+  await createContainer(ctx, res, rawUrl, body, portKeys, hasTcpPort ? targetNetwork : undefined);
 }
 
 function validateHostConfig(hostConfig: Record<string, unknown>): string | undefined {
@@ -139,7 +141,7 @@ function validateHostConfig(hostConfig: Record<string, unknown>): string | undef
   return undefined;
 }
 
-function hardenContainer(ctx: BrokerContext, body: any, netMode: string, requestedMem: number): void {
+function hardenContainer(ctx: BrokerContext, body: any, netMode: string, requestedMem: number): string {
   const hostConfig = body.HostConfig;
   body.Labels = {
     ...(body.Labels ?? {}),
@@ -150,16 +152,18 @@ function hardenContainer(ctx: BrokerContext, body: any, netMode: string, request
     ? 'none'
     : (ctx.ownedNetworks.has(netMode) ? netMode : ctx.opts.networkName);
   hostConfig.NetworkMode = effectiveNetwork;
+  const endpoints = body.NetworkingConfig?.EndpointsConfig;
   if (effectiveNetwork === 'none') {
     delete body.NetworkingConfig;
-  } else if (body.NetworkingConfig?.EndpointsConfig && typeof body.NetworkingConfig.EndpointsConfig === 'object') {
+  } else if (endpoints && typeof endpoints === 'object') {
     const cleanedEndpoints: Record<string, unknown> = {};
-    for (const [epName, epCfg] of Object.entries(body.NetworkingConfig.EndpointsConfig)) {
-      if (epName === effectiveNetwork || ctx.ownedNetworks.has(epName)) {
+    const selectedNetworkName = ctx.ownedNetworkNames.get(effectiveNetwork);
+    for (const [epName, epCfg] of Object.entries(endpoints ?? {})) {
+      if (epName === effectiveNetwork || epName === selectedNetworkName) {
         cleanedEndpoints[epName] = epCfg;
       }
     }
-    if (!cleanedEndpoints[effectiveNetwork]) {
+    if (!cleanedEndpoints[effectiveNetwork] && (!selectedNetworkName || !cleanedEndpoints[selectedNetworkName])) {
       cleanedEndpoints[effectiveNetwork] = {};
     }
     body.NetworkingConfig = { EndpointsConfig: cleanedEndpoints };
@@ -172,6 +176,7 @@ function hardenContainer(ctx: BrokerContext, body: any, netMode: string, request
   hostConfig.CapDrop = ['ALL'];
   hostConfig.CapAdd = [...SAFE_DEFAULT_CAPS];
   hostConfig.SecurityOpt = ['no-new-privileges:true'];
+  return ctx.ownedNetworkNames.get(effectiveNetwork) ?? effectiveNetwork;
 }
 
 async function createContainer(
@@ -180,10 +185,20 @@ async function createContainer(
   rawUrl: string,
   body: { Image: string; HostConfig: { Memory: number } },
   portKeys: string[],
+  targetNetwork?: string,
 ): Promise<void> {
   const up = await ctx.upstream.callUpstreamJson('POST', rawUrl, body);
   if (up.status === 201 && up.data?.Id) {
     const containerId = String(up.data.Id);
+    try {
+      if (targetNetwork && targetNetwork !== 'none') {
+        await ctx.opts.portProxy.connectToNetwork(targetNetwork);
+      }
+    } catch (err) {
+      await ctx.upstream.callUpstreamJson('DELETE', `/containers/${encodeURIComponent(containerId)}?force=1`);
+      ctx.upstream.deny(res, err instanceof Error ? err.message : 'port proxy network connection failed', 502);
+      return;
+    }
     try {
       await ctx.opts.portProxy.allocate(containerId, portKeys);
     } catch (err) {
@@ -191,7 +206,11 @@ async function createContainer(
       ctx.upstream.deny(res, err instanceof Error ? err.message : 'port allocation failed', 429);
       return;
     }
-    ctx.liveContainers.set(containerId, { memoryBytes: body.HostConfig.Memory, exposedPorts: portKeys });
+    ctx.liveContainers.set(containerId, {
+      memoryBytes: body.HostConfig.Memory,
+      exposedPorts: portKeys,
+      networkName: targetNetwork ?? ctx.opts.networkName,
+    });
     ctx.totalCreated++;
     ctx.recordReceipt('container_create', { id: containerId, image: body.Image, ports: portKeys });
   }
