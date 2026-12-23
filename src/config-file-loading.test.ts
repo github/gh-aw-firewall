@@ -52,13 +52,16 @@ describe('loadAwfFileConfig', () => {
   });
 
   it.each<[string, string, string, number]>([
-    ['JSON file', 'awf.json', JSON.stringify({ apiProxy: { maxAiCredits: '20K' } }), 20_000],
-    ['YAML file', 'awf.yaml', 'apiProxy:\n  maxAiCredits: 100m\n', 100_000_000],
+    ['JSON file', 'awf.json', JSON.stringify({ apiProxy: { maxAiCredits: '20K' }, logging: { logLevel: 'debug' } }), 20_000],
+    ['YAML file', 'awf.yaml', 'apiProxy:\n  maxAiCredits: 100m\nlogging:\n  logLevel: debug\n', 100_000_000],
   ])('normalizes suffixed maxAiCredits from %s', (_input, fileName, contents, expected) => {
     const filePath = path.join(testDir, fileName);
     fs.writeFileSync(filePath, contents);
 
-    expect(loadAwfFileConfig(filePath).apiProxy?.maxAiCredits).toBe(expected);
+    expect(loadAwfFileConfig(filePath)).toEqual({
+      apiProxy: { maxAiCredits: expected },
+      logging: { logLevel: 'debug' },
+    });
   });
 
   it.each<[string, number]>([
