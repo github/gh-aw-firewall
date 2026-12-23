@@ -74,6 +74,14 @@ describe('routing fallback policy', () => {
     expect(guards.getFirstChoiceError()).toBe(error);
   });
 
+  it('moves on after an unexpected guard error without exposing its own code', async () => {
+    const { choices, executor, guards } = harness();
+    executor.checkBeforePrimary.mockRejectedValueOnce(Object.assign(new Error('unknown'), { code: 'ENOENT' }));
+    const winner = await guards.selectFirstPassing(choices.map(choice => ({ choice, metadata: ROUTER_METADATA })));
+    expect(winner.choice).toBe(choices[1]);
+    expect(guards.getFirstChoiceError()).toMatchObject({ code: 'routing_configuration_error' });
+  });
+
   it('does not cache a rejection if cancellation or the deadline takes precedence', async () => {
     const { choices, executor, guards, assertActive } = harness();
     executor.checkBeforePrimary.mockRejectedValue(createRoutingError('retired_model', 'retired'));
