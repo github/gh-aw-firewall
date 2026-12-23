@@ -20,6 +20,6 @@ describe('ci-cd gaps assessment workflow config', () => {
     expect(lock).toContain(
       "GH_AW_INFO_MODEL: ${{ vars.GH_AW_MODEL_AGENT_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'auto' }}"
     );
-    expect(lock).toContain('GH_AW_MAX_TURNS: 4');
+    expect(lock).toContain('GH_AW_MAX_TURNS: "4"');
   });
 });

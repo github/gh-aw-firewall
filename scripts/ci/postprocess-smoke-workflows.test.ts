@@ -181,10 +181,10 @@ describe('ripgrepInstallStepRegex', () => {
   });
 
   describe('patchLocalBuildCloudHypervisorArtifacts', () => {
-    it('enables the development bypass with all five artifact digests', () => {
+    it.each(['1', '"1"'])('enables the development bypass when AWF_REFLECT_ENABLED is %s', reflectValue => {
       const input =
         '        env:\n' +
-        '          AWF_REFLECT_ENABLED: 1\n' +
+        `          AWF_REFLECT_ENABLED: ${reflectValue}\n` +
         '          sudo awf --cloud-hypervisor-supervisor "${GH_AW_CLOUD_HYPERVISOR_SUPERVISOR}" ' +
         '--cloud-hypervisor-artifact-manifest "$MANIFEST" --cloud-hypervisor-preview --build-local\n';
 

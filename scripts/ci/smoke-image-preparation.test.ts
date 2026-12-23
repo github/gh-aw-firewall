@@ -386,7 +386,8 @@ ${command}
     expect(steps[prepareIndex].run).toBe(preparation.run);
     expect(steps[prepareIndex]['timeout-minutes']).toBe(35);
     expect(steps[executeIndex]['timeout-minutes']).toBe(frontmatter['timeout-minutes'] + 2);
-    expect(steps[executeIndex].env?.GH_AW_TIMEOUT_MINUTES).toBe(frontmatter['timeout-minutes']);
+    expect(steps[executeIndex].env?.GH_AW_TIMEOUT_MINUTES)
+      .toBe(String(frontmatter['timeout-minutes']));
     expect(frontmatter['timeout-minutes']).toBe(executionTimeout);
     expect(lock.jobs.agent['timeout-minutes']).toBeGreaterThanOrEqual(35 + Number(executionTimeout));
     expect(steps[executeIndex].run).toContain(

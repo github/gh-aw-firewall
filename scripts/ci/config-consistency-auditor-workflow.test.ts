@@ -35,9 +35,9 @@ describe('Config Consistency Auditor timeout', () => {
 
     expect(frontmatter['timeout-minutes']).toBe(30);
     expect(execution?.['timeout-minutes']).toBe(32);
-    expect(execution?.env?.GH_AW_TIMEOUT_MINUTES).toBe(30);
+    expect(execution?.env?.GH_AW_TIMEOUT_MINUTES).toBe('30');
     expect(execution?.run).toContain('agentTimeout\\":30');
-    expect(errorDetection?.env?.GH_AW_ENGINE_STEP_TIMEOUT_MINUTES).toBe(30);
+    expect(errorDetection?.env?.GH_AW_ENGINE_STEP_TIMEOUT_MINUTES).toBe('30');
     expect(failureReport?.env?.GH_AW_TIMEOUT_MINUTES).toBe('30');
     expect(lock.jobs.agent['timeout-minutes']).toBeGreaterThan(30);
   });

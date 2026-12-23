@@ -89,7 +89,7 @@ describe('self-hosted runner doctor workflow config', () => {
     expect(lock).toContain('shared/self-hosted-failure-modes.md');
     expect(lock).toContain('{{#runtime-import .github/workflows/shared/self-hosted-failure-modes.md}}');
     expect(lock).toContain(
-      'github/gh-aw-actions/setup@6d77ef24e7a61c131f257a3ce1b03d7cca24e34b',
+      'github/gh-aw-actions/setup@950c2444aa14cde04ddf5550a1e082fca3ae7811',
     );
   });
 

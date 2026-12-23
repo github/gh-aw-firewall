@@ -472,8 +472,8 @@ describe('experimental Cloud Hypervisor enclave smoke workflow', () => {
         ['agent', 'safe_outputs'].includes(name) ? 20 : undefined
       );
     }
-    expect(executeAgent?.env?.GH_AW_HARNESS_STARTUP_RETRIES).toBe(0);
-    expect(executeAgent?.env?.GH_AW_HARNESS_MAX_RETRIES).toBe(0);
+    expect(executeAgent?.env?.GH_AW_HARNESS_STARTUP_RETRIES).toBe('0');
+    expect(executeAgent?.env?.GH_AW_HARNESS_MAX_RETRIES).toBe('0');
     expect(executeAgent?.run).toContain('run_awf_with_startup_retries.sh');
     expect(executeAgent?.run).toContain('copilot_harness.cjs');
     expect(source).toContain('GH_AW_HARNESS_STARTUP_RETRIES: "0"');
@@ -508,7 +508,7 @@ describe('experimental Cloud Hypervisor enclave smoke workflow', () => {
     expect(frontmatter.sandbox.agent).toMatchObject({
       version: 'v0.28.66', 'checksums-sha256': checksum,
     });
-    expect(lock).toContain('GH_AW_AWF_VERSION: v0.28.66');
+    expect(lock).toContain('GH_AW_AWF_VERSION: "v0.28.66"');
     expect(lock).toContain('https://github.com/github/gh-aw-firewall/releases/download/v0.28.66/awf-config.schema.json');
     expect(lock).toContain('Download and verify cloud-hypervisor enclave artifacts');
     expect(lock).toContain('cloud_hypervisor_setup_enclave_artifacts.sh');
@@ -665,7 +665,7 @@ describe('experimental Cloud Hypervisor enclave smoke workflow', () => {
 
   it('sets up release-matched primary and script-role artifacts', () => {
     expect(lock).toContain('cloud_hypervisor_setup_bundle.sh');
-    expect(lock).toContain('GH_AW_AWF_VERSION: v0.28.66');
+    expect(lock).toContain('GH_AW_AWF_VERSION: "v0.28.66"');
     expect(lock).toContain('cloud_hypervisor_setup_enclave_artifacts.sh');
     expect(lock).toContain(
       'GH_AW_AWF_VERSION: ${{ steps.cloud-hypervisor-bundle.outputs.release_tag }}'
@@ -677,7 +677,7 @@ describe('experimental Cloud Hypervisor enclave smoke workflow', () => {
       lock.indexOf('      - name: Download and verify cloud-hypervisor bundle'),
       lock.indexOf('      - name: Install AWF binary')
     );
-    expect(primarySetup).toContain('GH_AW_AWF_VERSION: v0.28.66');
+    expect(primarySetup).toContain('GH_AW_AWF_VERSION: "v0.28.66"');
     expect(primarySetup).toContain(
       'GH_AW_AWF_VERSION: ${{ steps.cloud-hypervisor-bundle.outputs.release_tag }}'
     );
@@ -851,8 +851,7 @@ pathlib.Path("/query/out").write_text(json.dumps(result), encoding="utf-8")`);
       '        run: sudo --preserve-env awf --config "/trusted/awf-config.json" --env-all --exclude-env MCP_GATEWAY_AGENT_ID',
       '        env:',
       '          GH_TOKEN: ${{ github.token }}',
-      '      - name: Upload debug',
-      '        name: Upload public enclave debug evidence',
+      '      - name: Upload public enclave debug evidence',
       '        with:',
       '          retention-days: 1',
     ].join('\n');
@@ -916,7 +915,7 @@ pathlib.Path("/query/out").write_text(json.dumps(result), encoding="utf-8")`);
       workflowPath,
     )).toThrow(/exactly one trusted host AWF/);
     const uploadBlock = lock.slice(
-      lock.indexOf('        name: Upload public enclave debug evidence'),
+      lock.indexOf('      - name: Upload public enclave debug evidence'),
       lock.indexOf('      - name: Validate enclave invocation and result'),
     );
     expect(() => applyGeneralWorkflowPatches(
