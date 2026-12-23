@@ -56,6 +56,8 @@ describe('auth doctor updater workflow config', () => {
     expect(source).toContain('Count partially filtered searches toward the three-read stop');
     expect(source).toContain('Do not treat a filtered search as proof of absence');
     expect(source).toContain('optional discovery alone does not block completion');
+    expect(source).toContain('Optional-only search gaps are exempt from the receipt rule above');
+    expect(source).toContain("do not create a `needs-evidence` receipt or change a candidate's disposition solely because of such a gap");
     expect(source).toContain('If required evidence is missing, including for an upstream claim, call `report-incomplete`');
     expect(source).toContain('If this required duplicate check is filtered or fails, call `report-incomplete`');
     expect(source).toContain('PR number, exact missing check and smallest safe follow-up in both `report-incomplete` and the final summary');
