@@ -494,14 +494,14 @@ describe('OpenAI Decisions HTTP conformance', () => {
     agentInput = 1_000_000;
     await post('/responses', { model: 'gpt-5.4-mini' });
     expect(proxyCore.getAiCreditsReflectState().total).toBeGreaterThan(1);
-    await expect(runClassifier()).resolves.toMatchObject({
-      statusCode: 403, terminal: { code: 'ai_credits_limit_exceeded' },
-    });
+    const blocked = await runClassifier();
+    expect(blocked.statusCode).toBe(403);
+    expect(JSON.parse(blocked.body).error.type).toBe('ai_credits_limit_exceeded');
     expect(requests.map(({ url }) => url)).toEqual(['/v1/responses', '/v1/systemone', '/v1/responses']);
   });
 
   routerTest.each([
-    'success', 'refusal', 'endpoint rejection', 'string endpoint rejection', 'oversized response', 'v3 empty decision order',
+    'success', 'refusal', 'rate limit', 'endpoint rejection', 'string endpoint rejection', 'oversized response', 'v3 empty decision order',
     'Copilot Luna', 'Copilot Luna endpoint rejection', 'native Luna refusal',
   ])('routes offline through the Go router and guarded proxy with %s', assertOfflineRouting, 15_000);
   legacyRouterTest('routes offline through the Go router and guarded proxy with v2 tables',
@@ -519,6 +519,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
     const native = outcome === 'native Luna refusal';
     const luna = native || outcome.startsWith('Copilot Luna');
     const endpointRejection = outcome === 'endpoint rejection' || outcome === 'Copilot Luna endpoint rejection';
+    const metered = eligible && outcome !== 'rate limit';
     const provider = native ? 'openai' : 'copilot';
     const canonical = native ? 'openai' : 'github-copilot';
     const wireModel = native ? 'gpt-6-luna' : luna ? 'gpt-6-luna-decisions' : 'microsoft-decision-1-1';
@@ -571,7 +572,9 @@ describe('OpenAI Decisions HTTP conformance', () => {
       }
       const body = luna ? { model: decision.model, usage: decision.usage }
         : { model: 'microsoft-decision-1.1', usage: { input_tokens: 100, output_tokens: 4 } };
-      if (endpointRejection) {
+      if (outcome === 'rate limit') {
+        res.writeHead(429, headers).end('{"message":"Too many requests"}');
+      } else if (endpointRejection) {
         res.writeHead(404, headers).end(JSON.stringify({ ...body, error: { code: 'model_not_found' } }));
       } else if (outcome === 'string endpoint rejection') {
         res.writeHead(400, headers).end(JSON.stringify({ ...body, error: 'The requested model is not supported' }));
@@ -672,7 +675,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
       const usage = fs.readFileSync(tokenLog).subarray(startByte).toString('utf8')
         .trim().split('\n').map(line => JSON.parse(line));
       expect(usage.map(({ model }) => model)).toEqual([
-        ...(eligible ? [wireModel] : []),
+        ...(metered ? [wireModel] : []),
         ...(!success ? [models[0]] : []),
       ]);
       if (luna) {
@@ -682,7 +685,7 @@ describe('OpenAI Decisions HTTP conformance', () => {
           status: endpointRejection ? 404 : 200,
         });
         expect(usage[0]).not.toHaveProperty('ai_credits_this_response');
-      } else if (eligible) expect(usage[0]).toMatchObject({
+      } else if (metered) expect(usage[0]).toMatchObject({
         model: wireModel, provider, path: decisionPath,
         purpose: 'routing_classification', input_tokens: 100, output_tokens: 4,
         ai_credits_this_response: 0, ai_credits_total: 0, ai_credits_pricing_source: 'endpoint_policy',

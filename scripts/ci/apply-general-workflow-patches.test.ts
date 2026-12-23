@@ -524,7 +524,15 @@ describe('applyGeneralWorkflowPatches published AWF maintenance workflows', () =
       'utf8',
     );
 
-    expect(lock).toContain('\\"images\\":');
+    if (workflow === 'firewall-issue-dispatcher') {
+      // Without model routing, the compiler embeds the digests in container.imageTag.
+      const imageTag = lock.match(/\\"imageTag\\":\\"([^\\"]+)/)?.[1];
+      expect(imageTag).toMatch(/,agent=sha256:[a-f0-9]{64}\b/);
+      expect(imageTag).toMatch(/,api-proxy=sha256:[a-f0-9]{64}\b/);
+      expect(imageTag).toMatch(/,squid=sha256:[a-f0-9]{64}\b/);
+    } else {
+      expect(lock).toContain('\\"images\\":');
+    }
     expect(lock).toContain('install_awf_binary.sh" v');
     expect(lock).not.toContain('--build-local');
     expect(lock).not.toContain('Install awf binary (local)');

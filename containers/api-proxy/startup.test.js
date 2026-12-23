@@ -230,7 +230,7 @@ describe('bootPrimary routing lifecycle', () => {
     }
   });
 
-  test('drains routing before servers close and completes after telemetry shutdown', async () => {
+  test('drains routing before servers close and completes before telemetry shutdown', async () => {
     const callOrder = [];
     const routing = {
       start: jest.fn().mockResolvedValue(undefined),
@@ -246,7 +246,7 @@ describe('bootPrimary routing lifecycle', () => {
     await handlers.SIGTERM();
 
     expect(callOrder.indexOf('routingShutdown')).toBeLessThan(callOrder.indexOf('shutdownConnections'));
-    expect(callOrder.indexOf('otelShutdown')).toBeLessThan(callOrder.indexOf('routingComplete'));
+    expect(callOrder.indexOf('routingComplete')).toBeLessThan(callOrder.indexOf('otelShutdown'));
     expect(processExitSpy).toHaveBeenCalledWith(0);
   });
 
