@@ -1972,13 +1972,22 @@ for automatic classification, so both are skipped under a cap. Automatic
 exactly `/v1/systemone` on first-party GitHub Copilot qualifies at
 [0 AI credits](model-catalogue-publication.md#active-canonical-fallback-pricing).
 Token usage is still recorded, and an exhausted cap still blocks requests.
-Skips do not consume attempts. A refusal, unusable answer, or recognized endpoint rejection
-uses one of the two attempts; the remaining attempt goes to the generative list,
-not another decision model. Usage reported in uncompressed JSON within the
-existing accounting limits, including on a recognized rejection, is recorded
-under the dispatched model and endpoint before fallback. Authentication,
-quota, budget, policy, and cancellation failures
-do not trigger another classifier call.
+Skips do not consume attempts. A refusal, an unusable answer, or any failed call
+to a decision model uses one of the two attempts; the remaining attempt goes to
+the generative list, not another decision model. Usage reported in uncompressed
+JSON within the existing accounting limits, including on a recognized endpoint
+rejection, is recorded under the dispatched model and endpoint before fallback.
+
+A failed classifier call never stops the run. Rate limits, server errors, failed
+connections, rejected credentials or requests, and calls that AWF blocks all move
+to the next classifier while an attempt remains. If no classifier succeeds, the
+proxy routes without a classification. For example, if Copilot answers
+`microsoft-decision-1-1` with HTTP 429, the first generative classifier runs
+next. An unusable answer from a generative classifier is not retried.
+
+Run-wide limits still apply: the proxy checks them again before it accepts the
+selected model, so a run with no AI credits or requests left stops with that
+limit's error code. Cancellation also stops routing.
 
 Each attempt has at most 30 seconds within the 90-second bootstrap (or shorter
 job deadline). The proxy leaves time for `/route` if classification runs out of

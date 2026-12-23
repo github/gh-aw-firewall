@@ -78,8 +78,6 @@ describe('routing provider executor', () => {
 
     expect(result.statusCode).toBe(200);
     expect(JSON.parse(result.body.toString('utf8'))).toEqual({ ok: true });
-    expect(result.terminal).toBeUndefined();
-    expect(result.availabilityFailure).toBeUndefined();
     expect(captured.provider).toBe('copilot');
     expect(captured.targetHost).toBe('api.githubcopilot.com');
     expect(captured.authHeaders).toEqual({ authorization: '******' });
@@ -168,10 +166,6 @@ describe('routing provider executor', () => {
 
     expect(proxyRequest).not.toHaveBeenCalled();
     expect(result.statusCode).toBe(429);
-    expect(result.terminal).toEqual({
-      code: 'rate_limit_exceeded',
-      detail: 'Classifier execution was rejected with rate_limit_exceeded',
-    });
   });
 
   it('raises blocked guards before any provider spend', () => {
@@ -216,22 +210,12 @@ describe('routing provider executor', () => {
     expect(getGuardChecks).toHaveBeenLastCalledWith('gpt-5.4', 'copilot', undefined);
   });
 
-  it('normalizes provider availability failures and terminal provider errors', async () => {
-    const cases = [
-      { status: 500, body: '{"error":{"code":"server_error"}}', expected: { availabilityFailure: true } },
-      { status: 400, body: '{"error":{"message":"the requested model is not supported"}}', expected: { availabilityFailure: true } },
-      { status: 400, body: '{"error":{"message":"This model is not accessible via the responses endpoint"}}', expected: { availabilityFailure: true } },
-      { status: 400, body: '{"error":{"code":"invalid_request"}}', expected: { terminal: { code: 'invalid_request', detail: 'Classifier execution was rejected with invalid_request' } } },
-      { status: 403, body: '{"error":{"type":"forbidden"}}', expected: { terminal: { code: 'forbidden', detail: 'Classifier execution was rejected with forbidden' } } },
-      { status: 402, body: 'not json', expected: { terminal: { code: 'provider_unavailable', detail: 'Classifier execution was rejected with provider_unavailable' } } },
-    ];
-
-    for (const { status, body, expected } of cases) {
-      const executor = createExecutor({ proxyRequest: (req, res) => respond(res, status, body) });
-      const result = await executor.execute(request);
-      expect(result.statusCode).toBe(status);
-      expect(result).toMatchObject(expected);
-    }
+  it.each([401, 429, 503])('returns a provider HTTP %i unchanged', async status => {
+    const body = '{"message":"try later"}';
+    const executor = createExecutor({ proxyRequest: (_req, res) => respond(res, status, body) });
+    const result = await executor.execute(systemOneRequest);
+    expect(result.statusCode).toBe(status);
+    expect(result.body.toString()).toBe(body);
   });
 
   it.each(['/chat/completions', '/v1/systemone'])('rejects oversized generative responses on %s', async path => {
@@ -263,27 +247,6 @@ describe('routing provider executor', () => {
     });
     expect(proxyRequest.mock.calls.map(([req]) => req.url)).toEqual(['/test-decision', '/responses']);
     expect(result).toMatchObject({ actualAttempts: 2, classification: VALID_CLASSIFICATION, degradedReason: null });
-  });
-
-  it.each([
-    [400, { code: 'unsupported_api_for_model' }, true],
-    [400, 'The requested model is not supported', true],
-    [404, { message: 'Model is not accessible via the /v1/systemone endpoint' }, true],
-    [404, { code: 'model_not_found' }, true],
-    [404, { code: 'not_found' }, false],
-    [400, { code: 'invalid_request' }, false],
-    [400, 'The request could not be processed', false],
-    [400, { code: 'insufficient_quota', message: 'The requested model is not supported' }, false],
-    [401, { message: 'The requested model is not supported' }, false],
-    [403, { type: 'model_policy_violation' }, false],
-    [403, { type: 'ai_credits_limit_exceeded' }, false],
-    [429, { type: 'rate_limit_exceeded' }, false],
-    [503, { code: 'service_unavailable' }, false],
-  ])('admits only a model or endpoint rejection to System One fallback (%s, %p)', async (status, error, mayFallback) => {
-    const executor = createExecutor({ proxyRequest: (_req, res) => respond(res, status, JSON.stringify({ error })) });
-    const result = await executor.execute(systemOneRequest);
-    if (mayFallback) expect(result).toMatchObject({ availabilityFailure: true });
-    else expect(result).toMatchObject({ terminal: { code: error.code || error.type || 'provider_unavailable' } });
   });
 
   it.each([0, 1])('buffers a successful System One response at 1 MiB + %d bytes', async extra => {
