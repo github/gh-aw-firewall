@@ -239,6 +239,29 @@ describe('buildEnclaveMcpService', () => {
       .toThrow(/enabled Docker entry/);
   });
 
+  it('uses daemon-visible paths consistently for a gVisor script broker', () => {
+    const wrapper = config({
+      dockerHostPathPrefix: '/host',
+      awfDockerHost: 'unix:///run/custom/docker.sock',
+      maxNumToolCalls: 7,
+      enclaves: normalizeEnclavesConfig([{
+        script: {}, runtime: 'gvisor',
+        repos: [{ repo: 'octo/private', sensitivity: 'internal' }],
+      }]),
+    });
+    const { service } = buildEnclaveMcpService({ config: wrapper, imageConfig: ghcr });
+    const { workDir: executorWorkDir } = resolveEnclavePaths(workDir);
+    expect(service.environment).toMatchObject({
+      AWF_ENCLAVE_HOST_WORK_DIR: `/host${executorWorkDir}`,
+      AWF_ENCLAVE_MAX_TOOL_CALLS: '7',
+    });
+    expect(service.environment).not.toHaveProperty('AWF_ENCLAVE_AGENT_HOST_WORK_DIR');
+    expect(service.volumes).toEqual(expect.arrayContaining([
+      `/host${executorWorkDir}:/srv/awf/work:rw`,
+      '/host/run/custom/docker.sock:/var/run/docker.sock:rw',
+    ]));
+  });
+
   it('keeps Docker launch authority on the host while preserving configurable images and resources', () => {
     const wrapper = config({
       dockerHostPathPrefix: '/host',
