@@ -290,7 +290,7 @@ export function configureEnclaveDiagnostics(content: string, { workflowPath }: P
       content = content.replace(pair.normal, pair.debug);
       messages.push('  Enabled public enclave debug on the effective host AWF invocation');
     }
-    const upload = /( {8}name: Upload public enclave debug evidence\n(?:(?! {6}-)[^\n]*\n)*? {10}retention-days: )[^\n]+/;
+    const upload = /( {6}- name: Upload public enclave debug evidence\n(?:(?! {6}-)[^\n]*\n)*? {10}retention-days: )[^\n]+/;
     if (!upload.test(content)) {
       throw new Error('Could not find the separate public enclave debug artifact retention');
     }
