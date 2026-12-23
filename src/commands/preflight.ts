@@ -6,14 +6,9 @@ import { applyConfigOptionsInPlaceWithCliPrecedence } from '../config-precedence
 import { validateDomainOrPattern } from '../domain-validation';
 import { loadAndMergeDomains } from '../rules';
 import { parseDomains, parseDomainsFile } from '../domain-utils';
-import { parseEnvironmentVariables, processLocalhostKeyword } from '../option-parsers';
-import { resolveCopilotApiRouting } from '../copilot-api-resolver';
-import { resolveApiTargetsToAllowedDomains } from '../api-proxy-config';
-import { trustedServiceTargets } from '../trusted-service';
-import type { WrapperConfig } from '../types';
+import { applyLocalhostKeyword } from './preflight/localhost-keyword';
+import { addApiTargetDomains } from './preflight/api-target-domains';
 import { resolveTopologyPeerHosts } from '../topology-peers';
-import { readEnvFile } from '../github-env';
-import { resolveOpenAiBaseUrlFromEnv } from '../openai-base-url-env';
 
 /**
  * Resolves the Commander option-value source for a given option name.
@@ -23,10 +18,11 @@ type OptionSourceResolver = (optionName: string) => string | undefined;
 
 /**
  * The result produced by {@link resolveAllowedDomains}.
- */interface AllowedDomainsResult {
+ */
+interface AllowedDomainsResult {
   allowedDomains: string[];
   sensitiveAllowedDomains: string[];
-  localhostResult: ReturnType<typeof processLocalhostKeyword>;
+  localhostResult: ReturnType<typeof applyLocalhostKeyword>;
   resolvedCopilotApiTarget: string | undefined;
   resolvedCopilotApiBasePath: string | undefined;
 }
@@ -124,32 +120,13 @@ function validateAllowedDomains(domains: string[]): void {
 }
 
 /**
- * Resolves the secret-backed OpenAI base URL named by `--openai-base-url-env`
- * (config path `apiProxy.targets.openai.baseUrlEnv`).
- *
- * Validation failures abort before any container starts. Error messages never
- * contain the resolved value.
- *
- * @param options - Parsed CLI/config options.
- * @returns The normalized base URL, or undefined when the feature is not configured.
- */
-function resolveSecretOpenAiBaseUrl(options: Record<string, unknown>): string | undefined {
-  const envVarName = (options.openaiBaseUrlEnv as string | undefined) ?? process.env.OPENAI_BASE_URL_ENV;
-  try {
-    return resolveOpenAiBaseUrlFromEnv(envVarName)?.url;
-  } catch (error) {
-    logger.error(error instanceof Error ? error.message : String(error));
-    process.exit(1);
-  }
-}
-
-/**
  * Resolves the final set of allowed domains by:
  * 1. Parsing `--allow-domains` and `--allow-domains-file` flags
  * 2. Merging `--ruleset-file` YAML domains
  * 3. Processing the `localhost` keyword
  * 4. Resolving Copilot / OpenAI / Anthropic / Gemini API-target domains
- * 5. Validating each domain pattern
+ * 5. Adding trusted topology peers
+ * 6. Validating each domain pattern
  *
  * Side-effects: may mutate `options.enableHostAccess` and `options.allowHostPorts`
  * when the `localhost` keyword is detected.
@@ -157,102 +134,23 @@ function resolveSecretOpenAiBaseUrl(options: Record<string, unknown>): string | 
  * Calls `process.exit(1)` on any validation failure.
  */
 export function resolveAllowedDomains(options: Record<string, unknown>): AllowedDomainsResult {
-  let allowedDomains = parseDomainOptions(options);
+  const domains = [...new Set(parseDomainOptions(options))];
 
   // Log when no domains are specified (all network access will be blocked)
-  if (allowedDomains.length === 0) {
+  if (domains.length === 0) {
     logger.debug('No allowed domains specified - all network access will be blocked');
   }
 
-  // Remove duplicates (in case domains appear in both sources)
-  allowedDomains = [...new Set(allowedDomains)];
+  const localhostResult = applyLocalhostKeyword(options, domains);
+  const allowedDomains = localhostResult.hostGatewayDetected ? localhostResult.allowedDomains : domains;
+  const apiTargets = addApiTargetDomains(options, allowedDomains);
+  addTopologyPeerDomains(options, allowedDomains);
+  validateAllowedDomains(allowedDomains);
 
-  // Handle special "localhost" keyword for Playwright testing
-  // This makes localhost testing work out of the box without requiring manual configuration
-  const localhostResult = processLocalhostKeyword(
-    allowedDomains,
-    (options.enableHostAccess as boolean) || false,
-    options.allowHostPorts as string | undefined
-  );
+  return { allowedDomains, localhostResult, ...apiTargets };
+}
 
-  if (localhostResult.hostGatewayDetected) {
-    allowedDomains = localhostResult.allowedDomains;
-
-    // Auto-enable host access
-    if (localhostResult.shouldEnableHostAccess) {
-      options.enableHostAccess = true;
-      if (localhostResult.localhostDetected) {
-        logger.warn('⚠️  Security warning: localhost keyword enables host access - agent can reach services on your machine');
-        logger.info('ℹ️  localhost keyword detected - automatically enabling host access');
-      }
-    }
-
-    // Auto-configure common dev ports if not already specified
-    if (localhostResult.defaultPorts) {
-      options.allowHostPorts = localhostResult.defaultPorts;
-      logger.info('ℹ️  localhost keyword detected - allowing common development ports (3000, 4200, 5173, 8080, etc.)');
-      logger.info('   Use --allow-host-ports to customize the port list');
-    }
-  }
-
-  const {
-    copilotApiTarget: resolvedCopilotApiTarget,
-    copilotApiBasePath: resolvedCopilotApiBasePath,
-  } = resolveCopilotApiRouting(
-    { copilotApiTarget: options.copilotApiTarget as string | undefined },
-    process.env
-  );
-
-  // Resolve OPENAI_ENDPOINT_OVERRIDE from all config sources so that values
-  // supplied via --env or --env-file reach the allowlist (not just process.env).
-  // Priority matches getConfigEnvValue: additionalEnv/--env > envFile > process.env.
-  const additionalEnv = options.additionalEnv as Record<string, string> | undefined;
-  const parsedCliEnv = Array.isArray(options.env)
-    ? parseEnvironmentVariables(options.env as string[])
-    : undefined;
-  const cliEnv = parsedCliEnv?.success ? parsedCliEnv.env : {};
-  const envFilePath = options.envFile as string | undefined;
-  const envFileValues = envFilePath ? readEnvFile(envFilePath) : {};
-  const secretOpenAiBaseUrl = resolveSecretOpenAiBaseUrl(options);
-  const openaiEndpointOverride: string | undefined = (
-    additionalEnv?.['OPENAI_ENDPOINT_OVERRIDE']
-    ?? cliEnv['OPENAI_ENDPOINT_OVERRIDE']
-    ?? envFileValues['OPENAI_ENDPOINT_OVERRIDE']
-    ?? process.env['OPENAI_ENDPOINT_OVERRIDE']
-  ) || undefined;
-
-  // Automatically add API target values to allowlist when specified.
-  // Secret-derived entries (OPENAI_ENDPOINT_OVERRIDE) go into sensitiveAllowedDomains
-  // so they are never logged or included in the audit config artifact.
-  const sensitiveAllowedDomains: string[] = [];
-  try {
-    trustedServiceTargets(options as unknown as WrapperConfig);
-  } catch (error) {
-    logger.error(error instanceof Error ? error.message : String(error));
-    process.exit(1);
-  }
-  resolveApiTargetsToAllowedDomains(
-    {
-      copilotApiTarget: resolvedCopilotApiTarget,
-      openaiBaseUrl: secretOpenAiBaseUrl,
-      openaiApiTarget: options.openaiApiTarget as string | undefined,
-      anthropicApiTarget: options.anthropicApiTarget as string | undefined,
-      geminiApiTarget: options.geminiApiTarget as string | undefined,
-      enableApiProxy: options.enableApiProxy !== false,
-    },
-    allowedDomains,
-    {
-      ...process.env,
-      FOUNDRY_API_TARGET: additionalEnv?.['FOUNDRY_API_TARGET']
-        ?? cliEnv['FOUNDRY_API_TARGET']
-        ?? envFileValues['FOUNDRY_API_TARGET']
-        ?? process.env.FOUNDRY_API_TARGET,
-    },
-    logger.debug.bind(logger),
-    sensitiveAllowedDomains,
-    openaiEndpointOverride,
-  );
-
+function addTopologyPeerDomains(options: Record<string, unknown>, allowedDomains: string[]): void {
   // In network-isolation (topology) mode, automatically add trusted topology
   // peer hostnames to the Squid allowed-domain ACL. NO_PROXY is also set for
   // these peers (in proxy-environment.ts) so that proxy-aware clients
@@ -276,10 +174,6 @@ export function resolveAllowedDomains(options: Record<string, unknown>): Allowed
       logger.debug(`Network-isolation: auto-allowing topology peer "${peer}" in Squid ACL`);
     }
   }
-
-  validateAllowedDomains(allowedDomains);
-
-  return { allowedDomains, sensitiveAllowedDomains, localhostResult, resolvedCopilotApiTarget, resolvedCopilotApiBasePath };
 }
 
 /**
