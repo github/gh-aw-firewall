@@ -410,6 +410,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | Self-hosted Cloud Hypervisor requires a local Docker Unix socket without DOCKER_CONTEXT | D17 | runner | workaround |
 | Self-hosted NVX requires a rootful Docker Engine without userns-remap and with valid security options | D17 | runner | workaround |
 | Self-hosted Cloud Hypervisor requires enabled Landlock | D17 | runner | workaround |
+| Self-hosted microVM runtimes do not support a split runner/Docker filesystem | D17 | runner | workaround |
 | Self-hosted microVM runtimes could not verify the shared runner/Docker filesystem | D17 | runner | workaround |
 | OCI runtime create failed | RT-001 | runtime | needs-evidence |
 | unknown capability reported by the container runtime at start | RT-001 | runtime | needs-evidence |
