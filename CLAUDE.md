@@ -43,7 +43,6 @@ The system is orchestrated by `src/cli.ts` and managed by `src/docker-manager.ts
 
 - **[README.md](README.md)** - Main project documentation and usage guide
 - **[docs/environment.md](docs/environment.md)** - Environment variable configuration and security best practices
-- **[LOGGING.md](LOGGING.md)** - Comprehensive logging documentation
 - **[docs/logging_quickref.md](docs/logging_quickref.md)** - Quick reference for log queries and monitoring
 - **[docs/releasing.md](docs/releasing.md)** - Release process and versioning instructions
 - **[docs/INTEGRATION-TESTS.md](docs/INTEGRATION-TESTS.md)** - Integration test coverage guide with gap analysis
