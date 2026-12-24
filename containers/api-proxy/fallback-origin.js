@@ -3,6 +3,7 @@
 const { canonicalEndpoint } = require('./upstream-request-utils');
 const { protocolForPath } = require('./cross-provider-fallback');
 const { getRequestModel } = require('./model-fallback-chain');
+const { getRecoveryAttempts } = require('./recovery-state');
 
 function buildFallbackOrigin({
   body, targetHost, upstreamPath, req, provider, requestSigner, targetScheme,
@@ -15,7 +16,7 @@ function buildFallbackOrigin({
     provider,
     protocol: protocolForPath(req?.url || upstreamPath),
     sourceBody: req.awfFallbackSourceBody || wireApiSourceBody || body,
-    model: req.awfRecoveryAttempts?.[0]?.model || getRequestModel(body, upstreamPath)?.model || null,
+    model: getRecoveryAttempts(req)?.[0]?.model || getRequestModel(body, upstreamPath)?.model || null,
     endpoint: canonicalEndpoint(req?.url || upstreamPath),
     body,
     upstreamPath,

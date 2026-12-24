@@ -16,8 +16,7 @@ const { assessRequestCompatibility } = require('./protocol-compatibility/assessm
 const { getRequestReasoning } = require('./model-reasoning');
 const { isRecoveryCompatible, nativeModel, protocolForUrl } = require('./model-recovery-compatibility');
 const { orderTierModels } = require('./routing-fallback-order');
-
-const MAX_AUTOMATIC_RECOVERIES = 3;
+const { resolveAttempts, recordSubstitution } = require('./recovery-state');
 
 function isAutomaticRecoveryEnabled(provider, req) {
   return MODEL_FALLBACK.enabled &&
@@ -194,7 +193,8 @@ function recoverRequestModel(body, provider, req, requestId, logRequest) {
     throw error;
   }
   parsed.model = selected;
-  req.awfRecoveryAttempts = [{ provider, model: fromModel }, { provider, model: parsed.model }];
+  const attempted = resolveAttempts(req, null, provider, fromModel);
+  recordSubstitution(req, fallbackSource, attempted, { provider, model: selected });
   recordModelRecovery({
     req, provider, requestedModel: req.awfRequestedModelSelector || fromModel,
     fromModel, toModel: parsed.model, reason: state.reason, requestId, logRequest,
@@ -203,7 +203,6 @@ function recoverRequestModel(body, provider, req, requestId, logRequest) {
 }
 
 module.exports = {
-  MAX_AUTOMATIC_RECOVERIES,
   isAutomaticRecoveryEnabled,
   getFallbackSource,
   recoveryRecords,
