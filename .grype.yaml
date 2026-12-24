@@ -206,6 +206,55 @@ ignore:
       version: "3.14.7"
       type: binary
 
+  # ── CPython 3.15.3 enclave-script scan findings ─────────────────────────────
+  #
+  # The Python CNA marks these six findings fixed in 3.15.3, but Grype v0.116.0
+  # still reports them. CVE-2026-147483 and CVE-2026-19552 need Python 3.15.4;
+  # that official Alpine image tag is not published yet. Their affected paths
+  # require network access, which enclave-script does not have. Keep every
+  # exception scoped to the exact binary version and remove them when Grype's
+  # metadata is corrected or the patched image is available.
+  - vulnerability: CVE-2026-107784
+    package:
+      name: python
+      version: "3.15.3"
+      type: binary
+  - vulnerability: CVE-2026-147483
+    package:
+      name: python
+      version: "3.15.3"
+      type: binary
+  - vulnerability: CVE-2026-115559
+    package:
+      name: python
+      version: "3.15.3"
+      type: binary
+  - vulnerability: CVE-2026-116566
+    package:
+      name: python
+      version: "3.15.3"
+      type: binary
+  - vulnerability: CVE-2026-16052
+    package:
+      name: python
+      version: "3.15.3"
+      type: binary
+  - vulnerability: CVE-2026-103995
+    package:
+      name: python
+      version: "3.15.3"
+      type: binary
+  - vulnerability: CVE-2026-115791
+    package:
+      name: python
+      version: "3.15.3"
+      type: binary
+  - vulnerability: CVE-2026-19552
+    package:
+      name: python
+      version: "3.15.3"
+      type: binary
+
   # CVE-2026-119586 affects the SQLite CLI's `.recover` output, not sqlite-libs.
   # The enclave-script image uses sqlite-libs only for Python's optional sqlite3
   # module and asserts that the sqlite3 CLI is absent. Revisit if that CLI is added.
@@ -669,6 +718,39 @@ ignore:
     package:
       name: sqlite-libs
       version: "3.53.4-r0"
+      type: apk
+
+  # ── SQLite 3.55.0-r0 from Alpine Edge in enclave-script ────────────────────
+  #
+  # The enclave-script image installs Edge sqlite-libs (3.55.0-r0), affected
+  # through SQLite 3.55.0; no fixed Alpine package was available for this scan.
+  # A script can use Python's sqlite3 module, but it runs single-use, read-only,
+  # under seccomp and without network. Keep these exceptions scoped to this exact
+  # package version and remove them when Alpine publishes a fixed package.
+  - vulnerability: CVE-2026-154739
+    package:
+      name: sqlite-libs
+      version: "3.55.0-r0"
+      type: apk
+  - vulnerability: CVE-2026-154740
+    package:
+      name: sqlite-libs
+      version: "3.55.0-r0"
+      type: apk
+  - vulnerability: CVE-2026-154741
+    package:
+      name: sqlite-libs
+      version: "3.55.0-r0"
+      type: apk
+  - vulnerability: CVE-2026-154742
+    package:
+      name: sqlite-libs
+      version: "3.55.0-r0"
+      type: apk
+  - vulnerability: CVE-2026-152923
+    package:
+      name: sqlite-libs
+      version: "3.55.0-r0"
       type: apk
 
   # ── stdlib@go1.24.6 embedded in gosu binary ──────────────────────────────────
