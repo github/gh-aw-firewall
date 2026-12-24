@@ -2,10 +2,11 @@
   "$schema": "../../schema.json",
   "id": "RT-014",
   "boundary": "runtime",
-  "title": "Cloud Hypervisor server enclave startup failure crashes AWF with an unhandled vsock stream error",
+  "title": "Cloud Hypervisor server or browser VM startup failure crashes AWF with an unhandled vsock stream error",
   "symptoms": [
     "Node prints 'Unhandled error event' with 'Error: Server vsock transport failed' right after 'Starting HTTP server enclave...'",
-    "AWF exits abruptly during Cloud Hypervisor server enclave startup and the original startup or healthcheck error is not reported"
+    "AWF exits abruptly during Cloud Hypervisor server enclave startup and the original startup or healthcheck error is not reported",
+    "Browser VM startup cleanup failed"
   ],
   "conditions": [
     "enclaves[].server.runtime is cloud-hypervisor and the server VM fails to start or fails its initial healthcheck",
@@ -31,7 +32,7 @@
     "readOnly": true,
     "secretSafe": true
   },
-  "action": "Use source containing the connectServerVsock error listener in src/enclave/server-vsock.ts and the guarded cleanup in src/enclave/server-cloud-hypervisor.ts (shared by the server and browser VMs). After upgrading, diagnose the first startup or healthcheck error that is now reported, using the Cloud Hypervisor preview configuration, matching server-capable guest artifacts and the host requirements in docs/cloud-hypervisor-foundation.md. Do not skip the shutdown step, add network access to the server enclave, or relax its isolation to avoid the failure. If the crash persists on fixed source, collect the redacted stack frames and the startup log before asserting a cause.",
+  "action": "Use source containing the connectServerVsock error listener in src/enclave/server-vsock.ts and the guarded cleanup in src/enclave/server-cloud-hypervisor.ts (shared by the server and browser VMs). After upgrading, diagnose the first startup or healthcheck error that is now reported, using the Cloud Hypervisor preview configuration, guest artifacts matching the VM being started (awf.server=1 for the server VM, awf.browser=1 for the browser VM) and the host requirements in docs/cloud-hypervisor-foundation.md. Do not skip the shutdown step, add network access to the server enclave, or relax its isolation to avoid the failure. If the crash persists on fixed source, collect the redacted stack frames and the startup log before asserting a cause.",
   "references": [
     {
       "kind": "issue",
