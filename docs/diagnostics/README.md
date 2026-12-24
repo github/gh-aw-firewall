@@ -322,7 +322,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | RT-011 | runtime | Chromium Crashpad fails when the agent config home is read-only | fixed | [`findings/runtime/RT-011.json`](./findings/runtime/RT-011.json) |
 | RT-012 | runtime | Claude apiKeyHelper exits 127 in chroot when the config keeps a host-only helper path | needs-evidence | [`findings/runtime/RT-012.json`](./findings/runtime/RT-012.json) |
 | RT-013 | runtime | Self-hosted Cloud Hypervisor run stops at host preflight instead of falling back to Docker | needs-evidence | [`findings/runtime/RT-013.json`](./findings/runtime/RT-013.json) |
-| RT-014 | runtime | Cloud Hypervisor server enclave startup failure crashes AWF with an unhandled vsock stream error | fixed | [`findings/runtime/RT-014.json`](./findings/runtime/RT-014.json) |
+| RT-014 | runtime | Cloud Hypervisor server or browser VM startup failure crashes AWF with an unhandled vsock stream error | fixed | [`findings/runtime/RT-014.json`](./findings/runtime/RT-014.json) |
 | RT-015 | runtime | Enclave backend differs from the primary sandbox backend; a default HTTP server enclave rejects a Docker primary | workaround | [`findings/runtime/RT-015.json`](./findings/runtime/RT-015.json) |
 | RT-016 | runtime | Agent HOME bind becomes read-only when a protected executable directory is missing | fixed | [`findings/runtime/RT-016.json`](./findings/runtime/RT-016.json) |
 | RT-017 | runtime | Agent entrypoint exits before the command when the sandbox /tmp is not writable | fixed | [`findings/runtime/RT-017.json`](./findings/runtime/RT-017.json) |
@@ -467,6 +467,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | /dev/net/tun must be a character device | RT-013 | runtime | needs-evidence |
 | Node prints 'Unhandled error event' with 'Error: Server vsock transport failed' right after 'Starting HTTP server enclave...' | RT-014 | runtime | fixed |
 | AWF exits abruptly during Cloud Hypervisor server enclave startup and the original startup or healthcheck error is not reported | RT-014 | runtime | fixed |
+| Browser VM startup cleanup failed | RT-014 | runtime | fixed |
 | Enclave server backend "cloud-hypervisor" differs from primary backend "docker"; one sandbox backend is required per run; no runtime fallback | RT-015 | runtime | workaround |
 | Enclave <kind> backend "<runtime>" differs from primary backend "<backend>"; one sandbox backend is required per run; no runtime fallback | RT-015 | runtime | workaround |
 | Cloud Hypervisor primary-agent execution with enclaves is reserved until the real end-to-end isolation acceptance completes; no runtime fallback is permitted | RT-015 | runtime | workaround |
