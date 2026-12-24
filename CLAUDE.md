@@ -299,7 +299,7 @@ The firewall implements comprehensive logging at two levels:
 
 ### Squid Log Format
 
-Custom format defined in `src/squid-config.ts:40`:
+Custom format defined in `src/squid/log-sections.ts`:
 ```
 logformat firewall_detailed %ts.%03tu %>a:%>p %{Host}>h %<a:%<p %rv %rm %>Hs %Ss:%Sh %ru "%{User-Agent}>h"
 ```
