@@ -9,21 +9,7 @@ import {
   isEnclaveAgentGithubToolsEnabled,
   resolveEnclaveAgentApiPort,
 } from '../types/enclave-options';
-import {
-  ENCLAVE_SERVER_AUDIT_DIR,
-  ENCLAVE_SERVER_CAPABILITY_PATH,
-  ENCLAVE_SERVER_DELEGATION_CHANNEL_DIR,
-  ENCLAVE_SERVER_GITHUB_AGENT_ID_PATH,
-  ENCLAVE_SERVER_CONTROL_DIR,
-  ENCLAVE_SERVER_DOCKER_SOCKET_PATH,
-  ENCLAVE_SERVER_HOST_EXECUTOR_DIR,
-  ENCLAVE_SERVER_SEED_MAP_PATH,
-  ENCLAVE_SERVER_SEEDS_DIR,
-  ENCLAVE_SERVER_CAPABILITY_DIR,
-  ENCLAVE_SERVER_WORK_DIR,
-  readEnclaveRunId,
-  resolveEnclavePaths,
-} from '../enclave/paths';
+import { resolveEnclavePaths } from '../enclave/paths';
 import {
   ENCLAVE_AGENT_API_PROXY_IP,
   ENCLAVE_AGENT_NETWORK,
@@ -31,8 +17,8 @@ import {
   ENCLAVE_MCP_CONTROL_NETWORK,
 } from '../enclave/network';
 import { resolvePrimaryRuntimeBackend } from '../enclave/runtime-preflight';
-import { resolveDockerSocketPath } from './agent-volumes/docker-socket';
-import { applyHostPathPrefixToVolumes } from './host-path-prefix';
+import { buildEnclaveMcpEnvironment } from './enclave-mcp-environment';
+import { buildEnclaveMcpVolumes, toDaemonVisiblePath } from './enclave-mcp-volumes';
 import { buildContainerSecurityHardening } from './service-security';
 import type { ImageBuildConfig, NetworkConfig } from './squid-service';
 import { buildRuntimeImageRef } from '../image-tag';
@@ -115,11 +101,6 @@ function resolveServerImage(imageConfig: ImageBuildConfig): Record<string, unkno
       args: { AWF_SOURCE_REVISION: process.env.GITHUB_SHA ?? 'unavailable' },
     },
   };
-}
-
-function toDaemonVisiblePath(hostPath: string, prefix: string | undefined): string {
-  const [translated] = applyHostPathPrefixToVolumes([`${hostPath}:${hostPath}`], prefix);
-  return translated.split(':')[0];
 }
 
 export { resolveEnclaveAgentApiPort } from '../types/enclave-options';
@@ -208,35 +189,13 @@ export function deriveDockerEnclaveRunnerConfig(
 
 export function buildEnclaveMcpService(params: EnclaveMcpServiceParams): EnclaveMcpBuildResult {
   const { config, imageConfig } = params;
-  const enclaves = config.enclaves;
-  const script = enclaves?.executors.script;
-  const agent = enclaves?.executors.agent;
   const modelBudgetSecret = getOrCreateEnclaveModelBudgetSecret(config);
-  const enabledEnclaves = validateEnclaveMcpExecutors(config);
-
+  const enclaves = validateEnclaveMcpExecutors(config);
+  const { script, agent } = enclaves.executors;
+  const topology = resolveEnclaveMcpExecutorTopology(script, agent);
   const paths = resolveEnclavePaths(config.workDir);
-  const dockerSocketPath = resolveDockerSocketPath(config);
-  const primaryBackend = resolvePrimaryRuntimeBackend(config.containerRuntime);
-  // A dynamic-only entry stages no repository seed at all: no clone, no seed
-  // catalog, no `/awf/seed` mount, and no staging credential anywhere in the
-  // topology.
-  const staticSeedsPresent = enabledEnclaves.privateRepos.length > 0;
-  const dynamic = agent?.enabled ? agent.dynamic : undefined;
-  const { localExecutor, hostExecutor } = resolveEnclaveMcpExecutorTopology(script, agent);
-
-  const environment: Record<string, string> = {
-    AWF_ENCLAVE_PRIMARY_BACKEND: primaryBackend,
-    AWF_ENCLAVE_HOST_WORK_DIR: toDaemonVisiblePath(paths.workDir, config.dockerHostPathPrefix),
-    AWF_ENCLAVE_CAPABILITY_PATH: ENCLAVE_SERVER_CAPABILITY_PATH,
-    AWF_ENCLAVE_LISTEN_HOST: '0.0.0.0',
-    AWF_ENCLAVE_SCRIPT_ENABLED: String(script?.enabled === true),
-    AWF_ENCLAVE_AGENT_ENABLED: String(agent?.enabled === true),
-    AWF_ENCLAVE_SEED_MAP_ENABLED: String(staticSeedsPresent),
-    AWF_ENCLAVE_RUN_ID: readEnclaveRunId(paths) ?? '',
-    ...(config.maxNumToolCalls !== undefined && {
-      AWF_ENCLAVE_MAX_TOOL_CALLS: String(config.maxNumToolCalls),
-    }),
-  };
+  const hostWorkDir = toDaemonVisiblePath(paths.workDir, config.dockerHostPathPrefix);
+  const environment: Record<string, string> = {};
   const dependsOn: Record<string, Record<string, string>> = {};
   const result: EnclaveMcpBuildResult = { service: {} };
 
@@ -251,8 +210,8 @@ export function buildEnclaveMcpService(params: EnclaveMcpServiceParams): Enclave
       imageConfig,
       networkConfig: params.networkConfig,
       apiProxyLogsPath: paths.apiProxyLogsDir,
-      hostWorkDir: toDaemonVisiblePath(paths.workDir, config.dockerHostPathPrefix),
-      hostSeedsDir: staticSeedsPresent
+      hostWorkDir,
+      hostSeedsDir: enclaves.privateRepos.length > 0
         ? toDaemonVisiblePath(paths.seedsDir, config.dockerHostPathPrefix) : undefined,
       modelBudgetSecret,
       environment,
@@ -261,53 +220,22 @@ export function buildEnclaveMcpService(params: EnclaveMcpServiceParams): Enclave
     });
   }
 
-  const serverVolumes = [
-    ...(localExecutor ? [`${paths.workDir}:${ENCLAVE_SERVER_WORK_DIR}:rw`] : []),
-    localExecutor
-      ? `${paths.runDir}:${ENCLAVE_SERVER_CAPABILITY_DIR}:ro`
-      : `${paths.capabilityPath}:${ENCLAVE_SERVER_CAPABILITY_PATH}:ro`,
-    `${paths.controlDir}:${ENCLAVE_SERVER_CONTROL_DIR}:rw`,
-    `${paths.auditDir}:${ENCLAVE_SERVER_AUDIT_DIR}:rw`,
-  ];
-  if (enabledEnclaves.server?.enabled) {
-    environment.AWF_ENCLAVE_SERVER_SOCKET = '/run/awf-server/http.sock';
-    environment.AWF_ENCLAVE_SERVER_RUNTIME = enabledEnclaves.server.runtime;
-    if (enabledEnclaves.server.browser?.enabled) {
-      environment.AWF_ENCLAVE_BROWSER_SOCKET = '/run/awf-server/browser.sock';
-    }
-    serverVolumes.push(`${paths.hostExecutorDir}:/run/awf-server:ro`);
-  }
-  if (hostExecutor) {
-    serverVolumes.push(
-      `${paths.hostExecutorDir}:${ENCLAVE_SERVER_HOST_EXECUTOR_DIR}:ro`,
-    );
-  }
-  if (!script?.enabled || script.runtime !== 'gvisor') delete environment.AWF_ENCLAVE_HOST_WORK_DIR;
-  if (!agent?.enabled || agent.runtime !== 'gvisor') {
-    delete environment.AWF_ENCLAVE_AGENT_HOST_WORK_DIR;
-    delete environment.AWF_ENCLAVE_AGENT_HOST_SEEDS_DIR;
-    delete environment.AWF_ENCLAVE_AGENT_DYNAMIC_CHANNEL_DIR;
-    delete environment.AWF_ENCLAVE_AGENT_GITHUB_AGENT_ID_PATH;
-  }
-  if (localExecutor) {
-    serverVolumes.push(`${dockerSocketPath}:${ENCLAVE_SERVER_DOCKER_SOCKET_PATH}:rw`);
-  }
-  if (staticSeedsPresent) {
-    serverVolumes.push(`${paths.seedMapPath}:${ENCLAVE_SERVER_SEED_MAP_PATH}:ro`);
-    if (localExecutor) serverVolumes.push(`${paths.seedsDir}:${ENCLAVE_SERVER_SEEDS_DIR}:ro`);
-  }
-  if (dynamic !== undefined && agent?.runtime === 'gvisor') {
-    serverVolumes.push(
-      `${paths.delegationChannelDir}:${ENCLAVE_SERVER_DELEGATION_CHANNEL_DIR}:rw`,
-    );
-  }
-  if (isEnclaveAgentGithubToolsEnabled(agent) && agent?.runtime === 'gvisor') {
-    serverVolumes.push(
-      `${paths.githubAgentIdPath}:${ENCLAVE_SERVER_GITHUB_AGENT_ID_PATH}:ro`,
-    );
-  }
+  result.service = buildServerService(
+    imageConfig,
+    buildEnclaveMcpEnvironment(config, enclaves, paths, hostWorkDir, environment),
+    buildEnclaveMcpVolumes(config, enclaves, paths, topology),
+    dependsOn,
+  );
+  return result;
+}
 
-  result.service = {
+function buildServerService(
+  imageConfig: ImageBuildConfig,
+  environment: Record<string, string>,
+  volumes: string[],
+  dependsOn: Record<string, Record<string, string>>,
+): Record<string, unknown> {
+  return {
     container_name: ENCLAVE_MCP_SERVER_CONTAINER_NAME,
     ...resolveServerImage(imageConfig),
     networks: {
@@ -315,7 +243,7 @@ export function buildEnclaveMcpService(params: EnclaveMcpServiceParams): Enclave
         aliases: [ENCLAVE_MCP_CONTROL_ALIAS],
       },
     },
-    volumes: applyHostPathPrefixToVolumes(serverVolumes, config.dockerHostPathPrefix),
+    volumes,
     environment,
     depends_on: dependsOn,
     healthcheck: {
@@ -330,7 +258,6 @@ export function buildEnclaveMcpService(params: EnclaveMcpServiceParams): Enclave
     restart: 'no',
     stop_grace_period: '5s',
   };
-  return result;
 }
 
 export const enclaveMcpServiceTestHelpers = {
