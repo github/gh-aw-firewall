@@ -295,7 +295,7 @@ The firewall implements comprehensive logging at two levels:
 
 - `src/squid-config.ts` - Generates Squid config with custom `firewall_detailed` logformat
 - `containers/agent/setup-iptables.sh` - Configures iptables LOG rules for rejected traffic
-- `src/squid-config-features.test.ts` - Tests for logging configuration
+- `src/squid-config-logging.test.ts` - Tests for logging configuration
 
 ### Squid Log Format
 
