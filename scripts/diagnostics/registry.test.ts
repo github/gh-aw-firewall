@@ -100,6 +100,9 @@ describe('diagnosis registry', () => {
     ['AWF trust policy: missing CA input', 'arc-dind', 'A30'],
     ['Host TMPDIR is not forwarded by --env-all', 'arc-dind', 'A31'],
     ['EACCES writing Copilot session state', 'arc-dind', 'A31'],
+    ['FATAL: xcalloc: Unable to allocate 1073741816 blocks', 'arc-dind', 'A33'],
+    ['Found fresh instance PID file (/var/run/squid/squid.pid)', 'arc-dind', 'A33'],
+    ['Cannot safely protect host executables through stacked mounts: /usr/lib/wsl/drivers', 'self-hosted', 'B41'],
     ['401 from api.github.com release or attestation lookups', 'ghe-com', 'C11'],
     ['Release provenance lookup failed: HTTP 401 on tenant.ghe.com', 'ghe-com', 'C11'],
     ['Release provenance lookup failed: HTTP 401 on tenant.ghe.com', 'arc-dind', 'C11'],
@@ -147,7 +150,7 @@ describe('diagnosis registry', () => {
       expect(note).toContain('SSL_CERT_DIR');
       expect(note).not.toContain('/tmp/awf-lib/system-ca-certificates.crt');
     }
-    for (const id of ['A30', 'A31', 'A32', 'C11', 'D17']) {
+    for (const id of ['A30', 'A31', 'A32', 'A33', 'B41', 'C11', 'D17']) {
       const row = catalog.split('\n').find((line) => line.startsWith(`| ${id} |`))!;
       expect(row).toBeDefined();
       expect(row.match(/(?<!\\)\|/g)).toHaveLength(7);

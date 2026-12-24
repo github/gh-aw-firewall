@@ -1,0 +1,42 @@
+{
+  "$schema": "../../schema.json",
+  "id": "A33",
+  "boundary": "runner",
+  "title": "Squid runs out of memory at startup on DinD with a very high open-files limit",
+  "symptoms": [
+    "FATAL: xcalloc: Unable to allocate",
+    "Found fresh instance PID file (/var/run/squid/squid.pid)",
+    "container awf-squid is unhealthy"
+  ],
+  "conditions": [
+    "On ARC/DinD the Docker daemon gives containers an unusually high RLIMIT_NOFILE (reported 1073741816).",
+    "The same squid.conf works with bounded limits of 1048576 or 65536."
+  ],
+  "affects": {
+    "runner": "arc-dind",
+    "runtime": "docker",
+    "provider": "any",
+    "authMode": "any"
+  },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "fixed",
+  "rootCause": "Squid sizes its descriptor table from the soft nofile limit. A limit near one billion leads to an allocation of hundreds of GiB. On restart, Squid runs as PID 1 again and mistakes the stale squid.pid for a running instance.",
+  "probe": {
+    "command": "docker logs --tail 50 awf-squid 2>&1 | grep -Fo -e 'FATAL: xcalloc: Unable to allocate' -e 'Found fresh instance PID file' -e 'Squid is already running with PID 1'",
+    "expect": "On a retained awf-squid container, look for the xcalloc failure with the high limit, optionally followed by PID errors. An unhealthy container or PID error alone is inconclusive.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Upgrade to a build containing github/gh-aw-firewall#13765 (merged on main 2026-12-23; release not verified). AWF sets both nofile limits to 65536 only for squid-proxy and removes the stale PID file before startup. Until then, ask the runner administrator to lower the Docker daemon default, for example dockerd --default-ulimit nofile=1048576:1048576.",
+  "references": [
+    { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/13755" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/13765" },
+    { "kind": "doc", "ref": "docs/arc-dind.md" },
+    { "kind": "code", "ref": "src/services/squid-service.ts" },
+    { "kind": "code", "ref": "src/services/squid-entrypoint.ts" },
+    { "kind": "test", "ref": "src/services/squid-service.test.ts" },
+    { "kind": "test", "ref": "src/services/squid-entrypoint.test.ts" }
+  ],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-31"
+}
