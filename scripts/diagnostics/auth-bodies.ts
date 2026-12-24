@@ -73,10 +73,14 @@ export async function prefetchAuthBodies(review: AuthReview, receipts: Receipt[]
   return { blocked, rows };
 }
 
+export function writeAuthBodies(file: string, result: Awaited<ReturnType<typeof prefetchAuthBodies>>): void {
+  fs.writeFileSync(file, JSON.stringify(result), { flag: 'wx', mode: 0o600 });
+}
+
 if (require.main === module) {
   const dir = '/tmp/gh-aw/agent';
   const receiptsPath = '/tmp/gh-aw/cache-memory/diagnosis/receipts.json';
   const receipts = fs.existsSync(receiptsPath) ? readReceipts(receiptsPath) : [];
   prefetchAuthBodies(JSON.parse(fs.readFileSync(`${dir}/auth-review.json`, 'utf8')), receipts)
-    .then(result => fs.writeFileSync(`${dir}/auth-bodies.json`, JSON.stringify(result)));
+    .then(result => writeAuthBodies(`${dir}/auth-bodies.json`, result));
 }

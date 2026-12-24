@@ -1,4 +1,7 @@
-import { prefetchAuthBodies } from './auth-bodies';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { prefetchAuthBodies, writeAuthBodies } from './auth-bodies';
 
 const repository = 'github/gh-aw-firewall';
 const proxy = 'https://localhost:18443/api/v3';
@@ -86,5 +89,25 @@ describe('Auth Doctor body prefetch', () => {
     const request = jest.spyOn(global, 'fetch');
     await expect(prefetchAuthBodies(review)).rejects.toThrow('DIFC proxy');
     expect(request).not.toHaveBeenCalled();
+  });
+
+  it('creates private evidence exclusively without following an existing symlink', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auth-bodies-test-'));
+    try {
+      const file = path.join(dir, 'auth-bodies.json');
+      const target = path.join(dir, 'target');
+      const result = { blocked: 0, rows: [] };
+      writeAuthBodies(file, result);
+      expect(fs.readFileSync(file, 'utf8')).toBe(JSON.stringify(result));
+      expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+      expect(() => writeAuthBodies(file, result)).toThrow();
+      fs.unlinkSync(file);
+      fs.writeFileSync(target, 'unchanged');
+      fs.symlinkSync(target, file);
+      expect(() => writeAuthBodies(file, result)).toThrow();
+      expect(fs.readFileSync(target, 'utf8')).toBe('unchanged');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
