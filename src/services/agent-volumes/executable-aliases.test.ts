@@ -32,11 +32,24 @@ describe('host executable filesystem aliases', () => {
     expect(executableAliases([directory], ['/installed/awf'], mounts)).toEqual([`${directory}/cache`]);
   });
 
-  it('fails closed when stacked mounts make filesystem identity ambiguous', () => {
+  it('protects aliases of duplicate WSL2 driver mounts beneath /usr/lib', () => {
+    const mounts = parseSocketMountInfo([
+      '64 0 8:1 / / rw - ext4 /dev/root rw',
+      '60 64 0:36 / /usr/lib/wsl/drivers ro,nosuid,nodev,noatime - 9p drivers ro',
+      '10099 60 0:36 / /usr/lib/wsl/drivers ro,nosuid,nodev,noatime - 9p drivers ro',
+      `10100 64 0:36 / ${directory}/alias rw - 9p drivers ro`,
+    ].join('\n'));
+    expect(executableAliases([directory], ['/usr/lib'], mounts)).toEqual([`${directory}/alias`]);
+  });
+
+  it.each([
+    ['8:2', '/installed'],
+    ['8:1', '/cache'],
+  ])('fails closed when stacked mount %s:%s changes filesystem identity', (device, root) => {
     const mounts = parseSocketMountInfo([
       '1 0 8:1 / / rw - ext4 /dev/root rw',
       `2 1 8:1 /installed ${directory} rw - ext4 /dev/root rw`,
-      `3 1 8:2 /cache ${directory} rw - ext4 /dev/other rw`,
+      `3 2 ${device} ${root} ${directory} rw - ext4 /dev/root rw`,
     ].join('\n'));
     expect(() => executableAliases([directory], ['/installed/awf'], mounts))
       .toThrow('Cannot safely protect host executables through stacked mounts');
