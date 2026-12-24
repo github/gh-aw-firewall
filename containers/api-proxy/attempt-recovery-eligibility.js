@@ -1,7 +1,8 @@
 'use strict';
 
 const { isModelEligible } = require('./model-eligibility');
-const { getRequestModel, toAttempt } = require('./model-fallback-chain');
+const { getRequestModel } = require('./model-fallback-chain');
+const { resolveAttempts } = require('./recovery-state');
 const { getFallbackSource, recoveryRecords } = require('./model-recovery');
 
 function createRecoveryPermission(req, isFallbackModelPermitted) {
@@ -24,9 +25,7 @@ function getAttemptRecoveryEligibility({
   const current = getRequestModel(body, upstreamPath);
   if (!current) return null;
 
-  const attempted = Array.isArray(attemptedModels) && attemptedModels.length > 0
-    ? attemptedModels.map(a => toAttempt(a, provider))
-    : req.awfRecoveryAttempts || [{ provider, model: current.model }];
+  const attempted = resolveAttempts(req, attemptedModels, provider, current.model);
   return { fallbackSource, chain, current, attempted };
 }
 

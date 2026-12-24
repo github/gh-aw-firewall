@@ -1,6 +1,7 @@
 'use strict';
 
 const https = require('https');
+const { getRecoveryAttempts, automaticRecoveryCount } = require('./recovery-state');
 const {
   makeReq, makeRes, makeProxyReq, makeProxyRes, getStructuredLogs, flushPromises,
 } = require('./test-helpers/server-mock-factories');
@@ -639,6 +640,20 @@ test('bounds automatic attempts and reports exhaustion without repeating models'
   expect(JSON.parse(res.end.mock.calls[0][0]).error.code).toBe('model_fallback_exhausted');
 });
 
+test('counts a retired model replacement against the same automatic retry limit', async () => {
+  catalog.replaceRuntimeModels('copilot', ['gpt-5.3-codex', 'next-1', 'next-2', 'next-3'].map(id => record(id)));
+  const onModelFallback = jest.fn();
+  const { res } = await start(undefined, 'copilot', '/v1/chat/completions', {
+    req: { awfRouting: { onModelFallback } },
+  });
+  for (let index = 0; index < 3; index++) await reject(index);
+  const models = requests.map((_, index) => JSON.parse(sent(index)).model);
+  expect(models).toEqual(['gpt-5.3-codex', 'next-1', 'next-2']);
+  expect(onModelFallback.mock.calls.map(([event]) => event.requested_model))
+    .toEqual(['gpt-5-codex', 'gpt-5-codex', 'gpt-5-codex']);
+  expect(JSON.parse(res.end.mock.calls[0][0]).error.code).toBe('model_fallback_exhausted');
+});
+
 test('fails clearly when an upstream rejection has no compatible replacement', async () => {
   catalog.replaceRuntimeModels('copilot', [record('primary'), record('next', { supportedReasoningEfforts: ['low'] })]);
   const { res } = await start({ model: 'primary', messages: [], reasoning_effort: 'high' });
@@ -932,7 +947,7 @@ test.each(['unverified', 'incompatible'])('pre-dispatch recovery skips a shared 
     originProvider: 'copilot', originModel: 'gpt-5-codex', endpoint: '/chat/completions',
     eligibilityRevision: req.awfEligibility.revision, catalogueRevision: req.awfCatalogue?.revision,
   });
-  expect(req.awfRecoveryAttempts).toEqual([
+  expect(getRecoveryAttempts(req)).toEqual([
     { provider: 'copilot', model: 'gpt-5-codex' }, { provider: 'copilot', model: 'compatible' },
   ]);
   expect(JSON.stringify(observe.mock.calls)).not.toContain('PRIVATE_PROMPT');
@@ -953,7 +968,7 @@ test('pre-dispatch recovery exhausts future efforts without sending inference or
   ]);
   expect(res.writeHead).toHaveBeenCalledWith(400, expect.any(Object));
   expect(JSON.parse(res.end.mock.calls[0][0]).error.code).toBe('model_recovery_exhausted');
-  expect(req.awfRecoveryAttempts).toBeUndefined();
+  expect(getRecoveryAttempts(req)).toBeUndefined();
   expect(req.awfModelFallback).toBeUndefined();
 });
 
@@ -999,10 +1014,12 @@ test('pre-dispatch explicit fallback and later retry retain the same original na
   load({ AWF_FALLBACK_MODELS: 'first-fallback,other' });
   catalog.replaceRuntimeModels('copilot', [record('gpt-5.3-codex'), record('first-fallback'), record('other')]);
   const observe = jest.fn();
-  await start({ model: 'copilot/gpt-5-codex', messages: [] }, 'copilot', '/chat/completions', {
+  const { req } = await start({ model: 'copilot/gpt-5-codex', messages: [] }, 'copilot', '/chat/completions', {
     req: { awfObserveModelDecision: observe },
   });
   await reject(0, 503, 'overloaded');
+  expect(automaticRecoveryCount(req)).toBe(0);
+  expect(getRecoveryAttempts(req).map(a => a.model)).toEqual(['gpt-5-codex', 'first-fallback', 'other']);
   expect(requests).toHaveLength(2);
   expect(observe.mock.calls.map(([r]) => [r.model, r.originModel])).toEqual([
     ['first-fallback', 'gpt-5-codex'], ['other', 'gpt-5-codex'],

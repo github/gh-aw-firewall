@@ -7,6 +7,7 @@ jest.mock('./model-recovery', () => ({
 }));
 
 const { isModelEligible } = require('./model-eligibility');
+const { recordSubstitution } = require('./recovery-state');
 const { getFallbackSource, recoveryRecords } = require('./model-recovery');
 const { createRecoveryPermission, getAttemptRecoveryEligibility } = require('./attempt-recovery-eligibility');
 
@@ -104,11 +105,13 @@ test('explicit attempted models take precedence over request recovery history', 
   const history = [{ provider: 'copilot', model: 'original' }];
   const { context, getFallbackModels } = setup({
     attemptedModels: ['first', { provider: 'anthropic', model: 'second' }],
-    req: { url: '/v1/chat/completions', awfRecoveryAttempts: history },
+    req: { url: '/v1/chat/completions' },
   });
+  const replacement = { provider: 'copilot', model: 'replacement' };
+  recordSubstitution(context.req, 'automatic', history, replacement);
   expect(getAttemptRecoveryEligibility(context, { getFallbackModels }).attempted).toEqual([
     { provider: 'openai', model: 'first' }, { provider: 'anthropic', model: 'second' },
   ]);
   context.attemptedModels = [];
-  expect(getAttemptRecoveryEligibility(context, { getFallbackModels }).attempted).toBe(history);
+  expect(getAttemptRecoveryEligibility(context, { getFallbackModels }).attempted).toEqual([...history, replacement]);
 });

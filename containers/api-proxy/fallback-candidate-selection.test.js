@@ -7,7 +7,17 @@ jest.mock('./model-recovery', () => ({
 
 const { getRouteRejection, selectFallbackCandidate, buildFallbackCandidates } = require('./fallback-candidate-selection');
 const { attemptKey } = require('./model-fallback-chain');
-const { MAX_AUTOMATIC_RECOVERIES, getAutomaticRecoveryCandidates } = require('./model-recovery');
+const { getAutomaticRecoveryCandidates } = require('./model-recovery');
+const { MAX_AUTOMATIC_RECOVERIES, resolveAttempts, recordSubstitution } = require('./recovery-state');
+
+function afterRecoveries(count) {
+  const req = { url: '/v1/responses' };
+  for (let i = 0; i < count; i++) {
+    const attempted = resolveAttempts(req, null, 'copilot', 'first');
+    recordSubstitution(req, 'automatic', attempted, { provider: 'copilot', model: `next-${i}` });
+  }
+  return req;
+}
 
 function selection(overrides = {}) {
   return {
@@ -110,8 +120,8 @@ test.each(['model_not_supported', 'model_endpoint_incompatible'])(
 test.each([
   ['none', 'model_not_supported', {}],
   ['automatic', 'upstream_5xx', {}],
-  ['automatic', 'model_not_supported', { awfAutomaticRecoveryCount: MAX_AUTOMATIC_RECOVERIES }],
-  ['automatic', 'model_endpoint_incompatible', { awfAutomaticRecoveryCount: MAX_AUTOMATIC_RECOVERIES + 1 }],
+  ['automatic', 'model_not_supported', afterRecoveries(MAX_AUTOMATIC_RECOVERIES)],
+  ['automatic', 'model_endpoint_incompatible', afterRecoveries(MAX_AUTOMATIC_RECOVERIES + 1)],
 ])('does not expand recovery outside its source, reason or attempt budget: %s, %s, %j',
   (fallbackSource, reason, req) => {
     expect(buildFallbackCandidates({
@@ -126,8 +136,8 @@ test('requires a fallback source rather than inferring it from a configured chai
     .toThrow('Invalid retry fallback source');
 });
 
-test('recovery attempts without an explicit count still allow expansion below the limit', () => {
-  const req = { url: '/v1/responses', awfRecoveryAttempts: [{ provider: 'openai', model: 'first' }] };
+test('automatic recovery still allows expansion just below the limit', () => {
+  const req = afterRecoveries(MAX_AUTOMATIC_RECOVERIES - 1);
   expect(buildFallbackCandidates({
     ...selection(), fallbackSource: 'automatic', chain: [], reason: 'model_not_supported', req,
   })).toEqual(['copilot/auto-next', 'copilot/auto-last']);

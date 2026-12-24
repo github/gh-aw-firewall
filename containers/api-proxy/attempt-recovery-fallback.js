@@ -6,6 +6,7 @@ const { sanitizeForLog } = require('./logging');
 const { createProtocolTranslation } = require('./upstream-protocol-translation');
 const { createFallbackDispatch } = require('./fallback-dispatch');
 const { giveUp } = require('./fallback-exhaustion');
+const { getRecoveryAttempts, recordSubstitution } = require('./recovery-state');
 
 function createFallbackDecisionTracking({ origin, requestId, exclude }, {
   assessCandidate, observeDecision, logRequest,
@@ -40,10 +41,7 @@ function recordFallback(candidate, {
 }, { metrics, logRequest }) {
   const requested = attempted[0];
   const attempt = attempted.length;
-  if (fallbackSource === 'automatic') {
-    req.awfAutomaticRecoveryCount = (req.awfAutomaticRecoveryCount ||
-      (req.awfRecoveryAttempts ? 1 : 0)) + 1;
-  }
+  recordSubstitution(req, fallbackSource, attempted, candidate);
   req.awfModelFallback = {
     requested_model: sanitizeForLog(req.awfRequestedModelSelector || requested.model),
     requested_provider: requested.provider,
@@ -107,7 +105,7 @@ function createModelFallback(context, dependencies, state) {
     const { recordExhaustion, logSkip } = createFallbackDecisionTracking(
       { origin, requestId, exclude }, dependencies, state,
     );
-    const nextAttempts = (candidate) => [...attempted, { provider: candidate.provider, model: candidate.model }];
+    const nextAttempts = () => getRecoveryAttempts(req);
     const nextOrigin = { ...origin, failures };
     // Same-provider retries must read the live, budget-rewritten body and
     // headers, while origin retains the pre-budget request above.

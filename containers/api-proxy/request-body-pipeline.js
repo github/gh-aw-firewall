@@ -15,6 +15,7 @@ const { endpointForPath, translateCopilotWireApi } = require('./wire-api-compat'
 const { stripRedundantModelPrefixInBody } = require('./model-body-rewriter');
 const { parseBodyAsObject } = require('./body-utils');
 const { recoverRequestModel } = require('./model-recovery');
+const { getRecoveryAttempts } = require('./recovery-state');
 
 /**
  * True when the request targets an OpenAI Chat Completions route
@@ -127,7 +128,7 @@ function preserveFallbackSource(context) {
 function translateWireApi(context) {
   const { body, provider, req } = context;
   if (provider === 'copilot' && req.method === 'POST' && endpointForPath(req.url) &&
-      !req.awfRecoveryAttempts) {
+      !getRecoveryAttempts(req)) {
     context.wireApiSourceBody = Buffer.from(body);
     // When a locally unavailable primary is handing off to an explicit fallback
     // chain, skip primary-specific wire translation and let fallback translate
