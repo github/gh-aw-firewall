@@ -46,6 +46,9 @@ const { probeStartupEnvironment } = require('../../containers/enclave/mcp-server
 const { createProtectedAuditLog } = require('../../containers/bounded-execution/protected-audit');
 const { createRuntimeTelemetry } = require('../../containers/enclave/script-executor/runtime-telemetry');
 const { createStartupPlan, getExecutorBackend } = require('../../containers/enclave/mcp-server/startup-plan');
+const { createStartupReporter } = require('../../containers/enclave/mcp-server/startup-diagnostics');
+const { initializeRunState, initializeExecutorState } = require('../../containers/enclave/mcp-server/startup-state');
+const { configureExecutors } = require('../../containers/enclave/mcp-server/startup-executors');
 const { main } = require('../../containers/enclave/mcp-server/server');
 const { createServer } = require('http');
 /* eslint-enable @typescript-eslint/no-require-imports */
@@ -134,6 +137,32 @@ describe('enclave MCP startup', () => {
   afterEach(() => {
     process.env = originalEnv;
     jest.restoreAllMocks();
+  });
+
+  it('reports a seed-map failure when a catalog-free run lacks an identity', async () => {
+    const reporter = createStartupReporter();
+    await expect(initializeRunState(reporter, {
+      ...serverConfig, seedMapEnabled: false, runId: undefined,
+    })).rejects.toThrow('Run identity is unavailable');
+    expect(config.loadSeedMap).not.toHaveBeenCalled();
+    expect(records[records.length - 1]).toMatchObject({
+      stage: 'seed-map', status: 'failed', reasonId: 'seed-catalog-invalid',
+    });
+  });
+
+  it('returns both executor limits and shares admission state without binding a listener', async () => {
+    const reporter = createStartupReporter();
+    const run = await initializeRunState(reporter, serverConfig);
+    const state = await initializeExecutorState(reporter, serverConfig, run.seeds);
+    const selected = await configureExecutors(reporter, serverConfig, createStartupPlan(), run, state);
+    expect(selected).toMatchObject({
+      executors: ['script', 'agent'], executorBackend: 'gvisor', maxScriptBytes: 1234, maxPromptBytes: 5678,
+    });
+    for (const [params] of createExecutorHandler.mock.calls) {
+      expect(params.ledger).toBe(state.ledger);
+      expect(params.lane).toBe(state.lane);
+    }
+    expect(createServer).not.toHaveBeenCalled();
   });
 
   it.each([

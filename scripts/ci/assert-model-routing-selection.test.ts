@@ -284,6 +284,7 @@ describe('assert-model-routing-selection', () => {
         'containers/api-proxy/proxy-request-dispatch.js',
         'containers/api-proxy/proxy-request-telemetry.js',
         'containers/api-proxy/proxy-request-transform-error.js',
+        'containers/api-proxy/recovery-state.js',
         'containers/api-proxy/upstream-dispatch-preflight.js',
         'containers/api-proxy/upstream-local-fallback-error.js',
         'containers/api-proxy/startup.js',

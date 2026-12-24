@@ -7,8 +7,8 @@ const {
 const {
   getRequestModel,
   rewriteRequestModel,
-  toAttempt,
 } = require('./model-fallback-chain');
+const { resolveAttempts } = require('./recovery-state');
 const { carryForwardCodexCompatibility } = require('./codex-compat');
 const { assessRequestCompatibility } = require('./protocol-compatibility/assessment');
 const { getRequestReasoning } = require('./model-reasoning');
@@ -104,9 +104,7 @@ function createFallbackRetryHandlers(retryContext) {
       wireApiSourceBody: wireFallback?.wireApiSourceBody || wireApiSourceBody,
       wireApiEndpointRetryAttempted,
       attemptedModels: [
-        ...(Array.isArray(attemptedModels) && attemptedModels.length > 0
-          ? attemptedModels.map(a => toAttempt(a, provider))
-          : [{ provider, model: currentModel }]),
+        ...resolveAttempts(req, attemptedModels, provider, currentModel),
         { provider, model: nextModel },
       ],
       fallbackOrigin: origin,

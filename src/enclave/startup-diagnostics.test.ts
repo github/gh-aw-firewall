@@ -59,7 +59,7 @@ describe('bounded enclave startup evidence', () => {
       .toMatchObject({ stage: 'unknown', code: 'unknown', errorType: 'unknown', frames: [] });
   });
 
-  it.each(['startup-plan.js', 'startup-executors.js'])('preserves bounded frames from %s through host collection', (name) => {
+  it.each(['startup-plan.js', 'startup-state.js', 'startup-executors.js'])('preserves bounded frames from %s through host collection', (name) => {
     const module = `mcp-server/${name}`;
     const error = new Error(sensitive);
     error.stack = `Error: ${sensitive}\n    at startup (/opt/awf/enclave/${module}:22:3)\n`

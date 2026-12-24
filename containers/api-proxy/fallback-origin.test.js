@@ -1,6 +1,7 @@
 'use strict';
 
 const { buildFallbackOrigin } = require('./fallback-origin');
+const { recordSubstitution } = require('./recovery-state');
 
 function input(overrides = {}) {
   return {
@@ -61,13 +62,13 @@ test.each([
 });
 
 test.each([
-  [[{ model: 'recovered' }], 'recovered'],
+  [[{ provider: 'openai', model: 'recovered' }], 'recovered'],
   [null, 'current'],
 ])('model precedence preserves the first requested model: %j', (attempts, expected) => {
   const failures = [{ provider: 'openai', model: 'failed', reason: 'upstream_5xx' }];
-  const origin = buildFallbackOrigin(input({
-    req: { awfRecoveryAttempts: attempts, awfModelFallback: { failures } },
-  }));
+  const req = { awfModelFallback: { failures } };
+  if (attempts) recordSubstitution(req, 'automatic', attempts, { provider: 'openai', model: 'current' });
+  const origin = buildFallbackOrigin(input({ req }));
   expect(origin.model).toBe(expected);
   expect(origin.failures).toBe(failures);
 });

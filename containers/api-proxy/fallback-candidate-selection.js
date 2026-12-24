@@ -2,7 +2,8 @@
 
 const { selectNextFallbackCandidate } = require('./model-fallback-chain');
 const { getCrossProviderRejection } = require('./cross-provider-fallback');
-const { MAX_AUTOMATIC_RECOVERIES, getAutomaticRecoveryCandidates } = require('./model-recovery');
+const { getAutomaticRecoveryCandidates } = require('./model-recovery');
+const { MAX_AUTOMATIC_RECOVERIES, automaticRecoveryCount } = require('./recovery-state');
 
 function getRouteRejection(candidate, { provider, origin, getProviderAdapter }) {
   if (candidate.provider === provider || candidate.provider === origin.provider) return null;
@@ -32,7 +33,7 @@ function buildFallbackCandidates({
   if (fallbackSource === 'none') return [];
   if (fallbackSource !== 'automatic') throw new TypeError('Invalid retry fallback source');
   return ['model_not_supported', 'model_endpoint_incompatible'].includes(reason) &&
-    (req.awfAutomaticRecoveryCount || (req.awfRecoveryAttempts ? 1 : 0)) < MAX_AUTOMATIC_RECOVERIES
+    automaticRecoveryCount(req) < MAX_AUTOMATIC_RECOVERIES
     ? getAutomaticRecoveryCandidates({
       model: attempted[0].model, provider, fallbackSource,
       body: origin.sourceBody, url: req.url, req, isPermitted,

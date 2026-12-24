@@ -2,6 +2,7 @@
 
 const { createFallbackRetryHandlers, rebuildCopilotWireApiFallback } = require('./upstream-fallback');
 const { selectModelEndpointFallback } = require('./upstream-fallback-selection');
+const { recordSubstitution } = require('./recovery-state');
 
 const compatible = { compatibility: { status: 'compatible' } };
 const incompatible = { compatibility: { status: 'incompatible' } };
@@ -47,6 +48,22 @@ test('model retry fails closed, skips incompatible candidates, and dispatches th
     requested_model: 'first', model: 'Next', provider: 'openai', from_model: 'first',
     reason: 'model_endpoint_incompatible',
   });
+});
+
+test('model retry carries pre-dispatch recovery history when attempted models are empty', () => {
+  const ctx = context();
+  ctx.body = Buffer.from(JSON.stringify({ model: 'replacement', messages: [] }));
+  ctx.req.awfModelCandidates = ['replacement', 'Next'];
+  recordSubstitution(ctx.req, 'automatic', [{ provider: 'openai', model: 'original' }], {
+    provider: 'openai', model: 'replacement',
+  });
+
+  expect(createFallbackRetryHandlers(ctx).onModelEndpointBlockedRetry()).toBe(true);
+  expect(ctx.sendUpstreamRequest.mock.calls[0][1].attemptedModels).toEqual([
+    { provider: 'openai', model: 'original' },
+    { provider: 'openai', model: 'replacement' },
+    { provider: 'openai', model: 'Next' },
+  ]);
 });
 
 test('permission exhaustion observes a redacted decision and never dispatches', () => {
