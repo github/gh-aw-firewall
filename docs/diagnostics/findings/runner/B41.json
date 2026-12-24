@@ -1,0 +1,38 @@
+{
+  "$schema": "../../schema.json",
+  "id": "B41",
+  "boundary": "runner",
+  "title": "WSL2 startup rejects duplicate identical host mounts under /usr/lib/wsl/drivers",
+  "symptoms": [
+    "Cannot safely protect host executables through stacked mounts: /usr/lib/wsl/drivers",
+    "Cannot safely protect host executables through stacked mounts"
+  ],
+  "conditions": [
+    "Reported on self-hosted WSL2 with Docker Desktop integration (AWF v0.29.21 and v0.30.2).",
+    "Docker Desktop reattachment or a driver refresh can duplicate the read-only 9p drivers mount without changing its device, root or mountpoint."
+  ],
+  "affects": {
+    "runner": "self-hosted",
+    "runtime": "docker",
+    "provider": "any",
+    "authMode": "any"
+  },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "fixed",
+  "rootCause": "The host-executable preflight rejected every mountpoint with multiple mountinfo entries. AWF now accepts identical duplicates but still rejects a different device or root, or ambiguous child mounts.",
+  "probe": {
+    "command": "awk '$5 == \"/usr/lib/wsl/drivers\" || index($5, \"/usr/lib/wsl/drivers/\") == 1 {print $3, $4, $5, $6}' /proc/self/mountinfo",
+    "expect": "On the host, look for two read-only entries with matching device, root and mountpoint and no child mounts. A different device or root or ambiguous child mounts indicate an unsafe stack, not this false positive.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Upgrade to a build containing github/gh-aw-firewall#13789 (merged on main 2026-12-24; release not verified). Only after confirming exactly two identical read-only mounts with no child mounts, a host administrator can run sudo umount /usr/lib/wsl/drivers once to leave the lower mount in place. Docker Desktop may recreate the duplicate. Never unmount a differing or ambiguous stack as a workaround.",
+  "references": [
+    { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/13776" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/13789" },
+    { "kind": "code", "ref": "src/services/agent-volumes/executable-aliases.ts" },
+    { "kind": "test", "ref": "src/services/agent-volumes/executable-aliases.test.ts" }
+  ],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-31"
+}
