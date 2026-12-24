@@ -1334,4 +1334,4 @@ Count blocked attempts by domain:
 docker exec awf-squid grep "TCP_DENIED" /var/log/squid/access.log | awk '{print $3}' | sort | uniq -c | sort -rn
 ```
 
-**For detailed logging documentation, see [LOGGING.md](../LOGGING.md)**
+**For logging commands and queries, see [the logging quick reference](logging_quickref.md).**

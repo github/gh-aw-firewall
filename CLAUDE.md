@@ -43,7 +43,6 @@ The system is orchestrated by `src/cli.ts` and managed by `src/docker-manager.ts
 
 - **[README.md](README.md)** - Main project documentation and usage guide
 - **[docs/environment.md](docs/environment.md)** - Environment variable configuration and security best practices
-- **[LOGGING.md](LOGGING.md)** - Comprehensive logging documentation
 - **[docs/logging_quickref.md](docs/logging_quickref.md)** - Quick reference for log queries and monitoring
 - **[docs/releasing.md](docs/releasing.md)** - Release process and versioning instructions
 - **[docs/INTEGRATION-TESTS.md](docs/INTEGRATION-TESTS.md)** - Integration test coverage guide with gap analysis
@@ -133,7 +132,7 @@ The codebase follows a modular architecture with clear separation of concerns:
    - Fixed network topology: `172.30.0.0/24` subnet, Squid at `172.30.0.10`, Agent at `172.30.0.20`
    - Squid container uses healthcheck; Agent waits for Squid to be healthy before starting
 
-4. **Type Definitions** (`src/types.ts`)
+4. **Type Definitions** (`src/types/`)
    - `WrapperConfig`: Main configuration interface
    - `SquidConfig`, `DockerComposeConfig`: Typed configuration objects
 
@@ -248,7 +247,7 @@ The `/dev/null` path used for credential-hiding overlays is also preserved as-is
 
 ### Implementation files
 
-- `src/services/agent-volumes.ts`: `normalizeDockerHostPathPrefix()`, `translateBindMountHostPath()` — prefix normalization and per-mount translation with kernel VFS passthrough
+- `src/services/host-path-prefix.ts`: `normalizeDockerHostPathPrefix()`, `translateBindMountHostPath()` — prefix normalization and per-mount translation with kernel VFS passthrough
 - `src/option-parsers.ts`: `resolveDockerHostPathPrefix()` — resolves the effective prefix from CLI args
 - `containers/agent/entrypoint.sh`: procfs mount with `hidepid=2` for credential isolation
 
@@ -281,7 +280,6 @@ Use `--keep-containers` to preserve containers and files after execution for deb
 ## Testing Notes
 
 - Tests use Jest (`npm test`)
-- Currently no test files exist (tsconfig excludes `**/*.test.ts`)
 - Integration testing: Run commands with `--log-level debug` and `--keep-containers` to inspect generated configs and container logs
 
 ## Logging Implementation
@@ -297,11 +295,11 @@ The firewall implements comprehensive logging at two levels:
 
 - `src/squid-config.ts` - Generates Squid config with custom `firewall_detailed` logformat
 - `containers/agent/setup-iptables.sh` - Configures iptables LOG rules for rejected traffic
-- `src/squid-config-features.test.ts` - Tests for logging configuration
+- `src/squid-config-logging.test.ts` - Tests for logging configuration
 
 ### Squid Log Format
 
-Custom format defined in `src/squid-config.ts:40`:
+Custom format defined in `src/squid/log-sections.ts`:
 ```
 logformat firewall_detailed %ts.%03tu %>a:%>p %{Host}>h %<a:%<p %rv %rm %>Hs %Ss:%Sh %ru "%{User-Agent}>h"
 ```
@@ -331,7 +329,7 @@ Both use `--log-uid` flag to capture process UID.
 
 Run tests:
 ```bash
-npm test -- squid-config-features.test.ts
+npm test -- squid-config-logging.test.ts
 ```
 
 Manual testing:

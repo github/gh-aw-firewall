@@ -391,7 +391,7 @@ After `gh-aw compile` generates `.lock.yml` workflow files, this script transfor
 | Remove `depth: 1` shallow clone | Full checkout needed |
 | Replace `--image-tag X --skip-pull` with `--build-local` | Use locally-built container images |
 
-Processes workflow files (5 smoke, 1 build-test, 13 agentic, 3 secret-digger) across the suite. Ensures CI tests use the current source code rather than stale published images.
+Processes all discovered `.lock.yml` workflow files across the suite. Eligible workflows receive local AWF builds; workflows selected by `usesPublishedAwfRelease()` preserve published AWF installation.
 
 ---
 
