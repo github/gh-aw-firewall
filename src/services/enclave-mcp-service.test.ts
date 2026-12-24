@@ -11,7 +11,9 @@ import {
 import { generateDockerCompose } from '../compose-generator';
 import { resolveEnclavePaths } from '../enclave/paths';
 import { buildEnclaveMcpgUpstreamContract } from '../enclave/gateway-contract';
+import { typedDynamicEnclavePolicyFixture } from '../enclave/dynamic-policy.test-utils';
 import type { EnclaveRepository, RawEnclaveEntry } from '../types/enclave-options';
+import { withEnv } from './service-test-setup.test-utils';
 
 const workDir = fs.mkdtempSync(path.join(__dirname, 'awf-enclave-mcp-service-test-'));
 
@@ -260,6 +262,85 @@ describe('buildEnclaveMcpService', () => {
       `/host${executorWorkDir}:/srv/awf/work:rw`,
       '/host/run/custom/docker.sock:/var/run/docker.sock:rw',
     ]));
+  });
+
+  it('mounts the gVisor dynamic agent channel without static seeds', () => {
+    const wrapper = config({
+      dockerHostPathPrefix: '/host',
+      awfDockerHost: 'unix:///run/custom/docker.sock',
+      enableApiProxy: true,
+      enclaves: normalizeEnclavesConfig([{
+        agent: { model: 'trusted-model' }, runtime: 'gvisor',
+        dynamic: typedDynamicEnclavePolicyFixture() as never,
+      }]),
+    });
+    const service = withEnv({
+      AWF_ENCLAVE_MCP_GATEWAY_CONTAINER: 'compiler-mcpg',
+      AWF_ENCLAVE_MCP_GATEWAY_ENDPOINT: 'http://127.0.0.1:8080',
+      AWF_ENCLAVE_MCP_GATEWAY_IDENTITY: 'primary-agent',
+    }, () => buildEnclaveMcpService({
+      config: wrapper, imageConfig: ghcr,
+      networkConfig: {
+        subnet: '172.30.0.0/24', squidIp: '172.30.0.10', agentIp: '172.30.0.20', proxyIp: '172.30.0.30',
+      },
+    }).service);
+    const paths = resolveEnclavePaths(workDir);
+    const volumes = service.volumes as string[];
+    expect(service.environment).toMatchObject({
+      AWF_ENCLAVE_AGENT_HOST_WORK_DIR: `/host${paths.workDir}`,
+      AWF_ENCLAVE_AGENT_DYNAMIC_CHANNEL_DIR: '/run/awf-enclave-delegation',
+      AWF_ENCLAVE_SEED_MAP_ENABLED: 'false',
+    });
+    expect(service.environment).not.toHaveProperty('AWF_ENCLAVE_AGENT_HOST_SEEDS_DIR');
+    expect(service.environment).not.toHaveProperty('AWF_ENCLAVE_AGENT_GITHUB_AGENT_ID_PATH');
+    expect(volumes).toEqual(expect.arrayContaining([
+      `/host${paths.workDir}:/srv/awf/work:rw`,
+      `/host${paths.delegationChannelDir}:/run/awf-enclave-delegation:rw`,
+      '/host/run/custom/docker.sock:/var/run/docker.sock:rw',
+    ]));
+    expect(volumes.some((volume) => volume.includes('/srv/awf/seeds'))).toBe(false);
+    expect(volumes.some((volume) => volume.includes('/srv/awf/seed-map.json'))).toBe(false);
+    expect(volumes.some((volume) => volume.startsWith(`/host${paths.githubAgentIdPath}:`))).toBe(false);
+  });
+
+  it('mounts the gVisor GitHub identity and static seeds with matching paths', () => {
+    const wrapper = config({
+      dockerHostPathPrefix: '/host',
+      awfDockerHost: 'unix:///run/custom/docker.sock',
+      enableApiProxy: true,
+      enclaves: normalizeEnclavesConfig([{
+        agent: { model: 'trusted-model', github: { cli: 'issues-read-v1' } }, runtime: 'gvisor',
+        repos: [{ repo: 'octo/private', sensitivity: 'internal' }],
+      }]),
+    });
+    const service = withEnv({
+      AWF_ENCLAVE_MCP_GATEWAY_CONTAINER: 'compiler-mcpg',
+      AWF_ENCLAVE_MCP_GATEWAY_ENDPOINT: 'http://127.0.0.1:8080',
+      AWF_ENCLAVE_MCP_GATEWAY_IDENTITY: 'primary-agent',
+      AWF_ENCLAVE_GITHUB_MCP_AGENT_ID: 'enclave-agent',
+    }, () => buildEnclaveMcpService({
+      config: wrapper, imageConfig: ghcr,
+      networkConfig: {
+        subnet: '172.30.0.0/24', squidIp: '172.30.0.10', agentIp: '172.30.0.20', proxyIp: '172.30.0.30',
+      },
+    }).service);
+    const paths = resolveEnclavePaths(workDir);
+    const volumes = service.volumes as string[];
+    expect(service.environment).toMatchObject({
+      AWF_ENCLAVE_AGENT_HOST_WORK_DIR: `/host${paths.workDir}`,
+      AWF_ENCLAVE_AGENT_HOST_SEEDS_DIR: `/host${paths.seedsDir}`,
+      AWF_ENCLAVE_AGENT_GITHUB_AGENT_ID_PATH: '/run/awf-enclave-mcp/github-agent-id',
+      AWF_ENCLAVE_SEED_MAP_ENABLED: 'true',
+    });
+    expect(service.environment).not.toHaveProperty('AWF_ENCLAVE_AGENT_DYNAMIC_CHANNEL_DIR');
+    expect(volumes).toEqual(expect.arrayContaining([
+      `/host${paths.workDir}:/srv/awf/work:rw`,
+      `/host${paths.seedsDir}:/srv/awf/seeds:ro`,
+      `/host${paths.seedMapPath}:/srv/awf/seed-map.json:ro`,
+      `/host${paths.githubAgentIdPath}:/run/awf-enclave-mcp/github-agent-id:ro`,
+      '/host/run/custom/docker.sock:/var/run/docker.sock:rw',
+    ]));
+    expect(volumes.some((volume) => volume.startsWith(`/host${paths.delegationChannelDir}:`))).toBe(false);
   });
 
   it('keeps Docker launch authority on the host while preserving configurable images and resources', () => {
