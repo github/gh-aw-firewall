@@ -155,7 +155,7 @@ Key detail: Containers are built locally (`docker build`), so source changes to 
 
 These are gh-aw agentic workflows compiled from `.md` source files into `.lock.yml` GitHub Actions workflows. They run **actual AI agents** (Claude, Copilot, Codex, Gemini) inside the AWF sandbox.
 
-**Post-processing**: All `.lock.yml` files are post-processed by `scripts/ci/postprocess-smoke-workflows.ts` which replaces GHCR image references with local builds (`--build-local`), removes sparse-checkout, and installs AWF from source.
+**Post-processing**: `scripts/ci/postprocess-smoke-workflows.ts` processes all discovered `.lock.yml` files. Eligible workflows receive local AWF install steps, sparse-checkout removal, and local-image argument replacements; workflows selected by `usesPublishedAwfRelease()` preserve published AWF installation.
 
 ### 8. `smoke-claude.lock.yml` — Smoke Claude
 
