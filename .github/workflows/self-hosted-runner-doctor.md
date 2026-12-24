@@ -145,6 +145,10 @@ Expect a non-zero UID. Verify `bin` and any existing `home` under `$RUNNER_TEMP/
 
 For self-hosted Cloud Hypervisor or NVX preflight failures (D17), follow the checklist in `docs/cloud-hypervisor-runner-guide.md`. Check KVM/TUN, local rootful Docker, shared storage and writable cgroup v2, then Landlock for Cloud Hypervisor or seccomp `kill_process` for NVX. Do not suggest Docker fallback. Use direct AWF invocation for Cloud Hypervisor because gh-aw's generated setup rejects self-hosted runners.
 
+For Squid startup failures on DinD (A33), check the retained container log for the allocation failure and confirm the high `nofile` limit. A stale PID alone is insufficient.
+
+For WSL2 stacked mounts (B41), compare device, root and mountpoint in `/proc/self/mountinfo`. Do not suggest unmounting if identities differ or child mounts make visibility ambiguous.
+
 ### 3. Match symptom → failure mode
 
 Use the imported knowledge base to map the observed error strings and environment facts to the most likely failure mode ID. Cite the matched ID and linked issue numbers in your output.
@@ -154,6 +158,8 @@ Prefer the narrowest match. Examples:
 - `runner.actions.* must ...` or `runner.actions.arcDindChroot requires ...` → A32
 - `Self-hosted ... requires ...` during Cloud Hypervisor or NVX host preflight → D17
 - `Invalid domain ::1: ports are not supported` → B40
+- `FATAL: xcalloc: Unable to allocate` → A33
+- `Cannot safely protect host executables through stacked mounts` → B41 only for verified identical duplicates without child mounts
 - split filesystem / missing bind-mounted files → A1 or A3
 - `capsh` / musl / `node: command not found` in DinD chroot → A4, A8
 - `mkdirat ... : read-only file system` during chroot agent startup → A12

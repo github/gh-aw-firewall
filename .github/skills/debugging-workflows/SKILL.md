@@ -359,7 +359,7 @@ Tool 'xyz' not found
 - [Architecture](../../../docs/architecture.md) - System architecture details
 - [Troubleshooting](../../../docs/troubleshooting.md) - Common issues and solutions
 - [GitHub Actions Integration](../../../docs/github_actions.md) - CI/CD setup
-- [Logging Documentation](../../../LOGGING.md) - Comprehensive logging guide
+- [Logging Quick Reference](../../../docs/logging_quickref.md) - Logging commands and queries
 - [Debug Firewall Skill](../debug-firewall/SKILL.md) - Firewall-specific debugging
 
 ## Start here for diagnosis

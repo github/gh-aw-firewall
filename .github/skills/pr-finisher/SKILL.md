@@ -138,7 +138,7 @@ If workflow lock files need regeneration (e.g., after a `gh-aw` version bump or 
 
 ```bash
 gh aw compile
-npx ts-node scripts/ci/postprocess-smoke-workflows.ts
+npx tsx scripts/ci/postprocess-smoke-workflows.ts
 ```
 
 Then re-run `npm test` to verify.

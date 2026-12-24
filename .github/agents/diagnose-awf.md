@@ -98,6 +98,9 @@ Reuse these instead of duplicating their commands:
 | runner.actions.runtimeDirectory must not overlap the writable /tmp/gh-aw handoff | A32 | runner | workaround |
 | Actions runtime home must be a directory, not a file or symlink | A32 | runner | workaround |
 | runner.actions requires a Compose agent | A32 | runner | workaround |
+| FATAL: xcalloc: Unable to allocate | A33 | runner | fixed |
+| Found fresh instance PID file (/var/run/squid/squid.pid) | A33 | runner | fixed |
+| container awf-squid is unhealthy | A33 | runner | fixed |
 | capsh: not found | A4 | runner | workaround |
 | /bin/bash: no such file or directory during chroot startup | A4 | runner | workaround |
 | node: not found when the harness binary starts | A4 | runner | workaround |
@@ -116,6 +119,8 @@ Reuse these instead of duplicating their commands:
 | Failed to transfer safeoutputs ownership to chroot user | B39 | runner | needs-evidence |
 | domain "::1": | B40 | runner | fixed |
 | domain ::1: | B40 | runner | fixed |
+| Cannot safely protect host executables through stacked mounts: /usr/lib/wsl/drivers | B41 | runner | fixed |
+| Cannot safely protect host executables through stacked mounts | B41 | runner | fixed |
 | 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
 | Release provenance lookup failed | C11 | runner | fixed |
 | Self-hosted Cloud Hypervisor requires Ubuntu 24.04 | D17 | runner | workaround |
@@ -361,6 +366,19 @@ Reuse these instead of duplicating their commands:
 - **Provenance:** pull-request: https://github.com/github/gh-aw-firewall/pull/13277 · issue: https://github.com/github/gh-aw-firewall/issues/13257 · doc: Actions launch defaults (docs/arc-dind.md) · code: src/commands/actions-defaults.ts · test: src/commands/actions-defaults.test.ts · test: src/compose-generator-arc-dind.test.ts
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
 
+### A33 — Squid runs out of memory at startup on DinD with a very high open-files limit
+
+- **Boundary:** runner · **Status:** fixed
+- **Affects:** runner=arc-dind, runtime=docker, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** FATAL: xcalloc: Unable to allocate · Found fresh instance PID file (/var/run/squid/squid.pid) · container awf-squid is unhealthy
+- **Discriminating conditions:** On ARC/DinD the Docker daemon gives containers an unusually high RLIMIT_NOFILE (reported 1073741816). · The same squid.conf works with bounded limits of 1048576 or 65536.
+- **Root cause:** Squid sizes its descriptor table from the soft nofile limit. A limit near one billion leads to an allocation of hundreds of GiB. On restart, Squid runs as PID 1 again and mistakes the stale squid.pid for a running instance.
+- **Safe probe:** `docker logs --tail 50 awf-squid 2>&1 | grep -Fo -e 'FATAL: xcalloc: Unable to allocate' -e 'Found fresh instance PID file' -e 'Squid is already running with PID 1'` → On a retained awf-squid container, look for the xcalloc failure with the high limit, optionally followed by PID errors. An unhealthy container or PID error alone is inconclusive.
+- **Action:** Upgrade to a build containing github/gh-aw-firewall#13765 (merged on main 2026-12-23; release not verified). AWF sets both nofile limits to 65536 only for squid-proxy and removes the stale PID file before startup. Until then, ask the runner administrator to lower the Docker daemon default, for example dockerd --default-ulimit nofile=1048576:1048576.
+- **Provenance:** issue: https://github.com/github/gh-aw-firewall/issues/13755 · pull-request: https://github.com/github/gh-aw-firewall/pull/13765 · doc: docs/arc-dind.md · code: src/services/squid-service.ts · code: src/services/squid-entrypoint.ts · test: src/services/squid-service.test.ts · test: src/services/squid-entrypoint.test.ts
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
+
 ### A4 — capsh, /bin/bash, or node missing inside the DinD chroot
 
 - **Boundary:** runner · **Status:** workaround
@@ -439,6 +457,19 @@ Reuse these instead of duplicating their commands:
 - **Safe probe:** `grep -nFo -e '--network-isolation' -e '--difc-proxy-host' -e '[::1]:' .github/workflows/*.lock.yml` → Look for both flags in the same AWF invocation with [::1]:<port>. Missing flags or config-file values are inconclusive. Do not print environment files or the process environment.
 - **Action:** Upgrade to a build containing github/gh-aw-firewall#13646 (merged on main 2026-12-21; release not verified). Confirm src/topology-peers.ts skips ::1. Until then use a hostname or 127.0.0.1:<port> for --difc-proxy-host. For failures after domain validation, see runner modes B13, B5/B12 and C7.
 - **Provenance:** issue: https://github.com/github/gh-aw-firewall/issues/13620 · pull-request: https://github.com/github/gh-aw-firewall/pull/13646 · code: src/topology-peers.ts · code: src/domain-validation.ts · test: src/topology-peers.test.ts · test: src/services/cli-proxy-service.test.ts
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
+
+### B41 — WSL2 startup rejects duplicate identical host mounts under /usr/lib/wsl/drivers
+
+- **Boundary:** runner · **Status:** fixed
+- **Affects:** runner=self-hosted, runtime=docker, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** Cannot safely protect host executables through stacked mounts: /usr/lib/wsl/drivers · Cannot safely protect host executables through stacked mounts
+- **Discriminating conditions:** Reported on self-hosted WSL2 with Docker Desktop integration (AWF v0.29.21 and v0.30.2). · Docker Desktop reattachment or a driver refresh can duplicate the read-only 9p drivers mount without changing its device, root or mountpoint.
+- **Root cause:** The host-executable preflight rejected every mountpoint with multiple mountinfo entries. AWF now accepts identical duplicates but still rejects a different device or root, or ambiguous child mounts.
+- **Safe probe:** `awk '$5 == "/usr/lib/wsl/drivers" || index($5, "/usr/lib/wsl/drivers/") == 1 {print $3, $4, $5, $6}' /proc/self/mountinfo` → On the host, look for two read-only entries with matching device, root and mountpoint and no child mounts. A different device or root or ambiguous child mounts indicate an unsafe stack, not this false positive.
+- **Action:** Upgrade to a build containing github/gh-aw-firewall#13789 (merged on main 2026-12-24; release not verified). Only after confirming exactly two identical read-only mounts with no child mounts, a host administrator can run sudo umount /usr/lib/wsl/drivers once to leave the lower mount in place. Docker Desktop may recreate the duplicate. Never unmount a differing or ambiguous stack as a workaround.
+- **Provenance:** issue: https://github.com/github/gh-aw-firewall/issues/13776 · pull-request: https://github.com/github/gh-aw-firewall/pull/13789 · code: src/services/agent-volumes/executable-aliases.ts · test: src/services/agent-volumes/executable-aliases.test.ts
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
 
 ### C11 — GHE.com installs fail with 401 when public github.com release and attestation lookups carry an enterprise token
