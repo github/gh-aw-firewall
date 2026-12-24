@@ -374,7 +374,8 @@ function api<T>(args: string[]): T {
 }
 
 export function readIntakeJson<T>(file: string): T {
-  const descriptor = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  // Keep the mode private even though this read-only open never creates the file.
+  const descriptor = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW, 0o600);
   try {
     const stat = fs.fstatSync(descriptor);
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > 16 * 1024 * 1024) {
