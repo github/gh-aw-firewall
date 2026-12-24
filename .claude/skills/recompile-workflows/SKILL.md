@@ -32,7 +32,7 @@ If any workflow fails to compile (e.g., strict mode violations like `contents: w
 
 **This step MUST run every time lock files are regenerated, regardless of how they were generated.**
 
-The post-processing script replaces the "Install awf binary" step in smoke and build-test workflows with local build+install steps, so CI tests the repo's own code instead of a released binary.
+The postprocessor replaces eligible AWF install steps with local builds; workflows selected by `usesPublishedAwfRelease()` retain published binaries.
 
 ```bash
 npx ts-node scripts/ci/postprocess-smoke-workflows.ts
