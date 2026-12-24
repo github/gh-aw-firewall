@@ -22,7 +22,7 @@ function socket() {
   return { stream, output: () => Buffer.concat(writes).toString() };
 }
 
-function upgrade(target = '/ws', maxRequestBytes = 2, connectError?: Error) {
+function upgrade(target = '/ws', maxRequestBytes = 2, connectError?: Error, settled = Promise.resolve()) {
   const server = createServer();
   const client = socket();
   const upstream = socket();
@@ -30,7 +30,7 @@ function upgrade(target = '/ws', maxRequestBytes = 2, connectError?: Error) {
   const done = jest.fn();
   const connect = jest.fn(() => {
     if (connectError) throw connectError;
-    return { stream: upstream.stream, settled: Promise.resolve() };
+    return { stream: upstream.stream, settled };
   });
   attachTunnelHandlers(server, {
     options: {
@@ -67,6 +67,37 @@ describe('browser proxy upgrade decisions', () => {
       decision: 'denied', denyReason: 'upstream_failed', status: 502, requestBytes: 2, responseBytes: 0,
     })]);
     expect(records[0].receipt).toBeUndefined();
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it('tears down both sockets when the connection rejects before the handshake', async () => {
+    let reject!: (reason: Error) => void;
+    const settled = new Promise<void>((_resolve, fail) => { reject = fail; });
+    const { upstream, client, records, done } = upgrade('/ws', 2, undefined, settled);
+    reject(new Error('connect failed'));
+    await settled.catch(() => {});
+    expect(upstream.stream.destroyed).toBe(true);
+    expect(client.stream.destroyed).toBe(true);
+    expect(records).toEqual([expect.objectContaining({
+      decision: 'error', denyReason: 'upstream_failed', status: 502, requestBytes: 2, responseBytes: 0,
+    })]);
+    expect(records[0].receipt).toBeUndefined();
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a connection rejection after finalization', async () => {
+    let reject!: (reason: Error) => void;
+    const settled = new Promise<void>((_resolve, fail) => { reject = fail; });
+    const { upstream, records, done } = upgrade('/ws', 2, undefined, settled);
+    upstream.stream.emit('data', Buffer.from(switching));
+    upstream.stream.emit('close');
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ decision: 'allowed', status: 101 });
+    expect(done).toHaveBeenCalledTimes(1);
+    const finalizedRecord = records[0];
+    reject(new Error('late failure'));
+    await settled.catch(() => {});
+    expect(records).toEqual([finalizedRecord]);
     expect(done).toHaveBeenCalledTimes(1);
   });
 
