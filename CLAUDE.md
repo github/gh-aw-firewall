@@ -329,7 +329,7 @@ Both use `--log-uid` flag to capture process UID.
 
 Run tests:
 ```bash
-npm test -- squid-config-features.test.ts
+npm test -- squid-config-logging.test.ts
 ```
 
 Manual testing:
