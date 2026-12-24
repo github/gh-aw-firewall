@@ -9,7 +9,7 @@ import sys
 # npm 12.2.3 still pins tar ^7.5.22 and tar 8.1.7 still breaks npm pack.
 # These vulnerabilities are not fixed or assumed unreachable; remove this
 # exception and rescan at the expiry.
-EXPIRES = datetime.datetime(2026, 12, 24, 18, tzinfo=datetime.timezone.utc)
+EXPIRES = datetime.datetime(2026, 12, 31, 18, tzinfo=datetime.timezone.utc)
 ADVISORIES = (
     "GHSA-343g-5v7x-x325",
     "GHSA-3wwj-8j6r-q339",

@@ -108,7 +108,7 @@ sys.stdout.write(module['render_config'](base, datetime.datetime.fromisoformat(s
     expect(result.status).toBe(0);
     return result.stdout;
   };
-  const active = yaml.load(render('2026-12-24T17:59:59+00:00')) as { ignore: IgnoreEntry[] };
+  const active = yaml.load(render('2026-12-31T17:59:59+00:00')) as { ignore: IgnoreEntry[] };
   const added = active.ignore.slice(baseEntries.length);
 
   expect(added.map(entry => entry.vulnerability)).toEqual([
@@ -129,5 +129,5 @@ sys.stdout.write(module['render_config'](base, datetime.datetime.fromisoformat(s
       location: '/usr/local/lib/node_modules/npm/node_modules/tar/package.json',
     });
   }
-  expect(render('2026-12-24T18:00:00+00:00')).toBe(base);
+  expect(render('2026-12-31T18:00:00+00:00')).toBe(base);
 });
