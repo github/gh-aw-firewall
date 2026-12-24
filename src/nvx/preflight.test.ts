@@ -256,6 +256,35 @@ describe('NVX preflight', () => {
     expect(deps.removeSnapshot).toHaveBeenCalledWith(snapshot().directory);
   });
 
+  it.each([
+    { sizeBytes: 101 },
+    { sha256: 'f'.repeat(64) },
+  ])('removes the snapshot if the kernel manifest entry changes: %j', async (change) => {
+    const changed = buildNvxArtifactManifest(DIGESTS);
+    Object.assign(changed.artifacts.kernel, change);
+    const { readFile } = dependencies();
+    const deps = dependencies({
+      readFile: async filePath => filePath === snapshot().manifestPath
+        ? JSON.stringify(changed)
+        : readFile(filePath),
+    });
+
+    await expect(runNvxPreflight(options, deps)).rejects.toThrow(/kernel artifact manifest changed/);
+    expect(deps.sha256).not.toHaveBeenCalled();
+    expect(deps.removeSnapshot).toHaveBeenCalledWith(snapshot().directory);
+  });
+
+  it('removes the snapshot before attestation if the snapshotCreated hook fails', async () => {
+    const deps = dependencies();
+    const error = new Error('snapshot registration failed');
+    await expect(runNvxPreflight(options, deps, {
+      beforeSnapshot: jest.fn(),
+      snapshotCreated: jest.fn().mockRejectedValue(error),
+    })).rejects.toBe(error);
+    expect(deps.verifyAttestation).not.toHaveBeenCalled();
+    expect(deps.removeSnapshot).toHaveBeenCalledWith(snapshot().directory);
+  });
+
   it('rejects a snapshot outside the canonical per-run directory', async () => {
     const unexpected = {
       ...snapshot(),
