@@ -5,9 +5,14 @@ import { contains, MountIdentity, parseSocketMountInfo } from '../../private-hos
 function coordinate(candidate: string, mounts: MountIdentity[]): { device: string; root: string } | undefined {
   const covering = mounts.filter(mount => contains(mount.mountPoint, candidate))
     .sort((left, right) => right.mountPoint.length - left.mountPoint.length)[0];
-  // WSL2 can stack identical mounts without changing the filesystem coordinate.
-  if (covering && mounts.some(mount => mount.mountPoint === covering.mountPoint &&
-    (mount.device !== covering.device || mount.root !== covering.root))) {
+  // Identical stacks are safe only when child mount visibility is unambiguous.
+  const ambiguousAncestor = mounts.some(mount => contains(mount.mountPoint, candidate) &&
+    mounts.filter(other => other.mountPoint === mount.mountPoint).length > 1 &&
+    mounts.some(child => child.mountPoint !== mount.mountPoint &&
+      contains(mount.mountPoint, child.mountPoint)));
+  if (ambiguousAncestor || (covering && mounts.some(mount =>
+    mount.mountPoint === covering.mountPoint &&
+    (mount.device !== covering.device || mount.root !== covering.root)))) {
     throw new Error(`Cannot safely protect host executables through stacked mounts: ${candidate}`);
   }
   return covering && {
