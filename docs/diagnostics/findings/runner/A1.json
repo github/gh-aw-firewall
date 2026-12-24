@@ -32,7 +32,7 @@
   "references": [
     { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/5753", "title": "ARC split-filesystem bind mounts" },
     { "kind": "doc", "ref": "docs/arc-dind.md", "title": "ARC / DinD split filesystem support" },
-    { "kind": "code", "ref": "src/services/agent-volumes.ts", "title": "translateBindMountHostPath()" },
+    { "kind": "code", "ref": "src/services/host-path-prefix.ts", "title": "translateBindMountHostPath()" },
     { "kind": "test", "ref": "src/services/agent-volumes-arc-dind-staging.test.ts" }
   ],
   "related": ["A4"],
