@@ -42,8 +42,15 @@ export class TestcontainersPortProxy implements TestcontainersPortProxyLike {
       let entry = this.bindings.find(containerId, normalizedKey);
       if (!entry) {
         this.bindings.checkCapacity(1);
-        entry = await this.listen(containerId, normalizedKey, containerPort);
-        this.bindings.add(containerId, [entry]);
+        const created = await this.listen(containerId, normalizedKey, containerPort);
+        const existing = this.bindings.find(containerId, normalizedKey);
+        if (existing) {
+          await closeServer(created);
+          entry = existing;
+        } else {
+          entry = created;
+          this.bindings.add(containerId, [entry]);
+        }
       }
       results.push({
         containerPortKey: normalizedKey,
