@@ -14,6 +14,58 @@ const { createDynamicDelegationClient } = require('./delegation-channel');
 const { createHostExecutorRunner, usesHostExecutor } = require('./host-executor-runner');
 const { runStartupStage } = require('./startup-diagnostics');
 const { getExecutorBackend } = require('./startup-plan');
+const { createServerHandler, serverTool } = require('./server-http');
+const { createBrowserHandlers } = require('./server-browser');
+
+function validateExecutorSelection(reporter, serverConfig, { scriptEnabled, agentEnabled }) {
+  return runStartupStage(reporter, 'executors', 'executor-selection-invalid', () => {
+    if (!scriptEnabled && !agentEnabled && !serverConfig.serverSocket) {
+      throw new Error('No enclave executor is enabled');
+    }
+  });
+}
+
+async function configureExecutors(startupReporter, serverConfig, plan, runState, executorState) {
+  const { scriptEnabled, agentEnabled, context } = plan;
+  const handlers = {};
+  const runners = [];
+  const executors = [];
+  const shared = {
+    startupReporter, serverConfig, scriptEnabled, agentEnabled,
+    ...runState, ...executorState, handlers, runners, executors,
+  };
+  const script = scriptEnabled ? await configureExecutor({ ...shared, kind: 'script' }) : undefined;
+  const agent = agentEnabled ? await configureExecutor({ ...shared, kind: 'agent' }) : undefined;
+
+  if (serverConfig.serverSocket) {
+    handlers[serverTool.name] = createServerHandler(serverConfig.serverSocket);
+    executors.push('server');
+  }
+  if (serverConfig.browserSocket) {
+    Object.assign(handlers, createBrowserHandlers(serverConfig.browserSocket));
+    executors.push('browser');
+  }
+
+  const executorBackend = serverConfig.serverRuntime ?? getExecutorBackend(runners);
+  startupReporter.configure({
+    primaryBackend: serverConfig.primaryBackend,
+    executorBackend,
+    executorKind: context.executorKind,
+  });
+  await runStartupStage(startupReporter, 'backend-consistency', 'backend-consistency-failed', () => {
+    if (serverConfig.serverSocket) return;
+    if (!runners.length) throw new Error('No selected executor backend');
+    if (runners.some(({ config }) => config.primaryBackend !== serverConfig.primaryBackend)) {
+      throw new Error('Executor primary backend differs from server configuration');
+    }
+    if (executors.length !== runners.length) throw new Error('Executor and handler initialization differ');
+  });
+  return {
+    handlers, runners, executors, executorBackend,
+    maxScriptBytes: script?.maxScriptBytes,
+    maxPromptBytes: agent?.maxPromptBytes,
+  };
+}
 
 async function configureExecutor({
   kind, startupReporter, serverConfig, scriptEnabled, agentEnabled,
@@ -87,4 +139,4 @@ async function configureExecutor({
   return config;
 }
 
-module.exports = { configureExecutor };
+module.exports = { validateExecutorSelection, configureExecutors, configureExecutor };

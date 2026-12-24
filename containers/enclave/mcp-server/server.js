@@ -3,22 +3,14 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
-const { createProtectedAuditLog } = require('../../bounded-execution/protected-audit');
-const { createEnclaveInformationBudgetLedger } = require('../../bounded-execution/sensitivity-ledger');
-const { createRuntimeTelemetry } = require('../script-executor/runtime-telemetry');
-const { createRealClock } = require('../../bounded-execution/fixed-timing');
-const {
-  loadSeedMap,
-  loadServerConfig,
-} = require('./config');
+const { loadServerConfig } = require('./config');
 const { dispatchJsonRpc, parseJsonRpcBody } = require('./mcp-protocol');
-const { createToolCallBudget } = require('./tool-call-budget');
 const { createStartupReporter, runStartupStage, startupDiagnostic } = require('./startup-diagnostics');
 const { probeStartupEnvironment } = require('./environment-probes');
-const { createStartupPlan, getExecutorBackend } = require('./startup-plan');
-const { configureExecutor } = require('./startup-executors');
-const { createServerHandler, serverTool, MAX_TRANSPORT_BYTES } = require('./server-http');
-const { createBrowserHandlers } = require('./server-browser');
+const { createStartupPlan } = require('./startup-plan');
+const { initializeRunState, initializeExecutorState, initializeToolBudget } = require('./startup-state');
+const { validateExecutorSelection, configureExecutors } = require('./startup-executors');
+const { MAX_TRANSPORT_BYTES } = require('./server-http');
 
 let startupReporter;
 
@@ -199,11 +191,9 @@ function listenOnPrivateNetwork(server, config) {
 
 async function main() {
   startupReporter = createStartupReporter();
-  const {
-    scriptEnabled: scriptConfigured, agentEnabled: agentConfigured, context, stages,
-  } = createStartupPlan();
-  startupReporter.configure(context);
-  startupReporter.plan(stages);
+  const plan = createStartupPlan();
+  startupReporter.configure(plan.context);
+  startupReporter.plan(plan.stages);
 
   startupReporter.start('environment-probes', 'environment-probe-failed');
   const probes = await probeStartupEnvironment();
@@ -213,115 +203,21 @@ async function main() {
     startupReporter, 'server-config', 'server-config-invalid', () => loadServerConfig(),
   );
   startupReporter.configure({ primaryBackend: serverConfig.primaryBackend });
-  const { audit, telemetry, clock } = await runStartupStage(
-    startupReporter, 'audit', 'audit-initialization-failed', () => {
-      fs.rmSync(serverConfig.readyPath, { force: true });
-      return {
-        audit: createProtectedAuditLog(serverConfig.auditDir, 'enclave.jsonl'),
-        telemetry: createRuntimeTelemetry(serverConfig.auditDir),
-        clock: createRealClock(),
-      };
-    },
-  );
-  // A dynamic-only run stages no seed catalog at all: no clone, no seed map,
-  // no /awf/seed mount, and no job token anywhere in the topology.
-  const { runId, seeds } = await runStartupStage(
-    startupReporter, 'seed-map', 'seed-catalog-invalid', () => {
-      const seedData = serverConfig.seedMapEnabled
-        ? loadSeedMap(serverConfig.seedMapPath)
-        : { runId: serverConfig.runId, seeds: new Map() };
-      if (!seedData.runId) throw new Error('Run identity is unavailable');
-      return seedData;
-    },
-  );
-
-  const { scriptEnabled, agentEnabled } = await runStartupStage(
-    startupReporter, 'executors', 'executor-selection-invalid', () => {
-      if (!scriptConfigured && !agentConfigured && !serverConfig.serverSocket) {
-        throw new Error('No enclave executor is enabled');
-      }
-      return { scriptEnabled: scriptConfigured, agentEnabled: agentConfigured };
-    },
-  );
-  // One ledger for the whole run. Script and agent invocations debit the same
-  // live per-repository balance, so switching executor kinds can never reset or
-  // fork a repository's disclosure budget.
-  const { ledger, lane } = await runStartupStage(
-    startupReporter, 'executor-state', 'executor-state-initialization-failed', () => ({
-      ledger: createEnclaveInformationBudgetLedger(seeds),
-      // One serialization lane for the whole run: at most one enclave — script or
-      // agent — holds private repository content at a time.
-      lane: { tail: Promise.resolve() },
-    }),
-  );
-  const handlers = {};
-  const hostExecutorAudit = createProtectedAuditLog(serverConfig.auditDir, 'enclave-host-executor.jsonl');
-  const runners = [];
-  const executors = [];
-  const executorContext = {
-    startupReporter, serverConfig, scriptEnabled, agentEnabled,
-    runId, seeds, audit, hostExecutorAudit, clock, ledger, telemetry, lane,
-    handlers, runners, executors,
-  };
-  let maxScriptBytes;
-  let maxPromptBytes;
-
-  if (scriptEnabled) {
-    const config = await configureExecutor({ ...executorContext, kind: 'script' });
-    maxScriptBytes = config.maxScriptBytes;
-  }
-
-  if (agentEnabled) {
-    const config = await configureExecutor({ ...executorContext, kind: 'agent' });
-    maxPromptBytes = config.maxPromptBytes;
-  }
-
-  if (serverConfig.serverSocket) {
-    handlers[serverTool.name] = createServerHandler(serverConfig.serverSocket);
-    executors.push('server');
-  }
-
-  if (serverConfig.browserSocket) {
-    Object.assign(handlers, createBrowserHandlers(serverConfig.browserSocket));
-    executors.push('browser');
-  }
-
-  const startupExecutorBackend = serverConfig.serverRuntime ?? getExecutorBackend(runners);
-  startupReporter.configure({
-    primaryBackend: serverConfig.primaryBackend,
-    executorBackend: startupExecutorBackend,
-    executorKind: context.executorKind,
-  });
-  await runStartupStage(startupReporter, 'backend-consistency', 'backend-consistency-failed', () => {
-    if (serverConfig.serverSocket) return;
-    if (!runners.length) throw new Error('No selected executor backend');
-    if (runners.some(({ config }) => config.primaryBackend !== serverConfig.primaryBackend)) {
-      throw new Error('Executor primary backend differs from server configuration');
-    }
-    if (executors.length !== runners.length) throw new Error('Executor and handler initialization differ');
-  });
-
-  const toolCallBudget = await runStartupStage(
-    startupReporter, 'tool-budget', 'tool-budget-initialization-failed', () => {
-      const budget = createToolCallBudget({
-        maxToolCalls: serverConfig.maxToolCalls,
-        runId,
-        statePath: serverConfig.toolCallBudgetPath,
-      });
-      if (budget) audit.lifecycle('tool-call-cap', `max=${budget.limit} used=${budget.used()}`);
-      return budget;
-    },
-  );
+  const runState = await initializeRunState(startupReporter, serverConfig);
+  await validateExecutorSelection(startupReporter, serverConfig, plan);
+  const executorState = await initializeExecutorState(startupReporter, serverConfig, runState.seeds);
+  const selected = await configureExecutors(startupReporter, serverConfig, plan, runState, executorState);
+  const toolCallBudget = await initializeToolBudget(startupReporter, serverConfig, runState);
 
   const server = await runStartupStage(
     startupReporter, 'listener-binding', 'listener-binding-failed', async () => {
       const mcpServer = createMcpServer({
-        handlers,
+        handlers: selected.handlers,
         capability: serverConfig.capability,
-        maxScriptBytes,
-        maxPromptBytes,
+        maxScriptBytes: selected.maxScriptBytes,
+        maxPromptBytes: selected.maxPromptBytes,
         toolCallBudget,
-        diagnosticAudit: hostExecutorAudit,
+        diagnosticAudit: executorState.hostExecutorAudit,
       });
       await listenOnPrivateNetwork(mcpServer, serverConfig);
       return mcpServer;
@@ -329,10 +225,10 @@ async function main() {
   );
   await runStartupStage(startupReporter, 'ready-file', 'ready-file-publication-failed', () => {
     fs.mkdirSync(serverConfig.controlDir, { recursive: true, mode: 0o700 });
-    audit.lifecycle('listening', { executors });
-    telemetry.emit({
+    runState.audit.lifecycle('listening', { executors: selected.executors });
+    runState.telemetry.emit({
       primaryBackend: serverConfig.primaryBackend,
-      executorBackend: startupExecutorBackend,
+      executorBackend: selected.executorBackend,
       lifecycleClass: 'startup',
       capabilityState: 'supported',
       category: 'ready',
@@ -340,6 +236,10 @@ async function main() {
     fs.writeFileSync(serverConfig.readyPath, '', { mode: 0o600 });
   });
 
+  registerShutdown(server, serverConfig, runState, executorState.lane, selected);
+}
+
+function registerShutdown(server, serverConfig, { runId, audit, telemetry }, lane, { handlers, runners, executorBackend }) {
   let stopping = false;
   const shutdown = async () => {
     if (stopping) return;
@@ -351,7 +251,7 @@ async function main() {
       for (const { runner } of runners) await runner.reconcileRun(runId);
       telemetry.emit({
         primaryBackend: serverConfig.primaryBackend,
-        executorBackend: startupExecutorBackend,
+        executorBackend,
         lifecycleClass: 'cleanup',
         capabilityState: 'supported',
         category: 'success',
@@ -362,7 +262,7 @@ async function main() {
       audit.lifecycle('shutdown-cleanup-failed', error.message);
       telemetry.emit({
         primaryBackend: serverConfig.primaryBackend,
-        executorBackend: startupExecutorBackend,
+        executorBackend,
         lifecycleClass: 'cleanup',
         capabilityState: 'supported',
         category: 'cleanup-failed',
