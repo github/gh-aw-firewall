@@ -132,7 +132,7 @@ The codebase follows a modular architecture with clear separation of concerns:
    - Fixed network topology: `172.30.0.0/24` subnet, Squid at `172.30.0.10`, Agent at `172.30.0.20`
    - Squid container uses healthcheck; Agent waits for Squid to be healthy before starting
 
-4. **Type Definitions** (`src/types.ts`)
+4. **Type Definitions** (`src/types/`)
    - `WrapperConfig`: Main configuration interface
    - `SquidConfig`, `DockerComposeConfig`: Typed configuration objects
 
