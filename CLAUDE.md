@@ -247,7 +247,7 @@ The `/dev/null` path used for credential-hiding overlays is also preserved as-is
 
 ### Implementation files
 
-- `src/services/agent-volumes.ts`: `normalizeDockerHostPathPrefix()`, `translateBindMountHostPath()` — prefix normalization and per-mount translation with kernel VFS passthrough
+- `src/services/host-path-prefix.ts`: `normalizeDockerHostPathPrefix()`, `translateBindMountHostPath()` — prefix normalization and per-mount translation with kernel VFS passthrough
 - `src/option-parsers.ts`: `resolveDockerHostPathPrefix()` — resolves the effective prefix from CLI args
 - `containers/agent/entrypoint.sh`: procfs mount with `hidepid=2` for credential isolation
 
