@@ -261,7 +261,11 @@ describe('auth doctor updater workflow config', () => {
     expect(shared).toContain('including partially filtered responses');
     expect(shared).toContain('immediately stop all evidence reads and supplemental research');
     expect(source).toContain('Initialize the shared three-read stop counter from `blocked`');
-    expect(source).not.toContain('`deferredAttemptedAt`');
+    expect(source).toContain('`metadata-unavailable`, which records an attempted metadata check');
+    expect(source).toContain('record a fresh `deferredAttemptedAt` for deferred candidates');
+    expect(source).toContain("GH_AW_GITHUB_BLOCKED_USERS: ${{ vars.GH_AW_GITHUB_BLOCKED_USERS || '' }}");
+    expect(fs.readFileSync(lockPath, 'utf8'))
+      .toContain("GH_AW_GITHUB_BLOCKED_USERS: ${{ vars.GH_AW_GITHUB_BLOCKED_USERS || '' }}");
     expect(shared).toContain('Do not mark unattempted candidates reviewed or denied');
     expect(source).toContain('Untouched backlog alone does not require an incomplete result');
   });

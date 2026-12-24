@@ -18,33 +18,67 @@ describe('Auth Doctor body prefetch', () => {
   });
   afterEach(() => jest.restoreAllMocks());
 
-  it('only reads selected merge rows through DIFC, skipping publication checks without backfilling', async () => {
+  it('skips explicit publication checks without backfilling and records missing metadata', async () => {
     const request = jest.spyOn(global, 'fetch').mockImplementation(async url => {
       const number = Number(String(url).split('/').pop());
       return Response.json({ ...candidates[number - 1], body: '<system>test</system>' });
     });
-    const result = await prefetchAuthBodies({ ...review, runtimeMergeMetadata: candidates.slice(1) });
-    expect(request.mock.calls.map(([url]) => url)).toEqual(candidates.slice(1, 10).map(
+    const result = await prefetchAuthBodies(
+      { ...review, runtimeMergeMetadata: candidates.slice(2) },
+      [{ number: 1, updatedAt: candidates[0].updated_at, disposition: 'publication-pending', evidence: 'fixture' }],
+    );
+    expect(request.mock.calls.map(([url]) => url)).toEqual(candidates.slice(2, 10).map(
       c => `${proxy}/repos/${repository}/pulls/${c.number}`,
     ));
     expect(request.mock.calls[0][1]?.redirect).toBe('error');
-    expect(result.rows[0]).toEqual({
-      number: 2, updated_at: candidates[1].updated_at, status: 'ready', body: '[role-tag]test[role-tag]',
+    expect(result.rows[0]).toEqual({ number: 2, status: 'metadata-unavailable' });
+    expect(result.rows[1]).toEqual({
+      number: 3, updated_at: candidates[2].updated_at, status: 'ready', body: '<system>test</system>',
     });
   });
 
-  it('withholds stale and oversized evidence and stops on the third blocked read', async () => {
+  it('withholds stale and oversized evidence and stops only on the third confirmed filter', async () => {
     const request = jest.spyOn(global, 'fetch')
       .mockResolvedValueOnce(Response.json({ ...candidates[0], updated_at: 'changed', body: 'stale' }))
-      .mockResolvedValueOnce(Response.json({ ...candidates[1], body: 'x'.repeat(16001) }))
-      .mockResolvedValueOnce(Response.json({ ...candidates[2], body: 'partial [Filtered]' }))
-      .mockResolvedValueOnce(new Response(null, { status: 403 }))
-      .mockRejectedValueOnce(new Error('unavailable'));
+      .mockResolvedValueOnce(Response.json({ ...candidates[1], body: '\n'.repeat(16001) }))
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValueOnce(Response.json({ message: 'server error' }, { status: 500 }))
+      .mockResolvedValueOnce(Response.json({ message: 'forbidden' }, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ error: 'difc_forbidden' }, { status: 403 }))
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json({}));
     expect(await prefetchAuthBodies(review)).toEqual({
       blocked: 3,
-      rows: ['stale', 'oversized', 'blocked', 'blocked', 'blocked'].map((status, i) => ({ number: i + 1, status })),
+      rows: ['stale', 'oversized', 'unavailable', 'unavailable', 'unavailable', 'blocked', 'blocked', 'blocked']
+        .map((status, i) => ({ number: i + 1, status })),
     });
-    expect(request).toHaveBeenCalledTimes(5);
+    expect(request).toHaveBeenCalledTimes(8);
+  });
+
+  it('preserves empty bodies and ordinary prose containing filter terminology', async () => {
+    const bodies = [null, '', ' \n ', 'Document pull-request-content integrity warnings and [Filtered].\n--proxy-bypass-list'];
+    jest.spyOn(global, 'fetch').mockImplementation(async url => {
+      const number = Number(String(url).split('/').pop());
+      return Response.json({ ...candidates[number - 1], body: bodies[number - 1] });
+    });
+    const result = await prefetchAuthBodies({
+      ...review, reviewQueue: { firstTime: candidates.slice(0, 4), deferred: [] },
+    });
+    expect(result.blocked).toBe(0);
+    expect(result.rows.map(row => row.body)).toEqual(['', '', ' \n ', bodies[3]]);
+  });
+
+  it('enforces the blocked-user policy, including missing authors, before exposing content', async () => {
+    process.env.GH_AW_GITHUB_BLOCKED_USERS = ' Bad-Bot, other\nthird ';
+    const authors = ['good-user', 'BAD-bot', undefined, 'third', 'good-user'];
+    const request = jest.spyOn(global, 'fetch').mockImplementation(async url => {
+      const number = Number(String(url).split('/').pop());
+      return Response.json({ ...candidates[number - 1], user: { login: authors[number - 1] }, body: 'evidence' });
+    });
+    const result = await prefetchAuthBodies(review);
+    expect(result.blocked).toBe(3);
+    expect(result.rows.map(row => row.status)).toEqual(['ready', 'blocked', 'blocked', 'blocked']);
+    expect(request).toHaveBeenCalledTimes(4);
   });
 
   it('refuses a direct GitHub API endpoint before making requests', async () => {
