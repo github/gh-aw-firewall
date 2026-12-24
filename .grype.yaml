@@ -671,6 +671,25 @@ ignore:
       version: "3.53.4-r0"
       type: apk
 
+  # ── SQLite 3.55.0-r0 from Alpine Edge in enclave-script ────────────────────
+  #
+  # The enclave-script image installs the newest Edge sqlite-libs (3.55.0-r0);
+  # Alpine Edge and v3.24 publish no fixed package for these High findings and
+  # Grype lists no fixed version. The same bounded exposure as the 3.53.4-r0
+  # entries above applies: the entrypoint does not use SQLite and scripts run
+  # single-use, read-only, without network. Remove these exact-version entries
+  # when Alpine publishes a fixed sqlite-libs package.
+  - vulnerability: CVE-2026-154739
+    package:
+      name: sqlite-libs
+      version: "3.55.0-r0"
+      type: apk
+  - vulnerability: CVE-2026-154740
+    package:
+      name: sqlite-libs
+      version: "3.55.0-r0"
+      type: apk
+
   # ── stdlib@go1.24.6 embedded in gosu binary ──────────────────────────────────
   #
   # GO-2026-4337 (stdlib go1.24.6 -> 1.24.13 / 1.25.7 / 1.26.0-rc.3, CRITICAL):
