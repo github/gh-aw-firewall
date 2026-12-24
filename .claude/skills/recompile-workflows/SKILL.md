@@ -35,7 +35,7 @@ If any workflow fails to compile (e.g., strict mode violations like `contents: w
 The postprocessor replaces eligible AWF install steps with local builds; workflows selected by `usesPublishedAwfRelease()` retain published binaries.
 
 ```bash
-npx ts-node scripts/ci/postprocess-smoke-workflows.ts
+npx tsx scripts/ci/postprocess-smoke-workflows.ts
 ```
 
 This updates these lock files:
