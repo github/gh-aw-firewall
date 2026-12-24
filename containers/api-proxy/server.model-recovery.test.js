@@ -639,6 +639,20 @@ test('bounds automatic attempts and reports exhaustion without repeating models'
   expect(JSON.parse(res.end.mock.calls[0][0]).error.code).toBe('model_fallback_exhausted');
 });
 
+test('counts a retired model replacement against the same automatic retry limit', async () => {
+  catalog.replaceRuntimeModels('copilot', ['gpt-5.3-codex', 'next-1', 'next-2', 'next-3'].map(id => record(id)));
+  const onModelFallback = jest.fn();
+  const { res } = await start(undefined, 'copilot', '/v1/chat/completions', {
+    req: { awfRouting: { onModelFallback } },
+  });
+  for (let index = 0; index < 3; index++) await reject(index);
+  const models = requests.map((_, index) => JSON.parse(sent(index)).model);
+  expect(models).toEqual(['gpt-5.3-codex', 'next-1', 'next-2']);
+  expect(onModelFallback.mock.calls.map(([event]) => event.requested_model))
+    .toEqual(['gpt-5-codex', 'gpt-5-codex', 'gpt-5-codex']);
+  expect(JSON.parse(res.end.mock.calls[0][0]).error.code).toBe('model_fallback_exhausted');
+});
+
 test('fails clearly when an upstream rejection has no compatible replacement', async () => {
   catalog.replaceRuntimeModels('copilot', [record('primary'), record('next', { supportedReasoningEfforts: ['low'] })]);
   const { res } = await start({ model: 'primary', messages: [], reasoning_effort: 'high' });
