@@ -79,6 +79,28 @@ describe('self-hosted runner doctor workflow config', () => {
     expect(portableAgent).toContain('`UV_PYTHON_INSTALL_DIR` to `$HOME/.local/share/uv/python`');
   });
 
+  it('documents A33 and B41 with guarded remediation across doctor sources', () => {
+    const source = fs.readFileSync(sourcePath, 'utf-8');
+    const shared = fs.readFileSync(sharedPath, 'utf-8');
+    const portableAgent = fs.readFileSync(portableAgentPath, 'utf-8');
+
+    for (const content of [shared, portableAgent]) {
+      expect(content).toContain('| A33 | ARC/DinD: unhealthy `awf-squid`, `FATAL: xcalloc: Unable to allocate`');
+      expect(content).toContain('github/gh-aw-firewall#13755, github/gh-aw-firewall#13765 |');
+      expect(content).toContain('| B41 | WSL2: `Cannot safely protect host executables through stacked mounts: /usr/lib/wsl/drivers`');
+      expect(content).toContain('only for two identical read-only entries without child mounts');
+      expect(content).toContain('github/gh-aw-firewall#13776, github/gh-aw-firewall#13789 |');
+      expect(content).toContain('| `FATAL: xcalloc: Unable to allocate` | A33 |');
+      expect(content).toContain('| `Cannot safely protect host executables through stacked mounts` | B41 (verify identical duplicates without child mounts first) |');
+    }
+    for (const playbook of [source, portableAgent]) {
+      expect(playbook).toContain('- `FATAL: xcalloc: Unable to allocate` → A33');
+      expect(playbook).toContain('→ B41 only for verified identical duplicates without child mounts');
+      expect(playbook).toContain('A stale PID alone is insufficient.');
+      expect(playbook).toContain('Do not suggest unmounting if identities differ or child mounts make visibility ambiguous.');
+    }
+  });
+
   it('compiles the trigger, safe outputs, and knowledge-base references into the lock workflow', () => {
     const lock = fs.readFileSync(lockPath, 'utf-8');
 
