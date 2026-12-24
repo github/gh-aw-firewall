@@ -58,7 +58,8 @@ async function submitForm(page, selector) {
 
 async function executeSingleStep(state, step, stepIndex, remainingMs, assertions) {
   const { page } = state.session;
-  const stepTimeout = Math.max(100, Math.min(step.timeout_ms || DEFAULT_STEP_TIMEOUT_MS, MAX_STEP_TIMEOUT_MS, remainingMs));
+  const minTimeout = step.action === 'wait_for' ? 1 : 100;
+  const stepTimeout = Math.max(minTimeout, Math.min(step.timeout_ms || DEFAULT_STEP_TIMEOUT_MS, MAX_STEP_TIMEOUT_MS, remainingMs));
 
   switch (step.action) {
     case 'goto': {
@@ -86,14 +87,18 @@ async function executeSingleStep(state, step, stepIndex, remainingMs, assertions
     case 'submit':
       return submitForm(page, step.selector);
     case 'wait_for': {
+      const deadline = globalThis.performance.now() + stepTimeout;
       if (step.selector) {
         await page.waitForSelector(step.selector, { timeout: stepTimeout });
       }
       if (step.text) {
+        const timeout = Math.ceil(deadline - globalThis.performance.now());
+        // Playwright treats zero as no timeout.
+        if (timeout <= 0) throw new Error('wait_for timed out');
         await page.waitForFunction(
           (expectedText) => Boolean(document.body && document.body.innerText && document.body.innerText.includes(expectedText)),
           step.text,
-          { timeout: stepTimeout },
+          { timeout },
         );
       }
       return;
