@@ -489,20 +489,81 @@ describe('unified enclave agent server configuration', () => {
     expect(() => loadAgentConfig(server)).toThrow();
   });
 
-  it('loads the compiler-issued GitHub MCP identity only from its fixed private file', () => {
+  it.each([
+    ['claude', 'openai'],
+    ['codex', 'anthropic'],
+  ])('rejects %s with the %s profile', (engine, profile) => {
+    setEnv({ AWF_ENCLAVE_AGENT_ENGINE: engine, AWF_ENCLAVE_AGENT_PROFILE: profile });
+    expect(() => loadAgentConfig(server)).toThrow(/engine and provider profile do not match/);
+  });
+
+  it.each(['AWF_ENCLAVE_AGENT_MAX_MODEL_REQUESTS', 'AWF_ENCLAVE_AGENT_MAX_MODEL_TOKENS'])(
+    'requires a trusted budget secret for %s',
+    (limit) => {
+      setEnv({ [limit]: '1', AWF_ENCLAVE_AGENT_MODEL_BUDGET_SECRET: 'invalid' });
+      expect(() => loadAgentConfig(server)).toThrow(/trusted proxy capability secret/);
+    },
+  );
+
+  it('preserves valid model budget limits and secret', () => {
+    const secret = 'a'.repeat(64);
     setEnv({
-      AWF_ENCLAVE_AGENT_GITHUB_ENABLED: 'true',
-      AWF_ENCLAVE_AGENT_GITHUB_PROFILE: 'issues-read-v1',
-      AWF_ENCLAVE_AGENT_GITHUB_MCP_URL: 'http://172.31.0.40:8080/mcp/github',
-      AWF_ENCLAVE_AGENT_GITHUB_GATEWAY_CONTAINER: 'awmg-mcpg',
-      AWF_ENCLAVE_AGENT_GITHUB_AGENT_ID_PATH:
-        '/run/awf-enclave-mcp/github-agent-id',
+      AWF_ENCLAVE_AGENT_MAX_MODEL_REQUESTS: '12',
+      AWF_ENCLAVE_AGENT_MAX_MODEL_TOKENS: '3456',
+      AWF_ENCLAVE_AGENT_MODEL_BUDGET_SECRET: secret,
     });
-    const config = loadAgentConfig(server, {
-      readFileSync: () => 'enclaveAgentId0123456789abcdef012345',
+    expect(loadAgentConfig(server)).toMatchObject({
+      maxModelRequests: 12,
+      maxModelTokens: 3456,
+      modelBudgetSecret: secret,
     });
+  });
+
+  const githubEnv = {
+    AWF_ENCLAVE_AGENT_GITHUB_ENABLED: 'true',
+    AWF_ENCLAVE_AGENT_GITHUB_PROFILE: 'issues-read-v1',
+    AWF_ENCLAVE_AGENT_GITHUB_MCP_URL: 'http://172.31.0.40:8080/mcp/github',
+    AWF_ENCLAVE_AGENT_GITHUB_GATEWAY_CONTAINER: 'awmg-mcpg',
+    AWF_ENCLAVE_AGENT_GITHUB_AGENT_ID_PATH: '/run/awf-enclave-mcp/github-agent-id',
+  };
+
+  it.each([
+    ['AWF_ENCLAVE_AGENT_GITHUB_PROFILE', 'unknown'],
+    ['AWF_ENCLAVE_AGENT_GITHUB_MCP_URL', 'http://example.com/mcp/github'],
+    ['AWF_ENCLAVE_AGENT_GITHUB_AGENT_ID_PATH', '/tmp/identity'],
+    ['AWF_ENCLAVE_AGENT_GITHUB_GATEWAY_CONTAINER', ''],
+  ])('rejects invalid %s before reading the identity', (name, value) => {
+    setEnv({ ...githubEnv, [name]: value });
+    const readFileSync = jest.fn();
+    expect(() => loadAgentConfig(server, { readFileSync })).toThrow(name);
+    expect(readFileSync).not.toHaveBeenCalled();
+  });
+
+  it('loads the compiler-issued GitHub MCP identity only from its fixed private file', () => {
+    setEnv(githubEnv);
+    const readFileSync = jest.fn(() => 'enclaveAgentId0123456789abcdef012345');
+    const config = loadAgentConfig(server, { readFileSync });
+    expect(readFileSync).toHaveBeenCalledTimes(1);
+    expect(readFileSync).toHaveBeenCalledWith('/run/awf-enclave-mcp/github-agent-id', 'utf8');
     expect(config.githubAgentId).toBe('enclaveAgentId0123456789abcdef012345');
     expect(config.githubGatewayContainer).toBe('awmg-mcpg');
+  });
+
+  it.each([
+    ['invalid characters', `${'a'.repeat(31)}!`],
+    ['less than 32 characters', 'a'.repeat(31)],
+    ['more than 128 characters', 'a'.repeat(129)],
+  ])('rejects a GitHub MCP identity with %s', (_description, identity) => {
+    setEnv(githubEnv);
+    expect(() => loadAgentConfig(server, { readFileSync: () => identity })).toThrow(
+      /Enclave GitHub MCP agent identity is invalid/,
+    );
+  });
+
+  it.each([32, 128])('accepts a GitHub MCP identity with %i characters', length => {
+    setEnv(githubEnv);
+    const identity = 'a'.repeat(length);
+    expect(loadAgentConfig(server, { readFileSync: () => `${identity}\n` }).githubAgentId).toBe(identity);
   });
 
   it('requires an AWF capability before serving either executor', () => {

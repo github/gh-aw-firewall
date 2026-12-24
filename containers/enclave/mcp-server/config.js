@@ -7,7 +7,14 @@ const {
   MAX_RESULT_BYTES,
   MAX_SCRIPT_BYTES,
 } = require('../../bounded-execution/finite-disclosure');
-const { ENCLAVE_SENSITIVITIES, ENCLAVE_SENSITIVITY_RUN_BITS } = require('../../bounded-execution/sensitivity-policy');
+const { ENCLAVE_SENSITIVITY_RUN_BITS } = require('../../bounded-execution/sensitivity-policy');
+const {
+  DELEGATION_CHANNEL_DIR,
+  DYNAMIC_SENSITIVITIES,
+  GITHUB_AGENT_ID_FILE,
+  validateAgentGithubProfile,
+  validateDynamicAdmission,
+} = require('./agent-github-config');
 const { parsePrivateRepositorySeedMap } = require('../../bounded-execution/repository-staging');
 const {
   ENCLAVE_INVOCATION_LABEL,
@@ -45,12 +52,8 @@ const AGENT_SUPPORTED_BACKENDS = new Set(['docker', 'gvisor']);
 const AGENT_SUPPORTED_ENGINES = new Set(['copilot', 'codex', 'claude']);
 const AGENT_SUPPORTED_PROFILES = new Set(['openai', 'anthropic']);
 const AGENT_CONTAINER_PREFIX = 'awf-enclave-agent';
-const GITHUB_AGENT_ID_FILE = '/run/awf-enclave-mcp/github-agent-id';
-/** Broker-side mount of AWF's private dynamic-admission channel. */
-const DELEGATION_CHANNEL_DIR = '/run/awf-enclave-delegation';
 /** Invocation-private path the executor reads its delegated bearer from. */
 const ENCLAVE_GITHUB_BEARER_PATH = '/run/awf-enclave-github/bearer';
-const DYNAMIC_SENSITIVITIES = new Set(ENCLAVE_SENSITIVITIES);
 
 function requireEnv(name) {
   const value = process.env[name];
@@ -251,6 +254,18 @@ function resolveRunId() {
 function loadAgentConfig(server, files = fs) {
   const backend = requireEnv('AWF_ENCLAVE_AGENT_BACKEND');
   if (backend === 'cloud-hypervisor' || backend === 'docker') return loadHostConfig('agent', server);
+  const runtime = validateAgentEngineAndProfile(backend);
+  const admission = {
+    githubEnabled: process.env.AWF_ENCLAVE_AGENT_GITHUB_ENABLED === 'true',
+    dynamicEnabled: isDynamicAdmissionEnabled(),
+  };
+  const dynamic = validateDynamicAdmission(admission);
+  const github = validateAgentGithubProfile(admission, files);
+  const limits = validateAgentLimits();
+  return buildAgentConfigObject(server, runtime, github, dynamic, limits);
+}
+
+function validateAgentEngineAndProfile(backend) {
   if (!AGENT_SUPPORTED_BACKENDS.has(backend)) {
     throw new Error(`Unsupported AWF_ENCLAVE_AGENT_BACKEND: ${backend}`);
   }
@@ -274,57 +289,11 @@ function loadAgentConfig(server, files = fs) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(network)) {
     throw new Error('AWF_ENCLAVE_AGENT_NETWORK is not a Docker network name');
   }
+  return { backend, engine, profile, apiEndpoint, network };
+}
+
+function validateAgentLimits() {
   const cpuLimit = process.env.AWF_ENCLAVE_AGENT_CPU || '1';
-  const githubEnabled = process.env.AWF_ENCLAVE_AGENT_GITHUB_ENABLED === 'true';
-  const dynamicEnabled = isDynamicAdmissionEnabled();
-  if (githubEnabled && dynamicEnabled) {
-    throw new Error('An enclave entry declares a static GitHub profile and a dynamic policy');
-  }
-  let dynamicChannelDir;
-  let dynamicSensitivity;
-  let dynamicGithubMcpUrl;
-  if (dynamicEnabled) {
-    dynamicChannelDir = process.env.AWF_ENCLAVE_AGENT_DYNAMIC_CHANNEL_DIR;
-    if (dynamicChannelDir !== DELEGATION_CHANNEL_DIR) {
-      throw new Error('AWF_ENCLAVE_AGENT_DYNAMIC_CHANNEL_DIR is not the fixed private path');
-    }
-    dynamicSensitivity = process.env.AWF_ENCLAVE_AGENT_DYNAMIC_SENSITIVITY;
-    if (!DYNAMIC_SENSITIVITIES.has(dynamicSensitivity)) {
-      throw new Error('AWF_ENCLAVE_AGENT_DYNAMIC_SENSITIVITY is not a supported sensitivity');
-    }
-    dynamicGithubMcpUrl = process.env.AWF_ENCLAVE_AGENT_DYNAMIC_GITHUB_MCP_URL;
-    if (!/^http:\/\/[0-9.]+:[0-9]+\/mcp\/github$/.test(dynamicGithubMcpUrl || '')) {
-      throw new Error('AWF_ENCLAVE_AGENT_DYNAMIC_GITHUB_MCP_URL must be a fixed IPv4 MCP endpoint');
-    }
-  }
-  const githubProfile = process.env.AWF_ENCLAVE_AGENT_GITHUB_PROFILE;
-  const githubMcpUrl = process.env.AWF_ENCLAVE_AGENT_GITHUB_MCP_URL;
-  const githubAgentIdPath = process.env.AWF_ENCLAVE_AGENT_GITHUB_AGENT_ID_PATH;
-  const githubGatewayContainer = process.env.AWF_ENCLAVE_AGENT_GITHUB_GATEWAY_CONTAINER;
-  if (dynamicEnabled && !/^[A-Za-z0-9][A-Za-z0-9_.-]{7,127}$/.test(githubGatewayContainer || '')) {
-    // A dynamic entry reaches the same shared gateway as the static profile,
-    // so the per-launch network-isolation proof needs its real container name.
-    throw new Error('AWF_ENCLAVE_AGENT_GITHUB_GATEWAY_CONTAINER is invalid');
-  }
-  let githubAgentId;
-  if (githubEnabled) {
-    if (githubProfile !== 'issues-read-v1') {
-      throw new Error('AWF_ENCLAVE_AGENT_GITHUB_PROFILE must be issues-read-v1');
-    }
-    if (!/^http:\/\/[0-9.]+:[0-9]+\/mcp\/github$/.test(githubMcpUrl || '')) {
-      throw new Error('AWF_ENCLAVE_AGENT_GITHUB_MCP_URL must be a fixed IPv4 MCP endpoint');
-    }
-    if (githubAgentIdPath !== GITHUB_AGENT_ID_FILE) {
-      throw new Error('AWF_ENCLAVE_AGENT_GITHUB_AGENT_ID_PATH is not the fixed private path');
-    }
-    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{7,127}$/.test(githubGatewayContainer || '')) {
-      throw new Error('AWF_ENCLAVE_AGENT_GITHUB_GATEWAY_CONTAINER is invalid');
-    }
-    githubAgentId = files.readFileSync(githubAgentIdPath, 'utf8').trim();
-    if (!/^[A-Za-z0-9_-]{32,128}$/.test(githubAgentId)) {
-      throw new Error('Enclave GitHub MCP agent identity is invalid');
-    }
-  }
   if (!/^(?:[0-9]{1,2})(?:\.[0-9]{1,3})?$/.test(cpuLimit) || Number(cpuLimit) <= 0) {
     throw new Error('AWF_ENCLAVE_AGENT_CPU must be a positive decimal');
   }
@@ -337,7 +306,14 @@ function loadAgentConfig(server, files = fs) {
   ) {
     throw new Error('Model budget enforcement requires a trusted proxy capability secret');
   }
+  return { cpuLimit, maxModelRequests, maxModelTokens, modelBudgetSecret };
+}
 
+function buildAgentConfigObject(server, runtime, github, dynamic, limits) {
+  const { backend, engine, profile, apiEndpoint, network } = runtime;
+  const { githubEnabled, githubProfile, githubMcpUrl, githubAgentId, githubGatewayContainer } = github;
+  const { dynamicEnabled, dynamicChannelDir, dynamicSensitivity, dynamicGithubMcpUrl } = dynamic;
+  const { cpuLimit, maxModelRequests, maxModelTokens, modelBudgetSecret } = limits;
   return {
     seedsDir: SEEDS_DIR,
     workDir: WORK_DIR,
@@ -373,10 +349,10 @@ function loadAgentConfig(server, files = fs) {
     maxModelTokens,
     modelBudgetSecret,
     githubEnabled,
-    githubProfile: githubEnabled ? githubProfile : undefined,
-    githubMcpUrl: githubEnabled ? githubMcpUrl : undefined,
+    githubProfile,
+    githubMcpUrl,
     githubAgentId,
-    githubGatewayContainer: githubEnabled || dynamicEnabled ? githubGatewayContainer : undefined,
+    githubGatewayContainer,
     enclaveGithubAgentIdPath: '/run/awf-enclave-github/agent-id',
     dynamicEnabled,
     dynamicChannelDir,
