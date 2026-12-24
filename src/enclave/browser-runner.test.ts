@@ -275,6 +275,48 @@ describe('containers/enclave/browser-runner/runner.js', () => {
     }
   });
 
+  it.each([
+    { selector: '#ready', text: 'Ready', timeout: 3000, status: 'error', elapsed: 3000 },
+    { selector: '#ready', text: 'Ready', timeout: 2000, status: 'error', elapsed: 2000 },
+    { selector: '#ready', text: 'Ready', timeout: 5000, status: 'ok', elapsed: 4000 },
+    { selector: '#ready', text: undefined, timeout: 3000, status: 'ok', elapsed: 2000 },
+    { selector: undefined, text: 'Ready', timeout: 5000, status: 'ok', elapsed: 4000 },
+    { selector: undefined, text: 'Ready', timeout: 50, status: 'error', elapsed: 50 },
+  ])('bounds wait_for (selector=$selector, text=$text, timeout=$timeout)', async ({ selector, text, timeout, status, elapsed }) => {
+    const mock = createMockPlaywrightSession();
+    const app = createBrowserRunnerApp({
+      targetOrigin: 'http://127.0.0.1:8080',
+      createBrowserSession: async () => ({ ...mock, close: mock.context.close }),
+    });
+    jest.useFakeTimers();
+    try {
+      const opened = await app.dispatchAction({ action: 'open' });
+      const start = performance.now();
+      async function waitUntil(readyAt: number, timeout: number) {
+        if (timeout === 0) throw new Error('Unexpected unbounded wait');
+        const delay = readyAt - (performance.now() - start);
+        await new Promise(resolve => setTimeout(resolve, Math.min(delay, timeout)));
+        if (delay > timeout) throw new Error('Wait timed out');
+      }
+      Object.assign(mock.page, {
+        waitForSelector: (_selector: string, { timeout }: { timeout: number }) => waitUntil(2000, timeout),
+        waitForFunction: (_fn: unknown, _text: string, { timeout }: { timeout: number }) => waitUntil(4000, timeout),
+      });
+      const result = app.dispatchAction({
+        action: 'step', session_id: opened.session_id, timeout_ms: 10000,
+        step: { action: 'wait_for', selector, text, timeout_ms: timeout },
+      });
+      await jest.runAllTimersAsync();
+      const response = await result;
+      expect(response.status).toBe(status);
+      if (status === 'error') expect(response.error).toContain('timed out');
+      expect(performance.now() - start).toBe(elapsed);
+    } finally {
+      jest.useRealTimers();
+      await app.shutdown();
+    }
+  });
+
   it('enforces total timeout deadline on slow browser steps', async () => {
     const baseProfileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-runner-to-'));
     const app = createBrowserRunnerApp({
