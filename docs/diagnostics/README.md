@@ -299,12 +299,14 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | A30 | runner | ARC/DinD startup aborts on an optional NODE_EXTRA_CA_CERTS path not staged in the chroot | fixed | [`findings/runner/A30.json`](./findings/runner/A30.json) |
 | A31 | runner | Host TMPDIR discarded by --env-all can redirect Copilot session state outside /tmp/gh-aw on ARC/DinD | fixed | [`findings/runner/A31.json`](./findings/runner/A31.json) |
 | A32 | runner | Launch aborts validating opt-in runner.actions defaults | workaround | [`findings/runner/A32.json`](./findings/runner/A32.json) |
+| A33 | runner | Squid runs out of memory at startup on DinD with a very high open-files limit | fixed | [`findings/runner/A33.json`](./findings/runner/A33.json) |
 | A4 | runner | capsh, /bin/bash, or node missing inside the DinD chroot | workaround | [`findings/runner/A4.json`](./findings/runner/A4.json) |
 | B36 | runner | setup-uv paths under RUNNER_TEMP are unwritable with --env-all | fixed | [`findings/runner/B36.json`](./findings/runner/B36.json) |
 | B37 | runner | No-sudo self-hosted VM blocked by gh-aw compiler and setup commands | unresolved | [`findings/runner/B37.json`](./findings/runner/B37.json) |
 | B38 | runner | Claude Code apiKeyHelper exits 127 in chroot because config references the host path | fixed | [`findings/runner/B38.json`](./findings/runner/B38.json) |
 | B39 | runner | Rootless Docker sub-UID mapping may block agent input access and audit redaction | needs-evidence | [`findings/runner/B39.json`](./findings/runner/B39.json) |
 | B40 | runner | Explicit network isolation rejects an IPv6-loopback DIFC proxy host before the agent starts | fixed | [`findings/runner/B40.json`](./findings/runner/B40.json) |
+| B41 | runner | WSL2 startup rejects duplicate identical host mounts under /usr/lib/wsl/drivers | fixed | [`findings/runner/B41.json`](./findings/runner/B41.json) |
 | C11 | runner | GHE.com installs fail with 401 when public github.com release and attestation lookups carry an enterprise token | fixed | [`findings/runner/C11.json`](./findings/runner/C11.json) |
 | D17 | runner | Self-hosted Cloud Hypervisor / NVX run stops at the shared host preflight | workaround | [`findings/runner/D17.json`](./findings/runner/D17.json) |
 | RT-001 | runtime | Alternative container runtime rejects the AWF agent container configuration | needs-evidence | [`findings/runtime/RT-001.json`](./findings/runtime/RT-001.json) |
@@ -386,6 +388,9 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | runner.actions.runtimeDirectory must not overlap the writable /tmp/gh-aw handoff | A32 | runner | workaround |
 | Actions runtime home must be a directory, not a file or symlink | A32 | runner | workaround |
 | runner.actions requires a Compose agent | A32 | runner | workaround |
+| FATAL: xcalloc: Unable to allocate | A33 | runner | fixed |
+| Found fresh instance PID file (/var/run/squid/squid.pid) | A33 | runner | fixed |
+| container awf-squid is unhealthy | A33 | runner | fixed |
 | capsh: not found | A4 | runner | workaround |
 | /bin/bash: no such file or directory during chroot startup | A4 | runner | workaround |
 | node: not found when the harness binary starts | A4 | runner | workaround |
@@ -404,6 +409,8 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | Failed to transfer safeoutputs ownership to chroot user | B39 | runner | needs-evidence |
 | domain "::1": | B40 | runner | fixed |
 | domain ::1: | B40 | runner | fixed |
+| Cannot safely protect host executables through stacked mounts: /usr/lib/wsl/drivers | B41 | runner | fixed |
+| Cannot safely protect host executables through stacked mounts | B41 | runner | fixed |
 | 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
 | Release provenance lookup failed | C11 | runner | fixed |
 | Self-hosted Cloud Hypervisor requires Ubuntu 24.04 | D17 | runner | workaround |

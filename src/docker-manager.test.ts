@@ -172,6 +172,14 @@ describe('docker-manager (barrel re-exports)', () => {
   });
 
   describe('parseDifcProxyHost via barrel', () => {
+    it('validates port boundaries and bracketed IPv6 through the public export', () => {
+      expect(dockerManager.parseDifcProxyHost('example.com:1')).toEqual({ host: 'example.com', port: '1' });
+      expect(dockerManager.parseDifcProxyHost('[2001:db8::1]:65535')).toEqual({ host: '2001:db8::1', port: '65535' });
+      expect(() => dockerManager.parseDifcProxyHost('example.com:0')).toThrow(/between 1 and 65535/);
+      expect(() => dockerManager.parseDifcProxyHost('example.com:65536')).toThrow(/Invalid --difc-proxy-host/);
+      expect(() => dockerManager.parseDifcProxyHost('[2001:db8::1')).toThrow(/Invalid --difc-proxy-host/);
+    });
+
     it.each(['', '   '])('defaults for empty input %j', (v) => {
       expect(dockerManager.parseDifcProxyHost(v)).toEqual({ host: 'host.docker.internal', port: '18443' });
     });
