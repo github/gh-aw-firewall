@@ -280,7 +280,6 @@ Use `--keep-containers` to preserve containers and files after execution for deb
 ## Testing Notes
 
 - Tests use Jest (`npm test`)
-- Currently no test files exist (tsconfig excludes `**/*.test.ts`)
 - Integration testing: Run commands with `--log-level debug` and `--keep-containers` to inspect generated configs and container logs
 
 ## Logging Implementation
