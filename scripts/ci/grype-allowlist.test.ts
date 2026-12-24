@@ -32,6 +32,19 @@ test('keeps current Grype exceptions scoped to the observed vulnerable package v
     'GHSA-fc5q-39xc-vjpf',
     'GHSA-25mm-r35j-6hgm',
     'CVE-2026-150246',
+    'CVE-2026-107784',
+    'CVE-2026-147483',
+    'CVE-2026-115559',
+    'CVE-2026-116566',
+    'CVE-2026-16052',
+    'CVE-2026-103995',
+    'CVE-2026-115791',
+    'CVE-2026-19552',
+    'CVE-2026-154739',
+    'CVE-2026-154740',
+    'CVE-2026-154741',
+    'CVE-2026-154742',
+    'CVE-2026-152923',
   ];
   const actual = config.ignore
     .filter(entry => vulnerabilities.includes(entry.vulnerability))
@@ -60,6 +73,23 @@ test('keeps current Grype exceptions scoped to the observed vulnerable package v
     'GHSA-25mm-r35j-6hgm:tar:7.5.22:npm',
     'CVE-2026-150246:passwd:1:4.17.4-2ubuntu3.2:deb',
     'CVE-2026-150246:login.defs:1:4.17.4-2ubuntu3.2:deb',
+    ...[
+      'CVE-2026-107784',
+      'CVE-2026-147483',
+      'CVE-2026-115559',
+      'CVE-2026-116566',
+      'CVE-2026-16052',
+      'CVE-2026-103995',
+      'CVE-2026-115791',
+      'CVE-2026-19552',
+    ].map(vulnerability => `${vulnerability}:python:3.15.3:binary`),
+    ...[
+      'CVE-2026-154739',
+      'CVE-2026-154740',
+      'CVE-2026-154741',
+      'CVE-2026-154742',
+      'CVE-2026-152923',
+    ].map(vulnerability => `${vulnerability}:sqlite-libs:3.55.0-r0:apk`),
   ].sort();
 
   expect(actual).toEqual(expected);
