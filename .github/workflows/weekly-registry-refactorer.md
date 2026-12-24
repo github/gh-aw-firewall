@@ -46,6 +46,7 @@ safe-outputs:
     fallback-as-issue: false
     allowed-files:
       - "src/**/*.ts"
+      - "containers/api-proxy/*.test.js"
       - "containers/api-proxy/**/*.js"
       - "containers/api-proxy/**/*.cjs"
       - "containers/api-proxy/Dockerfile"
@@ -73,6 +74,16 @@ Preserve registration and evaluation order, short-circuiting, per-provider
 exceptions, optional hooks, async behavior, error propagation, and fail-closed
 defaults. Test a representative entry, an absent/disabled entry and any
 order-sensitive or failure path affected by the refactor.
+
+For proxy changes, start full validation as soon as the edits are ready, within
+the first 15 minutes. For this workflow replace the shared serial proxy command
+with `timeout -k 30s 20m npm --prefix containers/api-proxy test -- --maxWorkers=2`.
+Run it asynchronously while completing the shared build and relevant host tests.
+Redirect output to a temporary log, not a pipeline through `tail`. Check progress
+at most 60 seconds apart and capture each command's exit status. Do not publish
+unless all checks exit zero. On timeout, failure or insufficient remaining time,
+call `report_incomplete` with the command, status and last observed suite rather
+than waiting for the harness cutoff.
 
 Show how many independent wiring sites a new entry needed before versus after.
 Prefer a single source of registration truth; do not merely move switches into
