@@ -17,7 +17,7 @@ const { createStartupReporter, runStartupStage, startupDiagnostic } = startupDia
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { buildRuntimeTelemetryRecord } = require('../../containers/enclave/script-executor/runtime-telemetry.js');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { probeTarget, selectedProbeIds } = require('../../containers/enclave/mcp-server/environment-probes.js');
+const { probeStartupEnvironment, probeTarget, selectedProbeIds } = require('../../containers/enclave/mcp-server/environment-probes.js');
 const {
   classifyLogs, safeControlNetworkMembership, safeImageIdentity, safeState,
 } = enclaveStartupDiagnosticTestHelpers;
@@ -254,6 +254,40 @@ describe('bounded enclave startup evidence', () => {
     expect(classifyLogs(JSON.stringify({
       component: 'enclave-mcp-server', kind: 'startup-error', frames,
     })).frames).toHaveLength(8);
+  });
+
+  it('retains only bounded paired socket observations from server progress', async () => {
+    const observations = await probeStartupEnvironment({
+      AWF_ENCLAVE_SERVER_SOCKET: '/run/awf-server/http.sock',
+      AWF_ENCLAVE_BROWSER_SOCKET: '/run/awf-server/browser.sock',
+    }, {
+      promises: {
+        async lstat(target: string) {
+          if (!target.endsWith('.sock')) throw Object.assign(new Error(), { code: 'ENOENT' });
+          return {
+            isFile: () => false, isDirectory: () => false, isSocket: () => true,
+            uid: 0, mode: 0o600,
+          };
+        },
+      },
+    });
+    const lines: string[] = [];
+    createStartupReporter((line: string) => lines.push(line)).passed('environment-probes', observations);
+    const event = JSON.parse(lines[0]);
+    for (const probe of event.probes) probe.path = sensitive;
+    event.probes.push({ id: 'unknown-probe' }, { id: ['browser-socket'] });
+
+    const collected = classifyLogs(JSON.stringify(event));
+    const probes = collected.progress?.[0].probes;
+    expect(probes?.map(probe => probe.id)).toEqual([
+      'capability', 'audit-directory', 'control-directory', 'ready-file-parent', 'node-executable',
+      'server-socket', 'browser-socket',
+    ]);
+    expect(probes?.slice(-2)).toEqual(['server-socket', 'browser-socket'].map(id => ({
+      id, presence: 'present', observedType: 'socket', expectedType: 'socket',
+      owner: 'root', mode: 'owner-only', access: 'not-applicable', shape: 'expected',
+    })));
+    expect(JSON.stringify(collected)).not.toContain(sensitive);
   });
 
   it('retains server runtime and private socket probe metadata without exposing the path', () => {

@@ -1,26 +1,27 @@
 'use strict';
 
 const fs = require('fs');
+const probe = require('./startup-probe-ids.v1.json');
 
 const PROBE_TIMEOUT_MS = 250;
 const PROBE_TARGETS = {
-  capability: ['/run/awf-enclave-mcp/auth-token', 'file', 'read'],
-  'audit-directory': ['/var/log/awf-enclave', 'directory', 'write'],
-  'control-directory': ['/run/awf-enclave-mcp-control', 'directory', 'write'],
-  'ready-file-parent': ['/run/awf-enclave-mcp-control', 'directory', 'write'],
-  'seed-map': ['/srv/awf/seed-map.json', 'file', 'read'],
-  'seed-directory': ['/srv/awf/seeds', 'directory', 'read'],
-  'agent-id': ['/run/awf-enclave-mcp/github-agent-id', 'file', 'read'],
-  'host-executor-socket': ['/run/awf-enclave-host-executor/executor.sock', 'socket', 'connect'],
-  'server-socket': ['/run/awf-server/http.sock', 'socket', 'connect'],
-  'browser-socket': ['/run/awf-server/browser.sock', 'socket', 'connect'],
-  'host-executor-capability': ['/run/awf-enclave-host-executor/capability', 'file', 'read'],
-  'delegation-channel': ['/run/awf-enclave-delegation', 'directory', 'read'],
-  'docker-socket': ['/var/run/docker.sock', 'socket', 'connect'],
-  'script-seccomp': ['/opt/awf/script-seccomp.json', 'file', 'read'],
-  'agent-seccomp': ['/opt/awf/enclave-seccomp.json', 'file', 'read'],
-  'node-executable': [process.execPath, 'file', 'execute'],
-  'docker-executable': ['/usr/bin/docker', 'file', 'execute'],
+  [probe.capability]: ['/run/awf-enclave-mcp/auth-token', 'file', 'read'],
+  [probe.auditDirectory]: ['/var/log/awf-enclave', 'directory', 'write'],
+  [probe.controlDirectory]: ['/run/awf-enclave-mcp-control', 'directory', 'write'],
+  [probe.readyFileParent]: ['/run/awf-enclave-mcp-control', 'directory', 'write'],
+  [probe.seedMap]: ['/srv/awf/seed-map.json', 'file', 'read'],
+  [probe.seedDirectory]: ['/srv/awf/seeds', 'directory', 'read'],
+  [probe.agentId]: ['/run/awf-enclave-mcp/github-agent-id', 'file', 'read'],
+  [probe.hostExecutorSocket]: ['/run/awf-enclave-host-executor/executor.sock', 'socket', 'connect'],
+  [probe.serverSocket]: ['/run/awf-server/http.sock', 'socket', 'connect'],
+  [probe.browserSocket]: ['/run/awf-server/browser.sock', 'socket', 'connect'],
+  [probe.hostExecutorCapability]: ['/run/awf-enclave-host-executor/capability', 'file', 'read'],
+  [probe.delegationChannel]: ['/run/awf-enclave-delegation', 'directory', 'read'],
+  [probe.dockerSocket]: ['/var/run/docker.sock', 'socket', 'connect'],
+  [probe.scriptSeccomp]: ['/opt/awf/script-seccomp.json', 'file', 'read'],
+  [probe.agentSeccomp]: ['/opt/awf/enclave-seccomp.json', 'file', 'read'],
+  [probe.nodeExecutable]: [process.execPath, 'file', 'execute'],
+  [probe.dockerExecutable]: ['/usr/bin/docker', 'file', 'execute'],
 };
 
 function withTimeout(promise, timeoutMs) {
@@ -96,7 +97,7 @@ async function probeTarget(id, target, expectedType, access, filesystem = fs, ti
 }
 
 function selectedProbeIds(environment) {
-  const ids = ['capability', 'audit-directory', 'control-directory', 'ready-file-parent', 'node-executable'];
+  const ids = [probe.capability, probe.auditDirectory, probe.controlDirectory, probe.readyFileParent, probe.nodeExecutable];
   const scriptEnabled = environment.AWF_ENCLAVE_SCRIPT_ENABLED === 'true';
   const agentEnabled = environment.AWF_ENCLAVE_AGENT_ENABLED === 'true';
   const scriptBackend = scriptEnabled ? environment.AWF_ENCLAVE_BACKEND : undefined;
@@ -104,20 +105,20 @@ function selectedProbeIds(environment) {
   const usesContainerExecutor = [scriptBackend, agentBackend].some(
     backend => backend === 'gvisor',
   );
-  if (environment.AWF_ENCLAVE_SERVER_SOCKET) ids.push('server-socket');
-  else if (environment.AWF_ENCLAVE_SEED_MAP_ENABLED !== 'false') ids.push('seed-map');
-  if (environment.AWF_ENCLAVE_BROWSER_SOCKET) ids.push('browser-socket');
+  if (environment.AWF_ENCLAVE_SERVER_SOCKET) ids.push(probe.serverSocket);
+  else if (environment.AWF_ENCLAVE_SEED_MAP_ENABLED !== 'false') ids.push(probe.seedMap);
+  if (environment.AWF_ENCLAVE_BROWSER_SOCKET) ids.push(probe.browserSocket);
   if (usesContainerExecutor) {
-    ids.push('docker-socket', 'docker-executable');
-    if (environment.AWF_ENCLAVE_SEED_MAP_ENABLED !== 'false') ids.push('seed-directory');
-    if (scriptBackend === 'gvisor') ids.push('script-seccomp');
-    if (agentBackend === 'gvisor') ids.push('agent-seccomp');
+    ids.push(probe.dockerSocket, probe.dockerExecutable);
+    if (environment.AWF_ENCLAVE_SEED_MAP_ENABLED !== 'false') ids.push(probe.seedDirectory);
+    if (scriptBackend === 'gvisor') ids.push(probe.scriptSeccomp);
+    if (agentBackend === 'gvisor') ids.push(probe.agentSeccomp);
   }
-  if (agentBackend === 'gvisor' && environment.AWF_ENCLAVE_AGENT_GITHUB_ENABLED === 'true') ids.push('agent-id');
+  if (agentBackend === 'gvisor' && environment.AWF_ENCLAVE_AGENT_GITHUB_ENABLED === 'true') ids.push(probe.agentId);
   if ([scriptBackend, agentBackend].some(backend => backend === 'docker' || backend === 'cloud-hypervisor')) {
-    ids.push('host-executor-socket', 'host-executor-capability');
+    ids.push(probe.hostExecutorSocket, probe.hostExecutorCapability);
   }
-  if (agentBackend === 'gvisor' && environment.AWF_ENCLAVE_AGENT_DYNAMIC_ENABLED === 'true') ids.push('delegation-channel');
+  if (agentBackend === 'gvisor' && environment.AWF_ENCLAVE_AGENT_DYNAMIC_ENABLED === 'true') ids.push(probe.delegationChannel);
   return ids;
 }
 

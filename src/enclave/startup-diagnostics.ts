@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import execa from 'execa';
+import startupProbeIds from '../../containers/enclave/mcp-server/startup-probe-ids.v1.json';
 import { ENCLAVE_MCP_SERVER_CONTAINER_NAME } from '../constants';
 import { ENCLAVE_MCP_CONTROL_NETWORK } from './network';
 import { getLocalDockerEnv } from '../docker-host';
@@ -57,17 +58,12 @@ function finiteString(value: unknown, allowed: Set<string>): string {
 }
 
 const executorKinds = new Set(['script', 'agent', 'both', 'server', 'none']);
-const probeIds = new Set([
-  'capability', 'audit-directory', 'control-directory', 'ready-file-parent',
-  'seed-map', 'seed-directory', 'agent-id', 'host-executor-socket', 'server-socket',
-  'host-executor-capability', 'delegation-channel', 'docker-socket',
-  'script-seccomp', 'agent-seccomp', 'node-executable', 'docker-executable',
-]);
+const probeIds = new Set(Object.values(startupProbeIds));
 
 function safeProbes(value: unknown) {
   return Array.isArray(value) ? value.slice(0, 12).flatMap(probe => {
     const item = record(probe);
-    if (!probeIds.has(String(item.id))) return [];
+    if (typeof item.id !== 'string' || !probeIds.has(item.id)) return [];
     return [{
       id: item.id,
       presence: finiteString(item.presence, new Set(['present', 'absent', 'unknown'])),
