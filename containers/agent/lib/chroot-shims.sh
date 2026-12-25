@@ -92,30 +92,18 @@ prepare_usr_local_bin_overlay() {
 populate_usr_local_bin_farm() {
   # Mirror every entry of the real /usr/local/bin into the staging farm as a
   # symlink. Uses USR_LOCAL_BIN_OVERLAY_DIR / USR_LOCAL_BIN_ORIG_DIR.
-  local entry="" base="" real="" target=""
-  # Iterate the original directory (the overlay is not mounted yet) so relative
-  # symlinks resolve against their real location rather than the staging path.
+  local entry="" base=""
   # The dotfile globs are required as well: * skips hidden entries, which would
   # otherwise disappear from /usr/local/bin once the overlay is activated.
   for entry in /host/usr/local/bin/* /host/usr/local/bin/.[!.]* /host/usr/local/bin/..?*; do
-    [ -e "${entry}" ] || continue
-    base="$(basename "${entry}")"
-    real="$(readlink -f "${entry}" 2>/dev/null || true)"
-    [ -z "${real}" ] && continue
-    case "${real}" in
-      /host/usr/local/bin/*)
-        # Regular file living directly in /usr/local/bin — point at the
-        # read-only copy of the original directory.
-        target="${USR_LOCAL_BIN_ORIG_DIR}/${real#/host/usr/local/bin/}"
-        ;;
-      /host/*)
-        # Symlink into another host location — use the resolved chroot path so
-        # relative symlinks do not break when re-rooted.
-        target="${real#/host}"
-        ;;
-      *) continue ;;
-    esac
-    ln -sfn "${target}" "/host${USR_LOCAL_BIN_OVERLAY_DIR}/${base}" 2>/dev/null || true
+    base="${entry##*/}"
+    if [ -L "${entry}" ]; then
+      # The farm mounts at the original path. Let the chroot resolve both
+      # absolute and relative links, even when the container lacks the target.
+      cp -P "${entry}" "/host${USR_LOCAL_BIN_OVERLAY_DIR}/${base}" 2>/dev/null || true
+    elif [ -e "${entry}" ]; then
+      ln -sfn "${USR_LOCAL_BIN_ORIG_DIR}/${base}" "/host${USR_LOCAL_BIN_OVERLAY_DIR}/${base}" 2>/dev/null || true
+    fi
   done
 }
 
