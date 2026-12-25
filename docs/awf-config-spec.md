@@ -3244,8 +3244,9 @@ and stages a private copy that only the proxy can read. The path MUST NOT be
 inside an agent-visible path (the work directory, the workspace, `/tmp`, the
 home tool directories AWF mounts such as `~/.cache`, `${RUNNER_TEMP}/gh-aw`, the
 session state directory or any agent volume); AWF refuses to start otherwise.
-`${RUNNER_TEMP}` outside its `gh-aw` tree qualifies. The proxy accepts the summary only if it has version
-`2`, at most 32 pairs and at most 16 KiB of `JSON.stringify` output, and names
+`${RUNNER_TEMP}` outside its `gh-aw` tree qualifies. The proxy accepts the summary
+only if it has version `2`, `mode: "live"`, at most 32 pairs and at most 16 KiB
+of `JSON.stringify` output, and names
 the job AWF runs in: the workflow ID (the `GITHUB_WORKFLOW_REF` file name
 without `.lock.yml`), `GITHUB_RUN_ID` and `GITHUB_RUN_ATTEMPT`. A missing file
 routes ordinarily with reason `summary_missing`, and an invalid one, including a
@@ -3271,9 +3272,7 @@ passing choice (only `topK` requires the router's pairs to be unique), and the
 
 Each pair entry accepts an optional `last_ok` field (`true`, `false`, or
 `null`); any non-boolean, non-null `last_ok` value is rejected as
-`invalid_evidence`. Legacy fields (`streak`, `suspended`, `held`, and
-`explore.share`) are neither required nor acted on if sent by an older `gh-aw`
-build.
+`invalid_evidence`.
 
 The selector uses these rules:
 
@@ -3312,8 +3311,6 @@ The selector uses these rules:
   `1`. Otherwise the run serves the incumbent (or provisional baseline) with the
   first unmet requirement as its reason; it never falls back to a lower-scored
   rival.
-- **Observe mode.** The run keeps the guard-permitted ordinary pick and reports
-  in `would` what a live run would have chosen among guard-permitted pairs.
 
 Each cost the decision uses is `measured` (the pair's average AWF-priced cost on
 this workflow) or `estimated`. An estimate prices the incumbent's average tokens
@@ -3344,9 +3341,8 @@ starts. If adaptive selection itself fails, AWF runs the ordinary pick and
 records an `ordinary` receipt with reason `selection_rejected`. Router-ranked
 choices rejected by a per-model guard (such as a retired
 or disallowed model, the multiplier cap, pricing resolution, or harness
-eligibility) are excluded before selection, so `ordinary`, live choices,
-observe-mode `would`, and adaptive `topK`
-`routeOptions` only reflect guard-permitted pairs. When per-model guards reject
+eligibility) are excluded before selection, so `ordinary`, `selected`, and adaptive
+`topK` `routeOptions` only reflect guard-permitted pairs. When per-model guards reject
 every router-ranked choice, AWF falls back to ordinary routing's eligible
 fallback pool (never trying a rejected choice twice) and records an `ordinary`
 receipt with reason `selection_rejected`. When the router
@@ -3354,7 +3350,7 @@ cannot choose, AWF serves a fallback pair as ordinary routing does (§13a.1) and
 records an `ordinary` receipt with reason `router_fallback`. On both receipts,
 `generation`, `mode`, `scope`, `explore_allowed`, and `concurrency` (`turn` and
 `in_flight`, with `capacity` `null`) come from the summary; `selected` and
-`ordinary` both name the pair that runs; `would` is `null`; `incumbent` stays
+`ordinary` both name the pair that runs; `incumbent` stays
 `{ "before": <summary incumbent>, "after": <summary incumbent> }` without
 moving the incumbent; and `costs` is `{}`. With a missing or invalid summary,
 ordinary routing (including the router's next passing choice or a fallback pair)
@@ -3381,9 +3377,9 @@ agent, already is.
 | `event`, `v` | `adaptive_selection`, version `2` |
 | `workflow`, `run.id`, `run.attempt` | The job AWF runs in |
 | `generation`, `mode`, `scope` | Copied from the summary (`null` without a valid one) |
-| `role` | `serve`, `test`, `observe` or `ordinary` |
+| `role` | `serve`, `test` or `ordinary` |
 | `explore_allowed` | Whether the summary allowed exploration on attempt 1 |
-| `selected`, `ordinary`, `would` | The pair AWF asked the harness to run, the first guard-permitted router pick (or the pair that runs on an `ordinary` receipt), and in observe mode what live mode would have run among guard-permitted pairs |
+| `selected`, `ordinary` | The pair AWF asked the harness to run and the first guard-permitted router pick (or the pair that runs on an `ordinary` receipt) |
 | `incumbent.before`, `incumbent.after` | The summary's incumbent and the incumbent after this decision; they differ only when the rule chose or switched one, and stay equal on provisional baselines, `selection_rejected`, and `router_fallback` receipts (`null` as a whole without a valid summary) |
 | `costs` | For the incumbent (or provisional baseline) and each pair compared: `credits` and `basis` (`measured` or `estimated`), or `{}` on an `ordinary` receipt |
 | `concurrency` | `turn` and `in_flight` from the summary, and the fixed `capacity` of `1` when a challenger is considered (or `null`); `null` as a whole without a valid summary |

@@ -64,7 +64,6 @@ describe('adaptive selection oracle vectors', () => {
 
   it('advances a live challenger test budget across consecutive timeline steps', () => {
     for (const timeline of vectors.timelines) {
-      if (timeline.mode !== 'live') continue;
       for (let i = 0; i + 1 < timeline.steps.length; i += 1) {
         const current = timeline.steps[i];
         const next = timeline.steps[i + 1];
@@ -82,6 +81,15 @@ describe('selectAdaptive input handling', () => {
   const job = { workflow: 'pr-sous-chef', run_id: '45000000812', attempt: 1 };
   const rank = ['github-copilot/model-a@high', 'github-copilot/model-b@high'];
   const price = () => null;
+
+  it.each(['observe', 'other', undefined])('ignores evidence with mode %s', mode => {
+    const base = vectors.cases.find(c => c.name === 'cheaper-test');
+    const receipt = selectAdaptive({ summary: { ...base.summary, mode }, rank, job, price });
+    expect(receipt).toMatchObject({
+      mode: null, role: 'ordinary', selected: rank[0], reason: 'invalid_evidence', costs: {},
+    });
+    expect(receipt).not.toHaveProperty('would');
+  });
 
   it.each([
     ['a string', 'invalid'],
