@@ -5,10 +5,13 @@ import { loadAndAggregate } from './log-aggregator';
 import { formatStats } from './stats-formatter';
 
 /* eslint-disable security/detect-non-literal-fs-filename -- paths are inside the test's temporary directory */
-it('reports text log traffic when the structured audit log is empty', async () => {
+it.each([
+  ['empty', ''],
+  ['nonempty but unparseable', '{broken\nnull\n'],
+])('reports text log traffic when the structured audit log is %s', async (_description, audit) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-log-fallback-'));
   try {
-    fs.writeFileSync(path.join(directory, 'audit.jsonl'), '');
+    fs.writeFileSync(path.join(directory, 'audit.jsonl'), audit);
     fs.writeFileSync(path.join(directory, 'access.log'), [
       '1700000000.000 172.30.0.20:40000 api.example:443 192.0.2.1:443 1.1 CONNECT 200 TCP_TUNNEL:HIER_DIRECT api.example:443 "-"',
       '1700000001.000 172.30.0.20:40001 api.example:443 -:- 1.1 CONNECT 403 TCP_DENIED:HIER_NONE api.example:443 "-"',
