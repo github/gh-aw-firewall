@@ -1054,6 +1054,29 @@ describe('Cloud Hypervisor runtime backend', () => {
       await backend.stop();
     });
 
+    it('keeps the request cancellable and defers audit while the last stdin write drains', async () => {
+      const { manager, deps, stdin } = harness();
+      let releaseWrite!: () => void;
+      manager.writeStdin.mockReturnValueOnce(new Promise<void>((resolve) => {
+        releaseWrite = resolve;
+      }));
+      const backend = createBackend(config({ auditDir: '/tmp/audit' }), deps);
+      await backend.start('/tmp/awf', ['github.com']);
+      const execution = backend.exec('/tmp/awf', ['github.com']);
+      stdin.write('input');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+
+      expect(stdin.listenerCount('data')).toBe(0);
+      expect(stdin.listenerCount('end')).toBe(0);
+      expect(manager.collectGuestOutputAudit).not.toHaveBeenCalled();
+      await backend.stop();
+      expect(manager.cancel).toHaveBeenCalledWith('AWF cleanup', manager.writeStdin.mock.calls[0][1]);
+
+      releaseWrite();
+      await expect(execution).resolves.toEqual({ exitCode: 23, outcome: 'exited' });
+      expect(manager.collectGuestOutputAudit).toHaveBeenCalledTimes(1);
+    });
+
     it('serializes stdin chunks before sending EOF', async () => {
       const { manager, deps, stdin } = harness();
       let releaseFirstWrite!: () => void;

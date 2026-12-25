@@ -1,7 +1,6 @@
 import type { Readable, Writable } from 'stream';
 import { promises as fs } from 'fs';
 import type { WorkflowDependencies } from '../cli-workflow';
-import type { AgentRuntimeOutcome } from '../agent-runtime-start';
 import type { ExternalAgentRuntimeBackend } from '../external-runtime-backend';
 import {
   resolveMicrovmInfrastructure,
@@ -18,7 +17,6 @@ import {
 } from './preflight';
 import { getSafeHostGid, getSafeHostUid } from '../host-identity';
 import { logger } from '../logger';
-import { withInputPreflight } from '../input-preflight';
 import type { CloudHypervisorOptions, WrapperConfig } from '../types';
 import {
   assertCloudHypervisorRuntimeCompatibility,
@@ -30,13 +28,10 @@ import {
 } from './exports';
 import type { VirtiofsdMountEnforcement } from './virtiofsd';
 import { buildCloudHypervisorGuestEnvironment } from './guest-environment-builder';
-import {
-  CLOUD_HYPERVISOR_GUEST_WORKSPACE,
-  MCP_GATEWAY_PORT,
-  formatError,
-  createBoundedOutputCollector,
-} from './backend-utils';
-import { MAX_PROBE_BYTES, type HarnessProbe } from '../model-information-contract/harness-observation';
+import { MCP_GATEWAY_PORT } from './backend-utils';
+import type { HarnessProbe } from '../model-information-contract/harness-observation';
+import { executeGuestCommand, type ActiveExecution } from './guest-exec';
+import { probeGuestHarness } from './harness-probe';
 import { runCloudHypervisorBootLoop } from './runtime-boot-loop';
 import {
   cleanupArtifactSnapshot,
@@ -202,9 +197,11 @@ class CloudHypervisorRuntimeBackend implements ExternalAgentRuntimeBackend {
 
   private manager: CloudHypervisorManagerAdapter | undefined;
   private environment: Record<string, string> | undefined;
-  private activeExecution:
-    | { requestId: string; promise: Promise<GuestExecutionResult> }
-    | undefined;
+  private activeExecution: ActiveExecution | undefined;
+  private readonly setActiveExecution = (execution: ActiveExecution | undefined): void => {
+    this.activeExecution = execution;
+  };
+  private readonly isStopped = (): boolean => this.stopped || this.stopping !== undefined;
   private stopped = false;
   private stopping: Promise<void> | undefined;
   private identity: { uid: number; gid: number } | undefined;
@@ -268,7 +265,7 @@ class CloudHypervisorRuntimeBackend implements ExternalAgentRuntimeBackend {
       publishManager: (manager) => {
         this.manager = manager;
       },
-      isStopped: () => this.stopped || this.stopping !== undefined,
+      isStopped: this.isStopped,
       markStopped: () => {
         this.stopped = true;
       },
@@ -311,7 +308,7 @@ class CloudHypervisorRuntimeBackend implements ExternalAgentRuntimeBackend {
     if (this.config.enclaves?.enabled) {
       await assertCloudHypervisorEnclaveLifecycleReady(this.config);
     }
-    if (this.stopped || this.stopping || !manager || !environment || !identity) {
+    if (this.isStopped() || !manager || !environment || !identity) {
       throw new Error('Cloud Hypervisor microVM is not ready');
     }
     if (this.config.tty) {
@@ -320,95 +317,22 @@ class CloudHypervisorRuntimeBackend implements ExternalAgentRuntimeBackend {
       );
     }
 
-    const requestId = `agent-${process.pid}-${Date.now()}`;
-    const timeoutMs = agentTimeoutMinutes === undefined
-      ? undefined
-      : agentTimeoutMinutes * 60_000;
     this.agentExecutionStarted = true;
-    const execution = manager.execute({
-      requestId,
-      argv: ['/bin/sh', '-lc', withInputPreflight(this.config.agentCommand, this.config.inputDirs)],
-      env: environment,
-      cwd: CLOUD_HYPERVISOR_GUEST_WORKSPACE,
-      ...identity,
-      tty: false,
-      ...(timeoutMs === undefined ? {} : { timeoutMs }),
-      stdout: this.dependencies.stdout,
-      stderr: this.dependencies.stderr,
-      filterWorkflowCommands: true,
-    });
-    this.activeExecution = { requestId, promise: execution };
-
-    let forwarding = Promise.resolve();
-    let stdinEnded = false;
-    const forward = (operation: () => Promise<void>): void => {
-      forwarding = forwarding.then(operation).catch((error) => {
-        this.dependencies.logger.warn(
-          `Cloud Hypervisor guest stdin forwarding failed: ${formatError(error)}`,
-        );
-        return manager.cancel('stdin forwarding failure', requestId).catch(() => undefined);
-      });
-    };
-    const onData = (chunk: Buffer | string): void => {
-      const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      forward(() => manager.writeStdin(data, requestId));
-    };
-    const onEnd = (): void => {
-      if (stdinEnded) return;
-      stdinEnded = true;
-      forward(() => manager.endStdin(requestId));
-    };
-    this.dependencies.stdin.on('data', onData);
-    this.dependencies.stdin.once('end', onEnd);
-    if (this.dependencies.stdin.readableEnded) onEnd();
-
-    try {
-      const result = await execution;
-      this.dependencies.logger.info(
-        `[cloud-hypervisor] Agent command exited with code ${result.exitCode}` +
-        (result.signal ? ` (${result.signal})` : ''),
-      );
-      const outcome: AgentRuntimeOutcome = this.stopped || this.stopping !== undefined
-        ? 'cancelled'
-        : agentTimeoutMinutes !== undefined && result.hostTimedOut === true
-          ? 'timed_out'
-          : 'exited';
-      return { exitCode: result.exitCode, outcome };
-    } finally {
-      this.dependencies.stdin.off('data', onData);
-      this.dependencies.stdin.off('end', onEnd);
-      await forwarding;
-      this.activeExecution = undefined;
-      if (this.config.auditDir) {
-        await manager.collectGuestOutputAudit(`${this.config.auditDir}/cloud-hypervisor`);
-      }
-    }
+    return executeGuestCommand(
+      { manager, environment, identity, setActiveExecution: this.setActiveExecution },
+      this.config,
+      this.dependencies,
+      agentTimeoutMinutes,
+      this.isStopped,
+    );
   };
 
   readonly probeHarness: HarnessProbe = async (command) => {
-    const manager = this.manager;
-    if (this.stopped || this.stopping || !manager || !this.environment || !this.identity) {
+    const { manager, environment, identity, setActiveExecution } = this;
+    if (this.isStopped() || !manager || !environment || !identity) {
       throw new Error('Cloud Hypervisor microVM is not ready');
     }
-    const stdout = createBoundedOutputCollector(MAX_PROBE_BYTES + 1);
-    const stderr = createBoundedOutputCollector(0);
-    const requestId = `harness-${process.pid}-${Date.now()}`;
-    const promise = manager.execute({
-      requestId, argv: ['/bin/sh', '-lc', command],
-      env: this.environment, cwd: CLOUD_HYPERVISOR_GUEST_WORKSPACE,
-      ...this.identity, timeoutMs: 10_000, tty: false,
-      stdout: stdout.stream, stderr: stderr.stream, auditOutput: false,
-    });
-    this.activeExecution = { requestId, promise };
-    try {
-      const result = await promise;
-      return {
-        stdout: stdout.toString(), exitCode: result.signal ? 1 : result.exitCode, timedOut: result.timedOut,
-        overflow: Buffer.byteLength(stdout.toString()) > MAX_PROBE_BYTES,
-      };
-    } finally {
-      this.activeExecution = undefined;
-    }
+    return probeGuestHarness({ manager, environment, identity, setActiveExecution }, command);
   };
 
   async collectDiagnostics(): Promise<void> {
