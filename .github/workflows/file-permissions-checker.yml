@@ -6,12 +6,14 @@ on:
     paths:
       - 'src/**/*.ts'
       - 'scripts/ci/check-file-permissions.ts'
+      - 'scripts/ci/file-permissions/**'
       - '.github/workflows/file-permissions-checker.yml'
   push:
     branches: [main]
     paths:
       - 'src/**/*.ts'
       - 'scripts/ci/check-file-permissions.ts'
+      - 'scripts/ci/file-permissions/**'
       - '.github/workflows/file-permissions-checker.yml'
 
 permissions:

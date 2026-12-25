@@ -2,6 +2,11 @@ import * as fs from 'fs';
 import { useTempDir } from '../../src/test-helpers/docker-test-fixtures.test-utils';
 import * as path from 'path';
 import { checkCleanupOperationsErrorHandling } from './check-file-permissions';
+import { getAllSourceFiles, SRC_DIR } from './file-permissions/source-scan';
+
+it('discovers production TypeScript files from the repository source root', () => {
+  expect(getAllSourceFiles(SRC_DIR)).toContain(path.resolve(__dirname, '../../src/cli.ts'));
+});
 
 describe('cleanup operation checks', () => {
   const { getDir } = useTempDir('awf-cleanup-check-', null);
