@@ -114,6 +114,8 @@ export function executableAliases(
   if (candidates.size) {
     const visited = new Set<string>();
     for (const root of roots) {
+      // pkg snapshot entries all report dev:ino 0:0 and cannot share host hard links.
+      if ('pkg' in process && contains('/snapshot', root)) continue;
       if (visited.has(root)) continue;
       visited.add(root);
       for (const [, stat] of files(root)) {
