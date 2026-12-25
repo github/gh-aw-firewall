@@ -10,6 +10,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {
   fixArtifactPermissionsForRootless,
+  fixPrivateStatePermissionsForRootless,
   isBenignArtifactPermissionError,
 } from './artifact-permissions';
 import { mockExecaSync } from './test-helpers/mock-execa.test-utils';
@@ -40,6 +41,55 @@ describe('artifact-permissions', () => {
       expect(mockExecaSync.mock.calls.some(call => call[0] === 'docker')).toBe(false);
     } finally {
       fs.rmSync(auditDir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { uid: 999, gid: 998, privateUid: 999, privateGid: 998, publicUid: 1000, publicGid: 1000 },
+    { uid: 1001, gid: 0, privateUid: 1001, privateGid: 0, publicUid: 1001, publicGid: 1000 },
+  ])('uses the caller identity only for private repair ($uid:$gid)', (ids) => {
+    const dir = makeTempDir();
+    const getuid = jest.spyOn(process, 'getuid').mockReturnValue(ids.uid);
+    const getgid = jest.spyOn(process, 'getgid').mockReturnValue(ids.gid);
+    try {
+      expect(fixPrivateStatePermissionsForRootless([dir], undefined, undefined, undefined, undefined)).toBe(true);
+      expect(mockExecaSync.mock.calls[0][1]).toEqual(expect.arrayContaining([
+        `TUID=${ids.privateUid}`, `TGID=${ids.privateGid}`,
+      ]));
+      expect(fixArtifactPermissionsForRootless([dir], undefined, undefined, undefined, undefined)).toBe(true);
+      expect(mockExecaSync.mock.calls[1][1]).toEqual(expect.arrayContaining([
+        `TUID=${ids.publicUid}`, `TGID=${ids.publicGid}`,
+      ]));
+    } finally {
+      getuid.mockRestore();
+      getgid.mockRestore();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('fails private repair without an available caller GID', () => {
+    const dir = makeTempDir();
+    const getuid = jest.spyOn(process, 'getuid').mockReturnValue(999);
+    const getgid = jest.spyOn(process, 'getgid').mockReturnValue(undefined as unknown as number);
+    try {
+      expect(fixPrivateStatePermissionsForRootless([dir], undefined, undefined, undefined, undefined)).toBe(false);
+      expect(mockExecaSync).not.toHaveBeenCalled();
+    } finally {
+      getuid.mockRestore();
+      getgid.mockRestore();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('fails private repair without an available caller UID', () => {
+    const dir = makeTempDir();
+    const getuid = jest.spyOn(process, 'getuid').mockReturnValue(undefined as unknown as number);
+    try {
+      expect(fixPrivateStatePermissionsForRootless([dir], undefined, undefined, undefined, undefined)).toBe(false);
+      expect(mockExecaSync).not.toHaveBeenCalled();
+    } finally {
+      getuid.mockRestore();
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 

@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import execa from 'execa';
-import { fixArtifactPermissionsForRootless } from '../artifact-permissions';
+import { fixPrivateStatePermissionsForRootless } from '../artifact-permissions';
 import type { PrivateRepositorySeedMap } from '../bounded-execution';
 import { releaseSeedPermissions } from './staging';
 import { startServerEnclave, stopServerEnclave } from './server-lifecycle';
@@ -132,7 +132,7 @@ async function removeOrphanEnclaveContainers(runId: string): Promise<void> {
 
 interface RemovePrivateStateDependencies {
   remove?: (target: string) => void;
-  repair?: typeof fixArtifactPermissionsForRootless;
+  repair?: typeof fixPrivateStatePermissionsForRootless;
 }
 
 function removePrivateState(
@@ -142,7 +142,7 @@ function removePrivateState(
 ): void {
   const remove = dependencies.remove
     ?? ((target: string) => fs.rmSync(target, { recursive: true, force: true }));
-  const repair = dependencies.repair ?? fixArtifactPermissionsForRootless;
+  const repair = dependencies.repair ?? fixPrivateStatePermissionsForRootless;
   try {
     remove(paths.root);
     remove(paths.ingressRoot);
