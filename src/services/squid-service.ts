@@ -5,7 +5,7 @@ import type { RuntimeImageName } from '../image-resolver';
 import { logger } from '../logger';
 import { WrapperConfig } from '../types';
 import { applyHostPathPrefixToVolumes } from './host-path-prefix';
-import { buildSquidEntrypoint } from './squid-entrypoint';
+import { buildSquidEntrypoint, SQUID_CA_KEY_DIR, SQUID_CA_KEY_SOURCE } from './squid-entrypoint';
 
 /** Network configuration passed to service builders */
 export interface NetworkConfig {
@@ -66,7 +66,7 @@ export function buildSquidService(params: SquidServiceParams): any {
   // Add SSL-related volumes if SSL Bump is enabled
   if (sslConfig) {
     squidVolumes.push(`${sslConfig.caFiles.certPath}:${sslConfig.caFiles.certPath}:ro`);
-    squidVolumes.push(`${sslConfig.caFiles.keyPath}:${sslConfig.caFiles.keyPath}:ro`);
+    squidVolumes.push(`${sslConfig.caFiles.keyPath}:${SQUID_CA_KEY_SOURCE}:ro`);
     // Mount SSL database at /var/spool/squid_ssl_db (Squid's expected location)
     squidVolumes.push(`${sslConfig.sslDbPath}:/var/spool/squid_ssl_db:rw`);
   }
@@ -125,6 +125,9 @@ export function buildSquidService(params: SquidServiceParams): any {
   // Passing the config as a base64-encoded env var works universally because
   // env vars are part of the container spec sent via the Docker API.
   squidService.user = '0:0';
+  if (sslConfig) {
+    squidService.tmpfs = [`${SQUID_CA_KEY_DIR}:mode=0711`];
+  }
   if (squidConfigContent) {
     const configB64 = Buffer.from(squidConfigContent).toString('base64');
     squidService.environment = {
@@ -134,7 +137,7 @@ export function buildSquidService(params: SquidServiceParams): any {
   }
   squidService.entrypoint = [
     '/bin/bash', '-c',
-    buildSquidEntrypoint(SQUID_LOG_FILES, Boolean(squidConfigContent)),
+    buildSquidEntrypoint(SQUID_LOG_FILES, Boolean(squidConfigContent), Boolean(sslConfig)),
   ];
 
   // Only enable host.docker.internal when explicitly requested via --enable-host-access

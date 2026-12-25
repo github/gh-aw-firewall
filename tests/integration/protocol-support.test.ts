@@ -32,7 +32,7 @@ describe('Protocol Support', () => {
       async domain => {
         const result = await runner.run(
           'curl -fsS -o /dev/null https://api.github.com/zen && ' +
-          'curl -sS -o /dev/null -w "%{http_code}" https://api.github.com/rate_limit',
+          'test "$(curl -sS -o /dev/null -w "%{http_code}" https://api.github.com/rate_limit)" = 403',
           {
             allowDomains: [domain],
             sslBump: true,
@@ -43,7 +43,6 @@ describe('Protocol Support', () => {
         );
 
         expect(result).toSucceed();
-        expect(result.stdout.trim()).toBe('403');
       }, 630000
     );
 

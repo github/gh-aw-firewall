@@ -65,14 +65,12 @@ export function generateSslSections(options: {
       const denyAcls: string[] = [];
       if (hasPlainDomainsForSslBump) denyAcls.push('allowed_domains');
       else if (hasPatternsForSslBump) denyAcls.push('allowed_domains_regex');
-      denyAcls.push(...httpsOnlyAcls);
-
       sslBumpUrlAccessSection = `
 # Allow HTTPS requests matching URL patterns
 ${urlAccessLines}
 
 # Deny requests that don't match URL patterns
-${denyAcls.map(acl => `http_access deny !CONNECT ${acl}`).join('\n')}
+${denyAcls.map(acl => `http_access deny !CONNECT ${acl}`).join('\n')}${httpsOnlyAcls.length ? '\nacl bumped_https proto HTTPS\n' + httpsOnlyAcls.map(acl => `http_access deny !CONNECT bumped_https ${acl}`).join('\n') : ''}
 `;
     } else if (httpsOnlyAcls.length) {
       // A decrypted request is no longer CONNECT. Never grant this access to plain HTTP.
