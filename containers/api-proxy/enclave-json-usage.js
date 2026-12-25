@@ -1,5 +1,6 @@
 'use strict';
 
+const { Writable } = require('stream');
 const { extractUsageFromJson, normalizeUsage } = require('./token-parsers');
 const { hasCompleteModelUsage } = require('./token-usage-extraction');
 
@@ -81,6 +82,33 @@ function* readDocument() {
     const c = yield* next();
     if (c === '"') return yield* string();
     if (c !== '{' && c !== '[') {
+      if (mode === 'skip' && (c === '-' || (c >= '0' && c <= '9'))) {
+        let state = 'start';
+        while (true) {
+          if ((yield* peek()) === null) break;
+          while (pos < text.length) {
+            const ch = text[pos];
+            const digit = ch >= '0' && ch <= '9';
+            if (state === 'start' && ch === '-') state = 'sign';
+            else if ((state === 'start' || state === 'sign') && ch === '0') state = 'zero';
+            else if ((state === 'start' || state === 'sign') && ch >= '1' && ch <= '9') state = 'integer';
+            else if (state === 'integer' && digit) { /* continue */ }
+            else if ((state === 'integer' || state === 'zero') && ch === '.') state = 'dot';
+            else if ((state === 'dot' || state === 'fraction') && digit) state = 'fraction';
+            else if ((state === 'integer' || state === 'zero' || state === 'fraction') && (ch === 'e' || ch === 'E')) state = 'exponent';
+            else if (state === 'exponent' && (ch === '+' || ch === '-')) state = 'exponentSign';
+            else if ((state === 'exponent' || state === 'exponentSign' || state === 'exponentDigits') && digit) state = 'exponentDigits';
+            else {
+              check(!digit || state !== 'zero');
+              check(state === 'zero' || state === 'integer' || state === 'fraction' || state === 'exponentDigits');
+              return null;
+            }
+            pos++;
+          }
+        }
+        check(state === 'zero' || state === 'integer' || state === 'fraction' || state === 'exponentDigits');
+        return null;
+      }
       let literal = '';
       let ch;
       while ((ch = yield* peek()) !== null && /[a-zA-Z0-9+.-]/.test(ch)) {
@@ -139,6 +167,17 @@ function* readDocument() {
   return document;
 }
 
+function validCopilotBreakdown(document) {
+  for (const usage of [document.copilot_usage, document.response?.copilot_usage]) {
+    if (!Array.isArray(usage?.token_details)) continue;
+    for (const entry of usage.token_details) {
+      if (entry && ['input', 'output', 'cache_read', 'cache_write'].includes(entry.token_type) &&
+          (!Number.isSafeInteger(entry.token_count) || entry.token_count < 0)) return false;
+    }
+  }
+  return true;
+}
+
 function trackEnclaveJsonUsage(response, decompressor, attempt) {
   const encoding = response.headers['content-encoding']?.toLowerCase();
   if (!(response.statusCode >= 200 && response.statusCode < 300) ||
@@ -164,27 +203,43 @@ function trackEnclaveJsonUsage(response, decompressor, attempt) {
   decompressor?.once('error', missing);
 
   const decoded = decompressor || response;
-  decoded.on('data', chunk => {
-    if (settled) return;
-    try {
-      for (let i = 0; i < chunk.length; i += 16384) {
-        reader.next(decoder.decode(chunk.subarray(i, i + 16384), { stream: true }));
+  let batchBytes = 0;
+  const sink = new Writable({
+    highWaterMark: 1,
+    write(chunk, _encoding, callback) {
+      let offset = 0;
+      function batch() {
+        if (settled) return callback();
+        try {
+          const end = Math.min(offset + 16384 - batchBytes, chunk.length);
+          reader.next(decoder.decode(chunk.subarray(offset, end), { stream: true }));
+          batchBytes += end - offset;
+          offset = end;
+        } catch { missing(); return callback(); }
+        if (batchBytes === 16384) {
+          batchBytes = 0;
+          setImmediate(offset < chunk.length ? batch : callback);
+        }
+        else callback();
       }
-    } catch { missing(); }
+      batch();
+    },
   });
-  decoded.once('end', () => {
+  sink.once('finish', () => {
     if (settled) return;
     if (!ended || response.complete === false) return missing();
     try {
       decoder.decode();
       const { value, done } = reader.next(null);
       if (!done) return missing();
+      if (!validCopilotBreakdown(value)) return missing();
       const { usage } = extractUsageFromJson(JSON.stringify(value));
       if (!hasCompleteModelUsage(usage)) return missing();
       attempt.settle(normalizeUsage(usage));
       settled = true;
     } catch { missing(); }
   });
+  decoded.pipe(sink);
 }
 
 module.exports = { trackEnclaveJsonUsage };

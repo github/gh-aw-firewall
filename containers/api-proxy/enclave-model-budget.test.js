@@ -1,7 +1,8 @@
 'use strict';
 
 const crypto = require('crypto');
-const { EventEmitter } = require('events');
+const { EventEmitter, once } = require('events');
+const { PassThrough } = require('stream');
 const { setupTokenTracking } = require('./upstream-token');
 const { trackTokenUsage } = require('./token-tracker-http');
 const {
@@ -34,23 +35,32 @@ function attempt(budget, token, body = Buffer.from('{"model":"test"}'), path = '
 }
 
 describe('invocation-scoped enclave model budgets', () => {
-  test('charges complete usage beyond the telemetry buffer before admitting another inference', () => {
+  test('charges complete usage beyond the telemetry buffer before admitting another inference', async () => {
     const budget = createInvocationModelBudget(secret);
     const token = capability('invocation-oversized01', 2, 128);
     const body = Buffer.from('{"model":"test"}');
-    const response = Object.assign(new EventEmitter(), { statusCode: 200, headers: {} });
+    const response = Object.assign(new PassThrough(), { statusCode: 200, headers: {} });
     const otel = { endSpan: jest.fn(), setTokenAttributes: jest.fn(), setBudgetAttributes: jest.fn() };
+    const budgetAttempt = attempt(budget, token, body);
+    let resolve;
+    const settled = new Promise(r => { resolve = r; });
+    const originalSettle = budgetAttempt.settle;
+    budgetAttempt.settle = usage => { originalSettle(usage); resolve(); };
+    const originalMissing = budgetAttempt.settleMissing;
+    budgetAttempt.settleMissing = () => { originalMissing(); resolve(); };
     setupTokenTracking(response, body, {
       provider: 'openai', startTime: Date.now(), trackTokenUsage, otel,
       sanitizeForLog: value => value,
-      req: { url: '/v1/chat/completions', awfEnclaveModelBudgetAttempt: attempt(budget, token, body) },
+      req: { url: '/v1/chat/completions', awfEnclaveModelBudgetAttempt: budgetAttempt },
     });
-    response.emit('data', Buffer.from('{"response":{"output":"'));
+    response.write('{"response":{"output":"');
     const chunk = Buffer.alloc(64 * 1024, 'x');
-    for (let i = 0; i < 81; i++) response.emit('data', chunk);
-    response.emit('data', Buffer.from('","usage":{"input_tokens":12,"output_tokens":5}}}'));
+    for (let i = 0; i < 81; i++) {
+      if (!response.write(chunk)) await once(response, 'drain');
+    }
     expect(attempt(budget, token).reason).toBe('token_request_in_flight');
-    response.emit('end');
+    response.end('","usage":{"input_tokens":12,"output_tokens":5}}}');
+    await settled;
     expect(otel.setTokenAttributes).not.toHaveBeenCalled();
     const next = attempt(budget, token, body);
     expect(next.allowed).toBe(true);
