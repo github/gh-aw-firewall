@@ -209,7 +209,7 @@ image builds. The browser check remains a required gate for the Codex job.
    - Extract the discussion number from the result (e.g., if the result is `{"number": 123, "title": "...", ...}`, extract 123) and validate it is a positive integer (>0)
    - Only if a valid discussion number exists, use the `add_comment` tool with `item_number: <extracted_number>` to add a mystical, oracle-themed comment stating that the smoke test agent was here
    - If no valid discussion number is available, skip the discussion comment and continue (do not call `add_comment` with empty or null targets)
-8. **Build AWF**: Run `npm ci && npm run build` to verify the agent can successfully build the AWF project. If the command fails, mark this test as ❌ and report the failure.
+8. **Build AWF**: Build a scratch copy of the AWF project to verify the agent can successfully build it. The workspace's `dist`, `node_modules`, `package.json`, and `containers` are read-only because they back the running AWF binary, so do not build in place. Run: `rm -rf /tmp/gh-aw/agent/awf-build && mkdir -p /tmp/gh-aw/agent/awf-build && tar --exclude=./node_modules --exclude=./dist --exclude=./.git -cf - . | tar -xf - -C /tmp/gh-aw/agent/awf-build && cd /tmp/gh-aw/agent/awf-build && npm ci && npm run build`. If the command fails, mark this test as ❌ and report the failure.
 
 ## Output
 
