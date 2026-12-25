@@ -67,6 +67,7 @@ export function generateSquidConfig(config: SquidConfig): string {
     portConfig,
     sslBumpSection,
     sslBumpUrlAccessSection,
+    bumpedHttpsAccessSection,
     portAclsAndRules,
     apiProxySection,
     allowedIpSection,
@@ -102,7 +103,12 @@ export function generateSquidConfig(config: SquidConfig): string {
     patternsByProto,
     brokerTlsSection: generateApiProxyBrokerSpliceSection(config),
   });
-  const effectiveAccessRules = [accessRulesSection.trimEnd(), otlpAccessRules].filter(Boolean).join('\n') + '\n';
+  // URL filters must precede protocol allows; unfiltered bumped requests must pass blocklist checks first.
+  const effectiveAccessRules = [
+    accessRulesSection.trimEnd(),
+    bumpedHttpsAccessSection,
+    otlpAccessRules,
+  ].filter(Boolean).join('\n') + '\n';
   const { aclSection: cliProxyAclSection, accessSection: cliProxyAccessSection } = buildCliProxyAclSections(cliProxyIp);
 
   const apiProxyUpstreamSection = generateApiProxyUpstreamSection(config, blockedDomainConfig.accessRules);

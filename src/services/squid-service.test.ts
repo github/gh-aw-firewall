@@ -1,5 +1,6 @@
 import { generateDockerCompose, WrapperConfig, baseConfig, mockNetworkConfig, useTempWorkDir } from './service-test-setup.test-utils';
 import { SQUID_LOG_FILES } from './squid-service';
+import { SQUID_CA_KEY_DIR, SQUID_CA_KEY_SOURCE } from './squid-entrypoint';
 import { generateSquidConfig } from '../squid-config';
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
@@ -55,7 +56,20 @@ describe('squid service', () => {
         retries: 10,
         start_period: '5s',
       });
+
       expect(squid.ports).toContain('3128:3128');
+    });
+
+    it('mounts the CA key read-only and stages it in a private tmpfs', () => {
+      const sslConfig = {
+        caFiles: { certPath: '/host/ca.pem', keyPath: '/host/ca-key.pem', derPath: '/host/ca.der' },
+        sslDbPath: '/host/ssl_db',
+      };
+      const result = generateDockerCompose(mockConfig, mockNetworkConfig, sslConfig, 'http_port 3128\n');
+      const squid = result.services['squid-proxy'] as any;
+      expect(squid.volumes).toContain(`/host/ca-key.pem:${SQUID_CA_KEY_SOURCE}:ro`);
+      expect(squid.tmpfs).toEqual([`${SQUID_CA_KEY_DIR}:mode=0711`]);
+      expect(squid.entrypoint[2]).toContain(`install -m 600 -o proxy -g proxy ${SQUID_CA_KEY_SOURCE}`);
     });
 
     it('should set stop_grace_period on squid service', () => {
@@ -172,7 +186,8 @@ describe('squid service', () => {
       // The SSL DB chown is conditional on the dir existing so it is a no-op
       // when SSL Bump is disabled but engages automatically when it is enabled.
       // Falls back to chmod 0777 if chown is denied (tolerant, like config-writer.ts).
-      expect(inlineScript).toContain('if [ -d /var/spool/squid_ssl_db ]; then chown proxy:proxy /var/spool/squid_ssl_db 2>/dev/null || chmod 0777 /var/spool/squid_ssl_db; fi');
+      expect(inlineScript).toContain('if [ -d /var/spool/squid_ssl_db ]; then chown proxy:proxy /var/spool/squid_ssl_db 2>/dev/null || chmod 0777 /var/spool/squid_ssl_db;');
+      expect(inlineScript).toContain('for f in /var/spool/squid_ssl_db/certs /var/spool/squid_ssl_db/index.txt /var/spool/squid_ssl_db/size;');
       // Privileges must drop before squid itself starts. We use su (always
       // present in the ubuntu/squid base) rather than gosu or runuser.
       expect(inlineScript).toContain('exec su -s /bin/bash proxy -c');

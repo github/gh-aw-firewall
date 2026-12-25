@@ -4,6 +4,8 @@ import type { SquidConfig } from '../types';
 export const SNI_GUARD_CERT_PATH = '/var/run/squid/awf-sni-guard-cert.pem';
 export const SNI_GUARD_KEY_PATH = '/var/run/squid/awf-sni-guard-key.pem';
 
+export type HttpsOnlyAcl = 'allowed_https_only' | 'allowed_https_only_regex';
+
 interface TlsSniGuardOptions {
   port: number;
   plainDomains: string[];
@@ -147,19 +149,13 @@ export function generateSslBumpSection(
   allowCliProxyArtifactStorage = false,
   brokerTlsSection = '',
   otlpEndpoints: SquidConfig['otlpEndpoints'] = [],
+  httpsOnlyAcls: HttpsOnlyAcl[] = [],
 ): string {
-  // Build the SSL Bump domain list for the bump directive
-  let bumpAcls = '';
-  if (hasPlainDomains && hasPatterns) {
-    bumpAcls = 'ssl_bump bump allowed_domains\nssl_bump bump allowed_domains_regex';
-  } else if (hasPlainDomains) {
-    bumpAcls = 'ssl_bump bump allowed_domains';
-  } else if (hasPatterns) {
-    bumpAcls = 'ssl_bump bump allowed_domains_regex';
-  } else {
-    // No domains configured - terminate all
-    bumpAcls = '# No domains configured - terminate all SSL connections';
-  }
+  const bumpAcls = [
+    ...(hasPlainDomains ? ['allowed_domains'] : []),
+    ...(hasPatterns ? ['allowed_domains_regex'] : []),
+    ...httpsOnlyAcls,
+  ].map(acl => `ssl_bump bump ${acl}`).join('\n');
 
   // Generate URL pattern ACLs if provided
   let urlAclSection = '';
@@ -228,7 +224,7 @@ ssl_bump splice from_cli_proxy cli_proxy_artifact_storage
 ssl_bump stare step2
 ${otlpTlsRules ? `${otlpTlsRules}\n` : ''}
 # Bump (intercept) connections to allowed domains
-${bumpAcls}
+${bumpAcls || '# No domains configured - terminate all SSL connections'}
 
 # Terminate (deny) connections to non-allowed domains
 ssl_bump terminate all

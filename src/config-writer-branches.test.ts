@@ -12,6 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { writeConfigs, configWriterTestHelpers } from './config-writer';
 import { isOpenSslAvailable, generateSessionCa, initSslDb } from './ssl-bump';
+import { SQUID_CA_KEY_PATH } from './services/squid-entrypoint';
 import {
   buildWriteConfig,
   setupConfigWriterTempDir,
@@ -112,6 +113,10 @@ describe('config-writer additional branches', () => {
         ).resolves.toBeUndefined();
 
         expect(initSslDb).toHaveBeenCalledWith(tempDir);
+        const { generateSquidConfig } = jest.requireMock('./squid-config');
+        expect(generateSquidConfig).toHaveBeenCalledWith(expect.objectContaining({
+          caFiles: { ...fakeCaFiles, keyPath: SQUID_CA_KEY_PATH },
+        }));
 
         expect(infoSpy).toHaveBeenCalledWith(
           'SSL Bump enabled - generating per-session CA certificate...'

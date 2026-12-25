@@ -1,6 +1,9 @@
 import { SNI_GUARD_CERT_PATH, SNI_GUARD_KEY_PATH } from '../squid/ssl-bump';
 
 const SQUID_PROXY_USER = 'proxy';
+export const SQUID_CA_KEY_SOURCE = '/var/run/squid/awf-ca-source.pem';
+export const SQUID_CA_KEY_DIR = '/var/run/squid/awf-ssl';
+export const SQUID_CA_KEY_PATH = `${SQUID_CA_KEY_DIR}/ca-key.pem`;
 
 // The entrypoint runs a chown preflight as root to repair the bind-mount
 // source ownership on split runner/Docker daemon filesystems (e.g. ARC + DinD).
@@ -32,7 +35,9 @@ export function buildSquidChownPreflight(logFiles: readonly string[]): string {
     `done`;
   return `chown ${SQUID_PROXY_USER}:${SQUID_PROXY_USER} /var/log/squid 2>/dev/null || chmod 0777 /var/log/squid` +
     logFilePreflight +
-    `; if [ -d /var/spool/squid_ssl_db ]; then chown ${SQUID_PROXY_USER}:${SQUID_PROXY_USER} /var/spool/squid_ssl_db 2>/dev/null || chmod 0777 /var/spool/squid_ssl_db; fi`;
+    `; if [ -d /var/spool/squid_ssl_db ]; then chown ${SQUID_PROXY_USER}:${SQUID_PROXY_USER} /var/spool/squid_ssl_db 2>/dev/null || chmod 0777 /var/spool/squid_ssl_db; ` +
+    `for f in /var/spool/squid_ssl_db/certs /var/spool/squid_ssl_db/index.txt /var/spool/squid_ssl_db/size; do ` +
+    `if [ -L "$$f" ] || [ -e "$$f" ]; then chown -h ${SQUID_PROXY_USER}:${SQUID_PROXY_USER} "$$f" || exit 1; fi; done; fi`;
 }
 
 // Drop to the proxy user before the image's entrypoint script runs (which
@@ -51,18 +56,25 @@ export function buildSquidSniGuardInit(): string {
     `-out ${SNI_GUARD_CERT_PATH} >/dev/null 2>&1); fi`;
 }
 
-export function buildSquidEntrypoint(logFiles: readonly string[], injectConfig: boolean): string {
+export function buildSquidCaKeyInit(): string {
+  return `install -m 600 -o ${SQUID_PROXY_USER} -g ${SQUID_PROXY_USER} ${SQUID_CA_KEY_SOURCE} ${SQUID_CA_KEY_PATH}`;
+}
+
+export function buildSquidEntrypoint(logFiles: readonly string[], injectConfig: boolean, sslBump = false): string {
   const chownPreflight = buildSquidChownPreflight(logFiles);
   const dropToProxy = buildSquidDropToProxy();
+  const stageCaKey = sslBump
+    ? ` && ${buildSquidCaKeyInit()}`
+    : '';
   // Docker restarts reuse the writable layer and can assign Squid its old PID.
   const startSquid = 'rm -f /var/run/squid/squid.pid && exec /usr/local/bin/entrypoint.sh';
 
   if (injectConfig) {
     // Decode the config after dropping privileges so squid.conf is proxy-owned
     // and the image entrypoint's later sed -i succeeds.
-    return `${chownPreflight} && ${dropToProxy} 'echo "$$AWF_SQUID_CONFIG_B64" | base64 -d > /etc/squid/squid.conf && ${buildSquidSniGuardInit()} && ${startSquid}'`;
+    return `${chownPreflight}${stageCaKey} && ${dropToProxy} 'echo "$$AWF_SQUID_CONFIG_B64" | base64 -d > /etc/squid/squid.conf && ${buildSquidSniGuardInit()} && ${startSquid}'`;
   }
 
   // No config injection — just chown + drop + run the image entrypoint.
-  return `${chownPreflight} && ${dropToProxy} '${startSquid}'`;
+  return `${chownPreflight}${stageCaKey} && ${dropToProxy} '${startSquid}'`;
 }

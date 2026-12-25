@@ -1,7 +1,7 @@
 import { parseDomainList } from '../domain-matchers';
 import type { SquidConfig } from '../types';
 import { IPV4_REGEX, type DomainsByProtocol, type PatternsByProtocol } from './domain-acl';
-import { generateSslBumpSection, generateTlsSniGuardSection } from './ssl-bump';
+import { generateSslBumpSection, generateTlsSniGuardSection, type HttpsOnlyAcl } from './ssl-bump';
 
 export function generateSslSections(options: {
   port: number;
@@ -20,6 +20,7 @@ export function generateSslSections(options: {
   portConfig: string;
   sslBumpSection: string;
   sslBumpUrlAccessSection: string;
+  bumpedHttpsAccessSection: string;
 } {
   const {
     port,
@@ -35,12 +36,16 @@ export function generateSslSections(options: {
 
   let sslBumpSection: string;
   let sslBumpUrlAccessSection = '';
+  let bumpedHttpsAccessSection = '';
   let portConfig: string;
 
   const hasPlainDomainsForSslBump = domainsByProto.both.length > 0;
   const hasPatternsForSslBump = patternsByProto.both.length > 0;
 
   if (sslBump && caFiles && sslDbPath) {
+    const httpsOnlyAcls: HttpsOnlyAcl[] = [];
+    if (domainsByProto.https.length) httpsOnlyAcls.push('allowed_https_only');
+    if (patternsByProto.https.length) httpsOnlyAcls.push('allowed_https_only_regex');
     sslBumpSection = generateSslBumpSection(
       caFiles,
       sslDbPath,
@@ -50,25 +55,29 @@ export function generateSslSections(options: {
       Boolean(cliProxyIp),
       options.brokerTlsSection,
       otlpEndpoints,
+      httpsOnlyAcls,
     );
     if (urlPatterns && urlPatterns.length > 0) {
       const urlAccessLines = urlPatterns
         .map((_, i) => `http_access allow allowed_url_${i}`)
         .join('\n');
 
-      const denyNonMatching = hasPlainDomainsForSslBump
-        ? 'http_access deny !CONNECT allowed_domains'
-        : hasPatternsForSslBump
-          ? 'http_access deny !CONNECT allowed_domains_regex'
-          : '';
-
+      const denyAcls: string[] = [];
+      if (hasPlainDomainsForSslBump) denyAcls.push('allowed_domains');
+      else if (hasPatternsForSslBump) denyAcls.push('allowed_domains_regex');
       sslBumpUrlAccessSection = `
 # Allow HTTPS requests matching URL patterns
 ${urlAccessLines}
 
 # Deny requests that don't match URL patterns
-${denyNonMatching}
+${denyAcls.map(acl => `http_access deny !CONNECT ${acl}`).join('\n')}${httpsOnlyAcls.length ? '\nacl bumped_https proto HTTPS\n' + httpsOnlyAcls.map(acl => `http_access deny !CONNECT bumped_https ${acl}`).join('\n') : ''}
 `;
+    } else if (httpsOnlyAcls.length) {
+      // A decrypted request is no longer CONNECT. Never grant this access to plain HTTP.
+      bumpedHttpsAccessSection = [
+        'acl bumped_https proto HTTPS',
+        ...httpsOnlyAcls.map(acl => `http_access allow bumped_https ${acl}`),
+      ].join('\n');
     }
     portConfig = '';
   } else {
@@ -104,5 +113,6 @@ ${denyNonMatching}
     portConfig,
     sslBumpSection,
     sslBumpUrlAccessSection,
+    bumpedHttpsAccessSection,
   };
 }

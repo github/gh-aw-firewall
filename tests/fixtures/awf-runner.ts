@@ -5,6 +5,8 @@ type ExecaReturnValue = execa.ExecaReturnValue<string>;
 
 export interface AwfOptions {
   allowDomains?: string[];
+  sslBump?: boolean;
+  allowUrls?: string[];
   blockDomains?: string[];
   keepContainers?: boolean;
   logLevel?: 'debug' | 'info' | 'warn' | 'error';
@@ -69,6 +71,12 @@ export class AwfRunner {
     // Add allow-domains
     if (options.allowDomains && options.allowDomains.length > 0) {
       args.push('--allow-domains', options.allowDomains.join(','));
+    }
+    if (options.sslBump) {
+      args.push('--ssl-bump');
+    }
+    if (options.allowUrls?.length) {
+      args.push('--allow-urls', options.allowUrls.join(','));
     }
 
     // Add block-domains

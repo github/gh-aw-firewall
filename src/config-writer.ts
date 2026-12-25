@@ -25,6 +25,7 @@ import type { NetworkConfig } from './services/squid-service';
 import { resolveApiProxyUpstreams } from './services/api-proxy-env-config';
 import { resolveCopilotBrokerUpstreams } from './copilot-token-broker';
 import { prepareHarnessObservation } from './harness-observation';
+import { SQUID_CA_KEY_PATH } from './services/squid-entrypoint';
 
 // When bundled with esbuild, this global is replaced at build time with the
 // JSON content of containers/agent/seccomp-profile.json.  In normal (tsc)
@@ -190,7 +191,7 @@ export async function writeConfigs(config: WrapperConfig): Promise<void> {
     blockedDomains: config.blockedDomains,
     port: SQUID_PORT,
     sslBump: config.sslBump,
-    caFiles: sslConfig?.caFiles,
+    caFiles: sslConfig ? { ...sslConfig.caFiles, keyPath: SQUID_CA_KEY_PATH } : undefined,
     sslDbPath: sslConfig ? '/var/spool/squid_ssl_db' : undefined,
     urlPatterns,
     enableHostAccess: config.enableHostAccess,
