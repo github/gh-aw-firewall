@@ -77,6 +77,34 @@ describe('generateSquidConfig', () => {
       expect(result).toContain('ssl_bump terminate all');
     });
 
+    it.each([
+      ['https://secure.example.com', 'allowed_https_only'],
+      ['https://*.example.com', 'allowed_https_only_regex'],
+    ])('bumps %s and enforces URL filtering after decryption', (domain, acl) => {
+      const result = generateSquidConfig({
+        ...sslBumpConfig,
+        domains: [domain, 'http://legacy.test'],
+        urlPatterns: ['^https://secure\\.example\\.com/allowed$'],
+      });
+      expect(result).toContain(`http_access allow CONNECT ${acl}\n`);
+      expect(result).toContain(`ssl_bump bump ${acl}\n`);
+      expect(result.indexOf(`ssl_bump bump ${acl}`)).toBeLessThan(result.indexOf('ssl_bump terminate all'));
+      expect(result).not.toContain('ssl_bump bump allowed_http_only');
+      expect(result).toContain(`http_access deny !CONNECT ${acl}\n`);
+      expect(result.indexOf('http_access allow allowed_url_0')).toBeLessThan(result.indexOf(`http_access deny !CONNECT ${acl}`));
+    });
+
+    it('allows only bumped requests to HTTPS-only domains without URL filters', () => {
+      const result = generateSquidConfig({
+        ...sslBumpConfig,
+        domains: ['https://secure.example.com', 'https://api-*.example.com', 'github.com'],
+      });
+      expect(result).toContain('acl bumped_https ssl::bump_mode bump');
+      expect(result).toContain('http_access allow bumped_https allowed_https_only\n');
+      expect(result).toContain('http_access allow bumped_https allowed_https_only_regex\n');
+      expect(result).toContain('ssl_bump bump allowed_domains\n');
+    });
+
     it('should include URL pattern ACLs when provided', () => {
       // URL patterns passed here are the output of parseUrlPatterns which now uses [^\s]*
       const config: SquidConfig = {

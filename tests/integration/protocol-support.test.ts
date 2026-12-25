@@ -27,6 +27,25 @@ describe('Protocol Support', () => {
   });
 
   describe('HTTPS Connections', () => {
+    test.each(['https://api.github.com', 'https://*.github.com'])(
+      'should inspect HTTPS-only %s and enforce the URL allowlist',
+      async domain => {
+        const result = await runner.run(
+          'curl -fsS -o /dev/null https://api.github.com/zen && ' +
+          'curl -sS -o /dev/null -w "%{http_code}" https://api.github.com/rate_limit',
+          {
+            allowDomains: [domain],
+            sslBump: true,
+            allowUrls: ['https://api.github.com/zen'],
+            timeout: 90000,
+          }
+        );
+
+        expect(result).toSucceed();
+        expect(result.stdout.trim()).toBe('403');
+      }, 120000
+    );
+
     test('should allow HTTPS to allowed domain', async () => {
       const result = await runner.run(
         'curl -fsS https://github.com',
