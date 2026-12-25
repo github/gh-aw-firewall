@@ -115,6 +115,7 @@ function generateConfigSections(options: {
   portConfig: string;
   sslBumpSection: string;
   sslBumpUrlAccessSection: string;
+  bumpedHttpsAccessSection: string;
   portAclsAndRules: string;
   apiProxySection: string;
   allowedIpSection: string;
@@ -136,7 +137,7 @@ function generateConfigSections(options: {
   } = options;
 
   const { aclSection: dlpAclSection, accessSection: dlpAccessSection } = generateDlpSections(enableDlp);
-  const { portConfig, sslBumpSection, sslBumpUrlAccessSection } = generateSslSections(options);
+  const { portConfig, sslBumpSection, sslBumpUrlAccessSection, bumpedHttpsAccessSection } = generateSslSections(options);
   const portAclsAndRules = generatePortAclsAndRules(
     enableHostAccess,
     allowHostPorts,
@@ -157,6 +158,7 @@ function generateConfigSections(options: {
     portConfig,
     sslBumpSection,
     sslBumpUrlAccessSection,
+    bumpedHttpsAccessSection,
     portAclsAndRules,
     apiProxySection,
     allowedIpSection,

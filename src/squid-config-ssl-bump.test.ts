@@ -91,18 +91,26 @@ describe('generateSquidConfig', () => {
       expect(result.indexOf(`ssl_bump bump ${acl}`)).toBeLessThan(result.indexOf('ssl_bump terminate all'));
       expect(result).not.toContain('ssl_bump bump allowed_http_only');
       expect(result).toContain(`http_access deny !CONNECT ${acl}\n`);
-      expect(result.indexOf('http_access allow allowed_url_0')).toBeLessThan(result.indexOf(`http_access deny !CONNECT ${acl}`));
+      expect(result).toContain('http_access allow allowed_url_0');
+      expect(result.indexOf('http_access allow allowed_url_0')).toBeLessThan(
+        result.indexOf(`http_access deny !CONNECT ${acl}`)
+      );
     });
 
     it('allows only bumped requests to HTTPS-only domains without URL filters', () => {
       const result = generateSquidConfig({
         ...sslBumpConfig,
         domains: ['https://secure.example.com', 'https://api-*.example.com', 'github.com'],
+        blockedDomains: ['blocked.secure.example.com'],
       });
-      expect(result).toContain('acl bumped_https ssl::bump_mode bump');
+      expect(result).toContain('acl bumped_https proto HTTPS');
       expect(result).toContain('http_access allow bumped_https allowed_https_only\n');
       expect(result).toContain('http_access allow bumped_https allowed_https_only_regex\n');
       expect(result).toContain('ssl_bump bump allowed_domains\n');
+      expect(result).toContain('http_access deny blocked_domains');
+      expect(result.indexOf('http_access deny blocked_domains')).toBeLessThan(
+        result.indexOf('http_access allow bumped_https')
+      );
     });
 
     it('should include URL pattern ACLs when provided', () => {
