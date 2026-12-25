@@ -91,7 +91,19 @@ function resolvePermFixerImageRef(
   }
 }
 
-export function fixArtifactPermissionsForRootless(
+export const fixArtifactPermissionsForRootless = repairRootlessPermissions.bind(
+  null,
+  'chown -R "$TUID:$TGID" /fix 2>/dev/null; chmod -R a+rwX /fix',
+);
+
+// Restrict the tree before transferring ownership, even if deletion later fails.
+export const fixPrivateStatePermissionsForRootless = repairRootlessPermissions.bind(
+  null,
+  'chmod -R u+rwX,go-rwx /fix && chown -R "$TUID:$TGID" /fix',
+);
+
+function repairRootlessPermissions(
+  command: string,
   dirs: Array<string | undefined>,
   dockerHostPathPrefix: string | undefined,
   imageRegistry: string | undefined,
@@ -155,7 +167,7 @@ export function fixArtifactPermissionsForRootless(
           mount,
           imageRef,
           '-c',
-          'chown -R "$TUID:$TGID" /fix 2>/dev/null; chmod -R a+rwX /fix',
+          command,
         ],
         { env: getLocalDockerEnv(), reject: false },
       );

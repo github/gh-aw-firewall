@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import execa from 'execa';
@@ -36,7 +37,7 @@ const gitRunner: GitRunner = async (args) => {
   return { stdout: '' };
 };
 
-jest.mock('execa', () => ({ __esModule: true, default: jest.fn() }));
+jest.mock('execa', () => ({ __esModule: true, default: Object.assign(jest.fn(), { sync: jest.fn() }) }));
 jest.mock('./docker-lifecycle', () => ({
   ...jest.requireActual('./docker-lifecycle'),
   assertDockerEnclaveHostPrerequisites: jest.fn(),
@@ -956,6 +957,46 @@ describe('prepareEnclaves fail-closed preflight', () => {
     );
     expect(fs.existsSync(paths.root)).toBe(true);
     expect(fs.existsSync(paths.ingressRoot)).toBe(true);
+  });
+
+  it('keeps both repaired private trees owner-only when deletion fails again', () => {
+    const paths = resolveEnclavePaths(workDir);
+    const roots = [paths.root, paths.ingressRoot];
+    for (const root of roots) {
+      fs.mkdirSync(path.join(root, 'nested'), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(path.join(root, 'nested', 'data'), '', { mode: 0o400 });
+      fs.chmodSync(path.join(root, 'nested'), 0o500);
+    }
+
+    const uid = process.getuid!();
+    const gid = process.getgid!();
+    const getuid = jest.spyOn(process, 'getuid').mockReturnValue(1001);
+    const docker = execa.sync as unknown as jest.Mock;
+    docker.mockImplementation((_file, args: string[]) => {
+      // Run the container command against the fixture instead of a Docker bind mount.
+      const cwd = roots.find(root => args.includes(`${root}:/fix:rw`));
+      if (!cwd) throw new Error('Unexpected repair mount');
+      execFileSync('sh', ['-c', args[args.length - 1].replace(/\/fix/g, '.')], {
+        cwd, env: { ...process.env, TUID: String(uid), TGID: String(gid) },
+      });
+      return { exitCode: 0 };
+    });
+    const remove = jest.fn(() => {
+      throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+    });
+    try {
+      expect(() => enclaveManagerTestHelpers.removePrivateState(config(workDir), paths, { remove }))
+        .toThrow('permission denied');
+      expect(remove).toHaveBeenCalledTimes(2);
+      for (const root of roots) {
+        expect(fs.statSync(root).mode & 0o777).toBe(0o700);
+        expect(fs.statSync(path.join(root, 'nested')).mode & 0o777).toBe(0o700);
+        expect(fs.statSync(path.join(root, 'nested', 'data')).mode & 0o777).toBe(0o600);
+      }
+    } finally {
+      getuid.mockRestore();
+      docker.mockReset();
+    }
   });
 
   it('uses the local enclave image and fails teardown when permission repair fails', async () => {
