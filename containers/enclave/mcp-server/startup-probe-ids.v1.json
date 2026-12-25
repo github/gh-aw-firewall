@@ -1,0 +1,19 @@
+{
+  "capability": "capability",
+  "auditDirectory": "audit-directory",
+  "controlDirectory": "control-directory",
+  "readyFileParent": "ready-file-parent",
+  "seedMap": "seed-map",
+  "seedDirectory": "seed-directory",
+  "agentId": "agent-id",
+  "hostExecutorSocket": "host-executor-socket",
+  "serverSocket": "server-socket",
+  "browserSocket": "browser-socket",
+  "hostExecutorCapability": "host-executor-capability",
+  "delegationChannel": "delegation-channel",
+  "dockerSocket": "docker-socket",
+  "scriptSeccomp": "script-seccomp",
+  "agentSeccomp": "agent-seccomp",
+  "nodeExecutable": "node-executable",
+  "dockerExecutable": "docker-executable"
+}
