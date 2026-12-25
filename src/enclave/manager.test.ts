@@ -968,16 +968,17 @@ describe('prepareEnclaves fail-closed preflight', () => {
       fs.chmodSync(path.join(root, 'nested'), 0o500);
     }
 
-    const uid = process.getuid!();
-    const gid = process.getgid!();
-    const getuid = jest.spyOn(process, 'getuid').mockReturnValue(1001);
+    const getuid = jest.spyOn(process, 'getuid').mockReturnValue(999);
+    const getgid = jest.spyOn(process, 'getgid').mockReturnValue(998);
     const docker = execa.sync as unknown as jest.Mock;
     docker.mockImplementation((_file, args: string[]) => {
-      // Run the container command against the fixture instead of a Docker bind mount.
+      // Apply the chmod to the fixture without changing its real ownership.
       const cwd = roots.find(root => args.includes(`${root}:/fix:rw`));
       if (!cwd) throw new Error('Unexpected repair mount');
-      execFileSync('sh', ['-c', args[args.length - 1].replace(/\/fix/g, '.')], {
-        cwd, env: { ...process.env, TUID: String(uid), TGID: String(gid) },
+      expect(args).toEqual(expect.arrayContaining(['TUID=999', 'TGID=998']));
+      expect(args[args.length - 1]).toBe('chmod -R u+rwX,go-rwx /fix && chown -R "$TUID:$TGID" /fix');
+      execFileSync('sh', ['-c', args[args.length - 1].split(' && ')[0].replace(/\/fix/g, '.')], {
+        cwd,
       });
       return { exitCode: 0 };
     });
@@ -988,6 +989,7 @@ describe('prepareEnclaves fail-closed preflight', () => {
       expect(() => enclaveManagerTestHelpers.removePrivateState(config(workDir), paths, { remove }))
         .toThrow('permission denied');
       expect(remove).toHaveBeenCalledTimes(2);
+      expect(docker).toHaveBeenCalledTimes(2);
       for (const root of roots) {
         expect(fs.statSync(root).mode & 0o777).toBe(0o700);
         expect(fs.statSync(path.join(root, 'nested')).mode & 0o777).toBe(0o700);
@@ -995,6 +997,7 @@ describe('prepareEnclaves fail-closed preflight', () => {
       }
     } finally {
       getuid.mockRestore();
+      getgid.mockRestore();
       docker.mockReset();
     }
   });

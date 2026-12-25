@@ -94,16 +94,19 @@ function resolvePermFixerImageRef(
 export const fixArtifactPermissionsForRootless = repairRootlessPermissions.bind(
   null,
   'chown -R "$TUID:$TGID" /fix 2>/dev/null; chmod -R a+rwX /fix',
+  false,
 );
 
 // Restrict the tree before transferring ownership, even if deletion later fails.
 export const fixPrivateStatePermissionsForRootless = repairRootlessPermissions.bind(
   null,
   'chmod -R u+rwX,go-rwx /fix && chown -R "$TUID:$TGID" /fix',
+  true,
 );
 
 function repairRootlessPermissions(
   command: string,
+  privateState: boolean,
   dirs: Array<string | undefined>,
   dockerHostPathPrefix: string | undefined,
   imageRegistry: string | undefined,
@@ -113,7 +116,10 @@ function repairRootlessPermissions(
   images?: ImageManifestConfig['images'],
 ): boolean {
   const currentUid = process.getuid?.();
-  if (currentUid === undefined || currentUid === 0) {
+  if (currentUid === undefined) {
+    return !privateState;
+  }
+  if (currentUid === 0) {
     return true;
   }
 
@@ -124,8 +130,12 @@ function repairRootlessPermissions(
     return true;
   }
 
-  const uid = getSafeHostUid();
-  const gid = getSafeHostGid();
+  const currentGid = privateState ? process.getgid?.() : undefined;
+  if (privateState && currentGid === undefined) {
+    return false;
+  }
+  const uid = privateState ? String(currentUid) : getSafeHostUid();
+  const gid = privateState ? String(currentGid) : getSafeHostGid();
   const imageRef =
     imageRefOverride || resolvePermFixerImageRef(imageRegistry, imageTag, agentImage, images);
   if (!imageRef) {
