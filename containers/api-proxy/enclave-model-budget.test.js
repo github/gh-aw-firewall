@@ -1,6 +1,9 @@
 'use strict';
 
 const crypto = require('crypto');
+const { EventEmitter } = require('events');
+const { setupTokenTracking } = require('./upstream-token');
+const { trackTokenUsage } = require('./token-tracker-http');
 const {
   createInvocationModelBudget,
   usageTokenCount,
@@ -31,6 +34,29 @@ function attempt(budget, token, body = Buffer.from('{"model":"test"}'), path = '
 }
 
 describe('invocation-scoped enclave model budgets', () => {
+  test('charges complete usage beyond the telemetry buffer before admitting another inference', () => {
+    const budget = createInvocationModelBudget(secret);
+    const token = capability('invocation-oversized01', 2, 128);
+    const body = Buffer.from('{"model":"test"}');
+    const response = Object.assign(new EventEmitter(), { statusCode: 200, headers: {} });
+    const otel = { endSpan: jest.fn(), setTokenAttributes: jest.fn(), setBudgetAttributes: jest.fn() };
+    setupTokenTracking(response, body, {
+      provider: 'openai', startTime: Date.now(), trackTokenUsage, otel,
+      sanitizeForLog: value => value,
+      req: { url: '/v1/chat/completions', awfEnclaveModelBudgetAttempt: attempt(budget, token, body) },
+    });
+    response.emit('data', Buffer.from('{"response":{"output":"'));
+    const chunk = Buffer.alloc(64 * 1024, 'x');
+    for (let i = 0; i < 81; i++) response.emit('data', chunk);
+    response.emit('data', Buffer.from('","usage":{"input_tokens":12,"output_tokens":5}}}'));
+    expect(attempt(budget, token).reason).toBe('token_request_in_flight');
+    response.emit('end');
+    expect(otel.setTokenAttributes).not.toHaveBeenCalled();
+    const next = attempt(budget, token, body);
+    expect(next.allowed).toBe(true);
+    expect(JSON.parse(next.body).max_tokens).toBe(128 - 17 - body.length);
+  });
+
   test('leaves repeated inference unbounded and unmodified without optional model ceilings', () => {
     const body = Buffer.from(JSON.stringify({ model: 'test', messages: [
       { role: 'user', content: 'x'.repeat(512) },
