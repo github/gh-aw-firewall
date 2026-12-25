@@ -122,6 +122,25 @@ describe('host executable filesystem aliases', () => {
     }
   });
 
+  it.each([true, false])('skips snapshot roots only when packaged (pkg=%s)', packaged => {
+    const snapshot = '/snapshot/gh-aw-firewall/dist';
+    const bundle = path.join(directory, 'bundle.js');
+    const cache = path.join(directory, 'cache');
+    fs.mkdirSync(cache);
+    fs.writeFileSync(bundle, 'bundle');
+    fs.linkSync(bundle, path.join(cache, 'alias.js'));
+
+    const lstat = jest.spyOn(jest.requireActual<typeof fs>('fs'), 'lstatSync');
+    if (packaged) Object.defineProperty(process, 'pkg', { value: {}, configurable: true });
+    try {
+      expect(executableAliases([cache], [snapshot, bundle], [])).toEqual([path.join(cache, 'alias.js')]);
+      expect(lstat.mock.calls.some(([target]) => target === snapshot)).toBe(!packaged);
+    } finally {
+      if (packaged) Reflect.deleteProperty(process, 'pkg');
+      lstat.mockRestore();
+    }
+  });
+
   it('finds hardlinked bundle files but leaves unrelated hardlinks writable', () => {
     const runtime = path.join(directory, 'runtime');
     const cache = path.join(directory, 'cache');
