@@ -86,7 +86,7 @@ function validSummary(summary, job, resolvedLevel) {
       summary.run.id !== job.run_id || summary.run.attempt !== job.attempt) return false;
   if (resolvedLevel !== undefined && (!Object.hasOwn(summary, 'level') || summary.level !== 'auto')) return false;
   const level = resolvedLevel === undefined ? summary.level : resolvedLevel;
-  if (!['live', 'observe'].includes(summary.mode) ||
+  if (summary.mode !== 'live' ||
       typeof level !== 'string' || !Object.hasOwn(PRICE, level)) return false;
   if (typeof summary.generation !== 'string' || typeof summary.scope !== 'string') return false;
   if (summary.incumbent !== null && (typeof summary.incumbent !== 'string' || !PAIR_PATTERN.test(summary.incumbent))) {
@@ -161,7 +161,7 @@ function selectAdaptive({ summary, rank, ordinary = rank[0], job, price, level }
 }
 
 function ordinaryReceipt(receipt, summary, ordinary) {
-  const echo = isRecord(summary) ? summary : {};
+  const echo = summary?.mode === 'live' ? summary : {};
   return Object.assign(receipt, {
     generation: stringOrNull(echo.generation),
     mode: stringOrNull(echo.mode),
@@ -170,7 +170,6 @@ function ordinaryReceipt(receipt, summary, ordinary) {
     explore_allowed: false,
     selected: ordinary,
     ordinary,
-    would: null,
     incumbent: null,
     costs: {},
     concurrency: null,
@@ -185,7 +184,6 @@ function finish(receipt, ctx, decision, ordinary, want, blockedReason) {
   const after = provisional ? before : baseline;
   const test = want !== null && blockedReason === null;
   const selected = test ? want : baseline;
-  const observe = mode === 'observe';
   let reason = blockedReason;
   if (want === null) {
     reason = switched ? 'incumbent_switched' : after !== before ? 'incumbent_chosen' : 'no_challenger';
@@ -199,11 +197,10 @@ function finish(receipt, ctx, decision, ordinary, want, blockedReason) {
     mode,
     scope: summary.scope,
     explore_allowed: allowed,
-    role: observe ? 'observe' : test ? 'test' : 'serve',
-    selected: observe ? ordinary : selected,
+    role: test ? 'test' : 'serve',
+    selected,
     ordinary,
-    would: observe ? selected : null,
-    incumbent: { before, after: observe ? before : after },
+    incumbent: { before, after },
     costs: costRecord,
     concurrency: { turn: explore.turn, in_flight: explore.in_flight, capacity: want === null ? null : 1 },
     reason,
@@ -339,10 +336,8 @@ function chooseChallenger(ctx, { baseline, baselineCost, provisional }) {
 
 function gateExplore({ summary, job, allowed }, want) {
   if (want === null) return null;
-  const { mode, explore } = summary;
-  // Observe mode reports what live mode would run, so its denial counts as permission here.
-  const permitted = allowed || (mode === 'observe' && explore.reason === 'observe' && job.attempt === 1);
-  if (!permitted) return job.attempt === 1 ? 'explore_denied' : 'attempt_not_first';
+  if (!allowed) return job.attempt === 1 ? 'explore_denied' : 'attempt_not_first';
+  const { explore } = summary;
   if (!explore.turn || explore.in_flight !== 0) return 'no_turn';
   return null;
 }

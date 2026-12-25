@@ -36,7 +36,6 @@ function createOrdinaryAdaptiveReceipt({ job, summary }, pair, reason) {
     explore_allowed: summary.explore.allowed === true && job.attempt === 1,
     selected: pair,
     ordinary: pair,
-    would: null,
     incumbent: { before: summary.incumbent, after: summary.incumbent },
     costs: {},
     concurrency: {

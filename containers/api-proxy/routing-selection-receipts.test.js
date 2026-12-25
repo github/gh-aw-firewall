@@ -68,7 +68,7 @@ describe('routing selection receipts', () => {
     expect(createOrdinaryAdaptiveReceipt(evidence, PAIR, 'selection_rejected')).toEqual({
       event: 'adaptive_selection', v: 2, workflow: evidence.job.workflow,
       run: { id: '123', attempt }, generation: 'generation', mode: 'live', scope: 'copilot/cost/shared',
-      role: 'ordinary', explore_allowed: attempt === 1, selected: PAIR, ordinary: PAIR, would: null,
+      role: 'ordinary', explore_allowed: attempt === 1, selected: PAIR, ordinary: PAIR,
       incumbent: { before: PAIR, after: PAIR }, costs: {},
       concurrency: { turn: true, in_flight: 2, capacity: null }, reason: 'selection_rejected',
     });

@@ -71,152 +71,38 @@ describe('routing controller', () => {
       expect(lastGuardCall).toBeLessThan(writeAdaptiveReceipt.mock.invocationCallOrder[0]);
     });
 
-    it('keeps the ordinary pick in observe mode and reports what live mode would run', async () => {
-      const observe = summary({
-        mode: 'observe', incumbent: null,
-        explore: { allowed: false, reason: 'observe', mode: 'queued', turn: true, in_flight: 0 },
-      });
-      const { controller, writeAdaptiveReceipt } = run(observe);
-      const result = await controller.run();
-      expect(result.selection.choice).toEqual(rankFixture.fullRank[0]);
-      expect(writeAdaptiveReceipt.mock.calls[0][0]).toMatchObject({
-        role: 'observe', selected: 'github-copilot/model-a@low', would: 'github-copilot/model-c@medium',
-        reason: 'challenger_hopeful_clears_need',
-      });
-    });
-
     it.each([
       [null, 'summary_missing'],
       ['invalid', 'invalid_evidence'],
+      [summary({ mode: 'observe' }), 'invalid_evidence'],
     ])('routes ordinarily with a visible reason when the summary is %s', async (adaptiveSummary, reason) => {
       const { controller, writeAdaptiveReceipt } = run(adaptiveSummary);
       const result = await controller.run();
-      expect(result.selection.choice).toEqual(rankFixture.fullRank[0]);
-      expect(writeAdaptiveReceipt.mock.calls[0][0]).toMatchObject({ role: 'ordinary', reason, concurrency: null });
-    });
-
-    it('preserves observe mode and its would counterfactual when rank #0 fails AWF_MAX_MODEL_MULTIPLIER', async () => {
-      const env = jest.replaceProperty(process, 'env', {
-        ...process.env, AWF_MAX_MODEL_MULTIPLIER: '1', AWF_DEFAULT_MODEL_MULTIPLIER: '1',
-        AWF_MODEL_MULTIPLIERS: JSON.stringify({ 'model-a': 3, 'model-b': 1, 'model-c': 0.33 }),
-      });
-      try {
-        const checkBeforePrimary = require('./routing-provider-executor').createPrimaryAdmissionCheck();
-        const withoutSummary = await replayRank({ config: { topK: 2 }, checkBeforePrimary }).controller.run();
-        const observe = summary({
-          mode: 'observe', incumbent: null,
-          explore: { allowed: false, reason: 'observe', mode: 'queued', turn: true, in_flight: 0 },
-        });
-        const { controller, calls, executor, writeAdaptiveReceipt } = run(observe, {
-          config: { topK: 2 },
-          checkBeforePrimary,
-        });
-        const result = await controller.run();
-        expect(result.ok).toBe(true);
-        expect(result.selection).toEqual(withoutSummary.selection);
-        expect(result.selection).toMatchObject({ wire_model: 'model-b', selection_source: 'router' });
-        expect(result.routeOptions).toEqual({
-          ordinaryPick: { model: 'github-copilot/model-b', effort: 'high' },
-          options: [
-            { model: 'github-copilot/model-b', effort: 'high' },
-            { model: 'github-copilot/model-c', effort: 'medium' },
-          ],
-        });
-        const triedIds = calls.checkBeforePrimary.map(call => call.selection.choice.id);
-        expect(new Set(triedIds).size).toBe(triedIds.length);
-        expect(writeAdaptiveReceipt).toHaveBeenCalledTimes(1);
-        expect(result.adaptiveReceipt).toMatchObject({
-          event: 'adaptive_selection',
-          v: 2,
-          mode: 'observe',
-          role: 'observe',
-          selected: 'github-copilot/model-b@high',
-          ordinary: 'github-copilot/model-b@high',
-          would: 'github-copilot/model-c@medium',
-          incumbent: { before: null, after: null },
-          concurrency: { turn: true, in_flight: 0, capacity: 1 },
-          reason: 'challenger_hopeful_clears_need',
-        });
-        expect(writeAdaptiveReceipt.mock.calls[0][0]).toEqual(result.adaptiveReceipt);
-        const lastGuardCall = executor.checkBeforePrimary.mock.invocationCallOrder.at(-1);
-        expect(lastGuardCall).toBeLessThan(writeAdaptiveReceipt.mock.invocationCallOrder[0]);
-      } finally {
-        env.restore();
-      }
-    });
-
-    it('preserves observe mode and its would counterfactual when rank #0 fails a non-cap per-model guard', async () => {
-      const checkBeforePrimary = ({ selection }) => {
-        if (selection.wire_model === 'model-a') {
-          throw createRoutingError('pricing_resolution_error', 'unpriced');
-        }
-      };
-      const withoutSummary = await replayRank({ config: { topK: 2 }, checkBeforePrimary }).controller.run();
-      const observe = summary({
-        mode: 'observe', incumbent: null,
-        explore: { allowed: false, reason: 'observe', mode: 'queued', turn: true, in_flight: 0 },
-      });
-      const { controller, calls, executor, writeAdaptiveReceipt } = run(observe, {
-        config: { topK: 2 },
-        checkBeforePrimary,
-      });
-      const result = await controller.run();
       expect(result.ok).toBe(true);
-      expect(result.selection).toEqual(withoutSummary.selection);
-      expect(result.selection).toMatchObject({ wire_model: 'model-b', selection_source: 'router' });
-      expect(result.routeOptions).toEqual({
-        ordinaryPick: { model: 'github-copilot/model-b', effort: 'high' },
-        options: [
-          { model: 'github-copilot/model-b', effort: 'high' },
-          { model: 'github-copilot/model-c', effort: 'medium' },
-        ],
+      expect(result.selection.choice).toEqual(rankFixture.fullRank[0]);
+      const receipt = writeAdaptiveReceipt.mock.calls[0][0];
+      expect(receipt).toMatchObject({
+        role: 'ordinary', reason, mode: null, concurrency: null, selected: 'github-copilot/model-a@low',
       });
-      const triedIds = calls.checkBeforePrimary.map(call => call.selection.choice.id);
-      expect(new Set(triedIds).size).toBe(triedIds.length);
-      expect(writeAdaptiveReceipt).toHaveBeenCalledTimes(1);
-      expect(result.adaptiveReceipt).toMatchObject({
-        event: 'adaptive_selection',
-        v: 2,
-        workflow: job.workflow,
-        run: { id: job.run_id, attempt: job.attempt },
-        generation: '9f2c41d0',
-        mode: 'observe',
-        scope: 'copilot/cost/shared',
-        role: 'observe',
-        explore_allowed: false,
-        selected: 'github-copilot/model-b@high',
-        ordinary: 'github-copilot/model-b@high',
-        would: 'github-copilot/model-c@medium',
-        incumbent: { before: null, after: null },
-        concurrency: { turn: true, in_flight: 0, capacity: 1 },
-        reason: 'challenger_hopeful_clears_need',
-      });
-      expect(writeAdaptiveReceipt.mock.calls[0][0]).toEqual(result.adaptiveReceipt);
-      const lastGuardCall = executor.checkBeforePrimary.mock.invocationCallOrder.at(-1);
-      expect(lastGuardCall).toBeLessThan(writeAdaptiveReceipt.mock.invocationCallOrder[0]);
+      expect(receipt).not.toHaveProperty('would');
     });
 
     it.each([
       ['retired_model', 'The selected model is retired'],
       ['model_policy_violation', 'The selected model is not permitted'],
       ['no_route', 'Model is ineligible for this harness'],
-    ])('excludes a cheaper rival rejected by %s from observe-mode would and routeOptions', async (code, message) => {
+    ])('excludes a cheaper rival rejected by %s from selection and routeOptions', async (code, message) => {
       const checkBeforePrimary = ({ selection }) => {
         if (selection.wire_model === 'model-c') {
           throw createRoutingError(code, message);
         }
       };
-      const observe = summary({
-        mode: 'observe',
-        explore: { allowed: false, reason: 'observe', mode: 'queued', turn: true, in_flight: 0 },
-      });
-      const { controller, writeAdaptiveReceipt } = run(observe, {
+      const { controller, calls, executor, writeAdaptiveReceipt } = run(summary(), {
         config: { topK: 3 },
         checkBeforePrimary,
       });
       const result = await controller.run();
       expect(result.ok).toBe(true);
-      expect(result.selection).toMatchObject({ choice: rankFixture.fullRank[0], wire_model: 'model-a' });
       expect(result.routeOptions).toEqual({
         ordinaryPick: rankFixture.ordinaryPick,
         options: [
@@ -224,25 +110,6 @@ describe('routing controller', () => {
           { model: 'github-copilot/model-b', effort: 'high' },
         ],
       });
-      expect(writeAdaptiveReceipt).toHaveBeenCalledTimes(1);
-      expect(result.adaptiveReceipt).toMatchObject({
-        role: 'observe',
-        selected: 'github-copilot/model-a@low',
-        ordinary: 'github-copilot/model-a@low',
-        would: 'github-copilot/model-b@high',
-        reason: 'no_challenger',
-      });
-    });
-
-    it('excludes a guard-rejected live rival from selection instead of dropping the incumbent', async () => {
-      const checkBeforePrimary = ({ selection }) => {
-        if (selection.wire_model === 'model-c') {
-          throw createRoutingError('model_policy_violation', 'The selected model is not permitted');
-        }
-      };
-      const { controller, calls, executor, writeAdaptiveReceipt } = run(summary(), { checkBeforePrimary });
-      const result = await controller.run();
-      expect(result.ok).toBe(true);
       expect(result.selection).toMatchObject({
         choice: rankFixture.fullRank[3],
         wire_model: 'model-b',
@@ -263,7 +130,6 @@ describe('routing controller', () => {
         explore_allowed: true,
         selected: 'github-copilot/model-b@high',
         ordinary: 'github-copilot/model-a@low',
-        would: null,
         incumbent: { before: 'github-copilot/model-b@high', after: 'github-copilot/model-b@high' },
         concurrency: { turn: true, in_flight: 0, capacity: null },
         reason: 'no_challenger',
@@ -309,7 +175,6 @@ describe('routing controller', () => {
           role: 'serve',
           selected: 'github-copilot/model-b@high',
           ordinary: 'github-copilot/model-b@high',
-          would: null,
           incumbent: { before: null, after: null },
           concurrency: { turn: false, in_flight: 0, capacity: 1 },
           reason: 'no_turn',
@@ -346,7 +211,6 @@ describe('routing controller', () => {
         role: 'serve',
         selected: 'github-copilot/model-b@high',
         ordinary: 'github-copilot/model-b@high',
-        would: null,
         incumbent: { before: null, after: null },
         reason: 'no_turn',
       });
@@ -376,7 +240,6 @@ describe('routing controller', () => {
         role: 'test',
         selected: 'github-copilot/model-c@medium',
         ordinary: 'github-copilot/model-b@high',
-        would: null,
         incumbent: { before: 'github-copilot/model-a@low', after: 'github-copilot/model-a@low' },
         concurrency: { turn: true, in_flight: 0, capacity: 1 },
         reason: 'challenger_hopeful_clears_need',
@@ -409,7 +272,6 @@ describe('routing controller', () => {
         reason: 'selection_rejected',
         selected: 'github-copilot/model-b@high',
         ordinary: 'github-copilot/model-b@high',
-        would: null,
         incumbent: { before: 'github-copilot/model-b@high', after: 'github-copilot/model-b@high' },
         costs: {},
         concurrency: { turn: true, in_flight: 0, capacity: null },
@@ -476,7 +338,6 @@ describe('routing controller', () => {
         explore_allowed: true,
         selected: expectedPair,
         ordinary: expectedPair,
-        would: null,
         incumbent: { before: 'github-copilot/model-b@high', after: 'github-copilot/model-b@high' },
         costs: {},
         concurrency: { turn: true, in_flight: 0, capacity: null },
@@ -508,6 +369,7 @@ describe('routing controller', () => {
     it.each([
       [null, 'summary_missing'],
       ['invalid', 'invalid_evidence'],
+      [summary({ mode: 'observe' }), 'invalid_evidence'],
     ])('names the winning pair on a %s receipt after router failure or rejected first choice', async (adaptiveSummary, reason) => {
       const routerFail = { planner: { route: async () => { throw { statusCode: 422, body: { code: 'no_route' } }; } } };
       const plainFallback = await replayRank(routerFail).controller.run();
@@ -523,7 +385,6 @@ describe('routing controller', () => {
         explore_allowed: false,
         selected: fallbackPair,
         ordinary: fallbackPair,
-        would: null,
         incumbent: null,
         costs: {},
         concurrency: null,
@@ -551,7 +412,6 @@ describe('routing controller', () => {
         explore_allowed: false,
         selected: 'github-copilot/model-b@high',
         ordinary: 'github-copilot/model-b@high',
-        would: null,
         incumbent: null,
         costs: {},
         concurrency: null,
@@ -618,7 +478,6 @@ describe('routing controller', () => {
         explore_allowed: false,
         selected: 'github-copilot/model-a@low',
         ordinary: 'github-copilot/model-a@low',
-        would: null,
         incumbent: null,
         costs: {},
         concurrency: null,
@@ -639,7 +498,6 @@ describe('routing controller', () => {
         explore_allowed: false,
         selected: fallbackPair,
         ordinary: fallbackPair,
-        would: null,
         incumbent: null,
         costs: {},
         concurrency: null,
@@ -926,7 +784,6 @@ describe('routing controller', () => {
             role: expectedRole,
             selected: expectedPair,
             ordinary: 'github-copilot/model-a@low',
-            would: null,
             incumbent: { before: 'github-copilot/model-b@high', after: expectedIncumbentAfter },
             reason: expectedReason,
           });
@@ -955,7 +812,6 @@ describe('routing controller', () => {
             role: 'test',
             selected: 'github-copilot/model-c@medium',
             ordinary: 'github-copilot/model-a@low',
-            would: null,
             incumbent: { before: 'github-copilot/model-b@high', after: 'github-copilot/model-b@high' },
             reason: 'challenger_hopeful_clears_need',
           });
@@ -981,7 +837,6 @@ describe('routing controller', () => {
             explore_allowed: false,
             selected: 'github-copilot/model-a@low',
             ordinary: 'github-copilot/model-a@low',
-            would: null,
             incumbent: null,
             costs: {},
             concurrency: null,
