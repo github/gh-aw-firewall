@@ -7,8 +7,7 @@
 # never installs that wrapper, so the spawn fails with ENOENT.
 #
 # These tests exercise resolve_chroot_binary_path() and ensure_usr_local_bin_shims()
-# against a writable fixture root (the read-only /usr overlay fallback requires
-# mount privileges and is not covered here).
+# against a writable fixture root with simulated read-only and bind mounts.
 
 set -e
 
@@ -211,6 +210,46 @@ if [ -d "${HOST_ROOT}${FARM_DIR}" ]; then
   pass "cleanup_usr_local_bin_overlay() is a no-op when no overlay was staged"
 else
   fail "cleanup_usr_local_bin_overlay() ran without a staged overlay"
+fi
+
+# 10. Force the read-only fallback and inspect the activated view, not just
+#     the staging directory. Only the direct Copilot install should fail.
+BIN="${HOST_ROOT}/usr/local/bin"
+mkdir -p "${HOST_ROOT}/usr/bin"
+printf 'fixture env\n' > "${HOST_ROOT}/usr/bin/env"
+ln -s /usr/bin/env "${BIN}/runner-env"
+ln -s "${CACHE_BIN}/copilot" "${BIN}/cache-link"
+ln -s plain-tool "${BIN}/relative-tool"
+(
+  # shellcheck disable=SC1090
+  . "${FIXTURE_ENTRYPOINT}"
+  # The sourced shim helpers call these mocks indirectly.
+  # shellcheck disable=SC2317
+  ln() {
+    [ "${*: -1}" != "${BIN}/copilot" ] || return 1
+    command ln "$@"
+  }
+  # shellcheck disable=SC2317
+  mount() {
+    [ "$1" = "--bind" ] || return 0
+    if [ "$3" = "${BIN}" ]; then
+      mv "${BIN}" "${TMPDIR_TEST}/original-bin"
+    fi
+    cp -a "$2/." "$3"
+  }
+  # shellcheck disable=SC2317
+  umount() { :; }
+  GITHUB_PATH="${GITHUB_PATH_FILE}" AWF_HOST_PATH="" AWF_ENSURE_USR_LOCAL_BIN="copilot" ensure_usr_local_bin_shims
+) > /dev/null
+if [ "$(readlink "${BIN}/runner-env")" = /usr/bin/env ] && \
+   grep -qx 'fixture env' "${HOST_ROOT}$(readlink "${BIN}/runner-env")" && \
+   [ "$(readlink "${BIN}/cache-link")" = "${CACHE_BIN}/copilot" ] && \
+   [ "$(readlink "${BIN}/copilot")" = "${CACHE_BIN}/copilot" ] && \
+   [ "$(readlink "${BIN}/relative-tool")" = plain-tool ] && \
+   grep -q 'echo plain' "${HOST_ROOT}$(readlink "${BIN}/plain-tool")"; then
+  pass "activated overlay preserves absolute and relative links alongside the Copilot shim"
+else
+  fail "activated overlay lost an existing link or the Copilot shim"
 fi
 
 echo ""
