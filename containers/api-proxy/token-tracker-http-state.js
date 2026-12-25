@@ -19,6 +19,7 @@
 'use strict';
 
 const { logRequest } = require('./logging');
+const { trackEnclaveJsonUsage } = require('./enclave-json-usage');
 const {
   isStreamingResponse,
   isCompressedResponse,
@@ -36,8 +37,7 @@ const {
   notifyObserver,
 } = require('./token-tracker-http-finalize');
 
-// Max response body to buffer for non-streaming usage extraction (5 MB).
-// Responses larger than this are still forwarded but usage is not extracted.
+// Telemetry only. Enclave settlement does not depend on retaining this body.
 const MAX_BUFFER_SIZE = 5 * 1024 * 1024;
 
 /**
@@ -297,6 +297,7 @@ function trackTokenUsage(proxyRes, opts) {
   // If the response uses an encoding we cannot decompress (e.g. zstd), skip
   // token tracking entirely and log a warning so the issue is visible in CI.
   if (compressed && isUnsupportedEncoding(proxyRes.headers)) {
+    opts.jsonBudget?.settleMissing();
     finalizeUnsupportedEncoding(state, proxyRes, opts, completeSseInspection);
     return;
   }
@@ -315,6 +316,7 @@ function trackTokenUsage(proxyRes, opts) {
     }
   }
 
+  if (opts.jsonBudget) trackEnclaveJsonUsage(proxyRes, decompressor, opts.jsonBudget);
   const onChunk = createChunkHandler(state, { requestId, provider, onSseData: opts.onSseData });
   const onFinalize = () => {
     try {

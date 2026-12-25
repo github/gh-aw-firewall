@@ -12,6 +12,9 @@ function setupTokenTracking(proxyRes, body, {
   trackTokenUsage, sanitizeForLog, metrics, otel, logRequest, wireApiCompatibility,
 }) {
   const purpose = req.awfRequestContext?.purpose;
+  const attempt = req.awfEnclaveModelBudgetAttempt;
+  // Only token-limited attempts have a rewritten request body.
+  const jsonBudget = !isStreaming && attempt?.body ? attempt : null;
   const steering = req.awfSteering;
   const requestedEndpoint = wireApiCompatibility?.requestedEndpoint || null;
   const upstreamEndpoint = wireApiCompatibility?.upstreamEndpoint || null;
@@ -42,8 +45,9 @@ function setupTokenTracking(proxyRes, body, {
       onSseInspectionStart: req.awfRouting.onSseInspectionStart,
       onSseInspectionComplete: req.awfRouting.onSseInspectionComplete,
     } : {}),
+    jsonBudget,
     onUsage: (normalizedUsage, model) => {
-      req.awfEnclaveModelBudgetAttempt?.settle(normalizedUsage);
+      if (!jsonBudget) attempt?.settle(normalizedUsage);
       otel.setTokenAttributes(span, { provider, model, normalizedUsage, streaming: isStreaming });
       const budgetResult = computeTokenBudgetUsage({
         logRequest, requestId, provider, purpose, catalogue: req.awfCatalogue,
@@ -53,7 +57,7 @@ function setupTokenTracking(proxyRes, body, {
       otel.setBudgetAttributes(span, budgetResult);
       return budgetResult;
     },
-    onUsageMissing: () => req.awfEnclaveModelBudgetAttempt?.settleMissing(),
+    onUsageMissing: () => { if (!jsonBudget) attempt?.settleMissing(); },
     onSpanEnd: (statusCode) => {
       otel.endSpan(span, statusCode);
     },
