@@ -1,8 +1,10 @@
-import { constants, promises as fs } from 'fs';
+import { promises as fs } from 'fs';
 import type { FileHandle } from 'fs/promises';
-import { createHash } from 'crypto';
-import { spawn, type ChildProcess } from 'child_process';
+import { spawn } from 'child_process';
 import type { Readable, Writable } from 'stream';
+import { parseMountNamespaceInode, readCgroupPids } from './launch-cgroup';
+import { closeImages, openCheckedImages } from './launch-images';
+import { rejectOnExit, waitForExit, type NvxLaunchChild } from './launch-process';
 import {
   NvxPreparedExecution,
   type NvxOneShotExecutionRequest,
@@ -24,24 +26,6 @@ import { parseProcessStartTime } from './confinement-verify-parsers';
 
 const TERMINATION_GRACE_MS = 11_000;
 const READINESS_TIMEOUT_MS = 120_000;
-
-type NvxLaunchChild = Omit<ChildProcess, 'stdio'> & {
-  stdin: Writable | null;
-  stdout: Readable | null;
-  stderr: Readable | null;
-  stdio: [
-    Writable | null,
-    Readable | null,
-    Readable | null,
-    Writable | null,
-    Readable | null,
-    Writable | null,
-    null,
-    null,
-    Readable | null,
-    Writable | null,
-  ];
-};
 
 interface NvxLaunchOptions {
   readonly plan: NvxPhase3dLaunchPlan;
@@ -416,107 +400,6 @@ export class SupervisedNvxLaunchExecutor implements NvxLaunchExecutor {
       }
     }
   }
-}
-
-async function closeImages(images: readonly FileHandle[]): Promise<void> {
-  const results = await Promise.allSettled(images.map((image) => image.close()));
-  const failure = results.find((result) => result.status === 'rejected');
-  if (failure?.status === 'rejected') throw failure.reason;
-}
-
-async function openCheckedImages(
-  request: NvxOneShotExecutionRequest,
-  dependencies: Pick<NvxLaunchExecutorDependencies, 'open'>,
-): Promise<readonly [FileHandle, FileHandle]> {
-  const images: FileHandle[] = [];
-  try {
-    const layers = request.filesystem.layers;
-    if (layers.length !== 1 || layers[0].role !== 'distro') {
-      throw new Error('NVX checked image handoff requires exactly one distro layer');
-    }
-    const distro = await dependencies.open(
-      layers[0].path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
-    images.push(distro);
-    const distroStat = await distro.stat();
-    if (!distroStat.isFile() || (distroStat.mode & 0o7777) !== 0o400 ||
-      !Number.isSafeInteger(distroStat.size) || distroStat.size < 1) {
-      throw new Error('NVX checked distro image must be a nonempty regular file with mode 0400');
-    }
-    const hash = createHash('sha256');
-    const buffer = Buffer.alloc(1024 * 1024);
-    let position = 0;
-    while (position < distroStat.size) {
-      const { bytesRead } = await distro.read(
-        buffer, 0, Math.min(buffer.length, distroStat.size - position), position,
-      );
-      if (!bytesRead) throw new Error('NVX distro image size changed during descriptor verification');
-      hash.update(buffer.subarray(0, bytesRead));
-      position += bytesRead;
-    }
-    const afterHash = await distro.stat();
-    if (afterHash.size !== distroStat.size || afterHash.mode !== distroStat.mode ||
-      afterHash.mtimeMs !== distroStat.mtimeMs || afterHash.ctimeMs !== distroStat.ctimeMs ||
-      hash.digest('hex') !== layers[0].sha256) {
-      throw new Error('NVX distro image digest changed after preparation');
-    }
-    const scratch = await dependencies.open(
-      request.filesystem.scratch.path,
-      constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
-    images.push(scratch);
-    const scratchStat = await scratch.stat();
-    if (!scratchStat.isFile() || (scratchStat.mode & 0o7777) !== 0o600 ||
-      !Number.isSafeInteger(scratchStat.size) || scratchStat.size < 1 ||
-      scratchStat.size !== request.filesystem.scratch.sizeBytes) {
-      throw new Error('NVX checked scratch image must be a regular file with mode 0600 and the prepared size');
-    }
-    return [distro, scratch];
-  } catch (error) {
-    await closeImages(images);
-    throw error;
-  }
-}
-
-async function readCgroupPids(
-  cgroupPath: string,
-  dependencies: Pick<NvxLaunchExecutorDependencies, 'readFile'>,
-): Promise<number[]> {
-  const contents = await dependencies.readFile(`${cgroupPath}/cgroup.procs`, 'utf8');
-  return contents.split(/\r?\n/).filter(Boolean).map((value) => {
-    if (!/^\d+$/.test(value)) throw new Error(`Malformed NVX cgroup PID: ${value}`);
-    const pid = Number(value);
-    if (!Number.isSafeInteger(pid) || pid <= 0) {
-      throw new Error(`Unsafe NVX cgroup PID: ${value}`);
-    }
-    return pid;
-  });
-}
-
-function parseMountNamespaceInode(value: string): string {
-  const match = /^mnt:\[(\d+)\]$/.exec(value);
-  if (!match) throw new Error(`Malformed NVX mount namespace identity: ${value}`);
-  return match[1];
-}
-
-function waitForExit(child: NvxLaunchChild): Promise<{
-  exitCode: number | null;
-  signal: NodeJS.Signals | null;
-}> {
-  return new Promise((resolve, reject) => {
-    child.once('error', reject);
-    child.once('exit', (exitCode, signal) => resolve({ exitCode, signal }));
-  });
-}
-
-async function rejectOnExit(
-  exit: Promise<{ exitCode: number | null; signal: NodeJS.Signals | null }>,
-  context: string,
-): Promise<never> {
-  const result = await exit;
-  throw new Error(
-    `NVX launcher exited ${context}: code=${String(result.exitCode)} signal=${String(result.signal)}`,
-  );
 }
 
 /** @internal Exposed only for focused policy and descriptor tests. */

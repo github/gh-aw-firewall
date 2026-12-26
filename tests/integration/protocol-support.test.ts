@@ -38,12 +38,12 @@ describe('Protocol Support', () => {
             sslBump: true,
             allowUrls: ['https://api.github.com/zen'],
             // SSL Bump builds the Squid image locally on a cold runner.
-            timeout: 600000,
+            timeout: 900000,
           }
         );
 
         expect(result).toSucceed();
-      }, 630000
+      }, 930000
     );
 
     test('should allow HTTPS to allowed domain', async () => {
