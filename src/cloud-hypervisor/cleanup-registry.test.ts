@@ -516,7 +516,7 @@ describe('DurableCloudHypervisorCleanupRegistry orchestration', () => {
   });
 
   describe('resource recovery', () => {
-    it('reaps a persisted namespace-only record after validating identity, then stays idempotent', async () => {
+    async function createNamespaceRecord() {
       const paths = harness.runPaths('script-namespace-recovery');
       paths.workloadIdentity = {
         kind: 'script-enclave', ownerId: 'script', invocationId: 'invocation',
@@ -549,6 +549,80 @@ describe('DurableCloudHypervisorCleanupRegistry orchestration', () => {
       );
       await handle.captureNetworkResource('netns');
       const recordPath = path.join(harness.temporaryRoot, 'pending-cleanup', `${paths.runId}.json`);
+      return { paths, plan, netnsIdentityFile, base, lstat, run, recordPath, registry, exists: () => netnsExists };
+    }
+
+    it.each(['after listing', 'before claiming'])('accepts concurrent namespace cleanup %s', async (phase) => {
+      const { base, lstat, run, recordPath, registry } = await createNamespaceRecord();
+      harness.state.ownerStartTime = '2000';
+      const finishFirst = jest.fn(() => registry.reapPending('/usr/bin/ip', '/usr/bin/umount'));
+      const delayed = new DurableCloudHypervisorCleanupRegistry({
+        ...base, run,
+        lstat: (async (filePath: PathLike, options?: unknown) => {
+          if (phase === 'after listing' && filePath === recordPath) await finishFirst();
+          return lstat(filePath, options as never);
+        }) as typeof fs.lstat,
+        link: async (source, destination) => {
+          if (phase === 'before claiming' && destination === `${recordPath}.lock`) await finishFirst();
+          await fs.link(source, destination);
+        },
+      });
+
+      await delayed.reapPending('/usr/bin/ip', '/usr/bin/umount');
+      expect(finishFirst).toHaveBeenCalledTimes(1);
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(await fs.readdir(path.dirname(recordPath))).toEqual([]);
+    });
+
+    it('preserves a live replacement record created before claiming', async () => {
+      const { paths, plan, base, lstat, run, recordPath, registry, exists } =
+        await createNamespaceRecord();
+      harness.state.ownerStartTime = '2000';
+      let replacementContents = '';
+      const replaceRecord = jest.fn(async () => {
+        await fs.unlink(recordPath);
+        const handle = await registry.createPending(paths, process.execPath, '/usr/bin/ip');
+        await handle.captureEmptyNetworkNamespace(plan);
+        await handle.captureNetworkResource('netns');
+        replacementContents = await fs.readFile(recordPath, 'utf8');
+      });
+      const delayed = new DurableCloudHypervisorCleanupRegistry({
+        ...base, lstat, run,
+        link: async (source, destination) => {
+          if (String(destination) === `${recordPath}.lock`) await replaceRecord();
+          await fs.link(source, destination);
+        },
+      });
+
+      await delayed.reapPending('/usr/bin/ip', '/usr/bin/umount');
+
+      expect(replaceRecord).toHaveBeenCalledTimes(1);
+      expect(run).not.toHaveBeenCalled();
+      expect(exists()).toBe(true);
+      expect(await fs.readFile(recordPath, 'utf8')).toBe(replacementContents);
+      expect(await fs.readdir(path.dirname(recordPath))).toEqual([path.basename(recordPath)]);
+    });
+
+    it('retains the record on read denial or ENOENT from namespace teardown', async () => {
+      const { base, lstat, run, registry, recordPath, paths } = await createNamespaceRecord();
+      harness.state.ownerStartTime = '2000';
+      const denied = new DurableCloudHypervisorCleanupRegistry({
+        ...base, run,
+        lstat: (async (filePath: PathLike, options?: unknown) => {
+          if (filePath === recordPath) throw Object.assign(new Error('read denied'), { code: 'EACCES' });
+          return lstat(filePath, options as never);
+        }) as typeof fs.lstat,
+      });
+      await expect(denied.reapPending('/usr/bin/ip', '/usr/bin/umount')).rejects.toThrow('read denied');
+      expect(run).not.toHaveBeenCalled();
+
+      run.mockRejectedValueOnce(Object.assign(new Error('missing ip'), { code: 'ENOENT' }));
+      await expect(registry.reapPending('/usr/bin/ip', '/usr/bin/umount')).rejects.toThrow('missing ip');
+      expect(await registry.hasPendingRecord(paths.runId)).toBe(true);
+    });
+
+    it('reaps a persisted namespace-only record after validating identity, then stays idempotent', async () => {
+      const { paths, plan, netnsIdentityFile, base, lstat, run, recordPath, exists } = await createNamespaceRecord();
       const record = JSON.parse(await fs.readFile(recordPath, 'utf8')) as {
         network: unknown;
         identities: { netns: { device: string; inode: string } };
@@ -575,7 +649,7 @@ describe('DurableCloudHypervisorCleanupRegistry orchestration', () => {
       await reaper.reapPending('/usr/bin/ip', '/usr/bin/umount');
       expect(run).toHaveBeenCalledTimes(1);
       expect(run).toHaveBeenCalledWith('/usr/bin/ip', ['netns', 'delete', plan.namespaceName]);
-      expect(netnsExists).toBe(false);
+      expect(exists()).toBe(false);
       await expect(fs.access(recordPath)).rejects.toMatchObject({ code: 'ENOENT' });
       await reaper.reapPending('/usr/bin/ip', '/usr/bin/umount');
       expect(run).toHaveBeenCalledTimes(1);

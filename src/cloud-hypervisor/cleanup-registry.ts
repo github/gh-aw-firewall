@@ -138,11 +138,13 @@ export class DurableCloudHypervisorCleanupRegistry implements CloudHypervisorCle
       if (!/^[A-Za-z0-9_.-]+\.json$/.test(name)) continue;
       const recordPath = path.join(this.dependencies.rootDirectory, name);
       try {
-        const record = await readRecord(this.dependencies, recordPath);
-        if (await processMatches(this.dependencies, record.owner)) continue;
+        if (!await this.readAbandonedRecord(recordPath)) continue;
         const release = await claimRecord(this.dependencies, recordPath);
         if (!release) continue;
         try {
+          // Another reaper may have finished, or the run ID may have been reused.
+          const record = await this.readAbandonedRecord(recordPath);
+          if (!record) continue;
           await this.reapRecord(recordPath, record, ipPath, umountPath, vmmTools);
         } finally {
           await release();
@@ -156,6 +158,15 @@ export class DurableCloudHypervisorCleanupRegistry implements CloudHypervisorCle
         `Cloud Hypervisor stale cleanup is incomplete; retained recovery records: ${errors.join('; ')}`,
       );
     }
+  }
+
+  private async readAbandonedRecord(recordPath: string): Promise<CleanupRecord | undefined> {
+    const record = await readRecord(this.dependencies, recordPath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return undefined;
+      throw error;
+    });
+    if (!record || await processMatches(this.dependencies, record.owner)) return undefined;
+    return record;
   }
 
   async reapExpiredServerRun(
