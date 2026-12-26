@@ -120,6 +120,11 @@ describe('shared diagnosis-maintenance contract', () => {
     const source = read('.github/workflows/network-doctor-updater.md');
     const lock = read('.github/workflows/network-doctor-updater.lock.yml');
     expect(source).toContain('(.firstTime[:50] + .deferred[:10])[:50]');
+    expect(source).toContain('one Bash script call');
+    expect(source).toContain('`/tmp/gh-aw/agent/candidates.json` once');
+    expect(source).toContain('`check.status == "ready"`');
+    expect(source).toContain('≤120 characters');
+    expect(source).not.toContain('--help');
     expect(source).toContain('one `get` per distinct PR');
     expect(source).toContain('No retries or background loops');
     expect(source).toContain('one run-local JSONL file');
@@ -139,6 +144,16 @@ describe('shared diagnosis-maintenance contract', () => {
     });
     expect(lock).toContain('DIAGNOSIS_INTAKE_RUNTIME_MERGE_METADATA: "true"');
     expect(lock).toContain('DIAGNOSIS_INTAKE_RUNTIME_METADATA_BATCH_LIMIT: "50"');
+    expect(lock).toContain('DIAGNOSIS_NETWORK_REVIEW: "true"');
+    const step = 'Summarize network merges from checkout only';
+    const config = yaml.load(shared.split('---')[1]) as { steps: Array<{ name: string }> };
+    expect(config.steps.find(({ name }) => name === step)).toEqual({
+      name: step,
+      if: "env.DIAGNOSIS_NETWORK_REVIEW == 'true'",
+      run: './node_modules/.bin/tsx scripts/diagnostics/network-review.ts /tmp/gh-aw/agent',
+    });
+    expect(lock.indexOf(step)).toBeGreaterThan(lock.indexOf('Collect merged PR intake'));
+    expect(lock.indexOf(step)).toBeLessThan(lock.indexOf('Preserve unclassified diagnosis intake'));
     expect(lock).toContain('fetch-depth: 1000');
     expect(source).toContain('Do not request `get_files`, `get_diff`');
     expect(source).not.toContain('each required `get_files` page');
