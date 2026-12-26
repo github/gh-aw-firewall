@@ -12,6 +12,7 @@
  */
 
 import { parseLogLine, parseAuditJsonlLine } from './log-parser';
+import { squidLogLine } from './log-fixtures.test-utils';
 
 describe('log-parser – extractDomain branch coverage', () => {
   describe('CONNECT URL with non-numeric port suffix (line 115 false branch)', () => {
@@ -56,14 +57,10 @@ describe('log-parser – extractDomain branch coverage', () => {
 describe('parseAuditJsonlLine – branch coverage for absent/non-string fields', () => {
   describe('obj.method absent (line 162 false branch)', () => {
     it('uses empty string for method when method is not present', () => {
-      const line = JSON.stringify({
+      const line = squidLogLine({
         timestamp: '2024-01-01T00:00:00.000Z',
-        client: '172.30.0.20',
-        host: 'example.com',
         dest: '93.184.216.34:80',
-        status: 200,
-        decision: 'TCP_MISS',
-        url: 'http://example.com/',
+        method: undefined,
       });
 
       const entry = parseAuditJsonlLine(line);
@@ -76,15 +73,10 @@ describe('parseAuditJsonlLine – branch coverage for absent/non-string fields',
 
   describe('obj.decision non-string (line 167 false branch)', () => {
     it('treats non-string decision as empty string (neither allowed nor denied)', () => {
-      const line = JSON.stringify({
+      const line = squidLogLine({
         timestamp: '2024-01-01T00:00:00.000Z',
-        client: '172.30.0.20',
-        host: 'example.com',
         dest: '93.184.216.34:80',
-        method: 'GET',
-        status: 200,
         decision: 42, // number, not string
-        url: 'http://example.com/',
       });
 
       const entry = parseAuditJsonlLine(line);
@@ -97,15 +89,9 @@ describe('parseAuditJsonlLine – branch coverage for absent/non-string fields',
 
   describe('IPv4 dest with non-numeric port (lines 199-203 else branch)', () => {
     it('uses entire dest string as destIp when port is alphabetic', () => {
-      const line = JSON.stringify({
+      const line = squidLogLine({
         timestamp: '2024-01-01T00:00:00.000Z',
-        client: '172.30.0.20',
-        host: 'example.com',
         dest: '93.184.216.34:http',
-        method: 'GET',
-        status: 200,
-        decision: 'TCP_MISS',
-        url: 'http://example.com/',
       });
 
       const entry = parseAuditJsonlLine(line);
@@ -120,17 +106,7 @@ describe('parseAuditJsonlLine – branch coverage for absent/non-string fields',
     it('falls back to obj.ts when obj.timestamp is a string that fails Date.parse', () => {
       // An invalid ISO string that is still of type string triggers the
       // `Number.isNaN(parsed)` guard and falls back to `obj.ts`.
-      const line = JSON.stringify({
-        timestamp: 'not-a-valid-date',
-        ts: 1761074374.646,
-        client: '172.30.0.20',
-        host: 'example.com',
-        dest: '-:-',
-        method: 'GET',
-        status: 200,
-        decision: 'TCP_MISS',
-        url: 'http://example.com/',
-      });
+      const line = squidLogLine({ timestamp: 'not-a-valid-date', ts: 1761074374.646 });
 
       const entry = parseAuditJsonlLine(line);
 
@@ -141,16 +117,7 @@ describe('parseAuditJsonlLine – branch coverage for absent/non-string fields',
 
     it('uses obj.ts directly when obj.timestamp is absent', () => {
       // No `timestamp` key → falls into the `else if (typeof obj.ts === "number")` branch.
-      const line = JSON.stringify({
-        ts: 1761074374.646,
-        client: '172.30.0.20',
-        host: 'example.com',
-        dest: '-:-',
-        method: 'GET',
-        status: 200,
-        decision: 'TCP_MISS',
-        url: 'http://example.com/',
-      });
+      const line = squidLogLine({ ts: 1761074374.646 });
 
       const entry = parseAuditJsonlLine(line);
 
@@ -159,15 +126,7 @@ describe('parseAuditJsonlLine – branch coverage for absent/non-string fields',
     });
 
     it('leaves timestamp as 0 when neither obj.timestamp nor obj.ts are present', () => {
-      const line = JSON.stringify({
-        client: '172.30.0.20',
-        host: 'example.com',
-        dest: '-:-',
-        method: 'GET',
-        status: 200,
-        decision: 'TCP_MISS',
-        url: 'http://example.com/',
-      });
+      const line = squidLogLine();
 
       const entry = parseAuditJsonlLine(line);
 

@@ -1,31 +1,15 @@
 import { enrichWithPolicyRules, computeRuleStats, EnrichedLogEntry } from './audit-enricher';
 import { PolicyManifest, PolicyRule } from '../types';
 import { makeEntry, makeManifest } from './audit-enricher.test-utils';
+import { aclRule, defaultDenyRule } from './log-fixtures.test-utils';
 
 function makeDefaultManifest(
   domains: string[] = ['.github.com'],
   allowRuleOverrides: Partial<PolicyRule> = {},
 ): PolicyManifest {
   return makeManifest([
-    {
-      id: 'allow-both-plain',
-      order: 1,
-      action: 'allow',
-      aclName: 'allowed_domains',
-      protocol: 'both',
-      domains,
-      description: 'Allow',
-      ...allowRuleOverrides,
-    },
-    {
-      id: 'deny-default',
-      order: 2,
-      action: 'deny',
-      aclName: 'all',
-      protocol: 'both',
-      domains: [],
-      description: 'Default deny',
-    },
+    aclRule({ domains, ...allowRuleOverrides }),
+    defaultDenyRule(2),
   ]);
 }
 
@@ -77,24 +61,8 @@ describe('enrichWithPolicyRules', () => {
         domains: ['.evil.com'],
         description: 'Deny blocked',
       },
-      {
-        id: 'allow-both-plain',
-        order: 2,
-        action: 'allow',
-        aclName: 'allowed_domains',
-        protocol: 'both',
-        domains: ['.example.com'],
-        description: 'Allow',
-      },
-      {
-        id: 'deny-default',
-        order: 3,
-        action: 'deny',
-        aclName: 'all',
-        protocol: 'both',
-        domains: [],
-        description: 'Default deny',
-      },
+      aclRule({ order: 2, domains: ['.example.com'] }),
+      defaultDenyRule(3),
     ]);
 
     const entries = [makeEntry({
@@ -119,15 +87,7 @@ describe('enrichWithPolicyRules', () => {
         domains: ['^.*\\.github\\.com$'],
         description: 'Allow wildcard',
       },
-      {
-        id: 'deny-default',
-        order: 2,
-        action: 'deny',
-        aclName: 'all',
-        protocol: 'both',
-        domains: [],
-        description: 'Default deny',
-      },
+      defaultDenyRule(2),
     ]);
 
     const entries = [makeEntry({ domain: 'api.github.com', isAllowed: true })];
@@ -147,24 +107,8 @@ describe('enrichWithPolicyRules', () => {
         domains: ['^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$'],
         description: 'Deny raw IPv4',
       },
-      {
-        id: 'allow-both-plain',
-        order: 2,
-        action: 'allow',
-        aclName: 'allowed_domains',
-        protocol: 'both',
-        domains: ['.github.com'],
-        description: 'Allow',
-      },
-      {
-        id: 'deny-default',
-        order: 3,
-        action: 'deny',
-        aclName: 'all',
-        protocol: 'both',
-        domains: [],
-        description: 'Default deny',
-      },
+      aclRule({ order: 2 }),
+      defaultDenyRule(3),
     ]);
 
     const entries = [makeEntry({
@@ -189,15 +133,7 @@ describe('enrichWithPolicyRules', () => {
         domains: ['.secure.com'],
         description: 'HTTPS only',
       },
-      {
-        id: 'deny-default',
-        order: 2,
-        action: 'deny',
-        aclName: 'all',
-        protocol: 'both',
-        domains: [],
-        description: 'Default deny',
-      },
+      defaultDenyRule(2),
     ]);
 
     // HTTPS request should match the HTTPS-only rule
