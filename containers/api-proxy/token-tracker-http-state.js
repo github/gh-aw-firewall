@@ -19,6 +19,7 @@
 'use strict';
 
 const { logRequest } = require('./logging');
+const { trackEnclaveJsonUsage } = require('./enclave-json-usage');
 const {
   isStreamingResponse,
   isCompressedResponse,
@@ -36,8 +37,7 @@ const {
   notifyObserver,
 } = require('./token-tracker-http-finalize');
 
-// Max response body to buffer for non-streaming usage extraction (5 MB).
-// Responses larger than this are still forwarded but usage is not extracted.
+// Telemetry only. Enclave settlement does not depend on retaining this body.
 const MAX_BUFFER_SIZE = 5 * 1024 * 1024;
 
 /**
@@ -149,7 +149,7 @@ function createChunkHandler(state, { requestId, provider, onSseData }) {
  * @param {object|null} [res] - Downstream client response, used to detect the
  *   client tearing down the connection (see onPrematureClose below)
  */
-function wireListeners(proxyRes, decompressor, state, onChunk, onFinalize, res = null) {
+function wireListeners(proxyRes, decompressor, state, onChunk, onFinalize, res = null, backpressure = false) {
   // Finalization must run at most once. Both the clean-completion path ('end')
   // and the premature-close fallback ('aborted'/'close') route through here so
   // usage is never written twice.
@@ -174,12 +174,17 @@ function wireListeners(proxyRes, decompressor, state, onChunk, onFinalize, res =
     // Feed raw compressed bytes into the decompressor
     proxyRes.on('data', (chunk) => {
       state.totalBytes += chunk.length;
-      try { decompressor.write(chunk); } catch { /* ignore write errors */ }
+      if (!backpressure) {
+        try { decompressor.write(chunk); } catch { /* ignore write errors */ }
+      }
     });
+    if (backpressure) proxyRes.pipe(decompressor);
 
     proxyRes.on('end', () => {
       endedCleanly = true;
-      try { decompressor.end(); } catch { /* ignore */ }
+      if (!backpressure) {
+        try { decompressor.end(); } catch { /* ignore */ }
+      }
     });
 
     // Finalize on decompressor end
@@ -297,6 +302,7 @@ function trackTokenUsage(proxyRes, opts) {
   // If the response uses an encoding we cannot decompress (e.g. zstd), skip
   // token tracking entirely and log a warning so the issue is visible in CI.
   if (compressed && isUnsupportedEncoding(proxyRes.headers)) {
+    opts.jsonBudget?.settleMissing();
     finalizeUnsupportedEncoding(state, proxyRes, opts, completeSseInspection);
     return;
   }
@@ -315,6 +321,7 @@ function trackTokenUsage(proxyRes, opts) {
     }
   }
 
+  if (opts.jsonBudget) trackEnclaveJsonUsage(proxyRes, decompressor, opts.jsonBudget);
   const onChunk = createChunkHandler(state, { requestId, provider, onSseData: opts.onSseData });
   const onFinalize = () => {
     try {
@@ -333,7 +340,7 @@ function trackTokenUsage(proxyRes, opts) {
       completeSseInspection();
     }
   };
-  wireListeners(proxyRes, decompressor, state, onChunk, onFinalize, res);
+  wireListeners(proxyRes, decompressor, state, onChunk, onFinalize, res, Boolean(opts.jsonBudget));
 }
 
 module.exports = {

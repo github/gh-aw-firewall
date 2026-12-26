@@ -67,7 +67,7 @@ COPY server.js logging.js metrics.js rate-limiter.js rate-limiter-window.js \
      token-tracker.js token-persistence.js token-parsers.js \
      token-tracker-http.js token-tracker-ws.js token-tracker-shared.js \
      websocket-frame-parser.js websocket-usage-accumulator.js \
-     token-tracker-http-state.js token-usage-extraction.js token-tracker-http-finalize.js \
+     token-tracker-http-state.js token-usage-extraction.js token-tracker-http-finalize.js enclave-json-usage.js \
      model-alias-config.js model-policy.js model-parameters.js model-provider-filter.js \
      model-alias-pattern-expansion.js model-candidate-selection.js \
      model-resolver.js model-identity.js model-fallback-chain.js model-utils.js model-body-rewriter.js proxy-utils.js oidc-adapter-utils.js adapter-factory.js adapter-base.js adapter-standard.js adapter-oidc.js anthropic-transforms.js claude-hosted-web.js codex-hosted-web.js gemini-hosted-web.js hosted-web-policy.js \
