@@ -574,6 +574,35 @@ describe('DurableCloudHypervisorCleanupRegistry orchestration', () => {
       expect(await fs.readdir(path.dirname(recordPath))).toEqual([]);
     });
 
+    it('preserves a live replacement record created before claiming', async () => {
+      const { paths, plan, base, lstat, run, recordPath, registry, exists } =
+        await createNamespaceRecord();
+      harness.state.ownerStartTime = '2000';
+      let replacementContents = '';
+      const replaceRecord = jest.fn(async () => {
+        await fs.unlink(recordPath);
+        const handle = await registry.createPending(paths, process.execPath, '/usr/bin/ip');
+        await handle.captureEmptyNetworkNamespace(plan);
+        await handle.captureNetworkResource('netns');
+        replacementContents = await fs.readFile(recordPath, 'utf8');
+      });
+      const delayed = new DurableCloudHypervisorCleanupRegistry({
+        ...base, lstat, run,
+        link: async (source, destination) => {
+          if (String(destination) === `${recordPath}.lock`) await replaceRecord();
+          await fs.link(source, destination);
+        },
+      });
+
+      await delayed.reapPending('/usr/bin/ip', '/usr/bin/umount');
+
+      expect(replaceRecord).toHaveBeenCalledTimes(1);
+      expect(run).not.toHaveBeenCalled();
+      expect(exists()).toBe(true);
+      expect(await fs.readFile(recordPath, 'utf8')).toBe(replacementContents);
+      expect(await fs.readdir(path.dirname(recordPath))).toEqual([path.basename(recordPath)]);
+    });
+
     it('retains the record on read denial or ENOENT from namespace teardown', async () => {
       const { base, lstat, run, registry, recordPath, paths } = await createNamespaceRecord();
       harness.state.ownerStartTime = '2000';
