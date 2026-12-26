@@ -66,7 +66,7 @@ describe('automatic resolver choices', () => {
 
   test.each(['large', 'nested'])('wildcard alias %s excludes utility and picker-disabled models', alias => {
     expect(resolveModel(alias, aliases, models, 'copilot')).toMatchObject({
-      resolvedModel: 'gpt-5.5', candidates: alias === 'large' ? ['gpt-5.5', 'gpt-5.3'] : ['gpt-5.5'],
+      resolvedModel: 'gpt-5.5', candidates: ['gpt-5.5', 'gpt-5.3'],
     });
   });
 
