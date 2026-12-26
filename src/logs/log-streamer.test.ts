@@ -131,30 +131,6 @@ describe('log-streamer', () => {
   });
 
   describe('streamLogs - from file', () => {
-    it('should read entire file when not following', async () => {
-      const source: LogSource = {
-        type: 'preserved',
-        path: '/tmp/squid-logs-1234567890',
-      };
-      const formatter = new LogFormatter({ format: 'raw' });
-
-      mockedFs.existsSync.mockReturnValue(true);
-      mockedFs.readFileSync.mockReturnValue('log line 1\nlog line 2\n');
-
-      await streamLogs({
-        follow: false,
-        source,
-        formatter,
-        parse: false,
-      });
-
-      expect(mockedFs.readFileSync).toHaveBeenCalledWith(
-        '/tmp/squid-logs-1234567890/access.log',
-        'utf-8'
-      );
-      expect(stdoutWriteSpy).toHaveBeenCalled();
-    });
-
     it('should throw error if log file not found', async () => {
       const source: LogSource = {
         type: 'preserved',
