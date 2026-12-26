@@ -44,7 +44,6 @@ on:
       - 'tests/integration/enclave-server-kvm.*'
       - 'tests/integration/enclave-browser-kvm.*'
       - 'src/cloud-hypervisor-runtime-backend.ts'
-      - 'src/cloud-hypervisor-runtime-backend.test.ts'
       - 'src/harness-observation*'
       - 'src/model-information-contract/**'
       - 'src/cli-workflow*'
@@ -368,7 +367,7 @@ jobs:
             scripts/ci/cloud-hypervisor-harness-observation.test.ts \
             scripts/ci/cloud-hypervisor-harness-live.test.ts \
             scripts/ci/test-cloud-hypervisor-workflow.test.ts \
-            src/cloud-hypervisor-runtime-backend.test.ts src/harness-observation.test.ts \
+            src/cloud-hypervisor/runtime-backend.*.test.ts src/harness-observation.test.ts \
             src/cli-workflow.test.ts src/model-information-contract.test.ts \
             src/model-information-eligibility.test.ts \
             --json --outputFile=artifacts/cloud-hypervisor-harness-deterministic/results.json
