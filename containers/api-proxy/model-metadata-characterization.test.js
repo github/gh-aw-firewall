@@ -300,7 +300,8 @@ describe('public and persisted metadata projections', () => {
     const records = parseProviderModelMetadata('copilot', {
       data: [{ id: 'gpt-5.4', supported_endpoints: ['/responses'],
         capabilities: { supports: { reasoning_effort: ['low', 'high'] },
-          limits: { max_context_window_tokens: 123456 }, private: 'PRIVATE' }, billing: {
+          limits: { max_context_window_tokens: 123456, max_output_tokens: 16000, max_prompt_tokens: 100000 },
+          private: 'PRIVATE' }, billing: {
         token_prices: { batch_size: 1_000_000, default: {
           input_price: 100, output_price: 400, cache_read_price: 10, cache_write_price: 20,
         } },
@@ -341,7 +342,8 @@ describe('public and persisted metadata projections', () => {
       model_metadata: [{ id: 'gpt-5.4', source: 'provider', wire_api: 'responses',
         observed_at: '2026-10-15T12:00:00Z', api_version: 'v-test',
         pricing: { default: { input: 1, output: 4, cachedInput: 0.1, cacheWrite: 0.2 } } }],
-      routing_models: [{ model_id: 'gpt-5.4', source: 'provider' }],
+      routing_models: [{ model_id: 'gpt-5.4', source: 'provider',
+        max_output_tokens: 16000, max_prompt_tokens: 100000 }],
     });
     expect(reflection.endpoints[0].model_metadata[0]).not.toHaveProperty('billing');
     expect(reflection.ai_credits.by_model['gpt-5.4']).toMatchObject({
@@ -362,7 +364,8 @@ describe('public and persisted metadata projections', () => {
         models: ['gpt-5.4'], model_metadata: [{
           id: 'gpt-5.4', observed_at: '2026-10-15T12:00:00Z', api_version: 'v-test',
         }], routing_models: [{ model_id: 'gpt-5.4', supported_endpoints: ['/responses'],
-          supported_reasoning_efforts: ['low', 'high'], context_window_tokens: 123456 }] } },
+          supported_reasoning_efforts: ['low', 'high'], context_window_tokens: 123456,
+          max_output_tokens: 16000, max_prompt_tokens: 100000 }] } },
       model_aliases: { primary: ['copilot/gpt-5.4'] },
       models_fetch_complete: true,
     });

@@ -215,6 +215,8 @@ describe('routing metadata in /reflect', () => {
         ]),
         supported_reasoning_efforts: ['none', 'low', 'medium', 'high', 'xhigh'],
         context_window_tokens: 1_050_000,
+        max_output_tokens: null,
+        max_prompt_tokens: null,
         candidate_metadata_complete: true,
       },
       {
@@ -224,6 +226,8 @@ describe('routing metadata in /reflect', () => {
         supported_endpoints: [],
         supported_reasoning_efforts: null,
         context_window_tokens: null,
+        max_output_tokens: null,
+        max_prompt_tokens: null,
         candidate_metadata_complete: false,
       },
     ]);
@@ -395,8 +399,40 @@ describe('routing metadata in /reflect', () => {
       ],
       supported_reasoning_efforts: ['low', 'medium', 'high', 'max'],
       context_window_tokens: 900_000,
+      max_output_tokens: null,
+      max_prompt_tokens: null,
       candidate_metadata_complete: true,
     }]);
+  });
+
+  // Limits object as returned by Copilot's model list.
+  const reportedLimits = {
+    max_context_window_tokens: 200_000,
+    max_output_tokens: 16_000,
+    max_prompt_tokens: 128_000,
+    vision: { max_prompt_image_size: 3_145_728, max_prompt_images: 5, supported_media_types: ['image/png'] },
+  };
+
+  it.each([
+    ['copilot', undefined],
+    ['openai', { deployment: 'https://models.example.com' }],
+  ])('publishes the output and prompt limits %s reports, unchanged', (provider, scope) => {
+    const [entry] = buildRoutingModelMetadata(provider, ['claude-sonnet-4'], [
+      { id: 'claude-sonnet-4', capabilities: { limits: reportedLimits } },
+    ], scope);
+    expect(entry).toMatchObject({
+      context_window_tokens: 200_000, max_output_tokens: 16_000, max_prompt_tokens: 128_000,
+    });
+  });
+
+  it.each([undefined, null, 0, -1, 1.5, '16000'])('publishes a limit reported as %p as unknown', value => {
+    const [entry] = buildRoutingModelMetadata('copilot', ['claude-sonnet-4'], [{
+      id: 'claude-sonnet-4',
+      capabilities: { limits: { ...reportedLimits, max_output_tokens: value, max_prompt_tokens: value } },
+    }]);
+    expect(entry).toMatchObject({
+      context_window_tokens: 200_000, max_output_tokens: null, max_prompt_tokens: null,
+    });
   });
 
   it('publishes whether each model can be selected automatically', () => {

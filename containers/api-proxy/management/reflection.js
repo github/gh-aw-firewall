@@ -39,6 +39,11 @@ function filterModelCatalogue(entries, provider, modelPolicy, getModel) {
   });
 }
 
+/** Publish a limit only as the provider reported it; anything else is unknown. */
+function reportedTokenLimit(value) {
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
 function buildRoutingModelMetadata(provider, modelIds, runtimeRecords, scope, routingEndpoints = null) {
   if (!Array.isArray(modelIds)) return null;
   const allowedProtocols = routingEndpoints == null
@@ -84,6 +89,7 @@ function buildRoutingModelMetadata(provider, modelIds, runtimeRecords, scope, ro
     const candidateMetadataComplete = getModelRoutingChoices(normalized, provider, null, choiceConstraints).length > 0 ||
       (allowedProtocols !== null && getModelRoutingChoices(normalized, provider, allowedProtocols, choiceConstraints).length > 0);
     const automaticSelectionBlock = getAutomaticModelEligibilityBlock(runtime, id, provider, scope);
+    const limits = runtime?.capabilities?.limits;
     return {
       model_id: id,
       source: runtimeHasMetadata && hasMaintainedMetadata
@@ -93,6 +99,8 @@ function buildRoutingModelMetadata(provider, modelIds, runtimeRecords, scope, ro
       ...(endpointMapping?.protocols ? { maintained_protocols: endpointMapping.protocols } : {}),
       supported_reasoning_efforts: efforts,
       context_window_tokens: normalized.contextWindow ?? null,
+      max_output_tokens: reportedTokenLimit(limits?.max_output_tokens),
+      max_prompt_tokens: reportedTokenLimit(limits?.max_prompt_tokens),
       candidate_metadata_complete: candidateMetadataComplete,
       ...(provider === 'copilot' && runtime?.modelPickerEnabled === false
         ? { candidate_metadata_reason: 'Model is not enabled in the Copilot model picker' }
