@@ -37,6 +37,40 @@ describe('chooseInfrastructureIp', () => {
     }, new Set(), new Set())).toBe('172.31.0.20');
   });
 
+  it.each([
+    {
+      name: 'primary',
+      subnet: '172.30.0',
+      fixedOffsets: [10, 30, 40, 50],
+      nextOffset: 11,
+      planOptions: options,
+    },
+    {
+      name: 'enclave',
+      subnet: '172.31.0',
+      fixedOffsets: [30, 40],
+      nextOffset: 41,
+      planOptions: {
+        ...options,
+        enclaveAgent: { apiProxyPort: 10002, githubDataPlane: true },
+      },
+    },
+  ])('skips fixed sidecar addresses on the $name subnet', ({
+    subnet,
+    fixedOffsets,
+    nextOffset,
+    planOptions,
+  }) => {
+    const availableOffsets = new Set([...fixedOffsets, nextOffset]);
+    const reserved = new Set(
+      Array.from({ length: 253 }, (_, i) => i + 2)
+        .filter((offset) => !availableOffsets.has(offset))
+        .map((offset) => `${subnet}.${offset}`),
+    );
+    expect(chooseInfrastructureIp(planOptions, reserved, new Set()))
+      .toBe(`${subnet}.${nextOffset}`);
+  });
+
   it('wraps around to the last free address and fails when exhausted', () => {
     const live = new Set(Array.from({ length: 252 }, (_, i) => `172.30.0.${i + 3}`));
     expect(chooseInfrastructureIp(options, new Set(), live)).toBe('172.30.0.2');
