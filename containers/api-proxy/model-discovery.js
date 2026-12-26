@@ -397,8 +397,8 @@ function projectRoutingModel(model, runtime) {
         typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(value))) {
     projected.supported_reasoning_efforts = [...model.supported_reasoning_efforts];
   }
-  if (Number.isSafeInteger(model.context_window_tokens) && model.context_window_tokens > 0) {
-    projected.context_window_tokens = model.context_window_tokens;
+  for (const field of ['context_window_tokens', 'max_output_tokens', 'max_prompt_tokens']) {
+    if (Number.isSafeInteger(model[field]) && model[field] > 0) projected[field] = model[field];
   }
   return projected;
 }
