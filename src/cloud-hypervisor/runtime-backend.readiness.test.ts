@@ -1,14 +1,10 @@
 import { PassThrough } from 'stream';
 import type { WrapperConfig } from '../types';
-import { config, createBackend, harness, useHostEligibilityMock } from './runtime-backend.test-utils';
+import { config, createBackend, harness, mockNetworkReadyProbeSequence, useHostEligibilityMock } from './runtime-backend.test-utils';
 
 async function startNestedKvmProbeCase() {
   const { manager, deps } = harness();
-  manager.execute.mockReset().mockResolvedValueOnce({
-    requestId: 'network-ready', exitCode: 0, signal: null, timedOut: false,
-  }).mockResolvedValueOnce({
-    requestId: 'probe', exitCode: 0, signal: null, timedOut: false,
-  }).mockResolvedValueOnce({
+  mockNetworkReadyProbeSequence(manager).mockResolvedValueOnce({
     requestId: 'agent', exitCode: 0, signal: null, timedOut: false,
   });
   const backend = createBackend(

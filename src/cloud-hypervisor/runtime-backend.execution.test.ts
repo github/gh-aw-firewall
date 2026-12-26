@@ -1,5 +1,5 @@
 import { withInputPreflight } from '../input-preflight';
-import { config, createBackend, harness, useHostEligibilityMock } from './runtime-backend.test-utils';
+import { config, createBackend, harness, mockNetworkReadyProbeSequence, useHostEligibilityMock } from './runtime-backend.test-utils';
 
 type ExecutionResult = {
   requestId: string;
@@ -8,24 +8,11 @@ type ExecutionResult = {
   timedOut: boolean;
 };
 
-function mockNetworkReadyProbeSequence(
+function mockPendingAgentExecution(
   manager: ReturnType<typeof harness>['manager'],
 ): (value: ExecutionResult) => void {
   let resolveExecution!: (value: ExecutionResult) => void;
-  manager.execute
-    .mockReset()
-    .mockResolvedValueOnce({
-      requestId: 'network-ready',
-      exitCode: 0,
-      signal: null,
-      timedOut: false,
-    })
-    .mockResolvedValueOnce({
-      requestId: 'probe',
-      exitCode: 0,
-      signal: null,
-      timedOut: false,
-    })
+  mockNetworkReadyProbeSequence(manager)
     .mockReturnValueOnce(new Promise((resolve) => {
       resolveExecution = resolve;
     }));
@@ -97,7 +84,7 @@ describe('Cloud Hypervisor runtime backend', () => {
     it('serializes stdin chunks before sending EOF', async () => {
       const { manager, deps, stdin } = harness();
       let releaseFirstWrite!: () => void;
-      const resolveExecution = mockNetworkReadyProbeSequence(manager);
+      const resolveExecution = mockPendingAgentExecution(manager);
       manager.writeStdin.mockImplementationOnce(() => new Promise<void>((resolve) => {
         releaseFirstWrite = resolve;
       }));
@@ -240,7 +227,7 @@ describe('Cloud Hypervisor runtime backend', () => {
 
     it('cancels an active guest command before stopping', async () => {
       const { manager, deps } = harness();
-      const resolveExecution = mockNetworkReadyProbeSequence(manager);
+      const resolveExecution = mockPendingAgentExecution(manager);
       manager.cancel.mockImplementationOnce(async () => {
         resolveExecution({
           requestId: 'agent',

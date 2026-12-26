@@ -113,6 +113,12 @@ export function harness(overrides: Partial<CloudHypervisorRuntimeBackendDependen
   return { order, manager, infra, deps, stdin };
 }
 
+export function mockNetworkReadyProbeSequence(manager: ReturnType<typeof harness>['manager']) {
+  return manager.execute.mockReset()
+    .mockResolvedValueOnce({ requestId: 'network-ready', exitCode: 0, signal: null, timedOut: false })
+    .mockResolvedValueOnce({ requestId: 'probe', exitCode: 0, signal: null, timedOut: false });
+}
+
 export function useHostEligibilityMock() {
   let eligibilitySpy: jest.SpyInstance;
 
