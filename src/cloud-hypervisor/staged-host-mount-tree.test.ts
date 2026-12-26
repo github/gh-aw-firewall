@@ -11,6 +11,27 @@ import {
   workspace,
 } from './mount-tree.test-utils';
 
+function errnoError(message: string, code: string): NodeJS.ErrnoException {
+  return Object.assign(new Error(message), { code });
+}
+
+function retryTree(fake = mountTable()) {
+  const sleep = jest.fn().mockResolvedValue(undefined);
+  const rmdir = jest.fn().mockResolvedValue(undefined);
+  const remount = jest.fn((apply: () => Promise<void>) => apply());
+  const staged = tree(fake, plan([]), workspace, {
+    sleep,
+    rmdir,
+    runTool: (command, args) => {
+      const apply = () => fake.runTool(command, args);
+      return command === tools.mount && args[0] === '-o' && args[2] === ROOT
+        ? remount(apply)
+        : apply();
+    },
+  });
+  return { staged, remount, rmdir, sleep };
+}
+
 describe('StagedHostMountTree', () => {
   it('stages a recursively read-only tree, remounting each mount deepest-first', async () => {
     const fake = mountTable();
@@ -28,97 +49,39 @@ describe('StagedHostMountTree', () => {
 
   it('revalidates and retries a transient concurrent remount EBUSY', async () => {
     const fake = mountTable();
-    const real = fake.runTool.getMockImplementation() as (
-      command: string,
-      args: readonly string[],
-    ) => Promise<void>;
-    let rootRemountAttempts = 0;
-    fake.runTool.mockImplementation(async (command: string, args: readonly string[]) => {
-      if (
-        command === tools.mount &&
-        args[0] === '-o' &&
-        args[2] === ROOT &&
-        ++rootRemountAttempts === 1
-      ) {
-        throw new Error(`${ROOT}: mount point is busy`);
-      }
-      return real(command, args);
-    });
-    const deps = dependencies(fake);
-    const staged = new StagedHostMountTree({
-      directoryExport: workspace,
-      rootPath: ROOT,
-      plan: plan([]),
-      tools,
-      dependencies: deps,
-    });
+    const { staged, remount, sleep } = retryTree(fake);
+    remount.mockRejectedValueOnce(new Error(`${ROOT}: mount point is busy`));
 
     await expect(staged.stage()).resolves.toBeUndefined();
-    expect(rootRemountAttempts).toBe(2);
-    expect(deps.sleep).toHaveBeenCalledTimes(1);
-    expect(deps.sleep).toHaveBeenCalledWith(25);
+    expect(remount).toHaveBeenCalledTimes(2);
+    expect(sleep).toHaveBeenCalledTimes(1);
+    expect(sleep).toHaveBeenCalledWith(25);
     expect(fake.table.get(ROOT)?.options).toContain('ro');
   });
 
   it('bounds a persistent concurrent remount EBUSY and rolls back cleanly', async () => {
     const fake = mountTable();
-    const real = fake.runTool.getMockImplementation() as (
-      command: string,
-      args: readonly string[],
-    ) => Promise<void>;
-    let rootRemountAttempts = 0;
-    fake.runTool.mockImplementation(async (command: string, args: readonly string[]) => {
-      if (command === tools.mount && args[0] === '-o' && args[2] === ROOT) {
-        rootRemountAttempts += 1;
-        throw new Error(`${ROOT}: mount point is busy`);
-      }
-      return real(command, args);
-    });
-    const deps = dependencies(fake);
-    const staged = new StagedHostMountTree({
-      directoryExport: workspace,
-      rootPath: ROOT,
-      plan: plan([]),
-      tools,
-      dependencies: deps,
-    });
+    const { staged, remount, sleep } = retryTree(fake);
+    remount.mockRejectedValue(new Error(`${ROOT}: mount point is busy`));
 
     await expect(staged.stage()).rejects.toThrow(/mount point is busy/);
-    expect(rootRemountAttempts).toBe(5);
-    expect(deps.sleep).toHaveBeenCalledTimes(4);
+    expect(remount).toHaveBeenCalledTimes(5);
+    expect(sleep).toHaveBeenCalledTimes(4);
     expect(staged.hasResidue).toBe(false);
     expect(fake.table.size).toBe(0);
   });
 
   it('accepts a busy remount only when exact revalidation proves it already succeeded', async () => {
     const fake = mountTable();
-    const real = fake.runTool.getMockImplementation() as (
-      command: string,
-      args: readonly string[],
-    ) => Promise<void>;
-    let rootRemountAttempts = 0;
-    fake.runTool.mockImplementation(async (command: string, args: readonly string[]) => {
-      if (command === tools.mount && args[0] === '-o' && args[2] === ROOT) {
-        rootRemountAttempts += 1;
-        await real(command, args);
-        const error = new Error(`${ROOT}: mount point is busy`) as NodeJS.ErrnoException;
-        error.code = 'EBUSY';
-        throw error;
-      }
-      return real(command, args);
-    });
-    const deps = dependencies(fake);
-    const staged = new StagedHostMountTree({
-      directoryExport: workspace,
-      rootPath: ROOT,
-      plan: plan([]),
-      tools,
-      dependencies: deps,
+    const { staged, remount, sleep } = retryTree(fake);
+    remount.mockImplementation(async (apply) => {
+      await apply();
+      throw errnoError(`${ROOT}: mount point is busy`, 'EBUSY');
     });
 
     await expect(staged.stage()).resolves.toBeUndefined();
-    expect(rootRemountAttempts).toBe(1);
-    expect(deps.sleep).not.toHaveBeenCalled();
+    expect(remount).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
     expect(fake.table.get(ROOT)?.options).toEqual(
       expect.arrayContaining(['ro', 'nosuid', 'nodev']),
     );
@@ -126,18 +89,11 @@ describe('StagedHostMountTree', () => {
 
   it('fails closed when a busy remount no longer has exactly one owned record', async () => {
     const fake = mountTable();
-    const real = fake.runTool.getMockImplementation() as (
-      command: string,
-      args: readonly string[],
-    ) => Promise<void>;
-    fake.runTool.mockImplementation(async (command: string, args: readonly string[]) => {
-      if (command === tools.mount && args[0] === '-o' && args[2] === ROOT) {
-        fake.table.delete(ROOT);
-        throw new Error(`${ROOT}: mount point is busy`);
-      }
-      return real(command, args);
+    const { staged, remount } = retryTree(fake);
+    remount.mockImplementation(async () => {
+      fake.table.delete(ROOT);
+      throw new Error(`${ROOT}: mount point is busy`);
     });
-    const staged = tree(fake, plan([]));
 
     await expect(staged.stage()).rejects.toThrow(
       /Refusing to reconcile busy remount.*found 0 exact-path records.*mount point is busy/,
@@ -146,24 +102,17 @@ describe('StagedHostMountTree', () => {
 
   it('fails closed when a busy remount has stacked exact-path records', async () => {
     const fake = mountTable();
-    const real = fake.runTool.getMockImplementation() as (
-      command: string,
-      args: readonly string[],
-    ) => Promise<void>;
     const normalMountInfo = fake.readMountInfo.getMockImplementation() as () => Promise<string>;
     let duplicateMountInfo = false;
     fake.readMountInfo.mockImplementation(async () => {
       const contents = await normalMountInfo();
       return duplicateMountInfo ? `${contents}\n${contents}` : contents;
     });
-    fake.runTool.mockImplementation(async (command: string, args: readonly string[]) => {
-      if (command === tools.mount && args[0] === '-o' && args[2] === ROOT) {
-        duplicateMountInfo = true;
-        throw new Error(`${ROOT}: mount point is busy`);
-      }
-      return real(command, args);
+    const { staged, remount } = retryTree(fake);
+    remount.mockImplementation(async () => {
+      duplicateMountInfo = true;
+      throw new Error(`${ROOT}: mount point is busy`);
     });
-    const staged = tree(fake, plan([]));
 
     await expect(staged.stage()).rejects.toThrow(
       /Refusing to reconcile busy remount.*found 2 exact-path records.*mount point is busy/,
@@ -324,64 +273,31 @@ describe('StagedHostMountTree', () => {
   });
 
   it('retries transient busy staging-directory removal after mounts are gone', async () => {
-    const fake = mountTable();
-    let rmdirAttempts = 0;
-    const deps = dependencies(fake, {
-      rmdir: jest.fn(async () => {
-        rmdirAttempts += 1;
-        if (rmdirAttempts === 1) {
-          const error = new Error('directory busy') as NodeJS.ErrnoException;
-          error.code = 'EBUSY';
-          throw error;
-        }
-      }),
-    });
-    const staged = new StagedHostMountTree({
-      directoryExport: workspace,
-      rootPath: ROOT,
-      plan: plan([]),
-      tools,
-      dependencies: deps,
-    });
+    const { staged, rmdir, sleep } = retryTree();
+    rmdir.mockRejectedValueOnce(errnoError('directory busy', 'EBUSY'));
     await staged.stage();
 
     await expect(staged.unmount()).resolves.toBeUndefined();
-    expect(rmdirAttempts).toBe(2);
-    expect(deps.sleep).toHaveBeenCalledTimes(1);
+    expect(rmdir).toHaveBeenCalledTimes(2);
+    expect(rmdir).toHaveBeenLastCalledWith(ROOT);
+    expect(sleep).toHaveBeenCalledTimes(1);
     expect(staged.hasResidue).toBe(false);
   });
 
   it('bounds persistent staging-directory removal and retains residue', async () => {
-    const fake = mountTable();
-    let busy = true;
-    let rmdirAttempts = 0;
-    const deps = dependencies(fake, {
-      rmdir: jest.fn(async () => {
-        rmdirAttempts += 1;
-        if (busy) {
-          const error = new Error('directory not empty') as NodeJS.ErrnoException;
-          error.code = 'ENOTEMPTY';
-          throw error;
-        }
-      }),
-    });
-    const staged = new StagedHostMountTree({
-      directoryExport: workspace,
-      rootPath: ROOT,
-      plan: plan([]),
-      tools,
-      dependencies: deps,
-    });
+    const { staged, rmdir, sleep } = retryTree();
+    rmdir.mockRejectedValue(errnoError('directory not empty', 'ENOTEMPTY'));
     await staged.stage();
 
     await expect(staged.unmount()).rejects.toThrow(/directory not empty/);
-    expect(rmdirAttempts).toBe(5);
-    expect(deps.sleep).toHaveBeenCalledTimes(4);
+    expect(rmdir).toHaveBeenCalledTimes(5);
+    expect(sleep).toHaveBeenCalledTimes(4);
     expect(staged.hasResidue).toBe(true);
 
-    busy = false;
+    rmdir.mockResolvedValue(undefined);
     await expect(staged.unmount()).resolves.toBeUndefined();
-    expect(rmdirAttempts).toBe(6);
+    expect(rmdir).toHaveBeenCalledTimes(6);
+    expect(rmdir).toHaveBeenLastCalledWith(ROOT);
     expect(staged.hasResidue).toBe(false);
   });
 
