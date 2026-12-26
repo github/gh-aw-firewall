@@ -17,6 +17,9 @@ steps:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     run: npx tsx scripts/diagnostics/intake.ts /tmp/gh-aw/cache-memory/diagnosis /tmp/gh-aw/agent
+  - name: Summarize network merges from checkout only
+    if: env.DIAGNOSIS_NETWORK_REVIEW == 'true'
+    run: ./node_modules/.bin/tsx scripts/diagnostics/network-review.ts /tmp/gh-aw/agent
   - name: Preserve unclassified diagnosis intake
     uses: actions/upload-artifact@v7.0.2
     with:
@@ -48,9 +51,8 @@ context. Never hand-edit them, and never hand-edit a `.lock.yml`.
 
 ## Merged-PR intake and progress
 
-Read the scan date from `/tmp/gh-aw/agent/scan-since.txt`
-(`cat /tmp/gh-aw/agent/scan-since.txt`) and the prepared
-`/tmp/gh-aw/agent/candidates.json`. The shared collector enumerates **all merged
+Read `/tmp/gh-aw/agent/candidates.json`. Use its `scanSince` if present,
+otherwise read `/tmp/gh-aw/agent/scan-since.txt`. The shared collector enumerates **all merged
 PRs**, without keyword filtering, in complete, overlapping, paginated windows.
 Its per-workflow cache checkpoint catches up missed runs in seven-day forward
 windows and walks one older seven-day window per run back to repository creation

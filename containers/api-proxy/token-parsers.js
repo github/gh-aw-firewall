@@ -256,6 +256,9 @@ function buildResponseCompletionUsage(usage) {
   if (typeof usage.input_tokens === 'number') out.input_tokens = usage.input_tokens;
   if (typeof usage.output_tokens === 'number') out.output_tokens = usage.output_tokens;
   if (typeof usage.total_tokens === 'number') out.total_tokens = usage.total_tokens;
+  if (typeof usage.input_tokens_details?.cache_write_tokens === 'number') {
+    out.cache_creation_input_tokens = usage.input_tokens_details.cache_write_tokens;
+  }
   const reasoningTokens = extractReasoningTokens(usage);
   if (typeof reasoningTokens === 'number') out.reasoning_tokens = reasoningTokens;
   const cacheReadTokens = extractCacheReadTokens(usage);
@@ -504,8 +507,9 @@ function parseSseDataLines(text) {
  *   - cache_read_tokens: number (from Anthropic cache_read_input_tokens,
  *       OpenAI Chat Completions prompt_tokens_details.cached_tokens, or
  *       OpenAI Responses API input_tokens_details.cached_tokens)
- *   - cache_write_tokens: number (Anthropic cache_creation_input_tokens or
- *       Copilot copilot_usage cache_write; not available in flattened OpenAI usage)
+ *   - cache_write_tokens: number (Anthropic cache_creation_input_tokens,
+ *       OpenAI Responses API input_tokens_details.cache_write_tokens, or
+ *       Copilot copilot_usage cache_write)
  */
 function normalizeUsage(usage) {
   if (!usage) return null;

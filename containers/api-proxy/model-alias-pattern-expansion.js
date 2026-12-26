@@ -62,7 +62,7 @@ function _resolveAliasPatterns(context) {
       if (sub) {
         log.push(...sub.log);
         for (const key of sub.aliasKeys || []) aliasKeys.add(key);
-        candidates.push(sub.resolvedModel);
+        candidates.push(...sub.candidates);
       }
     } else {
       // "provider/modelpattern" ref — only match for the current provider
