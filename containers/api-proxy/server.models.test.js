@@ -245,7 +245,7 @@ describe('makeModelBodyTransform', () => {
       'claude-haiku-9-9',
     ], '400');
     expect(result.resolvedModel).toBe('claude-haiku-9-9');
-    expect(result.candidates).toEqual(['claude-haiku-9-9']);
+    expect(result.candidates).toEqual(['claude-haiku-9-9', 'claude-haiku-4-5-20251001']);
     expect(result.pricingCheck).toBeNull();
     expect(result.records.some(record =>
       record.event === 'model_resolution' &&
@@ -258,7 +258,7 @@ describe('makeModelBodyTransform', () => {
   it('allows the highest-versioned alias candidate when none is priced', async () => {
     const result = await resolveDetectionAlias(['claude-haiku-8-8', 'claude-haiku-9-9'], '400');
     expect(result.resolvedModel).toBe('claude-haiku-9-9');
-    expect(result.candidates).toEqual(['claude-haiku-9-9']);
+    expect(result.candidates).toEqual(['claude-haiku-9-9', 'claude-haiku-8-8']);
     expect(result.pricingCheck).toBeNull();
   });
 
@@ -271,7 +271,7 @@ describe('makeModelBodyTransform', () => {
       'claude-haiku-9-9',
     ], maxCredits, defaultPricing);
     expect(result.resolvedModel).toBe('claude-haiku-9-9');
-    expect(result.candidates).toEqual(['claude-haiku-9-9']);
+    expect(result.candidates).toEqual(['claude-haiku-9-9', 'claude-haiku-4-5-20251001']);
     expect(result.records.some(record =>
       record.event === 'model_resolution' &&
       record.message.includes('no AI-credit price on this provider')

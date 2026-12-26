@@ -68,10 +68,10 @@ function sent(index = 0) {
   return Buffer.concat(requests[index].outgoing.write.mock.calls.map(([chunk]) => chunk));
 }
 
-async function reject(index, status = 400, code = 'model_not_supported') {
+async function reject(index, status = 400, code = 'model_not_supported', message = code) {
   const response = makeProxyRes(status);
   responses[index](response);
-  response.emit('data', Buffer.from(JSON.stringify({ error: { code, message: code } })));
+  response.emit('data', Buffer.from(JSON.stringify({ error: { code, message } })));
   response.emit('end');
   await flushPromises();
 }
@@ -596,6 +596,29 @@ test('skips primary-specific Copilot wire translation when a retired primary han
   expect(requests).toHaveLength(1);
   expect(requests[0].options.path).toBe('/v1/chat/completions');
   expect(JSON.parse(sent(0)).model).toBe('chosen-chat');
+});
+
+test('retries the next nested alias candidate on a blocked endpoint without automatic recovery', async () => {
+  load({
+    AWF_MODEL_FALLBACK: '{"enabled":false}',
+    AWF_MODEL_ALIASES: JSON.stringify({ models: { coding: ['sonnet'], sonnet: ['copilot/*sonnet*'] } }),
+  });
+  const models = ['claude-sonnet-4.5', 'claude-sonnet-4.6'];
+  catalog.replaceRuntimeModels('copilot', models.map(id => record(id, { supportedEndpoints: ['/chat/completions'] })));
+  const transform = require('./model-config').makeModelBodyTransform(
+    'copilot', { copilot: models }, async () => {}, null, catalog.getRuntimeModels,
+  );
+  const { req } = await start({ model: 'coding', messages: [] }, 'copilot', '/chat/completions', { transform });
+  for (const [index, endpoint] of ['/chat/completions', '/responses'].entries()) {
+    expect(requests[index].options.path).toBe(endpoint);
+    expect(JSON.parse(sent(index)).model).toBe('claude-sonnet-4.6');
+    await reject(index, 400, 'model_endpoint_incompatible',
+      `model "claude-sonnet-4.6" is not accessible via the ${endpoint} endpoint`);
+  }
+  expect(requests).toHaveLength(3);
+  expect(requests[2].options.path).toBe('/chat/completions');
+  expect(JSON.parse(sent(2)).model).toBe('claude-sonnet-4.5');
+  expect(automaticRecoveryCount(req)).toBe(0);
 });
 
 test('explicit fallbackModels owns Copilot endpoint-blocked retries ahead of alias-ranked candidates', async () => {

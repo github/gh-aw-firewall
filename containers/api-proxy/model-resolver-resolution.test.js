@@ -330,6 +330,15 @@ describe('resolveModel', () => {
     expect(result.candidates).toContain('claude-sonnet-4.5'); // lower version available as fallback
   });
 
+  it('retains ranked endpoint fallback candidates through nested aliases', () => {
+    const result = resolveModel('coding', {
+      coding: ['sonnet'],
+      sonnet: ['copilot/*sonnet*'],
+    }, { copilot: ['claude-sonnet-4.5', 'claude-sonnet-4.6'] }, 'copilot');
+    expect(result.resolvedModel).toBe('claude-sonnet-4.6');
+    expect(result.candidates).toEqual(['claude-sonnet-4.6', 'claude-sonnet-4.5']);
+  });
+
   it('should resolve recursive aliases across multiple levels', () => {
     // "" → ["sonnet"] → ["copilot/*sonnet*"] → matches copilot models
     const result = resolveModel('', aliases, availableModels, 'copilot');
