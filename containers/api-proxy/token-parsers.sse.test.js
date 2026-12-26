@@ -131,6 +131,25 @@ describe('extractUsageFromSseLine', () => {
     });
   });
 
+  test.each(['response.completed', 'response.done', 'response.incomplete'])(
+    'preserves OpenAI Responses cache reads and writes in %s',
+    (type) => {
+      const usage = {
+        input_tokens: 100,
+        input_tokens_details: { cached_tokens: 40, cache_write_tokens: 60 },
+        output_tokens: 10,
+        total_tokens: 110,
+      };
+      const result = extractUsageFromSseLine(JSON.stringify({ type, response: { usage } }));
+      expect(normalizeUsage(result.usage)).toMatchObject({
+        input_tokens: 100,
+        input_tokens_include_cache: true,
+        cache_read_tokens: 40,
+        cache_write_tokens: 60,
+      });
+    },
+  );
+
   test('extracts reasoning and cache tokens from OpenAI Responses API response.completed usage', () => {
     const line = JSON.stringify({
       type: 'response.completed',
