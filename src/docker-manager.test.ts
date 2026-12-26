@@ -290,4 +290,28 @@ describe('docker-manager (barrel re-exports)', () => {
     });
   });
 
+  it('barrel exports are the same function references as their source modules', () => {
+    const hostEnv = jest.requireActual('./host-env');
+    const configWriter = jest.requireActual('./config-writer');
+    const lifecycle = jest.requireActual('./container-lifecycle');
+    const cleanup = jest.requireActual('./container-cleanup');
+    const capFilter = jest.requireActual('./capability-filter');
+
+    expect(dockerManager.setAwfDockerHost).toBe(hostEnv.setAwfDockerHost);
+    expect(dockerManager.getLocalDockerEnv).toBe(hostEnv.getLocalDockerEnv);
+    expect(dockerManager.parseDifcProxyHost).toBe(hostEnv.parseDifcProxyHost);
+    expect(dockerManager.writeConfigs).toBe(configWriter.writeConfigs);
+    expect(dockerManager.startContainers).toBe(lifecycle.startContainers);
+    expect(dockerManager.runAgentCommand).toBe(lifecycle.runAgentCommand);
+    expect(dockerManager.fastKillAgentContainer).toBe(lifecycle.fastKillAgentContainer);
+    expect(dockerManager.collectDiagnosticLogs).toBe(cleanup.collectDiagnosticLogs);
+    expect(dockerManager.stopContainers).toBe(cleanup.stopContainers);
+    expect(dockerManager.preserveIptablesAudit).toBe(cleanup.preserveIptablesAudit);
+    expect(dockerManager.cleanup).toBe(cleanup.cleanup);
+    expect(dockerManager.filterCapDrop).toBe(capFilter.filterCapDrop);
+    expect(dockerManager.filterComposeCapDrop).toBe(capFilter.filterComposeCapDrop);
+    expect(dockerManager.getHostCapabilityBoundingSet).toBe(capFilter.getHostCapabilityBoundingSet);
+    expect(dockerManager.isCapDropSkipped).toBe(capFilter.isCapDropSkipped);
+  });
+
 });
