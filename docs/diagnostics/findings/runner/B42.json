@@ -1,0 +1,34 @@
+{
+  "$schema": "../../schema.json",
+  "id": "B42",
+  "boundary": "runner",
+  "title": "Packaged AWF mistakes its snapshot for a recursive mount",
+  "symptoms": [
+    "Cannot safely protect host executables through recursive mount: /snapshot/gh-aw-firewall/dist/agent-runtime",
+    "recursive mount: /snapshot/"
+  ],
+  "conditions": [
+    "Packaged awf-linux-x64 (pkg), reported on v0.29.30 including GitHub-hosted runners.",
+    "A writable bind mount such as filesystem.allowWrite contains a file with nlink >= 2, for example from a local Git clone or a same-filesystem pnpm store."
+  ],
+  "affects": { "runner": "any", "runtime": "docker", "provider": "any", "authMode": "any" },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "fixed",
+  "rootCause": "Hard links trigger an executable alias scan. pkg reports dev:ino 0:0 for every snapshot path, so files() mistakes a nested snapshot directory for a loop. This is not the stacked mount case (B41).",
+  "probe": {
+    "command": "find <writable-dir> -xdev -type f -links +1 -print -quit",
+    "expect": "Substitute the writable host directory. One path confirms a hard-linked file; a failed scan is inconclusive.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Upgrade to a build containing github/gh-aw-firewall#13892 (merged 2026-12-25; release not verified). AWF skips /snapshot roots only when 'pkg' in process; plain Node still inspects them. Otherwise use copies instead of hard links with git clone --no-hardlinks or pnpm package-import-method=copy.",
+  "references": [
+    { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/13861" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/13892" },
+    { "kind": "code", "ref": "src/services/agent-volumes/executable-aliases.ts#L117-L118" },
+    { "kind": "test", "ref": "src/services/agent-volumes/executable-aliases.test.ts#L125-L139" }
+  ],
+  "related": ["B41"],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-31"
+}

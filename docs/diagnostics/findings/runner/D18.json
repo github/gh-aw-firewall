@@ -1,0 +1,32 @@
+{
+  "$schema": "../../schema.json",
+  "id": "D18",
+  "boundary": "runner",
+  "title": "Concurrent Cloud Hypervisor startups race to recover a vanished record",
+  "symptoms": [
+    "Cloud Hypervisor stale cleanup is incomplete; retained recovery records:",
+    "ENOENT reading or unlinking a pending-cleanup record"
+  ],
+  "conditions": [
+    "Concurrent startups on one self-hosted runner recover the same abandoned namespace-only run. Another startup already removed the cited record. Static trace only."
+  ],
+  "affects": { "runner": "self-hosted", "runtime": "cloud-hypervisor", "provider": "any", "authMode": "any" },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "fixed",
+  "rootCause": "reapPending treated a vanished record on read as a failure and passed a stale pre-claim snapshot to reapRecord, which could attempt a second unlink.",
+  "probe": {
+    "command": "find /run/awf-cloud-hypervisor/pending-cleanup -maxdepth 1 -type f -name '*.json' -print",
+    "expect": "Inconclusive: listing filenames under the default runtime state root cannot prove a race. Do not read or delete records.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Retry startup once without concurrent starts. Upgrade to a build containing github/gh-aw-firewall#13932 (merged 2026-12-26; release not verified). Recovery treats ENOENT on record read as completed cleanup and rechecks the record and owner after claiming it.",
+  "references": [
+    { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/13906" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/13932" },
+    { "kind": "code", "ref": "src/cloud-hypervisor/cleanup-registry.ts" },
+    { "kind": "code", "ref": "src/cloud-hypervisor/cleanup-record-store.ts" }
+  ],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-31"
+}

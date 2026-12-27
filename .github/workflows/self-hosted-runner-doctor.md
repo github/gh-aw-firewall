@@ -149,6 +149,12 @@ For Squid startup failures on DinD (A33), check the retained container log for t
 
 For WSL2 stacked mounts (B41), compare device, root and mountpoint in `/proc/self/mountinfo`. Do not suggest unmounting if identities differ or child mounts make visibility ambiguous.
 
+For packaged AWF reporting `recursive mount: /snapshot/` (B42), check writable mounts for hard links instead. This is not a stacked mount (B41); do not suggest unmounting.
+
+For a missing tool after the Copilot shim overlay (B43), compare absolute symlinks on the host with those under `/host/usr/local/bin` in the retained agent.
+
+For concurrent Cloud Hypervisor cleanup failures (D18), a vanished record is inconclusive. Retry startup once without competing starts; do not read or delete recovery records.
+
 ### 3. Match symptom → failure mode
 
 Use the imported knowledge base to map the observed error strings and environment facts to the most likely failure mode ID. Cite the matched ID and linked issue numbers in your output.
@@ -160,6 +166,9 @@ Prefer the narrowest match. Examples:
 - `Invalid domain ::1: ports are not supported` → B40
 - `FATAL: xcalloc: Unable to allocate` → A33
 - `Cannot safely protect host executables through stacked mounts` → B41 only for verified identical duplicates without child mounts
+- `recursive mount: /snapshot/` → B42 (not B41)
+- `/usr/local/bin/<tool>` missing after the Copilot overlay with absolute symlinks → B43
+- `Cloud Hypervisor stale cleanup is incomplete` with `ENOENT` during concurrent startup → D18
 - split filesystem / missing bind-mounted files → A1 or A3
 - `capsh` / musl / `node: command not found` in DinD chroot → A4, A8
 - `mkdirat ... : read-only file system` during chroot agent startup → A12

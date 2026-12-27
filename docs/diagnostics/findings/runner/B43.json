@@ -1,0 +1,34 @@
+{
+  "$schema": "../../schema.json",
+  "id": "B43",
+  "boundary": "runner",
+  "title": "Copilot shim overlay drops existing absolute symlinks",
+  "symptoms": [
+    "/usr/local/bin/<tool> missing after Copilot overlay",
+    "ENOENT: /usr/local/bin/runner-env"
+  ],
+  "conditions": [
+    "Missing /usr/local/bin/copilot causes AWF to use the tool cache and activate the read-only shim overlay.",
+    "A previously working link such as /usr/local/bin/runner-env -> /usr/bin/env has an absolute target. Static trace only, not reproduced in a container."
+  ],
+  "affects": { "runner": "self-hosted", "runtime": "docker", "provider": "any", "authMode": "any" },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "fixed",
+  "rootCause": "populate_usr_local_bin_farm used readlink -f against the container root instead of /host and skipped absolute-target links.",
+  "probe": {
+    "command": "find /usr/local/bin -maxdepth 1 -type l -lname '/*' -print",
+    "expect": "Look for the missing tool among the host's absolute symlinks. With retained containers, compare against docker exec awf-agent ls -l /host/usr/local/bin.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Upgrade to a build containing github/gh-aw-firewall#13894 (merged 2026-12-25; release not verified). The shim farm copies links with cp -P so the chroot resolves their targets.",
+  "references": [
+    { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/13873" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/13894" },
+    { "kind": "code", "ref": "containers/agent/lib/chroot-shims.sh#L103" },
+    { "kind": "test", "ref": "tests/usr-local-bin-shim.test.sh#L220-L245" },
+    { "kind": "doc", "ref": "docs/troubleshooting.md#harness-binary-resolution-issues" }
+  ],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-31"
+}
