@@ -195,10 +195,25 @@ describe('NVX one-shot execution adapter', () => {
     }
   });
 
-  it('reports mount errors before timeout errors and network errors last', async () => {
+  it('reports errors in command, identity, resource, mount, timeout, and network order', async () => {
     const { root, request } = await fixture();
     try {
       const invalid = { ...request, network: { guestAddress: '192.168.127.2/33' } };
+      expect(() => validateNvxExecutionRequest({
+        ...invalid,
+        entrypoint: 'relative',
+        hostname: '-invalid',
+      })).toThrow(new Error('NVX entrypoint must be an absolute path without NUL bytes'));
+      expect(() => validateNvxExecutionRequest({
+        ...invalid,
+        hostname: '-invalid',
+        memoryMaxBytes: 0,
+      })).toThrow(new Error('Invalid NVX hostname: -invalid'));
+      expect(() => validateNvxExecutionRequest({
+        ...invalid,
+        memoryMaxBytes: 0,
+        mounts: [mount('/proc')],
+      })).toThrow(new Error('NVX memory limit must be a positive integer'));
       expect(() => validateNvxExecutionRequest({ ...invalid, timeoutMs: 0, mounts: [mount('/proc')] }))
         .toThrow(new Error('NVX mount guest target is reserved: /proc'));
       expect(() => validateNvxExecutionRequest({ ...invalid, timeoutMs: 0 }))
