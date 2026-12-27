@@ -1,5 +1,5 @@
 import { mockNetworkConfig } from '../test-helpers/docker-test-fixtures.test-utils';
-import { buildIptablesInitService } from './agent-service';
+import { buildIptablesInitService } from './iptables-init-service';
 
 describe('buildIptablesInitService', () => {
   const params = {

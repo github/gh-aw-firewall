@@ -1,7 +1,7 @@
 import { WrapperConfig } from '../types';
 import { LogPaths } from '../log-paths';
 import { logger } from '../logger';
-import { buildIptablesInitService } from './agent-service';
+import { buildIptablesInitService } from './iptables-init-service';
 import { buildApiProxyService } from './api-proxy-service';
 import { buildDohProxyService } from './doh-proxy-service';
 import { buildCliProxyService } from './cli-proxy-service';
