@@ -87,6 +87,13 @@ describe('ssl-key-storage', () => {
       mockUnlinkSync.mockImplementation(() => undefined);
     });
 
+    afterEach(() => {
+      // Drop per-test write/fsync/unlink implementations so they cannot leak on assertion failure.
+      mockWriteSync.mockReset();
+      mockFsyncSync.mockReset();
+      mockUnlinkSync.mockReset();
+    });
+
     it('skips the overwrite loop for a zero-size file but still deletes it', () => {
       mockFstatSync.mockReturnValueOnce({ isFile: () => true, size: 0 });
 
@@ -162,6 +169,28 @@ describe('ssl-key-storage', () => {
       expect(mockWriteSync).toHaveBeenCalledTimes(1);
       expect(mockFsyncSync).toHaveBeenCalledTimes(1);
       expect(mockUnlinkSync).toHaveBeenCalledWith('/synthetic/ca-key.pem');
+    });
+
+    it('overwrites every byte before unlinking when writes are partial', () => {
+      const size = 10;
+      const maxBytesPerWrite = 3;
+      const overwrittenCounts = Array.from({ length: size }, () => 0);
+      const events: string[] = [];
+      mockFstatSync.mockReturnValueOnce({ isFile: () => true, size });
+      mockWriteSync.mockImplementation((...args: unknown[]) => {
+        const [, , , length, position] = args as [number, Buffer, number, number, number];
+        const written = Math.min(length, maxBytesPerWrite);
+        for (let i = 0; i < written; i++) overwrittenCounts[position + i] += 1;
+        events.push('write');
+        return written;
+      });
+      mockFsyncSync.mockImplementation(() => { events.push('fsync'); });
+      mockUnlinkSync.mockImplementation(() => { events.push('unlink'); });
+
+      secureWipeFile('/synthetic/partial-key.pem');
+
+      expect(overwrittenCounts).toEqual(Array.from({ length: size }, () => 1));
+      expect(events).toEqual(['write', 'write', 'write', 'write', 'fsync', 'unlink']);
     });
   });
 
