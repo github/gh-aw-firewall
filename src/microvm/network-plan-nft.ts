@@ -4,51 +4,15 @@ import type { MicrovmNetworkPlan } from './network-types';
 
 export function generateMicrovmNftRuleset(plan: MicrovmNetworkPlan): string {
   validatePlan(plan);
-  if (plan.tapEnabled === false) {
-    const outputAllowRules = plan.allowedEndpoints.map((endpoint) =>
-      `    oifname "${plan.namespaceVethName}" ip daddr ${endpoint.ip} ` +
-      `tcp dport ${endpoint.port} ct state new,established counter accept`,
-    );
-    return [
-      `table inet ${plan.nftTableName} {`,
-      '  chain input {',
-      '    type filter hook input priority filter; policy drop;',
-      '    iifname "lo" accept',
-      '    ct state established,related accept',
-      '  }',
-      '  chain output {',
-      '    type filter hook output priority filter; policy drop;',
-      '    oifname "lo" accept',
-      '    ct state established,related accept',
-      `    oifname "${plan.namespaceVethName}" ip daddr ${BLOCKED_LINK_LOCAL_CIDR} counter drop`,
-      `    oifname "${plan.namespaceVethName}" ip daddr ${BLOCKED_MULTICAST_CIDR} counter drop`,
-      `    oifname "${plan.namespaceVethName}" ip daddr ${plan.hostGatewayIp} counter drop`,
-      `    oifname "${plan.namespaceVethName}" ip daddr ${plan.infrastructureIp} counter drop`,
-      `    oifname "${plan.namespaceVethName}" udp dport 53 counter drop`,
-      `    oifname "${plan.namespaceVethName}" tcp dport 53 counter drop`,
-      ...outputAllowRules,
-      '  }',
-      '  chain forward {',
-      '    type filter hook forward priority filter; policy drop;',
-      '  }',
-      '}',
-      '',
-    ].join('\n');
-  }
-  const allowRules = plan.allowedEndpoints.flatMap((endpoint) => [
-    `    iifname "${plan.tapName}" oifname "${plan.namespaceVethName}" ` +
-      `ether saddr ${plan.guestMac} ip saddr ${plan.guestIp} ` +
-      `ip daddr ${endpoint.ip} tcp dport ${endpoint.port} ` +
-      'ct state new,established counter accept',
-  ]);
-  const snatRules = plan.allowedEndpoints.map((endpoint) =>
-    `    iifname "${plan.tapName}" oifname "${plan.namespaceVethName}" ` +
-    `ip saddr ${plan.guestIp} ip daddr ${endpoint.ip} tcp dport ${endpoint.port} ` +
-    `snat to ${plan.infrastructureIp}`,
-  );
+  const chains = plan.tapEnabled === false ? renderNoTapRuleset(plan) : renderTapRuleset(plan);
+  return [`table inet ${plan.nftTableName} {`, ...chains, '}', ''].join('\n');
+}
 
+function renderFilterChains({ output = [], forward = [] }: {
+  output?: string[];
+  forward?: string[];
+}): string[] {
   return [
-    `table inet ${plan.nftTableName} {`,
     '  chain input {',
     '    type filter hook input priority filter; policy drop;',
     '    iifname "lo" accept',
@@ -58,9 +22,49 @@ export function generateMicrovmNftRuleset(plan: MicrovmNetworkPlan): string {
     '    type filter hook output priority filter; policy drop;',
     '    oifname "lo" accept',
     '    ct state established,related accept',
+    ...output,
     '  }',
     '  chain forward {',
     '    type filter hook forward priority filter; policy drop;',
+    ...forward,
+    '  }',
+  ];
+}
+
+function renderEgressDrops(plan: MicrovmNetworkPlan, match: string): string[] {
+  return [
+    `    ${match} ip daddr ${BLOCKED_LINK_LOCAL_CIDR} counter drop`,
+    `    ${match} ip daddr ${BLOCKED_MULTICAST_CIDR} counter drop`,
+    `    ${match} ip daddr ${plan.hostGatewayIp} counter drop`,
+    `    ${match} ip daddr ${plan.infrastructureIp} counter drop`,
+    `    ${match} udp dport 53 counter drop`,
+    `    ${match} tcp dport 53 counter drop`,
+  ];
+}
+
+function renderNoTapRuleset(plan: MicrovmNetworkPlan): string[] {
+  const match = `oifname "${plan.namespaceVethName}"`;
+  const outputAllowRules = plan.allowedEndpoints.map((endpoint) =>
+    `    ${match} ip daddr ${endpoint.ip} ` +
+    `tcp dport ${endpoint.port} ct state new,established counter accept`,
+  );
+  return renderFilterChains({ output: [...renderEgressDrops(plan, match), ...outputAllowRules] });
+}
+
+function renderTapRuleset(plan: MicrovmNetworkPlan): string[] {
+  const allowRules = plan.allowedEndpoints.map((endpoint) =>
+    `    iifname "${plan.tapName}" oifname "${plan.namespaceVethName}" ` +
+      `ether saddr ${plan.guestMac} ip saddr ${plan.guestIp} ` +
+      `ip daddr ${endpoint.ip} tcp dport ${endpoint.port} ` +
+      'ct state new,established counter accept',
+  );
+  const snatRules = plan.allowedEndpoints.map((endpoint) =>
+    `    iifname "${plan.tapName}" oifname "${plan.namespaceVethName}" ` +
+    `ip saddr ${plan.guestIp} ip daddr ${endpoint.ip} tcp dport ${endpoint.port} ` +
+    `snat to ${plan.infrastructureIp}`,
+  );
+
+  const forward = [
     '    ct state invalid counter drop',
     // `counter` on the anti-spoof/reverse-path rules below is purely
     // diagnostic (nftables does not track packet/byte hits on a rule
@@ -70,12 +74,7 @@ export function generateMicrovmNftRuleset(plan: MicrovmNetworkPlan): string {
     // matching guest<->host traffic without guessing.
     `    iifname "${plan.tapName}" ether saddr != ${plan.guestMac} counter drop`,
     `    iifname "${plan.tapName}" ip saddr != ${plan.guestIp} counter drop`,
-    `    iifname "${plan.tapName}" ip daddr ${BLOCKED_LINK_LOCAL_CIDR} counter drop`,
-    `    iifname "${plan.tapName}" ip daddr ${BLOCKED_MULTICAST_CIDR} counter drop`,
-    `    iifname "${plan.tapName}" ip daddr ${plan.hostGatewayIp} counter drop`,
-    `    iifname "${plan.tapName}" ip daddr ${plan.infrastructureIp} counter drop`,
-    `    iifname "${plan.tapName}" udp dport 53 counter drop`,
-    `    iifname "${plan.tapName}" tcp dport 53 counter drop`,
+    ...renderEgressDrops(plan, `iifname "${plan.tapName}"`),
     // The return-leg accept rule below intentionally has no `ether daddr`
     // condition (an earlier version incorrectly required
     // `ether daddr <guest-mac>` here): at the forward hook, `ether daddr`
@@ -93,7 +92,9 @@ export function generateMicrovmNftRuleset(plan: MicrovmNetworkPlan): string {
       `ip daddr ${plan.guestIp} ` +
       'ct state established,related counter accept',
     ...allowRules,
-    '  }',
+  ];
+  return [
+    ...renderFilterChains({ forward }),
     // A `prerouting` chain of type nat is required for the *return* leg
     // of the postrouting SNAT below to ever work: nftables only
     // activates nf_nat's automatic conntrack-based reverse translation
@@ -116,7 +117,5 @@ export function generateMicrovmNftRuleset(plan: MicrovmNetworkPlan): string {
     '    type nat hook postrouting priority srcnat; policy accept;',
     ...snatRules,
     '  }',
-    '}',
-    '',
-  ].join('\n');
+  ];
 }
