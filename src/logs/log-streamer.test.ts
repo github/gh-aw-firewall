@@ -5,6 +5,7 @@
 import * as fs from 'fs';
 import { streamLogs } from './log-streamer';
 import { LogFormatter } from './log-formatter';
+import { jsonLogFormatter, preservedLogSource } from './log-fixtures.test-utils';
 import { LogSource } from '../types';
 import { createRawLogLine } from './log-test-fixtures.test-utils';
 import execa from 'execa';
@@ -132,10 +133,7 @@ describe('log-streamer', () => {
 
   describe('streamLogs - from file', () => {
     it('should throw error if log file not found', async () => {
-      const source: LogSource = {
-        type: 'preserved',
-        path: '/nonexistent/path',
-      };
+      const source = preservedLogSource('/nonexistent/path');
       const formatter = new LogFormatter({ format: 'raw' });
 
       mockedFs.existsSync.mockReturnValue(false);
@@ -151,10 +149,7 @@ describe('log-streamer', () => {
     });
 
     it('should skip empty lines when reading file', async () => {
-      const source: LogSource = {
-        type: 'preserved',
-        path: '/tmp/squid-logs',
-      };
+      const source = preservedLogSource();
       const formatter = new LogFormatter({ format: 'raw' });
 
       mockedFs.existsSync.mockReturnValue(true);
@@ -172,10 +167,7 @@ describe('log-streamer', () => {
     });
 
     it('should use tail -f for following logs from file', async () => {
-      const source: LogSource = {
-        type: 'preserved',
-        path: '/tmp/squid-logs',
-      };
+      const source = preservedLogSource();
       const formatter = new LogFormatter({ format: 'raw' });
 
       mockedFs.existsSync.mockReturnValue(true);
@@ -200,11 +192,8 @@ describe('log-streamer', () => {
 
   describe('streamLogs - parsing', () => {
     it('should parse and format log lines when parse is true', async () => {
-      const source: LogSource = {
-        type: 'preserved',
-        path: '/tmp/squid-logs',
-      };
-      const formatter = new LogFormatter({ format: 'json' });
+      const source = preservedLogSource();
+      const formatter = jsonLogFormatter();
 
       const logLines = [
         '1700000000.125 172.30.0.20:40000 api.example:443 192.0.2.1:443 1.1 CONNECT 200 TCP_TUNNEL:HIER_DIRECT api.example:443 "curl/8.0"',
@@ -243,10 +232,7 @@ describe('log-streamer', () => {
     });
 
     it('should fallback to raw format for unparseable lines', async () => {
-      const source: LogSource = {
-        type: 'preserved',
-        path: '/tmp/squid-logs',
-      };
+      const source = preservedLogSource();
       const formatter = new LogFormatter({ format: 'pretty', colorize: false });
 
       mockedFs.existsSync.mockReturnValue(true);
@@ -265,10 +251,7 @@ describe('log-streamer', () => {
     });
 
     it('should use raw formatting when parse is false', async () => {
-      const source: LogSource = {
-        type: 'preserved',
-        path: '/tmp/squid-logs',
-      };
+      const source = preservedLogSource();
       const formatter = new LogFormatter({ format: 'raw' });
 
       mockedFs.existsSync.mockReturnValue(true);
@@ -287,11 +270,8 @@ describe('log-streamer', () => {
 
   describe('streamLogs - withPid enrichment', () => {
     it('should enrich parsed entries with PID info when withPid is true', async () => {
-      const source: LogSource = {
-        type: 'preserved',
-        path: '/tmp/squid-logs',
-      };
-      const formatter = new LogFormatter({ format: 'json' });
+      const source = preservedLogSource();
+      const formatter = jsonLogFormatter();
 
       const logLine = createRawLogLine();
 
@@ -321,11 +301,8 @@ describe('log-streamer', () => {
     });
 
     it('should not enrich when PID lookup returns -1', async () => {
-      const source: LogSource = {
-        type: 'preserved',
-        path: '/tmp/squid-logs',
-      };
-      const formatter = new LogFormatter({ format: 'json' });
+      const source = preservedLogSource();
+      const formatter = jsonLogFormatter();
 
       const logLine = createRawLogLine();
 
@@ -353,10 +330,7 @@ describe('log-streamer', () => {
     });
 
     it('should warn when PID tracking is not available', async () => {
-      const source: LogSource = {
-        type: 'preserved',
-        path: '/tmp/squid-logs',
-      };
+      const source = preservedLogSource();
       const formatter = new LogFormatter({ format: 'raw' });
 
       mockedFs.existsSync.mockReturnValue(true);
@@ -461,8 +435,8 @@ describe('log-streamer', () => {
   describe('enrichWithPid - invalid port guard (line 189)', () => {
     it('should skip PID lookup when clientPort is zero', async () => {
       const logLine = createRawLogLine({ clientPort: '0' });
-      const source: LogSource = { type: 'preserved', path: '/tmp/squid-logs' };
-      const formatter = new LogFormatter({ format: 'json' });
+      const source = preservedLogSource();
+      const formatter = jsonLogFormatter();
 
       mockedFs.existsSync.mockReturnValue(true);
       mockedFs.readFileSync.mockReturnValue(logLine);
@@ -477,8 +451,8 @@ describe('log-streamer', () => {
 
     it('should skip PID lookup when clientPort exceeds 65535', async () => {
       const logLine = createRawLogLine({ clientPort: '99999' });
-      const source: LogSource = { type: 'preserved', path: '/tmp/squid-logs' };
-      const formatter = new LogFormatter({ format: 'json' });
+      const source = preservedLogSource();
+      const formatter = jsonLogFormatter();
 
       mockedFs.existsSync.mockReturnValue(true);
       mockedFs.readFileSync.mockReturnValue(logLine);
