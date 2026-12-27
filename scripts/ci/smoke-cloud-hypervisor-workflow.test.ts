@@ -202,13 +202,14 @@ describe('Smoke Cloud Hypervisor token-usage verification', () => {
       expect(detection).toContain(`install_awf_binary.sh" ${agent?.version} --checksums-sha256 ${digest} --rootless`);
     });
 
-    it('requires review before the single event-specific publishing command', () => {
+    it('requires two shell calls without schema lookups: review, then publish', () => {
       const prompt = source.split('\n---\n')[1].trim();
       const [instructions] = prompt.split('```bash\n');
+      expect(instructions).toContain('2 shell calls, no schema lookups');
       expect(instructions).toMatch(
-        /`cat \/tmp\/gh-aw\/agent\/comment-body\.md` as a separate\s+read-only shell call\. Review its output before publishing/
+        /^1\. Run `cat \/tmp\/gh-aw\/agent\/comment-body\.md`\. Review its output before publishing.*^2\. Run the publish block below unchanged as one shell command/ms
       );
-      expect(instructions).toMatch(/unchanged as one shell\s+command/);
+      expect(prompt).not.toMatch(/required tool discovery/);
       expect(prompt).not.toContain('--help');
       expect(prompt.slice(prompt.indexOf('${{'))).toBe(
         "${{ github.event_name }}' '${{ github.event.pull_request.number }}'\n```"
