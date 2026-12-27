@@ -121,34 +121,14 @@ describe('Cloud Hypervisor runtime validation', () => {
   });
 
   it.each([
-    [{ script: {}, runtime: 'cloud-hypervisor' }],
-  ])('rejects the former Docker-primary enclave-only artifact configuration', (...entries) => {
-    const enclaveOnly = config({
-      containerRuntime: 'docker',
-      enclaves: normalizeEnclavesConfig(entries.map(entry => ({
-        ...entry,
-        runtime: 'cloud-hypervisor' as const,
-        repos: [{ repo: 'octo/private', sensitivity: 'internal' }],
-      }))),
-      cloudHypervisor: { ...config().cloudHypervisor!, rootfsPath: undefined },
-    });
-
-    expect(() => assertCloudHypervisorRuntimeCompatibility(enclaveOnly)).toThrow(/one sandbox backend/);
-    expect(() => assertCloudHypervisorRuntimeCompatibility({
-      ...enclaveOnly,
-      cloudHypervisor: { ...enclaveOnly.cloudHypervisor!, developmentAllowUnattestedArtifacts: true },
-    })).toThrow(/one sandbox backend/);
-    expect(() => assertCloudHypervisorRuntimeCompatibility({
-      ...enclaveOnly,
-      cloudHypervisor: { ...enclaveOnly.cloudHypervisor!, kernelPath: undefined },
-    })).toThrow(/one sandbox backend/);
-  });
-
-  it('rejects static VM agents under Docker before checking artifacts', () => {
+    { kind: 'script', entry: { script: {} } },
+    { kind: 'agent', entry: { agent: { model: 'trusted-model' } } },
+  ])('rejects a Cloud Hypervisor $kind enclave under Docker before checking artifacts', ({ entry }) => {
     const enclaveOnly = config({
       containerRuntime: 'docker',
       enclaves: normalizeEnclavesConfig([{
-        agent: { model: 'trusted-model' }, runtime: 'cloud-hypervisor',
+        ...entry,
+        runtime: 'cloud-hypervisor',
         repos: [{ repo: 'octo/private', sensitivity: 'internal' }],
       }]),
       cloudHypervisor: { ...config().cloudHypervisor!, rootfsPath: undefined },
