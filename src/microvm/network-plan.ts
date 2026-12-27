@@ -12,7 +12,7 @@ import {
 } from '../enclave/network';
 import { API_PROXY_PORTS } from '../types/ports';
 import { integerToIpv4, ipv4ToInteger } from './network-plan-cidr';
-import { createAllowedEndpoints } from './network-plan-nft';
+import { createAllowedEndpoints } from './network-plan-endpoints';
 import {
   assertInterfaceName,
   assertPositiveIdentity,
