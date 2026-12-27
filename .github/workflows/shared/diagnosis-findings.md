@@ -52,6 +52,10 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 | domain ::1: | B40 | runner | fixed |
 | Cannot safely protect host executables through stacked mounts: /usr/lib/wsl/drivers | B41 | runner | fixed |
 | Cannot safely protect host executables through stacked mounts | B41 | runner | fixed |
+| Cannot safely protect host executables through recursive mount: /snapshot/gh-aw-firewall/dist/agent-runtime | B42 | runner | fixed |
+| recursive mount: /snapshot/ | B42 | runner | fixed |
+| /usr/local/bin/<tool> missing after Copilot overlay | B43 | runner | fixed |
+| ENOENT: /usr/local/bin/runner-env | B43 | runner | fixed |
 | 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
 | Release provenance lookup failed | C11 | runner | fixed |
 | Self-hosted Cloud Hypervisor requires Ubuntu 24.04 | D17 | runner | workaround |
@@ -63,6 +67,8 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 | Self-hosted Cloud Hypervisor requires enabled Landlock | D17 | runner | workaround |
 | Self-hosted microVM runtimes do not support a split runner/Docker filesystem | D17 | runner | workaround |
 | Self-hosted microVM runtimes could not verify the shared runner/Docker filesystem | D17 | runner | workaround |
+| Cloud Hypervisor stale cleanup is incomplete; retained recovery records: | D18 | runner | fixed |
+| ENOENT reading or unlinking a pending-cleanup record | D18 | runner | fixed |
 | OCI runtime create failed | RT-001 | runtime | needs-evidence |
 | unknown capability reported by the container runtime at start | RT-001 | runtime | needs-evidence |
 | unsupported mount reported by the container runtime at start | RT-001 | runtime | needs-evidence |
@@ -404,6 +410,33 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 - **Provenance:** issue: https://github.com/github/gh-aw-firewall/issues/13776 · pull-request: https://github.com/github/gh-aw-firewall/pull/13789 · code: src/services/agent-volumes/executable-aliases.ts · test: src/services/agent-volumes/executable-aliases.test.ts
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
 
+### B42 — Packaged AWF mistakes its snapshot for a recursive mount
+
+- **Boundary:** runner · **Status:** fixed
+- **Affects:** runner=any, runtime=docker, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** Cannot safely protect host executables through recursive mount: /snapshot/gh-aw-firewall/dist/agent-runtime · recursive mount: /snapshot/
+- **Discriminating conditions:** Packaged awf-linux-x64 (pkg), reported on v0.29.30 including GitHub-hosted runners. · A writable bind mount such as filesystem.allowWrite contains a file with nlink >= 2, for example from a local Git clone or a same-filesystem pnpm store.
+- **Root cause:** Hard links trigger an executable alias scan. pkg reports dev:ino 0:0 for every snapshot path, so files() mistakes a nested snapshot directory for a loop. This is not the stacked mount case (B41).
+- **Safe probe:** `find <writable-dir> -xdev -type f -links +1 -print -quit` → Substitute the writable host directory. One path confirms a hard-linked file; a failed scan is inconclusive.
+- **Action:** Upgrade to a build containing github/gh-aw-firewall#13892 (merged 2026-12-25; release not verified). AWF skips /snapshot roots only when 'pkg' in process; plain Node still inspects them. Otherwise use copies instead of hard links with git clone --no-hardlinks or pnpm package-import-method=copy.
+- **Related:** B41
+- **Provenance:** issue: https://github.com/github/gh-aw-firewall/issues/13861 · pull-request: https://github.com/github/gh-aw-firewall/pull/13892 · code: src/services/agent-volumes/executable-aliases.ts#L117-L118 · test: src/services/agent-volumes/executable-aliases.test.ts#L125-L139
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
+
+### B43 — Copilot shim overlay drops existing absolute symlinks
+
+- **Boundary:** runner · **Status:** fixed
+- **Affects:** runner=self-hosted, runtime=docker, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** /usr/local/bin/<tool> missing after Copilot overlay · ENOENT: /usr/local/bin/runner-env
+- **Discriminating conditions:** Missing /usr/local/bin/copilot causes AWF to use the tool cache and activate the read-only shim overlay. · A previously working link such as /usr/local/bin/runner-env -> /usr/bin/env has an absolute target. Static trace only, not reproduced in a container.
+- **Root cause:** populate_usr_local_bin_farm used readlink -f against the container root instead of /host and skipped absolute-target links.
+- **Safe probe:** `find /usr/local/bin -maxdepth 1 -type l -lname '/*' -print` → Look for the missing tool among the host's absolute symlinks. With retained containers, compare against docker exec awf-agent ls -l /host/usr/local/bin.
+- **Action:** Upgrade to a build containing github/gh-aw-firewall#13894 (merged 2026-12-25; release not verified). The shim farm copies links with cp -P so the chroot resolves their targets.
+- **Provenance:** issue: https://github.com/github/gh-aw-firewall/issues/13873 · pull-request: https://github.com/github/gh-aw-firewall/pull/13894 · code: containers/agent/lib/chroot-shims.sh#L103 · test: tests/usr-local-bin-shim.test.sh#L220-L245 · doc: docs/troubleshooting.md#harness-binary-resolution-issues
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
+
 ### C11 — GHE.com installs fail with 401 when public github.com release and attestation lookups carry an enterprise token
 
 - **Boundary:** runner · **Status:** fixed
@@ -429,6 +462,19 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 - **Action:** Follow docs/cloud-hypervisor-runner-guide.md on a dedicated Ubuntu 24.04 x86_64 runner with KVM, a rootful local Docker Unix socket and writable cgroup v2. Preload busybox:latest for --skip-pull. Use the primary agent only (no enclaves). Invoke AWF directly for Cloud Hypervisor because gh-aw generated setup rejects self-hosted runners. Treat the profile as unqualified until acceptance checks pass. For adjacent runtime failures see shared runner catalog D14, D15 and D16.
 - **Related:** B39
 - **Provenance:** pull-request: https://github.com/github/gh-aw-firewall/pull/13064 · pull-request: https://github.com/github/gh-aw-firewall/pull/13094 · doc: docs/cloud-hypervisor-runner-guide.md · code: src/microvm/self-hosted-runner.ts · code: src/commands/main-action/docker-host-setup.ts · code: src/cloud-hypervisor/preflight-host-policy.ts · test: src/commands/main-action/startup-phases.test.ts · test: src/microvm/self-hosted-runner.test.ts
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
+
+### D18 — Concurrent Cloud Hypervisor startups race to recover a vanished record
+
+- **Boundary:** runner · **Status:** fixed
+- **Affects:** runner=self-hosted, runtime=cloud-hypervisor, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** Cloud Hypervisor stale cleanup is incomplete; retained recovery records: · ENOENT reading or unlinking a pending-cleanup record
+- **Discriminating conditions:** Concurrent startups on one self-hosted runner recover the same abandoned namespace-only run. Another startup already removed the cited record. Static trace only.
+- **Root cause:** reapPending treated a vanished record on read as a failure and passed a stale pre-claim snapshot to reapRecord, which could attempt a second unlink.
+- **Safe probe:** `find /run/awf-cloud-hypervisor/pending-cleanup -maxdepth 1 -type f -name '*.json' -print` → Inconclusive: listing filenames under the default runtime state root cannot prove a race. Do not read or delete records.
+- **Action:** Retry startup once without concurrent starts. Upgrade to a build containing github/gh-aw-firewall#13932 (merged 2026-12-26; release not verified). Recovery treats ENOENT on record read as completed cleanup and rechecks the record and owner after claiming it.
+- **Provenance:** issue: https://github.com/github/gh-aw-firewall/issues/13906 · pull-request: https://github.com/github/gh-aw-firewall/pull/13932 · code: src/cloud-hypervisor/cleanup-registry.ts · code: src/cloud-hypervisor/cleanup-record-store.ts
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
 
 ## Boundary: runtime

@@ -307,8 +307,11 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | B39 | runner | Rootless Docker sub-UID mapping may block agent input access and audit redaction | needs-evidence | [`findings/runner/B39.json`](./findings/runner/B39.json) |
 | B40 | runner | Explicit network isolation rejects an IPv6-loopback DIFC proxy host before the agent starts | fixed | [`findings/runner/B40.json`](./findings/runner/B40.json) |
 | B41 | runner | WSL2 startup rejects duplicate identical host mounts under /usr/lib/wsl/drivers | fixed | [`findings/runner/B41.json`](./findings/runner/B41.json) |
+| B42 | runner | Packaged AWF mistakes its snapshot for a recursive mount | fixed | [`findings/runner/B42.json`](./findings/runner/B42.json) |
+| B43 | runner | Copilot shim overlay drops existing absolute symlinks | fixed | [`findings/runner/B43.json`](./findings/runner/B43.json) |
 | C11 | runner | GHE.com installs fail with 401 when public github.com release and attestation lookups carry an enterprise token | fixed | [`findings/runner/C11.json`](./findings/runner/C11.json) |
 | D17 | runner | Self-hosted Cloud Hypervisor / NVX run stops at the shared host preflight | workaround | [`findings/runner/D17.json`](./findings/runner/D17.json) |
+| D18 | runner | Concurrent Cloud Hypervisor startups race to recover a vanished record | fixed | [`findings/runner/D18.json`](./findings/runner/D18.json) |
 | RT-001 | runtime | Alternative container runtime rejects the AWF agent container configuration | needs-evidence | [`findings/runtime/RT-001.json`](./findings/runtime/RT-001.json) |
 | RT-002 | runtime | Cloud Hypervisor enclave storage inherits shared mount propagation | fixed | [`findings/runtime/RT-002.json`](./findings/runtime/RT-002.json) |
 | RT-003 | runtime | Shared enclave rootfs exceeds the host verification storage ceiling | fixed | [`findings/runtime/RT-003.json`](./findings/runtime/RT-003.json) |
@@ -411,6 +414,10 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | domain ::1: | B40 | runner | fixed |
 | Cannot safely protect host executables through stacked mounts: /usr/lib/wsl/drivers | B41 | runner | fixed |
 | Cannot safely protect host executables through stacked mounts | B41 | runner | fixed |
+| Cannot safely protect host executables through recursive mount: /snapshot/gh-aw-firewall/dist/agent-runtime | B42 | runner | fixed |
+| recursive mount: /snapshot/ | B42 | runner | fixed |
+| /usr/local/bin/<tool> missing after Copilot overlay | B43 | runner | fixed |
+| ENOENT: /usr/local/bin/runner-env | B43 | runner | fixed |
 | 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
 | Release provenance lookup failed | C11 | runner | fixed |
 | Self-hosted Cloud Hypervisor requires Ubuntu 24.04 | D17 | runner | workaround |
@@ -422,6 +429,8 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | Self-hosted Cloud Hypervisor requires enabled Landlock | D17 | runner | workaround |
 | Self-hosted microVM runtimes do not support a split runner/Docker filesystem | D17 | runner | workaround |
 | Self-hosted microVM runtimes could not verify the shared runner/Docker filesystem | D17 | runner | workaround |
+| Cloud Hypervisor stale cleanup is incomplete; retained recovery records: | D18 | runner | fixed |
+| ENOENT reading or unlinking a pending-cleanup record | D18 | runner | fixed |
 | OCI runtime create failed | RT-001 | runtime | needs-evidence |
 | unknown capability reported by the container runtime at start | RT-001 | runtime | needs-evidence |
 | unsupported mount reported by the container runtime at start | RT-001 | runtime | needs-evidence |

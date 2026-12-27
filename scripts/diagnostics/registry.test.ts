@@ -154,7 +154,7 @@ describe('diagnosis registry', () => {
       expect(note).toContain('SSL_CERT_DIR');
       expect(note).not.toContain('/tmp/awf-lib/system-ca-certificates.crt');
     }
-    for (const id of ['A30', 'A31', 'A32', 'A33', 'B41', 'C11', 'D17']) {
+    for (const id of ['A30', 'A31', 'A32', 'A33', 'B41', 'B42', 'B43', 'C11', 'D17', 'D18']) {
       const row = catalog.split('\n').find((line) => line.startsWith(`| ${id} |`))!;
       expect(row).toBeDefined();
       expect(row.match(/(?<!\\)\|/g)).toHaveLength(7);
