@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { createExecutorHandler } = require('../../containers/enclave/script-executor/executor-handler');
 const { createProtectedAuditLog } = require('../../containers/bounded-execution/protected-audit');
-const { TIMEOUT_BOUNDARY_GRACE_MS } = require('../../containers/bounded-execution/fixed-timing');
+const { TIMEOUT_BOUNDARY_GRACE_MS, TIMING_BUCKETS_MS } = require('../../containers/bounded-execution/fixed-timing');
 /* eslint-enable @typescript-eslint/no-require-imports */
 import * as fs from 'fs';
 import * as os from 'os';
@@ -9,7 +9,7 @@ import * as path from 'path';
 import { HOST_EXECUTOR_TIMEOUT_GRACE_MS } from './host-executor-protocol';
 
 describe('protected execution versus cleanup and padding evidence', () => {
-  function fixture(options: { workMs?: number; cleanupMs?: number; cleanupFails?: boolean; jitter?: number } = {}) {
+  function fixture(options: { workMs?: number; cleanupMs?: number; cleanupFails?: boolean; jitter?: number; uniformTiming?: boolean } = {}) {
     let now = 0;
     const events: Array<Record<string, unknown>> = [];
     const runner = {
@@ -35,10 +35,30 @@ describe('protected execution versus cleanup and padding evidence', () => {
       },
       clock: { nowMs: () => now, sleep: async (ms: number) => { now += ms; } },
       responseJitterSource: () => options.jitter ?? 821,
+      uniformTiming: options.uniformTiming,
     });
     const request = { privateRepo: 'octo/fixture', schema: { type: 'boolean' }, script: 'PRIVATE_SCRIPT' };
     return { handler, request, events, audit, runner, destroyWorkspace, now: () => now };
   }
+
+  it('counts validation rejections and queues a single padded response for the exhausted budget', async () => {
+    const f = fixture({ uniformTiming: true });
+    const responses = jest.fn();
+    const pending = [{}, {}, f.request].map((request, index) =>
+      f.handler.handle(request, (json: string) => responses(index, json, f.now())));
+
+    expect(f.handler.invocationsUsed).toBe(2);
+    expect(responses).not.toHaveBeenCalled();
+    await Promise.all(pending);
+    const interval = TIMING_BUCKETS_MS[0] + 821;
+    expect(responses.mock.calls).toEqual([
+      [0, '{"status":"error"}', interval],
+      [1, '{"status":"error"}', 2 * interval],
+      [2, '{"status":"error"}', 3 * interval],
+    ]);
+    expect(f.audit.failure).toHaveBeenCalledWith('budget', 'invocation-count-exhausted', 'max=2');
+    expect(f.runner.runInvocation).not.toHaveBeenCalled();
+  });
 
   it('persists the actual 65s failure before waiting to return at 120.821s', async () => {
     const f = fixture();
