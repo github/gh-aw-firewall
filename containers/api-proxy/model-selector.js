@@ -36,10 +36,10 @@ function modelSelection(id, suffix, provider, requestedModel, eligibilityRequest
 }
 
 function resolveAliasSelection(
-  selector, aliasKey, provider, ids, aliases, suffix, modelPolicy, qualified, base,
+  selector, aliasKey, provider, ids, aliases, suffix, modelPolicy,
   eligibilityRequest, requestCompatibility,
 ) {
-  if (!aliasKey || (!qualified && !/\s/.test(base))) return null;
+  if (!aliasKey) return null;
   const resolveAlias = (policy, state) => resolveModel(
     aliasKey, aliases, { [provider]: ids }, provider, [], { enabled: false }, policy,
     true, state, eligibilityRequest,
@@ -111,8 +111,10 @@ function resolveModelSelector(
     : null);
 
   const exactAliasKey = Object.keys(aliases).find(key => key.toLowerCase() === base.toLowerCase());
+  // Leave single-word aliases to the ordinary alias resolver, not display-name matching.
+  if (exactAliasKey && !/\s/.test(base)) return null;
   const exactAlias = resolveAliasSelection(
-    selector, exactAliasKey, provider, ids, aliases, suffix, modelPolicy, false, base,
+    selector, exactAliasKey, provider, ids, aliases, suffix, modelPolicy,
     eligibilityRequest, requestCompatibility,
   );
   if (exactAlias) return exactAlias;
@@ -140,7 +142,7 @@ function resolveModelSelector(
   const aliasKey =
     (qualified && Object.keys(aliases).find(key => key.toLowerCase() === name.toLowerCase()));
   const aliasSelection = resolveAliasSelection(
-    selector, aliasKey, provider, ids, aliases, suffix, modelPolicy, Boolean(qualified), base,
+    selector, aliasKey, provider, ids, aliases, suffix, modelPolicy,
     eligibilityRequest, requestCompatibility,
   );
   if (aliasSelection) return aliasSelection;
