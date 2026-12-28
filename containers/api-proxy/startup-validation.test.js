@@ -45,8 +45,8 @@ test('waits for listeners and OIDC, then starts routing only after validation an
   expect(options.validateApiKeys).not.toHaveBeenCalled();
   oidc.resolve();
   await flush();
-  expect(options.validateApiKeys).toHaveBeenCalledWith(options.adaptersToStart);
-  expect(options.fetchStartupModels).toHaveBeenCalledWith(options.adaptersToStart);
+  expect(options.validateApiKeys).toHaveBeenCalledWith(options.adaptersToStart, expect.any(Map));
+  expect(options.fetchStartupModels).toHaveBeenCalledWith(options.adaptersToStart, expect.any(Map));
   models.resolve();
   await flush();
   expect(options.writeModelsJson).toHaveBeenCalledTimes(1);
