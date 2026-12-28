@@ -59,6 +59,24 @@ export interface VirtiofsdDependencies
   readMountInfo(): Promise<string>;
 }
 
+const HOST_TOOL_PATH = '/usr/sbin:/usr/bin:/sbin:/bin';
+
+async function execHostTool(command: string, args: readonly string[]) {
+  const result = await execa(command, [...args], {
+    reject: false,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { PATH: HOST_TOOL_PATH },
+    extendEnv: false,
+  });
+  if (result.exitCode !== 0) {
+    throw new Error(
+      `${command} ${args.join(' ')} exited with code ${result.exitCode}: ` +
+      `${result.stderr.trim() || result.stdout.trim()}`,
+    );
+  }
+  return result;
+}
+
 const defaultDependencies: VirtiofsdDependencies = {
   launch: (command, args, options) => execa(command, args, options),
   lstat: fs.lstat,
@@ -71,32 +89,10 @@ const defaultDependencies: VirtiofsdDependencies = {
   mkdir: fs.mkdir,
   rmdir: fs.rmdir,
   runTool: async (command, args) => {
-    const result = await execa(command, [...args], {
-      reject: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' },
-      extendEnv: false,
-    });
-    if (result.exitCode !== 0) {
-      throw new Error(
-        `${command} ${args.join(' ')} exited with code ${result.exitCode}: ` +
-        `${result.stderr.trim() || result.stdout.trim()}`,
-      );
-    }
+    await execHostTool(command, args);
   },
   captureTool: async (command, args) => {
-    const result = await execa(command, [...args], {
-      reject: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' },
-      extendEnv: false,
-    });
-    if (result.exitCode !== 0) {
-      throw new Error(
-        `${command} ${args.join(' ')} exited with code ${result.exitCode}: ` +
-        `${result.stderr.trim() || result.stdout.trim()}`,
-      );
-    }
+    const result = await execHostTool(command, args);
     return result.stdout;
   },
   statPath: fs.lstat,

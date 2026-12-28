@@ -1,4 +1,4 @@
-import type { ExecaChildProcess } from 'execa';
+import execa, { type ExecaChildProcess } from 'execa';
 import type { CloudHypervisorCgroup } from './launcher';
 import type { CloudHypervisorCleanupHandle } from './cleanup-registry';
 import { VirtiofsdManager, buildVirtiofsdArgs } from './virtiofsd';
@@ -8,7 +8,32 @@ import {
   cache, dependencies, manager, processMock, SQUASH_ARGS, WORKSPACE_IDENTITY, workspace,
 } from './virtiofsd.test-utils';
 
+jest.mock('execa', () => jest.fn());
+
 describe('VirtiofsdManager', () => {
+  const { runTool, captureTool } = manager()['dependencies'];
+  it.each([
+    { tool: runTool, expected: undefined },
+    { tool: captureTool, expected: 'output' },
+  ])('isolates $tool from the host environment', async ({ tool, expected }) => {
+    (execa as unknown as jest.Mock)
+      .mockResolvedValueOnce({ exitCode: 0, stdout: 'output' })
+      .mockResolvedValueOnce({ exitCode: 1, stderr: ' failed ', stdout: 'output' });
+
+    await expect(tool('mount', ['--version'])).resolves.toBe(expected);
+    expect(execa).toHaveBeenLastCalledWith('mount', ['--version'], {
+      reject: false,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { PATH: '/usr/sbin:/usr/bin:/sbin:/bin' },
+      extendEnv: false,
+    });
+    await expect(tool('mount', ['--version'])).rejects.toThrow('mount --version exited with code 1: failed');
+
+    (execa as unknown as jest.Mock)
+      .mockResolvedValueOnce({ exitCode: 1, stderr: '   ', stdout: ' output ' });
+    await expect(tool('mount', ['--version'])).rejects.toThrow('mount --version exited with code 1: output');
+  });
+
   it('starts one daemon per export, assigns the shared cgroup, and cleans residue', async () => {
     const deps = dependencies();
     const cgroup = {
