@@ -63,6 +63,12 @@ export interface IntakeCollection extends IntakeState {
   reviewQueue: ReviewQueue;
 }
 
+export interface RuntimeMergeMetadataFailure {
+  number: number;
+  updated_at: string;
+  reason: 'request-failed' | 'invalid-response' | 'not-attempted';
+}
+
 class MalformedIntakeJsonError extends Error {}
 
 const instant = (value: string): number => {
@@ -328,22 +334,41 @@ export async function collectIntake(
 export function fetchRuntimeMergeMetadata(
   repository: string,
   candidates: Candidate[],
+  failures?: RuntimeMergeMetadataFailure[],
 ): Array<{ number: number; updated_at: string; merge_commit_sha: string }> {
   const metadata: Array<{ number: number; updated_at: string; merge_commit_sha: string }> = [];
+  let stopped = false;
   for (const candidate of candidates) {
     validateCandidate(candidate, repository);
-    const pr = api<{
+    if (stopped) {
+      failures!.push({ number: candidate.number, updated_at: candidate.updated_at, reason: 'not-attempted' });
+      continue;
+    }
+    let pr: {
       number: number; updated_at: string; merged_at: string | null; merge_commit_sha: string | null;
       base: { ref: string; repo: { full_name: string } | null } | null;
-    }>([
-      '--jq', '{number,updated_at,merged_at,merge_commit_sha,base:{ref:.base.ref,repo:{full_name:.base.repo.full_name}}}',
-      `repos/${repository}/pulls/${candidate.number}`,
-    ]);
-    if (pr.number === candidate.number && pr.updated_at === candidate.updated_at &&
+    } | null;
+    try {
+      pr = api([
+        '--jq', '{number,updated_at,merged_at,merge_commit_sha,base:{ref:.base.ref,repo:{full_name:.base.repo.full_name}}}',
+        `repos/${repository}/pulls/${candidate.number}`,
+      ]);
+    } catch (error) {
+      if (!failures) throw error;
+      failures.push({
+        number: candidate.number, updated_at: candidate.updated_at,
+        reason: error instanceof SyntaxError ? 'invalid-response' : 'request-failed',
+      });
+      stopped = true;
+      continue;
+    }
+    if (pr && pr.number === candidate.number && pr.updated_at === candidate.updated_at &&
       typeof pr.merged_at === 'string' && pr.base?.ref === 'main' &&
       pr.base.repo?.full_name === repository && typeof pr.merge_commit_sha === 'string' &&
       /^[a-f0-9]{40}$/.test(pr.merge_commit_sha)) {
       metadata.push({ number: pr.number, updated_at: pr.updated_at, merge_commit_sha: pr.merge_commit_sha });
+    } else if (failures) {
+      failures.push({ number: candidate.number, updated_at: candidate.updated_at, reason: 'invalid-response' });
     }
   }
   return metadata;
@@ -504,9 +529,11 @@ async function main(): Promise<void> {
     (since, until) => fetchMergedWindow(repository, since, until), now,
     (since, until) => fetchUpdatedWindow(repository, since, until), seedCandidates);
   const metadataBatchLimit = process.env.DIAGNOSIS_INTAKE_RUNTIME_METADATA_BATCH_LIMIT;
+  const runtimeMergeMetadataFailures: RuntimeMergeMetadataFailure[] | undefined =
+    process.env.DIAGNOSIS_INTAKE_CAPTURE_METADATA_FAILURES === 'true' ? [] : undefined;
   const runtimeMergeMetadata = process.env.DIAGNOSIS_INTAKE_RUNTIME_MERGE_METADATA === 'true'
     ? fetchRuntimeMergeMetadata(repository, selectRuntimeMetadataCandidates(collected.reviewQueue, receipts,
-      metadataBatchLimit === undefined ? undefined : Number(metadataBatchLimit))) : undefined;
+      metadataBatchLimit === undefined ? undefined : Number(metadataBatchLimit)), runtimeMergeMetadataFailures) : undefined;
   fs.writeFileSync(path.join(outputDir, 'scan-since.txt'), `${state.since}\n`);
   const { reviewQueue, ...checkpointState } = collected;
   const safeForAgents = {
@@ -519,6 +546,7 @@ async function main(): Promise<void> {
       humanReview: reviewQueue.humanReview.map(toSafeCandidate),
     },
     ...(runtimeMergeMetadata ? { runtimeMergeMetadata } : {}),
+    ...(runtimeMergeMetadata && runtimeMergeMetadataFailures ? { runtimeMergeMetadataFailures } : {}),
   };
   fs.writeFileSync(path.join(outputDir, 'candidates.json'), JSON.stringify(safeForAgents, null, 2) + '\n');
   fs.writeFileSync(`${statePath}.tmp`, JSON.stringify(checkpointState, null, 2) + '\n', { flag: 'wx' });

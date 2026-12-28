@@ -172,6 +172,18 @@ describe('docker-manager (barrel re-exports)', () => {
   });
 
   describe('parseDifcProxyHost via barrel', () => {
+    it.each([
+      ['example.com:00080', { host: 'example.com', port: '80' }],
+      ['https://[::1]:443', { host: '::1', port: '443' }],
+      ['[::1]', { host: '::1', port: '18443' }],
+    ])('normalizes proxy authority %s', (value, expected) => {
+      expect(dockerManager.parseDifcProxyHost(value)).toEqual(expected);
+    });
+
+    it.each(['host:-1', 'host:1.5', 'host:65536', '[::1]:abc', '[::1'])('rejects malformed proxy authority %s', (value) => {
+      expect(() => dockerManager.parseDifcProxyHost(value)).toThrow(/Invalid --difc-proxy-host/);
+    });
+
     it('validates port boundaries and bracketed IPv6 through the public export', () => {
       expect(dockerManager.parseDifcProxyHost('example.com:1')).toEqual({ host: 'example.com', port: '1' });
       expect(dockerManager.parseDifcProxyHost('[2001:db8::1]:65535')).toEqual({ host: '2001:db8::1', port: '65535' });

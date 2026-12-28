@@ -131,7 +131,7 @@ export function dependencies(
 }
 
 export function manager(
-  deps: VirtiofsdDependencies,
+  deps?: VirtiofsdDependencies,
   cgroup?: Pick<CloudHypervisorCgroup, 'assign' | 'cgroupPath'>,
   transcriptSource?: string,
 ) {
