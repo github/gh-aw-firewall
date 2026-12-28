@@ -135,6 +135,17 @@ describe('addRawIpBlockRules', () => {
 });
 
 describe('addAllowedIpRules', () => {
+  const empty = { both: [], http: [], https: [] };
+
+  it('records the protocol for each scoped IP exception', () => {
+    const state = makeState();
+    addAllowedIpRules(state, { both: [], https: ['192.0.2.2'], http: ['192.0.2.3'] });
+    expect(state.rules).toMatchObject([
+      { aclName: 'allow_ip_192_0_2_2', protocol: 'https' },
+      { aclName: 'allow_ip_192_0_2_3', protocol: 'http' },
+    ]);
+  });
+
   it('does not add rules when domains is undefined', () => {
     const state = makeState();
     addAllowedIpRules(state, undefined);
@@ -143,13 +154,13 @@ describe('addAllowedIpRules', () => {
 
   it('does not add rules when no IPs in domains', () => {
     const state = makeState();
-    addAllowedIpRules(state, ['github.com', 'example.com']);
+    addAllowedIpRules(state, { ...empty, both: ['github.com', 'example.com'] });
     expect(state.rules).toHaveLength(0);
   });
 
   it('adds a rule for each raw IPv4 address in domains', () => {
     const state = makeState();
-    addAllowedIpRules(state, ['192.168.1.1', 'github.com', '10.0.0.1']);
+    addAllowedIpRules(state, { ...empty, both: ['192.168.1.1', 'github.com', '10.0.0.1'] });
     expect(state.rules).toHaveLength(2);
     expect(state.rules[0].id).toBe('allow-ip-192-168-1-1');
     expect(state.rules[1].id).toBe('allow-ip-10-0-0-1');
@@ -157,13 +168,13 @@ describe('addAllowedIpRules', () => {
 
   it('rule domains contain the IP address', () => {
     const state = makeState();
-    addAllowedIpRules(state, ['192.168.1.1']);
+    addAllowedIpRules(state, { ...empty, both: ['192.168.1.1'] });
     expect(state.rules[0].domains).toContain('192.168.1.1');
   });
 
   it('rule aclName uses underscores instead of dots', () => {
     const state = makeState();
-    addAllowedIpRules(state, ['192.168.1.1']);
+    addAllowedIpRules(state, { ...empty, both: ['192.168.1.1'] });
     expect(state.rules[0].aclName).toBe('allow_ip_192_168_1_1');
   });
 });

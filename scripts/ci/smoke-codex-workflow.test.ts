@@ -118,21 +118,29 @@ describe('smoke codex workflow output requirements', () => {
     ]));
   });
 
+  const compiledWorkflow = fs.readFileSync(smokeCodexLockPath, 'utf-8');
+
   it('pins Playwright CLI to a version available outside the npm release cooldown', () => {
     const source = fs.readFileSync(smokeCodexSourcePath, 'utf-8');
-    const lock = fs.readFileSync(smokeCodexLockPath, 'utf-8');
 
     expect(source).toContain('playwright:\n    version: "0.1.21"');
-    expect(lock).toContain('npm install -g @playwright/cli@0.1.21');
+    expect(compiledWorkflow).toContain('npm install -g @playwright/cli@0.1.21');
   });
 
-  it('requires noop fallback when no pull request context exists', () => {
+  it('routes reports by the supplied event without discovering a PR from the checkout', () => {
     const source = fs.readFileSync(smokeCodexSourcePath, 'utf-8');
 
-    expect(source).toContain('**If triggered by a pull request**, call `add_comment`');
+    expect(source).toContain('The trigger for this run is `${{ github.event_name }}`');
+    expect(source).toContain('Do not run `gh pr view`');
+    expect(source).toContain('**If triggered by a pull request**, call `add_comment` with `item_number: ${{ github.event.pull_request.number }}`');
     expect(source).toContain('If all tests pass on a pull request trigger:');
     expect(source).toContain('**If triggered by workflow_dispatch or schedule** (no PR context), call `noop`');
+    expect(source).toContain('No PR number is expected; its absence is not a failure.');
+    expect(source).toContain('If any required check fails, report overall FAIL and call `report_incomplete`');
     expect(source).toContain('Do NOT attempt to add pull request comments or labels when there is no pull request.');
+
+    expect(compiledWorkflow).toContain('"github.event_name":"GH_AW_GITHUB_EVENT_NAME"');
+    expect(compiledWorkflow).toContain('"github.event.pull_request.number":"GH_AW_GITHUB_EVENT_PULL_REQUEST_NUMBER"');
   });
 
   it('uses inline safe-output arguments in a login shell for comments', () => {

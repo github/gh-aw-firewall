@@ -204,27 +204,28 @@ image builds. The browser check remains a required gate for the Codex job.
    - The check disables only Chromium's nested sandbox because AWF's chroot and `no-new-privileges` prevent it from working. This smoke-only exception does not change AWF defaults or grant the browser access to the Codex job's workspace or credentials.
 4. **File Writing Testing**: Create a test file `/tmp/gh-aw/agent/smoke-test-codex-${{ github.run_id }}.txt` with content "Smoke test passed for Codex at $(date)" (create the directory if it doesn't exist)
 5. **Bash Tool Testing**: Execute bash commands to verify file creation was successful (use `cat` to read the file back)
-6. **Discussion Interaction Testing**: 
+6. **Optional Discussion Interaction (schedule or workflow_dispatch only)**:
+   - On a pull request trigger, do not look up or comment on a discussion. Mark this step as N/A; the required PR comment below tests `add_comment`.
    - Use the GitHub tools to get the latest discussion from `__GH_AW_GITHUB_REPOSITORY__`
    - Extract the discussion number from the result (e.g., if the result is `{"number": 123, "title": "...", ...}`, extract 123) and validate it is a positive integer (>0)
    - Only if a valid discussion number exists, use the `add_comment` tool with `item_number: <extracted_number>` to add a mystical, oracle-themed comment stating that the smoke test agent was here
-   - If no valid discussion number is available, skip the discussion comment and continue (do not call `add_comment` with empty or null targets)
+   - If the lookup returns no usable discussion, mark this optional step as skipped and continue. Do not call `add_comment` with an empty target or call `report_incomplete` for this skip.
 8. **Build AWF**: Build a scratch copy of the AWF project to verify the agent can successfully build it. The workspace's `dist`, `node_modules`, `package.json`, and `containers` are read-only because they back the running AWF binary, so do not build in place. Run: `rm -rf /tmp/gh-aw/agent/awf-build && mkdir -p /tmp/gh-aw/agent/awf-build && tar --exclude=./node_modules --exclude=./dist --exclude=./.git -cf - . | tar -xf - -C /tmp/gh-aw/agent/awf-build && cd /tmp/gh-aw/agent/awf-build && npm ci && npm run build`. If the command fails, mark this test as ❌ and report the failure.
 
 ## Output
 
-**If triggered by a pull request**, call `add_comment` to post a brief comment (max 5-10 lines) on the current pull request (this is validated by the post-step check) containing:
+The trigger for this run is `${{ github.event_name }}`. Use only this event to choose the report target. Do not run `gh pr view` or infer a PR from the checkout or the merged PRs reviewed above.
+
+**If triggered by a pull request**, call `add_comment` with `item_number: ${{ github.event.pull_request.number }}` to post a brief comment (max 5-10 lines) containing:
 - PR titles only (no descriptions)
 - ✅ or ❌ for each test result
 - Overall status: PASS or FAIL
 
-If step 7 produced a valid discussion number (>0), use the `add_comment` tool to add a **mystical oracle-themed comment** to that discussion - be creative and use mystical language like "🔮 The ancient spirits stir..."
-
 For safe-output comment calls, use the `safeoutputs` CLI from a login shell (`/bin/bash -lc`); non-login shells may not include it in `PATH`. Pass each `add_comment` payload as one positional JSON argument outside the `-lc` command string, for example: `/bin/bash -lc 'safeoutputs add_comment "$1"' -- '{"item_number": 123, "body": "Smoke Codex result: PASS"}'`. Keep PR titles and other untrusted comment text out of the `-lc` command string; JSON-escape it and encode apostrophes as `\u0027` before placing it in the single-quoted payload. Do not build comment payloads with `jq`, pipe JSON through stdin, or retry from a non-login shell.
 
 If all tests pass on a pull request trigger:
-- Use the `add_labels` safe-output tool to add the label `smoke-codex` to the pull request
+- Use the `add_labels` safe-output tool with the same PR number to add the label `smoke-codex` to the pull request
 
-**If triggered by workflow_dispatch or schedule** (no PR context), call `noop` with a concise PASS/FAIL summary instead. Do NOT attempt to add pull request comments or labels when there is no pull request.
+**If triggered by workflow_dispatch or schedule** (no PR context), call `noop` with a concise PASS/FAIL summary instead. No PR number is expected; its absence is not a failure. Do NOT attempt to add pull request comments or labels when there is no pull request.
 
 If any required check fails, report overall FAIL and call `report_incomplete`; never label the run as passing or treat a failed browser check as an optional skip.

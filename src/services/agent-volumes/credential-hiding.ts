@@ -3,6 +3,7 @@ import * as path from 'path';
 import { logger } from '../../logger';
 import { credentialFilesToHide, gitLabCredentialFiles } from '../../config/mount-policy';
 import { homePreparationError } from '../../agent-home';
+import { isPathWithin } from '../../path-containment';
 import {
   LocalSourceResolver,
   ParsedMount,
@@ -24,12 +25,6 @@ function existingRealPath(candidate: string): string | undefined {
     if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) return undefined;
     throw new Error(`Cannot safely resolve GitLab credential path ${candidate}: ${(error as Error).message}`);
   }
-}
-
-function isWithin(parent: string, candidate: string): boolean {
-  const relative = path.relative(parent, candidate);
-  return relative === '' ||
-    (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
 /**
@@ -81,9 +76,9 @@ export function buildCredentialHidingOverlays(
       if (canonicalFile) candidates.add(canonicalFile);
       for (const candidate of candidates) {
         let relative: string | undefined;
-        if (isWithin(lexicalSource, candidate)) {
+        if (isPathWithin(lexicalSource, candidate)) {
           relative = path.relative(lexicalSource, candidate);
-        } else if (canonicalSource && canonicalFile && isWithin(canonicalSource, canonicalFile)) {
+        } else if (canonicalSource && canonicalFile && isPathWithin(canonicalSource, canonicalFile)) {
           relative = path.relative(canonicalSource, canonicalFile);
         }
         if (relative === undefined) continue;
@@ -106,9 +101,9 @@ export function buildCredentialHidingOverlays(
       const canonicalSource = existingRealPath(lexicalSource);
       for (const file of envFilePaths) {
         let relative: string | undefined;
-        if (isWithin(lexicalSource, file)) {
+        if (isPathWithin(lexicalSource, file)) {
           relative = path.relative(lexicalSource, file);
-        } else if (canonicalSource && canonicalEnvFile && isWithin(canonicalSource, canonicalEnvFile)) {
+        } else if (canonicalSource && canonicalEnvFile && isPathWithin(canonicalSource, canonicalEnvFile)) {
           relative = path.relative(canonicalSource, canonicalEnvFile);
         }
         if (relative === undefined) continue;

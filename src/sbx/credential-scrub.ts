@@ -7,6 +7,7 @@ import {
 } from '../config/mount-policy';
 import { assertRealDirectory } from '../fs-utils';
 import { logger } from '../logger';
+import { isPathWithin } from '../path-containment';
 
 /** Records a credential path that was moved aside before `sbx create`. */
 interface ScrubbedCredential {
@@ -22,12 +23,6 @@ interface ScrubbedCredential {
     isSymbolicLink: boolean;
     linkTarget?: string;
   };
-}
-
-function isWithin(parent: string, candidate: string): boolean {
-  const relative = path.relative(parent, candidate);
-  return relative === '' ||
-    (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
 function existingRealPath(candidate: string): string | undefined {
@@ -151,15 +146,15 @@ export class CredentialScrubHandle {
       const coveringEntry = credentials.find(({ original }) => {
         const lexicalEntry = path.resolve(original);
         const canonicalEntry = existingRealPath(original);
-        return isWithin(lexicalEntry, lexicalFile) ||
+        return isPathWithin(lexicalEntry, lexicalFile) ||
           (canonicalEntry !== undefined && canonicalFile !== undefined &&
-            isWithin(canonicalEntry, canonicalFile));
+            isPathWithin(canonicalEntry, canonicalFile));
       });
       if (coveringEntry) coveringEntry.isGitLab = true;
 
-      const lexicallyExposed = mountRoots.some(({ lexical }) => isWithin(lexical, lexicalFile));
+      const lexicallyExposed = mountRoots.some(({ lexical }) => isPathWithin(lexical, lexicalFile));
       const canonicallyExposed = canonicalFile !== undefined && mountRoots.some(({ canonical }) =>
-        canonical !== undefined && isWithin(canonical, canonicalFile)
+        canonical !== undefined && isPathWithin(canonical, canonicalFile)
       );
       if (!lexicallyExposed && !canonicallyExposed) continue;
 
@@ -169,7 +164,7 @@ export class CredentialScrubHandle {
         try {
           const stat = fs.lstatSync(coveringEntry.original);
           coveredByMovedDirectory = !stat.isSymbolicLink() &&
-            isWithin(coveringPath, canonicalFile);
+            isPathWithin(coveringPath, canonicalFile);
         } catch {
           coveredByMovedDirectory = false;
         }
@@ -193,8 +188,8 @@ export class CredentialScrubHandle {
           fs.chmodSync(backupRoot, 0o700);
           const canonicalBackupRoot = fs.realpathSync(backupRoot);
           backupWouldBeMounted = mountRoots.some(({ lexical, canonical }) =>
-            isWithin(lexical, path.resolve(backupRoot)) ||
-            (canonical !== undefined && isWithin(canonical, canonicalBackupRoot))
+            isPathWithin(lexical, path.resolve(backupRoot)) ||
+            (canonical !== undefined && isPathWithin(canonical, canonicalBackupRoot))
           );
           if (backupWouldBeMounted) {
             throw new Error('credential backup directory would be exposed by a sandbox mount');

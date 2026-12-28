@@ -1,13 +1,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { getSafeHostGid, getSafeHostUid } from './host-identity';
+import { isPathWithin } from './path-containment';
 
 const LINUX_O_PATH = 0x200000; // Linux O_PATH is not exposed by Node's fs.constants.
-
-export function isWithin(root: string, candidate: string): boolean {
-  const relative = path.relative(root, candidate);
-  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
-}
 
 export function descriptorPath(fd: number, entry?: string): string {
   const directory = `/proc/self/fd/${fd}`;
@@ -82,7 +78,7 @@ export function createNfsHomeCopier(home: string, excluded: readonly string[]) {
     for (const name of names) {
       const childRelativePath = path.join(relativePath, name);
       const sourcePath = path.join(home, childRelativePath);
-      if (excluded.some((entry) => isWithin(entry, sourcePath))) continue;
+      if (excluded.some((entry) => isPathWithin(entry, sourcePath))) continue;
 
       const sourcePathAtFd = descriptorPath(sourceFd, name);
       let sourceEntryFd: number;

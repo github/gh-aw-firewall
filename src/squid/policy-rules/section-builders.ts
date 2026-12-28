@@ -1,6 +1,6 @@
 import type { PolicyRule } from '../../types';
 import { parseDomainList } from '../../domain-matchers';
-import { formatDomainForSquid } from '../domain-acl';
+import { allowedIpEntries, formatDomainForSquid } from '../domain-acl';
 import type { DomainPattern } from '../../domain-patterns';
 
 export interface DomainsByProtocol {
@@ -191,17 +191,14 @@ export function addRawIpBlockRules(state: PolicyRuleState): void {
   });
 }
 
-const IPV4_REGEX = /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/;
-
-export function addAllowedIpRules(state: PolicyRuleState, domains?: string[]): void {
+export function addAllowedIpRules(state: PolicyRuleState, domains?: DomainsByProtocol): void {
   if (!domains) return;
-  const ips = domains.filter(d => IPV4_REGEX.test(d));
-  for (const ip of ips) {
+  for (const { ip, protocol, aclName } of allowedIpEntries(domains)) {
     pushRule(state, {
-      id: `allow-ip-${ip.replace(/\./g, '-')}`,
+      id: `allow-ip-${ip.replace(/\./g, '-')}${protocol === 'both' ? '' : `-${protocol}`}`,
       action: 'allow',
-      aclName: `allow_ip_${ip.replace(/\./g, '_')}`,
-      protocol: 'both',
+      aclName,
+      protocol,
       domains: [ip],
       description: `Allow explicitly whitelisted IP ${ip} before raw-IP deny rules`,
     });

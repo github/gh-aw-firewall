@@ -27,16 +27,16 @@ describe('Protocol Support', () => {
   });
 
   describe('HTTPS Connections', () => {
-    test.each(['https://api.github.com', 'https://*.github.com'])(
+    test.each(['https://gist.github.com', 'https://*.github.com'])(
       'should inspect HTTPS-only %s and enforce the URL allowlist',
       async domain => {
         const result = await runner.run(
-          'curl -fsS -o /dev/null https://api.github.com/zen && ' +
-          'test "$(curl -sS -o /dev/null -w "%{http_code}" https://api.github.com/rate_limit)" = 403',
+          'curl -fsS -o /dev/null https://gist.github.com/robots.txt && ' +
+          'test "$(curl -sS -o /dev/null -w "%{http_code}" https://gist.github.com/favicon.ico)" = 403',
           {
             allowDomains: [domain],
             sslBump: true,
-            allowUrls: ['https://api.github.com/zen'],
+            allowUrls: ['https://gist.github.com/robots.txt'],
             // SSL Bump builds the Squid image locally on a cold runner.
             timeout: 900000,
           }

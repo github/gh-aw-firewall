@@ -222,6 +222,99 @@ describe('generateSquidConfig', () => {
   });
 
   describe('Raw IP Address Allow Rules', () => {
+    it('applies blocklist and DLP guards to normalized bare IPs', () => {
+      const result = generateSquidConfig({
+        domains: ['192.0.2.2/'],
+        blockedDomains: ['192.0.2.2', '*.example.org'],
+        enableDlp: true,
+        port: defaultPort,
+      });
+      expect(result).toContain(
+        'http_access allow allow_ip_192_0_2_2 !blocked_domains !blocked_domains_regex !dlp_blocked'
+      );
+    });
+
+    it.each([
+      { urlPatterns: [] },
+      { urlPatterns: ['^https://192\\.0\\.2\\.2/allowed', '^https://192\\.0\\.2\\.2/other'] },
+    ])(
+      'isolates HTTP from bumped HTTPS and applies URL policies: $urlPatterns',
+      ({ urlPatterns }) => {
+        const result = generateSquidConfig({
+          domains: ['192.0.2.1', 'https://192.0.2.2', 'http://192.0.2.2', 'http://192.0.2.3', 'https://192.0.2.4'],
+          blockedDomains: ['192.0.2.2', '*.example.org'],
+          enableDlp: true,
+          port: defaultPort,
+          sslBump: true,
+          caFiles: { certPath: '/cert.pem', keyPath: '/key.pem' },
+          sslDbPath: '/ssl_db',
+          urlPatterns,
+        });
+        const guards = ' !blocked_domains !blocked_domains_regex !dlp_blocked';
+        const ipRules = result.split('\n').filter(line => line.startsWith('http_access allow ') && line.includes('allow_ip_'));
+        expect(result).toContain('acl ip_bumped_https proto HTTPS');
+        expect(result).toContain('acl ssl_bump_allowed_ip dst -n 192.0.2.1');
+        expect(result).toContain('acl ssl_bump_allowed_ip dst -n 192.0.2.2');
+        expect(result).not.toContain('acl ssl_bump_allowed_ip dst -n 192.0.2.3');
+        expect(result).toContain('acl ssl_bump_allowed_ip dst -n 192.0.2.4');
+        expect(result).toContain('ssl_bump bump ssl_bump_allowed_ip');
+        expect(ipRules).toContain(`http_access allow !CONNECT !ip_bumped_https allow_ip_192_0_2_2${guards}`);
+        expect(ipRules).toContain(`http_access allow CONNECT allow_ip_192_0_2_2${guards}`);
+        expect(ipRules).toContain(`http_access allow !CONNECT !ip_bumped_https allow_ip_192_0_2_3${guards}`);
+        expect(ipRules.some(line => line.includes(' ip_bumped_https allow_ip_192_0_2_3'))).toBe(false);
+        expect(ipRules).toContain(`http_access allow CONNECT allow_ip_192_0_2_4${guards}`);
+        expect(ipRules.some(line => line.includes('!ip_bumped_https allow_ip_192_0_2_4'))).toBe(false);
+        for (const ip of ['192_0_2_1', '192_0_2_2', '192_0_2_4']) {
+          if (urlPatterns.length) {
+            expect(ipRules).toContain(`http_access allow !CONNECT ip_bumped_https allow_ip_${ip} allowed_url_0${guards}`);
+            expect(ipRules).toContain(`http_access allow !CONNECT ip_bumped_https allow_ip_${ip} allowed_url_1${guards}`);
+            expect(ipRules).not.toContain(`http_access allow !CONNECT ip_bumped_https allow_ip_${ip}${guards}`);
+          } else {
+            expect(ipRules).toContain(`http_access allow !CONNECT ip_bumped_https allow_ip_${ip}${guards}`);
+          }
+        }
+        expect(result.indexOf('http_access allow !CONNECT ip_bumped_https allow_ip_192_0_2_2'))
+          .toBeLessThan(result.indexOf('http_access deny dst_ipv4'));
+      }
+    );
+
+    it('shares the literal ACL across prefixes without skipping blocklist or DLP checks', () => {
+      const result = generateSquidConfig({
+        domains: ['https://192.0.2.2', 'http://192.0.2.2'],
+        blockedDomains: ['192.0.2.2', '*.example.org'],
+        enableDlp: true,
+        port: defaultPort,
+      });
+      expect(result.split('\n').filter(line => line.includes('allow_ip_'))).toEqual([
+        'acl allow_ip_192_0_2_2 dst -n 192.0.2.2',
+        'http_access allow CONNECT allow_ip_192_0_2_2 !blocked_domains !blocked_domains_regex !dlp_blocked',
+        'http_access allow !CONNECT allow_ip_192_0_2_2 !blocked_domains !blocked_domains_regex !dlp_blocked',
+      ]);
+    });
+
+    it('limits IPv4 exceptions to the listed protocols before denying other raw IP requests', () => {
+      const result = generateSquidConfig({
+        domains: ['192.0.2.1', 'https://192.0.2.2', 'http://192.0.2.3', 'https://example.org'],
+        port: defaultPort,
+      });
+
+      expect(result.split('\n').filter(line =>
+        line.includes('allow_ip_') || line.startsWith('http_access deny dst_ip') ||
+        line === 'http_access deny CONNECT !SSL_ports' || line === 'http_access allow CONNECT allowed_https_only'
+      )).toEqual([
+        'http_access deny CONNECT !SSL_ports',
+        'acl allow_ip_192_0_2_1 dst -n 192.0.2.1',
+        'http_access allow allow_ip_192_0_2_1',
+        'acl allow_ip_192_0_2_2 dst -n 192.0.2.2',
+        'http_access allow CONNECT allow_ip_192_0_2_2',
+        'acl allow_ip_192_0_2_3 dst -n 192.0.2.3',
+        'http_access allow !CONNECT allow_ip_192_0_2_3',
+        'http_access deny dst_ipv4',
+        'http_access deny dst_ipv6',
+        'http_access allow CONNECT allowed_https_only',
+      ]);
+    });
+
     it('should add dst-based allow rules for raw IPs in allowed domains before raw-IP deny', () => {
       const config: SquidConfig = {
         domains: ['github.com', '172.30.0.1', 'api.openai.com'],

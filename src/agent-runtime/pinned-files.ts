@@ -2,7 +2,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { openArtifactDirectory, resolveArtifactOwner } from '../resolved-config-artifact';
-import { isPathWithin, resolveAgentRuntimeDir } from './outcome-protection';
+import { isPathWithin } from '../path-containment';
+import { resolveAgentRuntimeDir } from './outcome-protection';
 
 const AGENT_RUNTIME_START_FILE = 'host-started-at-ms';
 const AGENT_RUNTIME_INVOCATION_ENV = 'AWF_AGENT_RUNTIME_INVOCATION_ID';
