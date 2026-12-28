@@ -384,69 +384,20 @@ describe('dynamic executor handler routing', () => {
   });
 
   it('settles and revokes even when the pipeline throws after admission', async () => {
-    const settlements: unknown[] = [];
-    const handler = createExecutorHandler({
-      config: {
-        workDir: '/srv/awf/work',
-        primaryBackend: 'docker',
-        executorBackend: 'docker',
-        timeoutSeconds: 5,
-        maxInvocations: 8,
-        maxOutputBytes: 8192,
-        dynamicEnabled: true,
-      },
-      seedMap: new Map(),
-      runId: 'a'.repeat(32),
-      audit: { failure: () => undefined, invocation: () => undefined, lifecycle: () => undefined },
-      // An unexpected internal error after admission must not strand a live
-      // delegated identity.
-      ledger: {
-        registerRepository: () => undefined,
-        tryDebit: () => {
-          throw new Error('ledger exploded');
-        },
-        remainingBits: () => 0,
-      },
-      clock: { nowMs: () => 0, sleep: async () => undefined },
-      responseJitterSource: () => 0,
-      validateRequest: (request: Record<string, unknown>) => ({
-        valid: true,
-        request: { privateRepo: request.privateRepo, schema: request.schema, prompt: 'go' },
-      }),
-      payloadKey: 'prompt',
-      executorKind: 'agent',
-      uniformTiming: true,
-      workspace: {
-        createInvocationWorkspace: () => ({ outPath: '/srv/awf/work/out' }),
-        readQueryOutput: () => 'true',
-        destroyInvocationWorkspace: () => undefined,
-      },
-      runner: {
-        runInvocation: async () => ({ exitCode: 0, timedOut: false }),
-      },
-      admission: {
-        async admit(params: Record<string, unknown>) {
-          return {
-            admitted: true,
-            repo: params.selector,
-            executorBearer: 'dlgbearer_1',
-            readMode: 'live',
-            sensitivity: 'confidential',
-          };
-        },
-        async settle(params: Record<string, unknown>) {
-          settlements.push(params);
-          return { settled: true, revoked: true };
+    const tryDebit = jest.fn(() => {
+      throw new Error('ledger exploded');
+    });
+    const { handler, settlements } = buildHandler({
+      handlerOverrides: {
+        ledger: {
+          registerRepository: () => undefined,
+          tryDebit,
+          remainingBits: () => 0,
         },
       },
     });
-    const result = await new Promise<string>((resolve) => {
-      void (handler as { handle: (request: unknown, respond: (json: string) => void) => Promise<void> })
-        .handle(
-          { privateRepo: 'octo-org/service', schema: { type: 'boolean' }, prompt: 'go' },
-          resolve,
-        );
-    });
+    const result = await invoke(handler as never);
+    expect(tryDebit).toHaveBeenCalledTimes(1);
     expect(JSON.parse(result)).toEqual({ status: 'error' });
     expect(settlements).toEqual([expect.objectContaining({ outcome: 'broker-error' })]);
   });
