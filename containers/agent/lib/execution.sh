@@ -252,7 +252,6 @@ prepare_chroot_filesystem() {
   copy_browser_libs
   copy_agent_helper_scripts
   copy_dind_runner_binary
-  ensure_usr_local_bin_shims
   copy_awf_ca_cert
 }
 
@@ -284,6 +283,8 @@ run_chroot_command() {
 
   copy_system_ca_bundle
   setup_chroot_etc
+  # Resolve home-relative tools after identity setup, while mounts are still allowed.
+  ensure_usr_local_bin_shims
 
   # Write the command to a temporary script file in the chroot
   # This avoids complex quoting issues with nested shells.

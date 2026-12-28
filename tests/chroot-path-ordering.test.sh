@@ -16,13 +16,10 @@ pass() { echo "✓ $1"; PASS=$((PASS + 1)); }
 fail() { echo "❌ FAIL: $1"; FAIL=$((FAIL + 1)); }
 
 # ---------------------------------------------------------------------------
-# Extract the heredoc PATH-building logic from chroot-env.sh and run it in a
+# Run the shared fallback PATH logic from chroot-env.sh in a
 # temporary sub-shell with a synthetic hostedtoolcache and GITHUB_PATH file.
 # ---------------------------------------------------------------------------
 
-# Locate the lines of the heredoc content (between the AWFEOF markers in the
-# else branch).  We pull only the lines between "Constructing default PATH"
-# comment and the closing AWFEOF.
 CHROOT_ENV="$(dirname "$0")/../containers/agent/lib/chroot-env.sh"
 
 if [ ! -f "${CHROOT_ENV}" ]; then
@@ -51,7 +48,7 @@ printf '#!/bin/sh\necho "node 20.19.0"\n' > "${RUNNER_TOOLCACHE}/node/20.19.0/x6
 chmod +x "${RUNNER_TOOLCACHE}/node/20.19.0/x64/bin/node"
 
 # ---------------------------------------------------------------------------
-# Helper: run the extracted PATH logic in a clean environment, then evaluate
+# Helper: run the fallback PATH logic in a clean environment, then evaluate
 # the resulting PATH with a provided test expression.
 # ---------------------------------------------------------------------------
 run_path_test() {
@@ -59,23 +56,12 @@ run_path_test() {
   local base_path="$2"           # starting PATH value
   local check_expr="$3"          # bash expression to evaluate after PATH is set
 
-  # Build the inline script from the relevant heredoc section of chroot-env.sh.
-  # We replace the toolcache roots with fake test fixtures so the test is
-  # self-contained and doesn't depend on the host runner layout.
-  local script
-  script="$(
-    sed -n '/^# Prepend entries from \$GITHUB_PATH/,/^AWFEOF$/{ /^AWFEOF$/d; p; }' \
-      "${CHROOT_ENV}" |
-    sed \
-      -e "s|/opt/hostedtoolcache|${TOOLCACHE}|g" \
-      -e "s|\${HOME}/work/_tool|${RUNNER_TOOLCACHE}|g"
-  )"
-
-  # Run the script in a sub-shell with a clean environment
   (
-    export PATH="${base_path}"
-    [ -n "${github_path_file}" ] && export GITHUB_PATH="${github_path_file}"
-    eval "${script}"
+    # shellcheck disable=SC1090
+    source <(sed "s|/opt/hostedtoolcache|${TOOLCACHE}|g" "${CHROOT_ENV}")
+    local search_path="${base_path}"
+    GITHUB_PATH="${github_path_file}" add_chroot_fallback_paths "" "${TMPDIR_TEST}/home/runner"
+    export PATH="${search_path}"
     eval "${check_expr}"
   )
 }
