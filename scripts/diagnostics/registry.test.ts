@@ -147,6 +147,9 @@ describe('diagnosis registry', () => {
     const doctor = fs.readFileSync(
       path.join(REPO_ROOT, '.github/workflows/self-hosted-runner-doctor.md'), 'utf8'
     );
+    for (const note of [catalog.match(/^\| A19 \|.*$/m)?.[0], doctor.match(/^A19 \/.*$/m)?.[0]]) {
+      expect(note).toContain('`src/services/host-path-prefix.ts`, `translateBindMountHostPath()`');
+    }
     const b3 = catalog.split('\n').find((line) => line.startsWith('| B3 |'));
     expect(b3?.match(/(?<!\\)\|/g)).toHaveLength(7);
     for (const note of [catalog.match(/^\| B9 \|.*$/m)?.[0], doctor.match(/^B9 \/.*$/m)?.[0]]) {
