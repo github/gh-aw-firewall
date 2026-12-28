@@ -234,7 +234,7 @@ configure_chroot_path() {
   fi
 
   local effective_path="${npm_prefix}/bin:${search_path}"
-  if [ -n "${root}" ]; then
+  if [ -n "${root}" ] || [ "${3:-}" = "lookup" ]; then
     printf '%s' "${effective_path}"
     return
   fi

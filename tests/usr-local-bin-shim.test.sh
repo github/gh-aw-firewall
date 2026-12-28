@@ -11,6 +11,14 @@
 
 set -e
 
+if [ "$(id -u)" -ne 0 ]; then
+  if command -v sudo >/dev/null && sudo -n true 2>/dev/null; then
+    exec sudo -n bash "$0" "$@"
+  fi
+  echo "SKIP: chroot shim tests require root or passwordless sudo"
+  exit 0
+fi
+
 ENTRYPOINT="$(dirname "$0")/../containers/agent/entrypoint.sh"
 
 if [ ! -f "${ENTRYPOINT}" ]; then
@@ -28,12 +36,24 @@ fail() { echo "❌ FAIL: $1"; FAIL=$((FAIL + 1)); }
 # writable fixture root (same technique as tests/entrypoint-phase-functions.test.sh).
 TMPDIR_TEST="$(mktemp -d)"
 trap 'rm -rf "${TMPDIR_TEST}"' EXIT
+chmod 755 "${TMPDIR_TEST}"
 
 HOST_ROOT="${TMPDIR_TEST}/host-root"
 FIXTURE_ENTRYPOINT="${TMPDIR_TEST}/entrypoint-fixture.sh"
+mkdir -p "${HOST_ROOT}/bin" "${HOST_ROOT}/usr/sbin" "${HOST_ROOT}/dev"
+touch "${HOST_ROOT}/dev/null"
+chmod 666 "${HOST_ROOT}/dev/null"
+cp /bin/bash "${HOST_ROOT}/bin/bash"
+cp /usr/sbin/capsh "${HOST_ROOT}/usr/sbin/capsh"
+while read -r lib; do
+  [ -f "${lib}" ] || continue
+  mkdir -p "${HOST_ROOT}$(dirname "${lib}")"
+  cp -L "${lib}" "${HOST_ROOT}${lib}"
+done < <(ldd /bin/bash /usr/sbin/capsh | awk '/=> \// {print $3} /^[[:space:]]*\// {print $1}')
 {
   printf 'set -e\n'
   cat "$(dirname "${ENTRYPOINT}")"/lib/*.sh
+  printf '\nCAPSH_IDENTITY_ARGS=()\nCAPS_TO_DROP=cap_sys_chroot,cap_sys_admin\nexport GITHUB_PATH\n'
 } > "${FIXTURE_ENTRYPOINT}"
 sed -i "s#/host\\([^a-z]\\)#${HOST_ROOT}\\1#g" "${FIXTURE_ENTRYPOINT}"
 
@@ -41,6 +61,7 @@ sed -i "s#/host\\([^a-z]\\)#${HOST_ROOT}\\1#g" "${FIXTURE_ENTRYPOINT}"
 # GITHUB_PATH, exactly like a warm Copilot CLI cache hit.
 CACHE_BIN="/opt/hostedtoolcache/copilot/1.2.3/x64/bin"
 mkdir -p "${HOST_ROOT}${CACHE_BIN}" "${HOST_ROOT}/usr/local/bin" "${HOST_ROOT}/tmp"
+chmod 1777 "${HOST_ROOT}/tmp"
 printf '#!/bin/sh\necho copilot\n' > "${HOST_ROOT}${CACHE_BIN}/copilot"
 chmod +x "${HOST_ROOT}${CACHE_BIN}/copilot"
 
@@ -137,6 +158,7 @@ if GITHUB_PATH="${GITHUB_PATH_FILE}" check_command_lookup /opt/copilot-cache/bin
 else
   fail "shim or command ignored explicit host PATH"
 fi
+rm -f "${HOST_ROOT}/usr/local/bin/copilot"
 if resolved="$(GITHUB_PATH_FILE="" run_case resolve_chroot_binary_path copilot)" &&
    [ "${resolved}" = "${CACHE_BIN}/copilot" ]; then
   pass "shim discovers fallback toolcache binaries without a GitHub file"
@@ -151,6 +173,132 @@ else
   fail "default npm prefix did not use the chroot home"
 fi
 rm -f "${HOST_ROOT}/home/chroot-user/.npm-global/bin/copilot"
+
+check_guest_lookup() (
+  # shellcheck disable=SC1090
+  . "${FIXTURE_ENTRYPOINT}"
+  # shellcheck disable=SC2317
+  configure_chromium_config() { :; }
+  SCRIPT_FILE=/command.sh
+  CHROOT_WORKDIR="$1"
+  export NPM_CONFIG_PREFIX="$2"
+  AWF_HOST_PATH="$3"
+  local expected="$4" selected
+  CAPSH_IDENTITY_ARGS=(--gid=65534 --uid=65534)
+  AWF_ENSURE_USR_LOCAL_BIN=copilot
+  rm -f "${HOST_ROOT}/usr/local/bin/copilot"
+  # shellcheck disable=SC2016
+  build_path_script /bin/bash -c '
+    selected="$(command -v copilot)" || exit 1
+    case "$selected" in
+      /*) printf "%s\n" "$selected" ;;
+      ./*) printf "%s/%s\n" "${PWD%/}" "${selected#./}" ;;
+      *) printf "%s/%s\n" "${PWD%/}" "$selected" ;;
+    esac
+  ' >/dev/null
+  selected="$(chroot "${HOST_ROOT}" /bin/bash -p -c '
+    cd "$1" 2>/dev/null || cd /
+    exec capsh --drop=cap_sys_chroot,cap_sys_admin --gid=65534 --uid=65534 -- -c /command.sh
+  ' _ "${CHROOT_WORKDIR}")"
+  ensure_usr_local_bin_shims >/dev/null
+  [ "${selected}" = "${expected}" ] &&
+    [ "$(readlink "${HOST_ROOT}/usr/local/bin/copilot")" = "${expected}" ]
+)
+
+mkdir -p "${HOST_ROOT}/opt/npm/lib" "${HOST_ROOT}/workspace/.npm-global/bin" \
+  "${HOST_ROOT}/restricted/bin"
+cp "${HOST_ROOT}/opt/npm/bin/copilot" "${HOST_ROOT}/opt/npm/lib/copilot"
+rm "${HOST_ROOT}/opt/npm/bin/copilot"
+ln -s /opt/npm/lib/copilot "${HOST_ROOT}/opt/npm/bin/copilot"
+if GITHUB_PATH="" check_guest_lookup / /opt/npm /opt/copilot-cache/bin /opt/npm/bin/copilot; then
+  pass "guest lookup follows absolute npm symlinks"
+else
+  fail "guest lookup missed an absolute npm symlink"
+fi
+
+cp "${HOST_ROOT}/opt/npm/lib/copilot" "${HOST_ROOT}/restricted/bin/copilot"
+chmod 700 "${HOST_ROOT}/restricted"
+if GITHUB_PATH="" check_guest_lookup / /restricted /opt/copilot-cache/bin /opt/copilot-cache/bin/copilot; then
+  pass "guest lookup uses the mapped user's permissions"
+else
+  fail "guest lookup selected a binary inaccessible to the mapped user"
+fi
+
+cp "${HOST_ROOT}/opt/npm/lib/copilot" "${HOST_ROOT}/workspace/.npm-global/bin/copilot"
+if GITHUB_PATH="" check_guest_lookup /workspace .npm-global /opt/copilot-cache/bin /workspace/.npm-global/bin/copilot; then
+  pass "guest lookup resolves a relative npm prefix from the working directory"
+else
+  fail "guest lookup missed a relative npm prefix"
+fi
+
+cp "${HOST_ROOT}/opt/npm/lib/copilot" "${HOST_ROOT}/workspace/copilot"
+if GITHUB_PATH="" check_guest_lookup /workspace /missing :/opt/copilot-cache/bin /workspace/copilot; then
+  pass "guest lookup resolves an empty PATH entry from the working directory"
+else
+  fail "guest lookup missed an empty PATH entry"
+fi
+if GITHUB_PATH="" check_guest_lookup /workspace /missing .npm-global/bin:/opt/copilot-cache/bin /workspace/.npm-global/bin/copilot; then
+  pass "guest lookup resolves a relative host PATH entry"
+else
+  fail "guest lookup missed a relative host PATH entry"
+fi
+if GITHUB_PATH="" check_guest_lookup /workspace /missing /missing: /workspace/copilot; then
+  pass "guest lookup preserves a trailing empty PATH entry"
+else
+  fail "guest lookup missed a trailing empty PATH entry"
+fi
+cp "${HOST_ROOT}/opt/npm/lib/copilot" "${HOST_ROOT}/copilot"
+if GITHUB_PATH="" check_guest_lookup /not-found /missing :/opt/copilot-cache/bin /copilot; then
+  pass "guest lookup uses the root fallback when the working directory is missing"
+else
+  fail "guest lookup missed the root working-directory fallback"
+fi
+
+rm -f "${HOST_ROOT}/usr/local/bin/copilot"
+ln -s /opt/npm/lib/copilot "${HOST_ROOT}/usr/local/bin/copilot"
+(
+  . "${FIXTURE_ENTRYPOINT}"
+  AWF_ENSURE_USR_LOCAL_BIN=copilot
+  ensure_usr_local_bin_shims >/dev/null
+)
+if [ "$(readlink "${HOST_ROOT}/usr/local/bin/copilot")" = /opt/npm/lib/copilot ]; then
+  pass "valid absolute guest symlinks are preserved"
+else
+  fail "valid absolute guest symlink was replaced"
+fi
+rm "${HOST_ROOT}/usr/local/bin/copilot"
+ln -s /missing/pruned "${HOST_ROOT}/usr/local/bin/copilot"
+(
+  . "${FIXTURE_ENTRYPOINT}"
+  AWF_HOST_PATH=/opt/copilot-cache/bin
+  NPM_CONFIG_PREFIX=/missing
+  export NPM_CONFIG_PREFIX
+  AWF_ENSURE_USR_LOCAL_BIN=copilot
+  ensure_usr_local_bin_shims >/dev/null
+)
+if [ "$(readlink "${HOST_ROOT}/usr/local/bin/copilot")" = /opt/copilot-cache/bin/copilot ]; then
+  pass "dangling guest symlinks are replaced"
+else
+  fail "dangling guest symlink was not replaced"
+fi
+if [ ! -e "${HOST_ROOT}/missing/bin" ]; then
+  pass "guest lookup does not create npm directories"
+else
+  fail "guest lookup created an npm directory"
+fi
+(
+  . "${FIXTURE_ENTRYPOINT}"
+  # shellcheck disable=SC2317
+  chroot_path_exists() { return 1; }
+  AWF_ENSURE_USR_LOCAL_BIN=copilot
+  ensure_usr_local_bin_shims >/dev/null
+)
+if [ "$(readlink "${HOST_ROOT}/usr/local/bin/copilot")" = /opt/copilot-cache/bin/copilot ]; then
+  pass "failed guest existence checks leave existing entries untouched"
+else
+  fail "failed guest existence check changed an existing entry"
+fi
+rm -f "${HOST_ROOT}/copilot" "${HOST_ROOT}/workspace/copilot"
 
 # 4. An existing /usr/local/bin entry is left untouched
 rm -f "${HOST_ROOT}/usr/local/bin/copilot"
@@ -277,6 +425,7 @@ printf 'fixture env\n' > "${HOST_ROOT}/usr/bin/env"
 ln -s /usr/bin/env "${BIN}/runner-env"
 ln -s "${CACHE_BIN}/copilot" "${BIN}/cache-link"
 ln -s plain-tool "${BIN}/relative-tool"
+ln -s /missing/pruned "${BIN}/copilot"
 (
   # shellcheck disable=SC1090
   . "${FIXTURE_ENTRYPOINT}"

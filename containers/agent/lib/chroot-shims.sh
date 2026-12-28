@@ -3,21 +3,50 @@
 
 resolve_chroot_binary_path() {
   # Prints the chroot path on success; returns 1 when the binary is not found.
-  local name="$1" search_path dir
-  local -a dirs
-  search_path="$(configure_chroot_path /host "${CHROOT_HOME_OVERRIDE:-$HOME}")" || return 1
-  IFS=: read -r -a dirs <<< "${search_path}"
-  for dir in "${dirs[@]}"; do
-    case "${dir}" in
-      /*) ;;
-      *) continue ;;
-    esac
-    if [ -f "/host${dir}/${name}" ] && [ -x "/host${dir}/${name}" ]; then
-      printf '%s\n' "${dir}/${name}"
-      return 0
-    fi
+  local name="$1" lookup_script quoted_lookup quoted_workdir quoted_identity input
+  lookup_script="$(declare -f add_chroot_fallback_paths configure_chroot_path)"
+  if [ -n "${CHROOT_HOME_OVERRIDE:-}" ]; then
+    printf -v input 'HOME=%q\n' "${CHROOT_HOME_OVERRIDE}"
+    lookup_script+=$'\n'"${input}"
+  fi
+  for input in AWF_HOST_PATH AWF_CARGO_HOME AWF_JAVA_HOME AWF_DOTNET_ROOT AWF_GOROOT AWF_BUN_INSTALL; do
+    printf -v quoted_lookup '%s=%q\n' "${input}" "${!input:-}"
+    lookup_script+=$'\n'"${quoted_lookup}"
   done
-  return 1
+  printf -v quoted_lookup 'name=%q\n' "${name}"
+  lookup_script+=$'\n'"${quoted_lookup}"$'\n'
+  # shellcheck disable=SC2016
+  lookup_script+='
+search_path="$(configure_chroot_path "" "$HOME" lookup)"
+while :; do
+  dir="${search_path%%:*}"
+  case "$dir" in
+    /*) candidate="${dir%/}/$name" ;;
+    "") candidate="${PWD%/}/$name" ;;
+    *) candidate="${PWD%/}/$dir/$name" ;;
+  esac
+  if [ -f "$candidate" ] && [ -x "$candidate" ]; then
+    printf "%s\n" "$candidate"
+    exit 0
+  fi
+  case "$search_path" in *:*) search_path="${search_path#*:}" ;; *) break ;; esac
+done
+exit 1'
+  printf -v quoted_lookup '%q' "${lookup_script}"
+  printf -v quoted_workdir '%q' "${CHROOT_WORKDIR:-/}"
+  quoted_identity=""
+  if [ "${#CAPSH_IDENTITY_ARGS[@]}" -gt 0 ]; then
+    printf -v quoted_identity '%q ' "${CAPSH_IDENTITY_ARGS[@]}"
+  fi
+  chroot /host /bin/bash -p -c "
+    cd ${quoted_workdir} 2>/dev/null || cd / 2>/dev/null || true
+    PATH=/usr/sbin:/usr/bin:/sbin:/bin exec capsh --drop=${CAPS_TO_DROP} ${quoted_identity} -- -c ${quoted_lookup}
+  "
+}
+
+chroot_path_exists() {
+  # shellcheck disable=SC2016
+  chroot /host /bin/bash -p -c 'if [ -e "$1" ]; then printf present; else printf missing; fi' _ "$1"
 }
 
 prepare_usr_local_bin_overlay() {
@@ -134,7 +163,7 @@ ensure_usr_local_bin_shims() {
 
   [ -z "${AWF_ENSURE_USR_LOCAL_BIN:-}" ] && return 0
 
-  local name="" resolved="" created=0
+  local name="" resolved="" existing="" created=0
   local names=()
   IFS=',' read -r -a names <<< "${AWF_ENSURE_USR_LOCAL_BIN}"
   for name in "${names[@]}"; do
@@ -143,7 +172,11 @@ ensure_usr_local_bin_shims() {
       echo "[entrypoint][WARN] Ignoring invalid AWF_ENSURE_USR_LOCAL_BIN entry: ${name}"
       continue
     fi
-    if [ -e "/host/usr/local/bin/${name}" ] || [ -L "/host/usr/local/bin/${name}" ]; then
+    if ! existing="$(chroot_path_exists "/usr/local/bin/${name}")"; then
+      echo "[entrypoint][WARN] Could not inspect /usr/local/bin/${name} inside the chroot"
+      continue
+    fi
+    if [ "${existing}" != "missing" ]; then
       continue
     fi
     resolved="$(resolve_chroot_binary_path "${name}" || true)"
