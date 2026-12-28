@@ -114,6 +114,13 @@ describe('Auth Doctor body prefetch', () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it('rejects a mismatched review repository before fetching in Actions', async () => {
+    Object.assign(process.env, runnerEnv);
+    const request = jest.spyOn(global, 'fetch');
+    await expect(prefetchAuthBodies({ ...review, repository: 'other/repo' })).rejects.toThrow('DIFC proxy');
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it('creates private evidence exclusively without following an existing symlink', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auth-bodies-test-'));
     try {
