@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { resolveAgentHome } from '../agent-home';
+import { isPathWithin } from '../path-containment';
 import { HOME_TOOL_PATHS } from '../config/mount-policy';
 import { runtimeUsesComposeAgent } from '../container-runtime';
 import { resolveSensitivePaths, type SensitivePathRuntime } from '../sensitive-paths';
@@ -18,11 +19,6 @@ export interface AgentRuntimeOutcomeConfig {
   volumeMounts?: string[];
   homeDir?: string;
   chrootHomeDir?: string;
-}
-
-export function isPathWithin(parent: string, child: string): boolean {
-  const relative = path.relative(parent, child);
-  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
 function pathsOverlap(left: string, right: string): boolean {
