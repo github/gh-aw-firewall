@@ -17,6 +17,9 @@ steps:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     run: npx tsx scripts/diagnostics/intake.ts /tmp/gh-aw/cache-memory/diagnosis /tmp/gh-aw/agent
+  - name: Prepare runtime batch evidence from checkout only
+    if: env.DIAGNOSIS_RUNTIME_REVIEW == 'true'
+    run: ./node_modules/.bin/tsx scripts/diagnostics/runtime-review.ts /tmp/gh-aw/agent
   - name: Summarize network merges from checkout only
     if: env.DIAGNOSIS_NETWORK_REVIEW == 'true'
     run: ./node_modules/.bin/tsx scripts/diagnostics/network-review.ts /tmp/gh-aw/agent

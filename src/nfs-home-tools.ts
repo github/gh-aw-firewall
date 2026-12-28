@@ -1,14 +1,15 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { HOME_TOOL_PATHS } from './config/mount-policy';
-import { createNfsHomeCopier, descriptorPath, isVanishedSource, isWithin, openDirectoryAt, openSourceDirectory } from './nfs-home-copy';
+import { createNfsHomeCopier, descriptorPath, isVanishedSource, openDirectoryAt, openSourceDirectory } from './nfs-home-copy';
+import { isPathWithin } from './path-containment';
 import { resolveRunnerToolCachePath } from './runner-tool-cache';
 import { WrapperConfig } from './types';
 
 export function nfsHomeRelativePath(home: string, candidate: string): string | undefined {
   const canonicalHome = fs.realpathSync(home);
   const canonicalCandidate = fs.realpathSync(candidate);
-  return isWithin(canonicalHome, canonicalCandidate)
+  return isPathWithin(canonicalHome, canonicalCandidate)
     ? path.relative(canonicalHome, canonicalCandidate)
     : undefined;
 }
@@ -29,7 +30,7 @@ export function stageNfsHomeTools(
     .map((toolPath) => path.normalize(toolPath)))]
     .sort((left, right) => left.split(path.sep).length - right.split(path.sep).length)
     .filter((toolPath, index, all) =>
-      !all.slice(0, index).some((parent) => isWithin(parent, toolPath)));
+      !all.slice(0, index).some((parent) => isPathWithin(parent, toolPath)));
 
   for (const toolPath of uniqueToolPaths) {
     let sourceFd: number;

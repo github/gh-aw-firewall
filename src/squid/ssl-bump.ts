@@ -29,11 +29,13 @@ export function generateSslBumpSection(
   brokerTlsSection = '',
   otlpEndpoints: SquidConfig['otlpEndpoints'] = [],
   httpsOnlyAcls: HttpsOnlyAcl[] = [],
+  allowedIps: string[] = [],
 ): string {
   const bumpAcls = [
     ...(hasPlainDomains ? ['allowed_domains'] : []),
     ...(hasPatterns ? ['allowed_domains_regex'] : []),
     ...httpsOnlyAcls,
+    ...(allowedIps.length ? ['ssl_bump_allowed_ip'] : []),
   ].map(acl => `ssl_bump bump ${acl}`).join('\n');
 
   // Generate URL pattern ACLs if provided
@@ -90,7 +92,7 @@ sslcrtd_children 5
 # Step 3 (SslBump3): Bump or splice based on policy
 acl step1 at_step SslBump1
 acl step2 at_step SslBump2
-acl step3 at_step SslBump3
+acl step3 at_step SslBump3${allowedIps.length ? '\n' + allowedIps.map(ip => `acl ssl_bump_allowed_ip dst -n ${assertSafeForSquidConfig(ip)}`).join('\n') : ''}
 
 # Peek at ClientHello to see SNI (Server Name Indication)
 ${brokerTlsSection}ssl_bump peek step1

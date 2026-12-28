@@ -5,6 +5,12 @@ import { prefetchAuthBodies, writeAuthBodies } from './auth-bodies';
 
 const repository = 'github/gh-aw-firewall';
 const proxy = 'https://localhost:18443/api/v3';
+const runnerEnv = {
+  GITHUB_ACTIONS: 'true',
+  GITHUB_REPOSITORY: repository,
+  GITHUB_API_URL: 'https://api.github.com',
+  NODE_EXTRA_CA_CERTS: '/tmp/gh-aw/proxy-logs/proxy-tls/ca.crt',
+};
 const candidates = Array.from({ length: 11 }, (_, i) => ({
   number: i + 1, updated_at: '2026-12-24T00:00:00Z', merge_commit_sha: 'a'.repeat(40),
   html_url: `https://github.com/${repository}/pull/${i + 1}`, title: 'test',
@@ -84,10 +90,34 @@ describe('Auth Doctor body prefetch', () => {
     expect(request).toHaveBeenCalledTimes(4);
   });
 
-  it('refuses a direct GitHub API endpoint before making requests', async () => {
-    process.env.GITHUB_API_URL = 'https://api.github.com';
+  it('keeps requests on the DIFC proxy when Actions restores its reserved API URL', async () => {
+    Object.assign(process.env, runnerEnv);
+    const request = jest.spyOn(global, 'fetch').mockResolvedValue(Response.json({ ...candidates[0], body: 'ok' }));
+    const result = await prefetchAuthBodies({
+      ...review, reviewQueue: { firstTime: candidates.slice(0, 1), deferred: [] },
+    });
+    expect(result.rows[0].status).toBe('ready');
+    expect(request.mock.calls.map(([url]) => url)).toEqual([`${proxy}/repos/${repository}/pulls/1`]);
+    expect(request.mock.calls[0][1]?.redirect).toBe('error');
+  });
+
+  it.each([
+    ['NODE_EXTRA_CA_CERTS', ''],
+    ['GITHUB_ACTIONS', 'false'],
+    ['GITHUB_REPOSITORY', 'other/repo'],
+    ['GITHUB_API_URL', 'https://example.com'],
+    ['GH_TOKEN', ''],
+  ])('rejects the Actions environment before fetching with invalid %s', async (key, value) => {
+    Object.assign(process.env, runnerEnv, { [key]: value });
     const request = jest.spyOn(global, 'fetch');
     await expect(prefetchAuthBodies(review)).rejects.toThrow('DIFC proxy');
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('rejects a mismatched review repository before fetching in Actions', async () => {
+    Object.assign(process.env, runnerEnv);
+    const request = jest.spyOn(global, 'fetch');
+    await expect(prefetchAuthBodies({ ...review, repository: 'other/repo' })).rejects.toThrow('DIFC proxy');
     expect(request).not.toHaveBeenCalled();
   });
 
