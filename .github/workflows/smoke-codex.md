@@ -213,18 +213,18 @@ image builds. The browser check remains a required gate for the Codex job.
 
 ## Output
 
-**If triggered by a pull request**, call `add_comment` to post a brief comment (max 5-10 lines) on the current pull request (this is validated by the post-step check) containing:
+The trigger for this run is `${{ github.event_name }}`. Use only this event to choose the report target. Do not run `gh pr view` or infer a PR from the checkout or the merged PRs reviewed above.
+
+**If triggered by a pull request**, call `add_comment` with `item_number: ${{ github.event.pull_request.number }}` to post a brief comment (max 5-10 lines) containing:
 - PR titles only (no descriptions)
 - ✅ or ❌ for each test result
 - Overall status: PASS or FAIL
 
-If step 7 produced a valid discussion number (>0), use the `add_comment` tool to add a **mystical oracle-themed comment** to that discussion - be creative and use mystical language like "🔮 The ancient spirits stir..."
-
 For safe-output comment calls, use the `safeoutputs` CLI from a login shell (`/bin/bash -lc`); non-login shells may not include it in `PATH`. Pass each `add_comment` payload as one positional JSON argument outside the `-lc` command string, for example: `/bin/bash -lc 'safeoutputs add_comment "$1"' -- '{"item_number": 123, "body": "Smoke Codex result: PASS"}'`. Keep PR titles and other untrusted comment text out of the `-lc` command string; JSON-escape it and encode apostrophes as `\u0027` before placing it in the single-quoted payload. Do not build comment payloads with `jq`, pipe JSON through stdin, or retry from a non-login shell.
 
 If all tests pass on a pull request trigger:
-- Use the `add_labels` safe-output tool to add the label `smoke-codex` to the pull request
+- Use the `add_labels` safe-output tool with the same PR number to add the label `smoke-codex` to the pull request
 
-**If triggered by workflow_dispatch or schedule** (no PR context), call `noop` with a concise PASS/FAIL summary instead. Do NOT attempt to add pull request comments or labels when there is no pull request.
+**If triggered by workflow_dispatch or schedule** (no PR context), call `noop` with a concise PASS/FAIL summary instead. No PR number is expected; its absence is not a failure. Do NOT attempt to add pull request comments or labels when there is no pull request.
 
 If any required check fails, report overall FAIL and call `report_incomplete`; never label the run as passing or treat a failed browser check as an optional skip.
