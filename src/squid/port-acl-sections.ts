@@ -80,7 +80,12 @@ http_access deny CONNECT !SSL_ports`;
  * allow rules that fire *before* the blanket raw-IP deny. The `-n` flag keeps
  * these exceptions from resolving hostnames before domain filtering.
  */
-export function generateAllowedIpSection(domains: DomainsByProtocol, denyRules: string[] = []): string {
+export function generateAllowedIpSection(
+  domains: DomainsByProtocol,
+  denyRules: string[] = [],
+  fullSslBump = false,
+  urlPatterns: string[] = [],
+): string {
   const ips = allowedIpEntries(domains);
   if (ips.length === 0) return '';
 
@@ -91,13 +96,25 @@ export function generateAllowedIpSection(domains: DomainsByProtocol, denyRules: 
   ];
   const declared = new Set<string>();
   const guards = denyRules.map(rule => rule.replace(/^http_access deny /, ' !')).join('');
+  if (fullSslBump) lines.push('acl ip_bumped_https proto HTTPS');
   for (const { ip, protocol, aclName } of ips) {
     if (!declared.has(ip)) {
       lines.push(`acl ${aclName} dst -n ${ip}`);
       declared.add(ip);
     }
-    if (protocol === 'both') {
-      lines.push(`http_access allow ${aclName}`);
+    if (fullSslBump) {
+      if (protocol !== 'https') {
+        lines.push(`http_access allow !CONNECT !ip_bumped_https ${aclName}${guards}`);
+      }
+      if (protocol !== 'http') {
+        lines.push(`http_access allow CONNECT ${aclName}${guards}`);
+        const urls = urlPatterns.length ? urlPatterns.map((_, i) => ` allowed_url_${i}`) : [''];
+        for (const url of urls) {
+          lines.push(`http_access allow !CONNECT ip_bumped_https ${aclName}${url}${guards}`);
+        }
+      }
+    } else if (protocol === 'both') {
+      lines.push(`http_access allow ${aclName}${guards}`);
     } else {
       const method = protocol === 'https' ? 'CONNECT' : '!CONNECT';
       lines.push(`http_access allow ${method} ${aclName}${guards}`);

@@ -15,7 +15,7 @@ export interface DomainsByProtocol {
 
 export function allowedIpEntries(groups: DomainsByProtocol) {
   const entries = (domains: string[], protocol: keyof DomainsByProtocol) =>
-    domains.filter(ip => IPV4_REGEX.test(ip)).map(ip => ({
+    [...new Set(domains.filter(ip => IPV4_REGEX.test(ip)))].map(ip => ({
       ip,
       protocol,
       aclName: `allow_ip_${ip.replace(/\./g, '_')}`,
@@ -65,6 +65,7 @@ export function formatDomainForSquid(domain: string): string {
 function groupDomainsByProtocol(domains: PlainDomainEntry[]): DomainsByProtocol {
   const result: DomainsByProtocol = { http: [], https: [], both: [] };
   for (const entry of domains) {
+    if (IPV4_REGEX.test(entry.domain) && result[entry.protocol].includes(entry.domain)) continue;
     result[entry.protocol].push(entry.domain);
   }
   return result;
@@ -94,6 +95,7 @@ export function parseDomainConfig(domains: string[]): {
 
   // Remove redundant plain subdomains within same protocol
   const uniquePlainDomains = plainDomains.filter((entry, index, arr) => {
+    if (IPV4_REGEX.test(entry.domain)) return true;
     return !arr.some((other, otherIndex) => {
       if (index === otherIndex) return false;
       if (entry.domain === other.domain || !entry.domain.endsWith('.' + other.domain)) {
@@ -105,7 +107,7 @@ export function parseDomainConfig(domains: string[]): {
 
   // Remove plain domains already covered by wildcard patterns
   const filteredPlainDomains = uniquePlainDomains.filter(entry => {
-    return !isDomainMatchedByPattern(entry, patterns);
+    return IPV4_REGEX.test(entry.domain) || !isDomainMatchedByPattern(entry, patterns);
   });
 
   return {

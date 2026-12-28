@@ -150,7 +150,7 @@ function generateConfigSections(options: {
   const allowedIpSection = generateAllowedIpSection(options.domainsByProto, [
     ...(options.blockedAccessRules ?? []),
     ...(enableDlp ? ['http_access deny dlp_blocked'] : []),
-  ]);
+  ], Boolean(options.sslBump && options.caFiles && options.sslDbPath), options.urlPatterns);
   const topologyPeersSection = generateTopologyPeersSection(topologyPeers);
   const dnsSection = generateDnsSection(dnsServers);
 
