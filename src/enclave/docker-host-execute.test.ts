@@ -80,6 +80,32 @@ describeLinux('Docker host execution stage boundaries', () => {
   });
 
   describe('authority and workload', () => {
+    test('holds backend ownership through exactly one failed setup retention retry', async () => {
+      const { plan, agent } = getFixture();
+      const { context, backend } = execution({
+        entries: [agent], publicDebug: true,
+        resolveAgentAuthority: jest.fn().mockRejectedValue(new Error('admission failed')),
+      });
+      const attempts: unknown[] = [];
+      jest.mocked(preservePublicEnclaveArtifacts).mockImplementation(async ({ envelope }) => {
+        attempts.push({
+          stage: envelope.stage, failure: envelope.failure, active: context.active.size,
+          owned: context.backendOwners.get(context.ownerKey)?.has(context.backendIdentity),
+        });
+        throw new Error('retention failed');
+      });
+
+      await expect(backend.execute({ ...plan, entryId: 'agent', executorKind: 'agent' },
+        new AbortController().signal)).resolves.toEqual({ outcome: 'executor-failure', cleanupComplete: false });
+      expect(attempts).toEqual([
+        { stage: 'setup', failure: 'setup-failed', active: 1, owned: true },
+        { stage: 'retention', failure: 'retention-failed', active: 1, owned: true },
+      ]);
+      expect(context.cleanupIncomplete).toBe(true);
+      expect(context.active.size).toBe(0);
+      expect(context.backendOwners.has(context.ownerKey)).toBe(false);
+    });
+
     test('authority resolution failure allocates no invocation resources', async () => {
       const { plan, agent, docker } = getFixture();
       const resolveAgentAuthority = jest.fn().mockRejectedValue(new Error('admission failed'));
