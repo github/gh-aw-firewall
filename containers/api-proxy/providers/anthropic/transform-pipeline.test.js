@@ -83,6 +83,30 @@ describe('Anthropic transform pipeline', () => {
     expect(adapter._hostedWebPolicy).toEqual(POLICY);
   });
 
+  const colored = '\x1b[32mok\x1b[0m';
+  it.each([
+    ['auto-cache alone', { AWF_ANTHROPIC_AUTO_CACHE: '1' }, 'ok', true],
+    ['standalone stripping', { AWF_ANTHROPIC_STRIP_ANSI: '1' }, 'ok', false],
+    ['both disabled', {}, colored, false],
+  ])('handles colored tool results with %s', (name, env, expected, cached) => {
+    const transform = createAnthropicAdapter(env).getBodyTransform();
+    const input = Buffer.from(JSON.stringify({
+      model: 'claude-sonnet-4-20250514',
+      max_tokens: 128,
+      tools: [{ name: 'check', input_schema: { type: 'object' } }],
+      messages: [
+        { role: 'user', content: 'Run the check' },
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'call_1', name: 'check', input: {} }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: colored }] },
+      ],
+    }));
+    const output = JSON.parse((transform(input) ?? input).toString('utf8'));
+    const result = output.messages[2].content[0];
+    expect(result.content).toBe(expected);
+    expect(output.tools[0].cache_control?.type).toBe(cached ? 'ephemeral' : undefined);
+    expect(result.cache_control?.type).toBe(cached ? 'ephemeral' : undefined);
+  });
+
   it('enforces the disabled default with or without a base transform', () => {
     const pipeline = createAnthropicTransformPipeline({}, parseAnthropicOptimisationConfig({}));
     const baseTransform = () => null;
