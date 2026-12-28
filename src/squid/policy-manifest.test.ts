@@ -7,9 +7,32 @@
  */
 
 import { generatePolicyManifest } from './policy-manifest';
+import { generateSquidConfig } from '../squid-config';
 
 describe('generatePolicyManifest - regex pattern rules', () => {
   const port = 3128;
+
+  it('retains explicit IPs despite pruning and deduplicates normalized protocol entries', () => {
+    const config = {
+      domains: [
+        '192.0.2.2/', '192.0.2.2', '2.2', '192.0.2.*',
+        'https://192.0.2.3', 'HTTPS://192.0.2.3/', 'https://192.0.2.*',
+        'http://192.0.2.3', 'HTTP://192.0.2.3/',
+      ],
+      port,
+    };
+    const rules = generatePolicyManifest(config).rules.filter(rule => rule.id.startsWith('allow-ip-'));
+    expect(rules.map(rule => [rule.id, rule.protocol])).toEqual([
+      ['allow-ip-192-0-2-2', 'both'],
+      ['allow-ip-192-0-2-3-https', 'https'],
+      ['allow-ip-192-0-2-3-http', 'http'],
+    ]);
+    const squid = generateSquidConfig(config);
+    expect(squid.match(/^acl allow_ip_192_0_2_2 dst -n 192\.0\.2\.2$/gm)).toHaveLength(1);
+    expect(squid.match(/^acl allow_ip_192_0_2_3 dst -n 192\.0\.2\.3$/gm)).toHaveLength(1);
+    expect(squid.match(/^http_access allow CONNECT allow_ip_192_0_2_3$/gm)).toHaveLength(1);
+    expect(squid.match(/^http_access allow !CONNECT allow_ip_192_0_2_3$/gm)).toHaveLength(1);
+  });
 
   it('records the scoped API sidecar CONNECT exception ahead of the non-TLS tunnel deny', () => {
     const manifest = generatePolicyManifest({

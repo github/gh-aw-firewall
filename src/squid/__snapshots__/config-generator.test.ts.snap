@@ -439,7 +439,7 @@ http_access allow from_api_proxy
 # When an operator adds a raw IP to --allow-domains (e.g. for the MCP gateway),
 # it must be allowed through before the blanket dst_ipv4/dst_ipv6 deny.
 acl allow_ip_172_30_0_1 dst -n 172.30.0.1
-http_access allow allow_ip_172_30_0_1
+http_access allow allow_ip_172_30_0_1 !blocked_domains !blocked_domains_regex !dlp_blocked
 # Deny CONNECT to raw IP addresses (IPv4 and IPv6)
 # Prevents bypassing domain-based filtering via direct IP connections
 acl dst_ipv4 dstdom_regex ^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$

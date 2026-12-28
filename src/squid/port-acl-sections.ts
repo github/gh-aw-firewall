@@ -1,5 +1,5 @@
 import type { SquidConfig } from '../types';
-import { IPV4_REGEX } from './domain-acl';
+import { allowedIpEntries, type DomainsByProtocol } from './domain-acl';
 import { validateAndSanitizeHostAccessPort, validateApiProxyPort } from './validation';
 
 export function generatePortAclsAndRules(
@@ -80,8 +80,13 @@ http_access deny CONNECT !SSL_ports`;
  * allow rules that fire *before* the blanket raw-IP deny. The `-n` flag keeps
  * these exceptions from resolving hostnames before domain filtering.
  */
-export function generateAllowedIpSection(domains: string[]): string {
-  const ips = domains.filter(d => IPV4_REGEX.test(d));
+export function generateAllowedIpSection(
+  domains: DomainsByProtocol,
+  denyRules: string[] = [],
+  fullSslBump = false,
+  urlPatterns: string[] = [],
+): string {
+  const ips = allowedIpEntries(domains);
   if (ips.length === 0) return '';
 
   const lines = [
@@ -89,9 +94,31 @@ export function generateAllowedIpSection(domains: string[]): string {
     '# When an operator adds a raw IP to --allow-domains (e.g. for the MCP gateway),',
     '# it must be allowed through before the blanket dst_ipv4/dst_ipv6 deny.',
   ];
-  for (const ip of ips) {
-    lines.push(`acl allow_ip_${ip.replace(/\./g, '_')} dst -n ${ip}`);
-    lines.push(`http_access allow allow_ip_${ip.replace(/\./g, '_')}`);
+  const declared = new Set<string>();
+  const guards = denyRules.map(rule => rule.replace(/^http_access deny /, ' !')).join('');
+  if (fullSslBump) lines.push('acl ip_bumped_https proto HTTPS');
+  for (const { ip, protocol, aclName } of ips) {
+    if (!declared.has(ip)) {
+      lines.push(`acl ${aclName} dst -n ${ip}`);
+      declared.add(ip);
+    }
+    if (fullSslBump) {
+      if (protocol !== 'https') {
+        lines.push(`http_access allow !CONNECT !ip_bumped_https ${aclName}${guards}`);
+      }
+      if (protocol !== 'http') {
+        lines.push(`http_access allow CONNECT ${aclName}${guards}`);
+        const urls = urlPatterns.length ? urlPatterns.map((_, i) => ` allowed_url_${i}`) : [''];
+        for (const url of urls) {
+          lines.push(`http_access allow !CONNECT ip_bumped_https ${aclName}${url}${guards}`);
+        }
+      }
+    } else if (protocol === 'both') {
+      lines.push(`http_access allow ${aclName}${guards}`);
+    } else {
+      const method = protocol === 'https' ? 'CONNECT' : '!CONNECT';
+      lines.push(`http_access allow ${method} ${aclName}${guards}`);
+    }
   }
   return lines.join('\n') + '\n';
 }
