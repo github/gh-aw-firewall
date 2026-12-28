@@ -35,25 +35,30 @@ function createListenerReadyGate({
           setKeyValidationComplete(true);
           return !strict;
         });
-        let isReported = false;
+        let discoveryComplete = false;
         const reporting = fetchStartupModels(adaptersToStart, fetches).then(() => {
-          isReported = true;
+          discoveryComplete = true;
           reportModels();
         }).catch((err) => {
-          isReported = true;
+          discoveryComplete = true;
           logRequest('error', 'model_fetch_error', { message: 'Unexpected error fetching startup models', error: String(err) });
           setModelFetchComplete(true);
           writeModelsJson();
+        }).catch((err) => {
+          logRequest('error', 'model_fetch_error', { message: 'Failed to write startup models', error: String(err) });
         });
         if (!routing) return;
-        if ((strict || !checks.size) && await validation === false) return;
-        if (!fetches.size) await reporting;
+        // Implementations without per-provider promises retain the global barrier.
+        if (strict || checks.size === 0) {
+          if (await validation === false) return;
+        }
+        if (fetches.size === 0) await reporting;
 
         // Failed discovery is also terminal: the route owns retry and failure handling.
         await routing.start({
           waitForProvider: provider => Promise.allSettled([checks.get(provider), fetches.get(provider)]),
           onModelListReloaded: () => {
-            if (isReported) reportModels();
+            if (discoveryComplete) reportModels();
           },
         });
       }).catch(() => {

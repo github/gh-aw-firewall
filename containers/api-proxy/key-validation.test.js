@@ -14,7 +14,8 @@ const { createCopilotAdapter } = require('./providers/copilot');
 const { createCopilotTokenBrokerAdapter } = require('./providers/copilot-token-broker');
 const { getRuntimeModels } = require('./runtime-model-catalog');
 const { getRequestReasoning } = require('./model-reasoning');
-const { createProductionRoutingController } = require('./routing-runtime');
+const { createProductionRoutingController, createProductionRoutingSession } = require('./routing-runtime');
+const { createListenerReadyGate } = require('./startup-validation');
 
 function deferred() {
   let resolve, reject;
@@ -49,6 +50,76 @@ describe('startup key validation', () => {
     exit.mockRestore();
     if (originalMode === undefined) delete process.env.AWF_VALIDATE_KEYS;
     else process.env.AWF_VALIDATE_KEYS = originalMode;
+  });
+
+  test.each([
+    ['warn', 'validation'],
+    ['warn', 'discovery'],
+    ['strict', 'discovery'],
+  ])('%s routing waits for Anthropic %s while OpenAI is pending', async (mode, last) => {
+    process.env.AWF_VALIDATE_KEYS = mode;
+    const fs = require('fs');
+    const outputDir = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'awf-startup-'));
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    const checks = { anthropic: deferred(), openai: deferred() };
+    const models = { anthropic: deferred(), openai: deferred() };
+    const adaptersToStart = ['openai', 'anthropic'].map(name => ({
+      name, participatesInValidation: true, isEnabled: () => true,
+      getTargetHost: () => `api.${name}.com`,
+      getValidationProbe: () => ({ url: name }),
+      getModelsFetchConfig: () => ({ url: `https://api.${name}.com/v1/models`, cacheKey: name, opts: {} }),
+    }));
+    discovery.httpProbe.mockImplementation(name => checks[name].promise);
+    discovery.fetchJson.mockImplementation(url => models[new URL(url).hostname.split('.')[1]].promise);
+    const run = jest.fn(async () => ({ ok: true, selection: { provider: 'anthropic' } }));
+    const routing = createProductionRoutingSession({
+      rawConfig: JSON.stringify({
+        provider: 'anthropic', objective: { goal: 'cost', mode: 'balanced' },
+        task: { conversationFile: '/run/awf-routing/input/conversation.json' },
+      }),
+      outputDir, getAdapter: provider => adaptersToStart.find(a => a.name === provider),
+      createController: () => ({ run }),
+    });
+    const writeModelsJson = jest.fn();
+    const validateRequestedModel = jest.fn();
+    const ready = createListenerReadyGate({
+      ...validation, adaptersToStart, oidcInitPromises: [], routing, logRequest,
+      writeModelsJson, validateRequestedModel,
+    });
+    try {
+      ready();
+      ready();
+      const catalogue = { data: [{ id: 'claude-sonnet-4-6' }], has_more: false };
+      if (last === 'validation') models.anthropic.resolve(catalogue);
+      else checks.anthropic.resolve(200);
+      await flush();
+      expect(run).not.toHaveBeenCalled();
+      checks.anthropic.resolve(200);
+      models.anthropic.resolve(catalogue);
+      await flush();
+      expect(validation.getProviderDiscoveryState('anthropic')).toBe('ready');
+      expect(validation.getProviderDiscoveryState('openai')).toBe('pending');
+      expect(validation.isKeyValidationComplete()).toBe(false);
+      expect(writeModelsJson).not.toHaveBeenCalled();
+      if (mode === 'warn') {
+        expect(run).toHaveBeenCalledWith(expect.objectContaining({ modelList: { attempts: 1, result: 'loaded' } }));
+      } else {
+        expect(run).not.toHaveBeenCalled();
+      }
+
+      checks.openai.resolve(401);
+      models.openai.resolve(null);
+      await flush();
+      expect(validation.isKeyValidationComplete()).toBe(true);
+      expect(validation.isModelFetchComplete()).toBe(true);
+      expect(writeModelsJson).toHaveBeenCalledTimes(1);
+      expect(validateRequestedModel).toHaveBeenCalledTimes(1);
+      expect(run).toHaveBeenCalledTimes(mode === 'strict' ? 0 : 1);
+      if (mode === 'strict') expect(exit).toHaveBeenCalledWith(1);
+    } finally {
+      await routing.shutdown();
+      fs.rmSync(outputDir, { recursive: true, force: true });
+    }
   });
 
   test.each([

@@ -921,6 +921,59 @@ describe('createProductionRoutingSession', () => {
     await session.shutdown();
   });
 
+  test('waiting for the main provider consumes the original boot deadline', async () => {
+    jest.useFakeTimers();
+    try {
+      const boot = Date.now();
+      const run = jest.fn(async () => ({ ok: true, selection: SELECTION }));
+      const session = createProductionRoutingSession({
+        rawConfig: JSON.stringify({
+          objective: { goal: 'cost', mode: 'balanced' },
+          task: { conversationFile: '/run/awf-routing/input/conversation.json' },
+        }),
+        outputDir: makeOutputDir(),
+        createController: () => ({ run }),
+      });
+      await jest.advanceTimersByTimeAsync(10_000);
+      const startup = session.start({ waitForProvider: () => new Promise(resolve => setTimeout(resolve, 20_000)) });
+      await jest.advanceTimersByTimeAsync(20_000);
+      await startup;
+      expect(run).toHaveBeenCalledWith(expect.objectContaining({ jobDeadlineMs: boot + 90_000 }));
+      await session.shutdown();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('subagents can finish on a different provider while main discovery is pending until shutdown', async () => {
+    const outputDir = makeOutputDir();
+    const createController = jest.fn();
+    const session = createProductionRoutingSession({
+      rawConfig: JSON.stringify({
+        objective: { goal: 'cost', mode: 'balanced' },
+        task: { conversationFile: '/run/awf-routing/input/conversation.json' },
+        subagentsFile: '/run/awf-routing/input/subagents.json',
+      }),
+      outputDir,
+      createController,
+      createSubagents: () => ({
+        run: async ({ waitForProvider }) => {
+          await waitForProvider('openai');
+          return { status: 'ready' };
+        },
+      }),
+    });
+    const waitForProvider = jest.fn(provider => provider === 'copilot' ? new Promise(() => {}) : Promise.resolve());
+    const startup = session.start({ waitForProvider });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(readResult(outputDir, 'subagents-ready.json').status).toBe('ready');
+    expect(waitForProvider).toHaveBeenCalledWith('openai');
+    expect(waitForProvider).toHaveBeenCalledWith('copilot');
+    await session.shutdown();
+    await expect(startup).resolves.toMatchObject({ ok: false, failure: { code: 'routing_cancelled' } });
+    expect(createController).not.toHaveBeenCalled();
+  });
+
   test('runs combined main and sub-agent startup concurrently and aborts sub-agents when main fails', async () => {
     const outputDir = makeOutputDir();
     const rawConfig = JSON.stringify({
