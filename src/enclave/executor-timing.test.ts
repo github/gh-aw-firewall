@@ -41,10 +41,10 @@ describe('protected execution versus cleanup and padding evidence', () => {
     return { handler, request, events, audit, runner, destroyWorkspace, now: () => now };
   }
 
-  it('counts validation rejections and queues a single padded response for the exhausted budget', async () => {
+  it('counts validation rejections and serializes padded responses for exhausted requests', async () => {
     const f = fixture({ uniformTiming: true });
     const responses = jest.fn();
-    const pending = [{}, {}, f.request].map((request, index) =>
+    const pending = [{}, {}, f.request, f.request].map((request, index) =>
       f.handler.handle(request, (json: string) => responses(index, json, f.now())));
 
     expect(f.handler.invocationsUsed).toBe(2);
@@ -55,6 +55,7 @@ describe('protected execution versus cleanup and padding evidence', () => {
       [0, '{"status":"error"}', interval],
       [1, '{"status":"error"}', 2 * interval],
       [2, '{"status":"error"}', 3 * interval],
+      [3, '{"status":"error"}', 4 * interval],
     ]);
     expect(f.audit.failure).toHaveBeenCalledWith('budget', 'invocation-count-exhausted', 'max=2');
     expect(f.runner.runInvocation).not.toHaveBeenCalled();
