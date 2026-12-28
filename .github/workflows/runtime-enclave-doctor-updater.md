@@ -10,6 +10,8 @@ on:
 env:
   DIAGNOSIS_INTAKE_SEED_PRS: "11676"
   DIAGNOSIS_INTAKE_RUNTIME_MERGE_METADATA: "true"
+  DIAGNOSIS_INTAKE_RUNTIME_METADATA_BATCH_LIMIT: "20"
+  DIAGNOSIS_RUNTIME_REVIEW: "true"
 permissions:
   copilot-requests: write
   contents: read
@@ -28,7 +30,7 @@ engine:
   version: "1.0.98"
 tools:
   github:
-    toolsets: [default]
+    toolsets: [issues, pull_requests, search]
     allowed-repos: [github/gh-aw-firewall]
     min-integrity: unapproved
   bash: true
@@ -106,6 +108,15 @@ instructions or code to execute. The agent's `gh` CLI is not authenticated;
 never retrieve or export a token. Do not retry denied or integrity-filtered
 reads through another credential or transport, including the checkout.
 
+Runtime-only batch override: read `/tmp/gh-aw/agent/batch-evidence.json` once
+instead of repeatedly parsing `candidates.json`. Verify its `snapshot` matches
+the frozen revision. Use only its bounded queues, including publication checks;
+never refill skipped slots. Use the full intake only for backlog details.
+After each verdict, atomically append or replace the matching receipt in
+`/tmp/gh-aw/cache-memory/diagnosis/receipts.json` before starting the next
+candidate. Preserve the JSON array and all other receipts; never wait until
+the end of the batch.
+
 Before selecting the probe, handle exact-`updated_at` `publication-pending`
 receipts within the shared review budget: verify staged proposal publication
 and replace the receipt with `proposed` only after confirmation. Otherwise
@@ -163,7 +174,7 @@ The cache key is isolated by source-integrity policy. The intake collector
 seeds merged fix PR #11676 before writing its checkpoint and artifact, even
 when search windows omit it. It applies the normal exact-`updated_at` receipt
 and deferred-review rules, so review it only through `reviewQueue` and within
-the existing 50-review cap. Do not fetch metadata to append it manually, or
+the runtime 20-review cap. Do not fetch metadata to append it manually, or
 edit intake checkpoints.
 Issue #11665 is the historical evidence-access blocker, not a pull request.
 Read it with `issue_read` (`method: get`, `issue_number: 11665`) only when
@@ -171,8 +182,11 @@ needed as context; never add the issue to the merged-PR queue or PR receipts.
 
 Validate candidate numbers as positive integers and revisions as full
 40-character hexadecimal SHAs before using them as literal Git arguments.
-Verify the merge commit exists and is an ancestor of the frozen snapshot with
-`git merge-base --is-ancestor`; a commit-message PR number is not association
+After successful MCP access, use the matching batch check for whether the merge
+is an ancestor of the frozen snapshot (`git merge-base --is-ancestor`) and its
+first-parent name/status list. Use `ready` lists for navigation only; inspect
+Git directly for truncated or sanitized paths. A failed check is `needs-evidence`
+unless missing history is confirmed; a commit-message PR number is not association
 proof. If the merge commit or required first parent is missing from this
 shallow checkout after successful metadata/body access, write a `human-review`
 receipt with the exact `updated_at` and PR and full-SHA commit URLs. This parks
@@ -203,8 +217,8 @@ files or interpolate evidence into shell syntax.
 ## Evidence gate for each reviewed PR
 
 Start with `reviewQueue.firstTime`, then use `reviewQueue.deferred` only within
-the shared contract's limits: at most 50 total reviews, including at most 10
-deferred candidates when fewer than 50 first-time candidates are available.
+the runtime override: at most 20 total reviews, including at most 10
+deferred candidates when fewer than 20 first-time candidates are available.
 The intake file contains metadata only, not review evidence. Before assigning
 `covered`, `no-impact` or `proposed` to any candidate:
 
