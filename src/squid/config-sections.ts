@@ -94,8 +94,8 @@ function generateConfigSections(options: {
   caFiles?: SquidConfig['caFiles'];
   sslDbPath?: string;
   urlPatterns?: string[];
-  domains?: string[];
   blockedDomains?: string[];
+  blockedAccessRules?: string[];
   domainsByProto: DomainsByProtocol;
   patternsByProto: PatternsByProtocol;
   enableHostAccess?: boolean;
@@ -124,7 +124,6 @@ function generateConfigSections(options: {
 } {
   const {
     enableDlp,
-    domains,
     enableHostAccess,
     allowHostPorts,
     apiProxyPorts,
@@ -148,7 +147,10 @@ function generateConfigSections(options: {
     otlpConnectAccessRules ? otlpConnectPolicyGuards : '',
   );
   const apiProxySection = generateApiProxySection(apiProxyIp);
-  const allowedIpSection = generateAllowedIpSection(domains ?? []);
+  const allowedIpSection = generateAllowedIpSection(options.domainsByProto, [
+    ...(options.blockedAccessRules ?? []),
+    ...(enableDlp ? ['http_access deny dlp_blocked'] : []),
+  ], Boolean(options.sslBump && options.caFiles && options.sslDbPath), options.urlPatterns);
   const topologyPeersSection = generateTopologyPeersSection(topologyPeers);
   const dnsSection = generateDnsSection(dnsServers);
 

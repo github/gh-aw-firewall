@@ -56,6 +56,7 @@ export function generateSslSections(options: {
       options.brokerTlsSection,
       otlpEndpoints,
       httpsOnlyAcls,
+      [...new Set([...domainsByProto.both, ...domainsByProto.https].filter(domain => IPV4_REGEX.test(domain)))],
     );
     if (urlPatterns && urlPatterns.length > 0) {
       const urlAccessLines = urlPatterns
