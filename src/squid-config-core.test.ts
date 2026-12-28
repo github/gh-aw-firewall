@@ -222,6 +222,20 @@ describe('generateSquidConfig', () => {
   });
 
   describe('Raw IP Address Allow Rules', () => {
+    it('shares the literal ACL across prefixes without skipping blocklist or DLP checks', () => {
+      const result = generateSquidConfig({
+        domains: ['https://192.0.2.2', 'http://192.0.2.2'],
+        blockedDomains: ['192.0.2.2', '*.example.org'],
+        enableDlp: true,
+        port: defaultPort,
+      });
+      expect(result.split('\n').filter(line => line.includes('allow_ip_'))).toEqual([
+        'acl allow_ip_192_0_2_2 dst -n 192.0.2.2',
+        'http_access allow CONNECT allow_ip_192_0_2_2 !blocked_domains !blocked_domains_regex !dlp_blocked',
+        'http_access allow !CONNECT allow_ip_192_0_2_2 !blocked_domains !blocked_domains_regex !dlp_blocked',
+      ]);
+    });
+
     it('limits IPv4 exceptions to the listed protocols before denying other raw IP requests', () => {
       const result = generateSquidConfig({
         domains: ['192.0.2.1', 'https://192.0.2.2', 'http://192.0.2.3', 'https://example.org'],

@@ -96,7 +96,7 @@ export function generatePolicyManifest(config: SquidConfig): PolicyManifest {
     enableDlp,
   );
   addApiProxyAllowRules(state, apiProxyIp);
-  addAllowedIpRules(state, domains);
+  addAllowedIpRules(state, domainsByProto);
   addRawIpBlockRules(state);
   addDlpRules(state, enableDlp);
   addBlockedDomainRules(state, blockedDomains);

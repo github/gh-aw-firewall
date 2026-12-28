@@ -13,6 +13,20 @@ export interface DomainsByProtocol {
   both: string[];
 }
 
+export function allowedIpEntries(groups: DomainsByProtocol) {
+  const entries = (domains: string[], protocol: keyof DomainsByProtocol) =>
+    domains.filter(ip => IPV4_REGEX.test(ip)).map(ip => ({
+      ip,
+      protocol,
+      aclName: `allow_ip_${ip.replace(/\./g, '_')}`,
+    }));
+  return [
+    ...entries(groups.both, 'both'),
+    ...entries(groups.https, 'https'),
+    ...entries(groups.http, 'http'),
+  ];
+}
+
 /**
  * Groups patterns by their protocol restriction
  */
