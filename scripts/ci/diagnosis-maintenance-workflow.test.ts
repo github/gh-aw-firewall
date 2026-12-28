@@ -548,12 +548,39 @@ describe('shared diagnosis-maintenance contract', () => {
     expect(source).not.toContain('unfinished coverage uses `report-incomplete`');
   });
 
+  it('prepares bounded CI merge evidence instead of probing baseline-none PR patches', () => {
+    const source = read('.github/workflows/ci-integration-doctor-updater.md');
+    const lock = yaml.load(read('.github/workflows/ci-integration-doctor-updater.lock.yml')) as {
+      jobs: { agent: { steps: Array<{ uses?: string; with?: Record<string, unknown> }> } };
+    };
+    const config = yaml.load(source.split('---')[1]);
+    expect(config).toMatchObject({
+      env: {
+        DIAGNOSIS_INTAKE_RUNTIME_MERGE_METADATA: 'true',
+        DIAGNOSIS_INTAKE_RUNTIME_METADATA_BATCH_LIMIT: '5',
+      },
+      checkout: { ref: 'refs/heads/main', 'fetch-depth': 1000, 'pull-request': false, submodules: 'false', lfs: false },
+    });
+    const checkouts = lock.jobs.agent.steps.filter(step => step.uses?.startsWith('actions/checkout@'));
+    expect(checkouts).toHaveLength(1);
+    expect(checkouts[0].with).toMatchObject({
+      ref: 'refs/heads/main', 'fetch-depth': 1000, 'persist-credentials': false,
+    });
+    expect(source).not.toMatch(/method: get_(files|diff)|use `get_files`/);
+    for (const fragment of [
+      'Do not request `get_files`, `get_diff`, `get_commit`',
+      '`runtimeMergeMetadata`', 'exact `updated_at`', '40-character hexadecimal SHA',
+      '`git merge-base --is-ancestor`', 'first parent', 'complete range',
+      '`git diff --no-ext-diff --no-textconv', 'Never fetch additional history',
+    ]) {
+      expect(source).toContain(fragment);
+    }
+  });
+
   it('stops CI evidence reads on successful-but-filtered responses without Git fallbacks', () => {
     const source = read('.github/workflows/ci-integration-doctor-updater.md');
     for (const fragment of [
-      "first selected candidate's `pull_request_read`",
-      '`method: get_files`',
-      '`perPage: 5`',
+      '`pull_request_read` with `method: get`',
       'An exit code\nof 0 or HTTP 200 is not proof of access',
       '`[Filtered]`',
       '`pull-request-content` integrity warnings, including partially filtered',
@@ -567,10 +594,6 @@ describe('shared diagnosis-maintenance contract', () => {
       'Call `report-incomplete` immediately',
       'failed tool arguments, exact filter message, compiled gateway version and\npolicy',
       'Do not claim unattempted reads\nwere denied or classify candidates from metadata',
-      '`perPage: 20`',
-      'complete changed-file list is inspected',
-      'response-size limit alone',
-      'this never overrides an integrity\ndenial',
     ]) {
       expect(source).toContain(fragment);
     }
