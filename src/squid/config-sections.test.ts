@@ -61,7 +61,7 @@ describe('Squid policy sections', () => {
       'acl tls_sni_guard_allowed_ip dst -n 192.0.2.1',
       'acl tls_sni_guard_allowed_ip dst -n 192.0.2.2',
     ]);
-    const allowedIps = generateAllowedIpSection(domainsByProto.both);
+    const allowedIps = generateAllowedIpSection(domainsByProto);
     expect(allowedIps).toContain('acl allow_ip_192_0_2_1 dst -n 192.0.2.1\nhttp_access allow allow_ip_192_0_2_1\n');
     expect(allowedIps).not.toContain('example.org');
   });
@@ -243,7 +243,6 @@ describe('buildConfigSections', () => {
 
     it('terminates blocked SNI before allowing a parent domain', () => {
       const { sslBumpSection } = buildWithDefaults({
-        domains: ['example.com'],
         blockedDomains: ['blocked.example.com'],
         domainsByProto: {
           http: [],
@@ -263,7 +262,6 @@ describe('buildConfigSections', () => {
 
     it('preserves explicitly allowlisted HTTPS IP destinations', () => {
       const { sslBumpSection } = buildWithDefaults({
-        domains: ['192.0.2.10'],
         domainsByProto: {
           http: [],
           https: [],
@@ -386,26 +384,26 @@ describe('buildConfigSections', () => {
 
   describe('allowedIpSection', () => {
     it('is empty when no IP addresses in domains', () => {
-      const { allowedIpSection } = buildWithDefaults({ domains: ['github.com', 'example.com'] });
+      const allowedIpSection = generateAllowedIpSection({ ...emptyDomainsByProto, both: ['github.com', 'example.com'] });
       expect(allowedIpSection).toBe('');
     });
 
     it('generates allow rules for raw IPv4 addresses in domains', () => {
-      const { allowedIpSection } = buildWithDefaults({ domains: ['192.168.1.1', 'github.com'] });
+      const allowedIpSection = generateAllowedIpSection({ ...emptyDomainsByProto, both: ['192.168.1.1', 'github.com'] });
       expect(allowedIpSection).toContain('192.168.1.1');
       expect(allowedIpSection).toContain('http_access allow allow_ip_192_168_1_1');
     });
 
     it('matches only literal allowlisted IPs without resolving unlisted hostnames', () => {
-      const { allowedIpSection } = buildWithDefaults({
-        domains: ['192.168.1.1', '10.0.0.5', 'github.com'],
+      const allowedIpSection = generateAllowedIpSection({
+        ...emptyDomainsByProto, both: ['192.168.1.1', '10.0.0.5', 'github.com'],
       });
       expect(allowedIpSection).toMatch(/^acl allow_ip_192_168_1_1 dst -n 192\.168\.1\.1$/m);
       expect(allowedIpSection).toMatch(/^acl allow_ip_10_0_0_5 dst -n 10\.0\.0\.5$/m);
     });
 
     it('is empty when domains is empty', () => {
-      const { allowedIpSection } = buildWithDefaults({ domains: [] });
+      const { allowedIpSection } = buildWithDefaults();
       expect(allowedIpSection).toBe('');
     });
   });

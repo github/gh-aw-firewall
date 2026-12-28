@@ -311,7 +311,7 @@ describe('shared diagnosis-maintenance contract', () => {
       'seeds merged fix PR #11676 before writing its checkpoint and artifact',
       'normal exact-`updated_at` receipt\nand deferred-review rules',
       'review it only through `reviewQueue`',
-      'existing 50-review cap',
+      'runtime 20-review cap',
       'Do not fetch metadata to append it manually, or\nedit intake checkpoints',
     ]) {
       expect(source).toContain(fragment);
@@ -430,8 +430,15 @@ describe('shared diagnosis-maintenance contract', () => {
   it('preserves bounded runtime review ordering rather than demanding unlimited catchup', () => {
     const runtime = read('.github/workflows/runtime-enclave-doctor-updater.md');
     expect(runtime).toContain('Start with `reviewQueue.firstTime`, then use `reviewQueue.deferred`');
-    expect(runtime).toContain('at most 50 total reviews, including at most 10');
-    expect(runtime).toContain('deferred candidates when fewer than 50 first-time candidates are available');
+    expect(runtime).toContain('at most 20 total reviews, including at most 10');
+    expect(runtime).toContain('deferred candidates when fewer than 20 first-time candidates are available');
+    expect(runtime).toContain('receipts.json` before starting the next');
+    expect(runtime).toContain('toolsets: [issues, pull_requests, search]');
+    const lock = read('.github/workflows/runtime-enclave-doctor-updater.lock.yml');
+    expect(lock).toContain('DIAGNOSIS_INTAKE_RUNTIME_METADATA_BATCH_LIMIT: "20"');
+    expect(lock).toContain('DIAGNOSIS_RUNTIME_REVIEW: "true"');
+    expect(lock).toContain("env.DIAGNOSIS_RUNTIME_REVIEW == 'true'");
+    expect(lock).toContain('scripts/diagnostics/runtime-review.ts /tmp/gh-aw/agent');
     expect(runtime).toContain('Candidates not reached within the budget remain unreviewed and pending');
   });
 

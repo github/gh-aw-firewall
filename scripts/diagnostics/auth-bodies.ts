@@ -12,7 +12,13 @@ const repository = 'github/gh-aw-firewall';
 const bodyLimit = 16000;
 
 export async function prefetchAuthBodies(review: AuthReview, receipts: Receipt[] = []) {
-  if (process.env.GITHUB_API_URL !== proxy || !process.env.GH_TOKEN || review.repository !== repository) {
+  // Actions can overwrite the step's GITHUB_API_URL with github.api_url before launching the script.
+  // Check the compiler's proxy CA in that case; fetch always targets the pinned loopback URL.
+  const runnerApiUrl = process.env.GITHUB_ACTIONS === 'true' &&
+    process.env.GITHUB_REPOSITORY === repository &&
+    process.env.GITHUB_API_URL === 'https://api.github.com' &&
+    process.env.NODE_EXTRA_CA_CERTS === '/tmp/gh-aw/proxy-logs/proxy-tls/ca.crt';
+  if ((process.env.GITHUB_API_URL !== proxy && !runnerApiUrl) || !process.env.GH_TOKEN || review.repository !== repository) {
     throw new Error('Auth review requires the compiler-provided DIFC proxy and repository');
   }
   const rows = [];
