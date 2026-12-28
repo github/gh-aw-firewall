@@ -35,7 +35,7 @@ FIXTURE_ENTRYPOINT="${TMPDIR_TEST}/entrypoint-fixture.sh"
   printf 'set -e\n'
   cat "$(dirname "${ENTRYPOINT}")"/lib/*.sh
 } > "${FIXTURE_ENTRYPOINT}"
-sed -i "s#/host\\>#${HOST_ROOT}#g" "${FIXTURE_ENTRYPOINT}"
+sed -i "s#/host\\([^a-z]\\)#${HOST_ROOT}\\1#g" "${FIXTURE_ENTRYPOINT}"
 
 # Fixture layout: copilot lives only in a tool-cache directory exported through
 # GITHUB_PATH, exactly like a warm Copilot CLI cache hit.
@@ -103,7 +103,7 @@ check_command_lookup() (
   # shellcheck disable=SC2317
   configure_chromium_config() { :; }
   SCRIPT_FILE=/command.sh
-  export CHROOT_HOME_OVERRIDE=/home/runner
+  export CHROOT_HOME_OVERRIDE=/home/chroot-user
   AWF_HOST_PATH="$1"
   export NPM_CONFIG_PREFIX="$2" HOST_ROOT
   AWF_ENSURE_USR_LOCAL_BIN=copilot
@@ -132,6 +132,25 @@ if GITHUB_PATH="" check_command_lookup /usr/bin:/bin /opt/npm /opt/npm/bin; then
 else
   fail "npm-only binary was not selected"
 fi
+if GITHUB_PATH="${GITHUB_PATH_FILE}" check_command_lookup /opt/copilot-cache/bin:/usr/bin:/bin "" /opt/copilot-cache/bin; then
+  pass "explicit host PATH takes precedence over the GitHub file"
+else
+  fail "shim or command ignored explicit host PATH"
+fi
+if resolved="$(GITHUB_PATH_FILE="" run_case resolve_chroot_binary_path copilot)" &&
+   [ "${resolved}" = "${CACHE_BIN}/copilot" ]; then
+  pass "shim discovers fallback toolcache binaries without a GitHub file"
+else
+  fail "shim did not discover the fallback toolcache binary"
+fi
+mkdir -p "${HOST_ROOT}/home/chroot-user/.npm-global/bin"
+cp "${HOST_ROOT}/opt/npm/bin/copilot" "${HOST_ROOT}/home/chroot-user/.npm-global/bin/copilot"
+if GITHUB_PATH="" check_command_lookup /usr/bin:/bin "" /home/chroot-user/.npm-global/bin; then
+  pass "default npm prefix uses the resolved chroot home"
+else
+  fail "default npm prefix did not use the chroot home"
+fi
+rm -f "${HOST_ROOT}/home/chroot-user/.npm-global/bin/copilot"
 
 # 4. An existing /usr/local/bin entry is left untouched
 rm -f "${HOST_ROOT}/usr/local/bin/copilot"

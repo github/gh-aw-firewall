@@ -172,7 +172,6 @@ chroot_filesystem_helpers=(
   'copy_browser_libs'
   'copy_agent_helper_scripts'
   'copy_dind_runner_binary'
-  'ensure_usr_local_bin_shims'
   'copy_awf_ca_cert'
 )
 check_helper_order prepare_chroot_filesystem "$(execution_block prepare_chroot_filesystem)" "${chroot_filesystem_helpers[@]}"
@@ -181,6 +180,7 @@ chroot_helpers=(
   'prepare_chroot_filesystem'
   'copy_system_ca_bundle'
   'setup_chroot_etc'
+  'ensure_usr_local_bin_shims'
   'build_path_script'
   'check_host_runtime_ipc'
   'run_command_with_stdout'

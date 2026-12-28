@@ -2,30 +2,12 @@
 # Chroot binary resolution and /usr/local/bin overlays sourced by entrypoint.sh.
 
 resolve_chroot_binary_path() {
-  # Resolve a binary name to a chroot-absolute path by searching the same
-  # directories the chroot PATH will contain: $GITHUB_PATH entries (written by
-  # setup-* actions, including tool-cache activations), AWF_HOST_PATH, the
-  # AWF-staged binary directories, and the standard system directories.
   # Prints the chroot path on success; returns 1 when the binary is not found.
-  local name="$1"
-  local search_path=""
-  local entry=""
-
-  if [ -n "${GITHUB_PATH:-}" ] && [ -f "/host${GITHUB_PATH}" ]; then
-    while IFS= read -r entry; do
-      entry="${entry%$'\r'}"  # strip trailing CR (Windows-style CRLF files)
-      [ -z "${entry}" ] && continue
-      search_path="${search_path}${entry}:"
-    done < "/host${GITHUB_PATH}"
-  fi
-  if [ -n "${AWF_HOST_PATH:-}" ]; then
-    search_path="${search_path}${AWF_HOST_PATH}:"
-  fi
-  search_path="${search_path}/tmp/awf-runner-bin:/run/awf-lib:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-
-  local dir=""
-  local IFS=':'
-  for dir in ${search_path}; do
+  local name="$1" search_path dir
+  local -a dirs
+  search_path="$(configure_chroot_path /host "${CHROOT_HOME_OVERRIDE:-$HOME}")" || return 1
+  IFS=: read -r -a dirs <<< "${search_path}"
+  for dir in "${dirs[@]}"; do
     case "${dir}" in
       /*) ;;
       *) continue ;;
@@ -161,7 +143,7 @@ ensure_usr_local_bin_shims() {
       echo "[entrypoint][WARN] Ignoring invalid AWF_ENSURE_USR_LOCAL_BIN entry: ${name}"
       continue
     fi
-    if [ -e "/host/usr/local/bin/${name}" ]; then
+    if [ -e "/host/usr/local/bin/${name}" ] || [ -L "/host/usr/local/bin/${name}" ]; then
       continue
     fi
     resolved="$(resolve_chroot_binary_path "${name}" || true)"

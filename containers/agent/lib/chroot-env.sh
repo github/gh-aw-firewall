@@ -184,6 +184,66 @@ setup_chroot_etc() {
   fi
 }
 
+# Extend the caller's search_path without changing the privileged shell's PATH.
+add_chroot_fallback_paths() {
+  local root="$1" home="$2" entry prefix="" cache bin
+  if [ -n "${GITHUB_PATH:-}" ] && [ -f "${root}${GITHUB_PATH}" ]; then
+    while IFS= read -r entry; do
+      entry="${entry%$'\r'}"
+      [ -z "${entry}" ] || prefix+="${entry}:"
+    done < "${root}${GITHUB_PATH}"
+    search_path="${prefix}${search_path}"
+  fi
+
+  # Keep setup-* selections and system binaries ahead of discovered versions.
+  for cache in /opt/hostedtoolcache "${home}/work/_tool"; do
+    for bin in "${root}${cache}"/*/*/*/bin; do
+      [ -d "${bin}" ] || continue
+      bin="${bin#"${root}"}"
+      case ":${search_path}:" in
+        *":${bin}:"*) ;;
+        *) search_path+=":${bin}" ;;
+      esac
+    done
+  done
+  if [ -d "${root}${home}/.local/bin" ]; then
+    search_path="${home}/.local/bin:${search_path}"
+  fi
+}
+
+configure_chroot_path() {
+  # Only filesystem probes use the staging root. PATH entries are guest paths.
+  local root="$1" home="$2" search_path="${AWF_HOST_PATH:-}"
+  local npm_prefix="${NPM_CONFIG_PREFIX:-${home}/.npm-global}"
+  if [ -z "${search_path}" ]; then
+    search_path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    add_chroot_fallback_paths "${root}" "${home}"
+  fi
+  if [ -n "${AWF_HOST_PATH:-}" ] && [ -n "${AWF_CARGO_HOME:-}" ]; then
+    search_path="${AWF_CARGO_HOME}/bin:${search_path}"
+  elif [ -d "${root}${home}/.cargo/bin" ]; then
+    search_path="${home}/.cargo/bin:${search_path}"
+  fi
+  if [ -n "${AWF_HOST_PATH:-}" ]; then
+    [ -z "${AWF_JAVA_HOME:-}" ] || search_path="${AWF_JAVA_HOME}/bin:${search_path}"
+    [ -z "${AWF_DOTNET_ROOT:-}" ] || search_path="${AWF_DOTNET_ROOT}:${search_path}"
+  fi
+  [ -z "${AWF_GOROOT:-}" ] || search_path="${AWF_GOROOT}/bin:${search_path}"
+  if [ -n "${AWF_HOST_PATH:-}" ] && [ -n "${AWF_BUN_INSTALL:-}" ]; then
+    search_path="${AWF_BUN_INSTALL}/bin:${search_path}"
+  fi
+
+  local effective_path="${npm_prefix}/bin:${search_path}"
+  if [ -n "${root}" ]; then
+    printf '%s' "${effective_path}"
+    return
+  fi
+  # Create the writable prefix only as the mapped user, before prepending it.
+  export NPM_CONFIG_PREFIX="${npm_prefix}"
+  PATH="${search_path}" mkdir -p "$NPM_CONFIG_PREFIX/bin" 2>/dev/null
+  export PATH="${effective_path}"
+}
+
 build_path_script() {
   # Generate the shell script executed inside the chroot that sets up PATH and
   # toolchain environment variables before running the user command.
@@ -205,31 +265,20 @@ build_path_script() {
   # This ensures we use the same Python/Node/Go versions as the host
   if [ -n "${AWF_HOST_PATH}" ]; then
     echo "[entrypoint] Using host PATH for chroot"
-    cat >> "/host${SCRIPT_FILE}" << AWFEOF
-# Use the host's actual PATH (passed via AWF_HOST_PATH)
-export PATH="${AWF_HOST_PATH}"
-AWFEOF
     # Add CARGO_HOME/bin to PATH if provided (for Rust/Cargo on GitHub Actions)
     if [ -n "${AWF_CARGO_HOME}" ]; then
       echo "[entrypoint] Adding CARGO_HOME/bin to PATH: ${AWF_CARGO_HOME}/bin"
-      echo "export PATH=\"${AWF_CARGO_HOME}/bin:\$PATH\"" >> "/host${SCRIPT_FILE}"
       echo "export CARGO_HOME=\"${AWF_CARGO_HOME}\"" >> "/host${SCRIPT_FILE}"
       # Also set RUSTUP_HOME if provided (needed for rustc to find toolchain)
       if [ -n "${AWF_RUSTUP_HOME}" ]; then
         echo "[entrypoint] Setting RUSTUP_HOME: ${AWF_RUSTUP_HOME}"
         echo "export RUSTUP_HOME=\"${AWF_RUSTUP_HOME}\"" >> "/host${SCRIPT_FILE}"
       fi
-    else
-      # Fallback: detect Cargo from default location if CARGO_HOME not provided
-      # This ensures Rust binaries work even when CARGO_HOME env var is not set
-      echo "# Add Cargo bin for Rust if it exists (fallback when CARGO_HOME not provided)" >> "/host${SCRIPT_FILE}"
-      echo "[ -d \"\$HOME/.cargo/bin\" ] && export PATH=\"\$HOME/.cargo/bin:\$PATH\"" >> "/host${SCRIPT_FILE}"
     fi
     # Add JAVA_HOME/bin to PATH if provided (for Java on GitHub Actions)
     # Also set LD_LIBRARY_PATH to include Java's lib directory for libjli.so
     if [ -n "${AWF_JAVA_HOME}" ]; then
       echo "[entrypoint] Adding JAVA_HOME/bin to PATH: ${AWF_JAVA_HOME}/bin"
-      echo "export PATH=\"${AWF_JAVA_HOME}/bin:\$PATH\"" >> "/host${SCRIPT_FILE}"
       echo "export JAVA_HOME=\"${AWF_JAVA_HOME}\"" >> "/host${SCRIPT_FILE}"
       # Java needs LD_LIBRARY_PATH to find libjli.so and other shared libs
       echo "export LD_LIBRARY_PATH=\"${AWF_JAVA_HOME}/lib:${AWF_JAVA_HOME}/lib/server:\$LD_LIBRARY_PATH\"" >> "/host${SCRIPT_FILE}"
@@ -237,87 +286,35 @@ AWFEOF
     # Add DOTNET_ROOT to PATH if provided (for .NET on GitHub Actions)
     if [ -n "${AWF_DOTNET_ROOT}" ]; then
       echo "[entrypoint] Adding DOTNET_ROOT to PATH: ${AWF_DOTNET_ROOT}"
-      echo "export PATH=\"${AWF_DOTNET_ROOT}:\$PATH\"" >> "/host${SCRIPT_FILE}"
       echo "export DOTNET_ROOT=\"${AWF_DOTNET_ROOT}\"" >> "/host${SCRIPT_FILE}"
     fi
     # Add GOROOT/bin to PATH if provided (required for Go on GitHub Actions with trimmed binaries)
     # This ensures the correct Go version is found even if AWF_HOST_PATH has wrong ordering
     if [ -n "${AWF_GOROOT}" ]; then
       echo "[entrypoint] Adding GOROOT/bin to PATH: ${AWF_GOROOT}/bin"
-      echo "export PATH=\"${AWF_GOROOT}/bin:\$PATH\"" >> "/host${SCRIPT_FILE}"
       echo "export GOROOT=\"${AWF_GOROOT}\"" >> "/host${SCRIPT_FILE}"
     fi
     # Add BUN_INSTALL/bin to PATH if provided (for Bun on GitHub Actions)
     # Bun must be pre-installed on the host because it crashes inside chroot (restricted /proc)
     if [ -n "${AWF_BUN_INSTALL}" ]; then
       echo "[entrypoint] Adding BUN_INSTALL/bin to PATH: ${AWF_BUN_INSTALL}/bin"
-      echo "export PATH=\"${AWF_BUN_INSTALL}/bin:\$PATH\"" >> "/host${SCRIPT_FILE}"
       echo "export BUN_INSTALL=\"${AWF_BUN_INSTALL}\"" >> "/host${SCRIPT_FILE}"
     fi
   else
     echo "[entrypoint] Constructing default PATH for chroot"
-    cat >> "/host${SCRIPT_FILE}" << 'AWFEOF'
-# Set comprehensive PATH for host binaries
-# Include standard paths plus tool cache locations (GitHub Actions)
-export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-# Prepend entries from $GITHUB_PATH file (written by setup-* actions) so they
-# take priority over the hostedtoolcache scan below.  This replicates what the
-# Actions runner normally does with GITHUB_PATH, preserving the version chosen
-# by setup-ruby / setup-python / setup-node / etc.
-if [ -n "${GITHUB_PATH}" ] && [ -f "${GITHUB_PATH}" ]; then
-  _github_path_prefix=""
-  while IFS= read -r _gp_entry; do
-    _gp_entry="${_gp_entry%$'\r'}"  # strip trailing CR (Windows-style CRLF files)
-    [ -z "${_gp_entry}" ] && continue
-    _github_path_prefix="${_github_path_prefix}${_gp_entry}:"
-  done < "${GITHUB_PATH}"
-  [ -n "${_github_path_prefix}" ] && export PATH="${_github_path_prefix}${PATH}"
-fi
-# Dynamically scan toolcache roots for all installed tool bin directories.
-# This covers tools installed by setup-* actions on both hosted runners
-# (/opt/hostedtoolcache) and self-hosted runners ($HOME/work/_tool).
-# Append (not prepend) so that $GITHUB_PATH entries and standard paths above
-# retain priority; discovered toolcache dirs serve as fallbacks only.
-append_toolcache_bins() {
-  local toolcache_root="$1"
-  if [ ! -d "${toolcache_root}" ]; then
-    return
-  fi
-  for tool_dir in "${toolcache_root}"/*/; do
-    for version_dir in "$tool_dir"*/; do
-      for arch_dir in "$version_dir"*/; do
-        if [ -d "${arch_dir}bin" ]; then
-          case ":${PATH}:" in
-            *":${arch_dir}bin:"*) ;;
-            *) export PATH="${PATH}:${arch_dir}bin" ;;
-          esac
-        fi
-      done
-    done
-  done
-}
-append_toolcache_bins "/opt/hostedtoolcache"
-append_toolcache_bins "${HOME}/work/_tool"
-# Add user's local bin if it exists
-[ -d "$HOME/.local/bin" ] && export PATH="$HOME/.local/bin:$PATH"
-# Add Cargo bin for Rust (common in development)
-[ -d "$HOME/.cargo/bin" ] && export PATH="$HOME/.cargo/bin:$PATH"
-AWFEOF
     # Add GOROOT/bin to PATH if provided (required for Go on GitHub Actions with trimmed binaries)
     # This ensures the correct Go version is found even if PATH has wrong ordering
     if [ -n "${AWF_GOROOT}" ]; then
       echo "[entrypoint] Adding GOROOT/bin to PATH: ${AWF_GOROOT}/bin"
-      echo "export PATH=\"${AWF_GOROOT}/bin:\$PATH\"" >> "/host${SCRIPT_FILE}"
       echo "export GOROOT=\"${AWF_GOROOT}\"" >> "/host${SCRIPT_FILE}"
     fi
   fi
-  # Configure npm global prefix to a writable directory (since /usr is read-only)
-  # Preserve user-provided NPM_CONFIG_PREFIX if already set
-  echo 'if [ -z "${NPM_CONFIG_PREFIX:-}" ]; then' >> "/host${SCRIPT_FILE}"
-  echo '  export NPM_CONFIG_PREFIX="$HOME/.npm-global"' >> "/host${SCRIPT_FILE}"
-  echo 'fi' >> "/host${SCRIPT_FILE}"
-  echo 'mkdir -p "$NPM_CONFIG_PREFIX/bin" 2>/dev/null' >> "/host${SCRIPT_FILE}"
-  echo 'export PATH="$NPM_CONFIG_PREFIX/bin:$PATH"' >> "/host${SCRIPT_FILE}"
+  declare -f add_chroot_fallback_paths configure_chroot_path >> "/host${SCRIPT_FILE}"
+  local input
+  for input in AWF_HOST_PATH AWF_CARGO_HOME AWF_JAVA_HOME AWF_DOTNET_ROOT AWF_GOROOT AWF_BUN_INSTALL; do
+    printf '%s=%q ' "${input}" "${!input:-}" >> "/host${SCRIPT_FILE}"
+  done
+  echo "configure_chroot_path \"\" \"\$HOME\"" >> "/host${SCRIPT_FILE}"
   if [ "${AWF_REQUIRE_NODE:-}" = "1" ]; then
     cat >> "/host${SCRIPT_FILE}" << 'AWFEOF'
 if [ -n "${GH_AW_NODE_BIN:-}" ] && [ -x "${GH_AW_NODE_BIN}" ]; then
