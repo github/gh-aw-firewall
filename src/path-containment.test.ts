@@ -34,7 +34,25 @@ describe('isPathWithin', () => {
   });
 
   it('does not follow symlinks', () => {
-    // Containment is purely lexical; canonicalization is the caller's responsibility.
-    expect(isPathWithin('/real/root', '/link/to/root/file')).toBe(false);
+    const fs = jest.requireActual<typeof import('fs')>('fs');
+    const os = jest.requireActual<typeof import('os')>('os');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-path-containment-'));
+    try {
+      const parent = path.join(root, 'parent');
+      const outside = path.join(root, 'outside');
+      fs.mkdirSync(parent);
+      fs.mkdirSync(outside);
+      const linkIntoParent = path.join(outside, 'into-parent');
+      const linkOutOfParent = path.join(parent, 'out-of-parent');
+      fs.symlinkSync(parent, linkIntoParent);
+      fs.symlinkSync(outside, linkOutOfParent);
+
+      expect(isPathWithin(parent, linkIntoParent)).toBe(false);
+      expect(isPathWithin(fs.realpathSync(parent), fs.realpathSync(linkIntoParent))).toBe(true);
+      expect(isPathWithin(parent, linkOutOfParent)).toBe(true);
+      expect(isPathWithin(fs.realpathSync(parent), fs.realpathSync(linkOutOfParent))).toBe(false);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });
