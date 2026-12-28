@@ -5,8 +5,9 @@ const {
   validateEnclaveScriptRequest,
 } = require('../../bounded-execution/finite-disclosure');
 const { createEnclaveInformationBudgetLedger } = require('../../bounded-execution/sensitivity-ledger');
-const { createRealClock, waitForBucket } = require('../../bounded-execution/fixed-timing');
+const { createRealClock } = require('../../bounded-execution/fixed-timing');
 const defaultWorkspace = require('./workspace');
+const { createExecutorAdmission } = require('./executor-admission');
 const { createExecutorInvocation } = require('./executor-invocation');
 const { createExecutorTelemetry } = require('./executor-telemetry');
 const { createExecutorSettlement } = require('./executor-settlement');
@@ -85,8 +86,11 @@ function createExecutorHandler(params) {
   // holds private repository content at a time.
   const lane = params.lane || { tail: Promise.resolve() };
 
-  let invocationsUsed = 0;
   const state = { accepting: true };
+  const gate = createExecutorAdmission({
+    config, audit, clock, state, lane, runner, timing, emitInvocationTelemetry,
+    uniformTiming, responseJitterSource,
+  });
   const settlement = createExecutorSettlement({ admission, audit, config, runner, workspace, state });
   const executeInvocation = createExecutorInvocation({
     config, seedMap, runId, audit, workspace, runner, clock, ledger, executorKind,
@@ -119,52 +123,11 @@ function createExecutorHandler(params) {
         respond(json);
       };
 
-      if (!state.accepting || lane.closed) {
-        timing(undefined, clock.nowMs(), { phase: 'admission', status: 'rejected',
-          reason: 'admissions-closed', accepting: state.accepting, laneClosed: lane.closed === true });
-        safeRespond(CANONICAL_ERROR_RESPONSE_JSON);
-        return Promise.resolve();
-      }
-
-      // The invocation-count cap is operational and independent of the bit
-      // ledger: it is consumed per *response*, not per launch, so every
-      // response the agent observes — including a rejection — counts
-      // against it.
-      if (invocationsUsed >= config.maxInvocations) {
-        timing(undefined, clock.nowMs(), { phase: 'admission', status: 'rejected',
-          reason: 'invocation-count-exhausted' });
-        audit.failure('budget', 'invocation-count-exhausted', `max=${config.maxInvocations}`);
-        emitInvocationTelemetry('invocation-count-exhausted');
-        if (uniformTiming) {
-          const queued = lane.tail.then(async () => {
-            const startMs = clock.nowMs();
-            await waitForBucket(
-              startMs,
-              clock.nowMs() - startMs,
-              clock,
-              responseJitterSource,
-            );
-            safeRespond(CANONICAL_ERROR_RESPONSE_JSON);
-          });
-          lane.tail = queued.then(
-            () => undefined,
-            () => undefined,
-          );
-          return queued;
-        }
-        safeRespond(CANONICAL_ERROR_RESPONSE_JSON);
-        return Promise.resolve();
-      }
-      invocationsUsed += 1;
+      const rejection = gate.reserve(safeRespond);
+      if (rejection) return rejection;
 
       const queued = lane.tail.then(() => {
-        if (!state.accepting || lane.closed || (runner.hostOwned && options.signal?.aborted)) {
-          timing(undefined, clock.nowMs(), { phase: 'admission', status: 'rejected',
-            reason: options.signal?.aborted ? 'cancelled' : 'admissions-closed',
-            accepting: state.accepting, laneClosed: lane.closed === true, aborted: options.signal?.aborted === true });
-          safeRespond(CANONICAL_ERROR_RESPONSE_JSON);
-          return;
-        }
+        if (!gate.canStart(options.signal, safeRespond)) return;
         return settlement.withCancellation(options.signal, (invocationId, signal) =>
           executeInvocation(request, safeRespond, invocationId, signal));
       }).catch((error) => {
@@ -190,7 +153,7 @@ function createExecutorHandler(params) {
 
     /** @internal Exposed for tests. */
     get invocationsUsed() {
-      return invocationsUsed;
+      return gate.invocationsUsed;
     },
 
     /** @internal Exposed for tests. */

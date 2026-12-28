@@ -89,6 +89,7 @@ describe('enclave image contract', () => {
         'enclave/agent-executor/workspace.js',
         'enclave/agent-executor/framing.js',
         'enclave/script-executor/executor-handler.js',
+        'enclave/script-executor/executor-admission.js',
         'enclave/script-executor/executor-invocation.js',
         'enclave/script-executor/executor-telemetry.js',
         'enclave/script-executor/executor-settlement.js',
