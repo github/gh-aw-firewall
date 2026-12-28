@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import { WrapperConfig } from './types';
-import { createNfsHomeCopier, descriptorPath, isWithin } from './nfs-home-copy';
+import { createNfsHomeCopier, descriptorPath } from './nfs-home-copy';
+import { isPathWithin } from './path-containment';
 import { buildNfsHomeExclusions } from './nfs-home-exclusions';
 import { stageNfsHomeTools } from './nfs-home-tools';
 
@@ -26,13 +27,13 @@ export function usesNfsHome(config: WrapperConfig, home: string): boolean {
 export function stageNfsHome(config: WrapperConfig, home: string, destination: string): void {
   home = fs.realpathSync(home);
   const canonicalDestination = fs.realpathSync(destination);
-  if (canonicalDestination !== home && isWithin(home, canonicalDestination)) {
+  if (canonicalDestination !== home && isPathWithin(home, canonicalDestination)) {
     throw new Error('An NFS home requires --work-dir outside the host home.');
   }
   if (Number(fs.statfsSync(canonicalDestination).type) === 0x6969) {
     throw new Error('An NFS home requires --work-dir on a local filesystem writable by the runner and accessible to Docker.');
   }
-  if (isWithin(home, canonicalDestination)) {
+  if (isPathWithin(home, canonicalDestination)) {
     throw new Error('An NFS home requires --work-dir outside the host home.');
   }
   const destinationFd = fs.openSync(
