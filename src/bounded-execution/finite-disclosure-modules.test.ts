@@ -19,6 +19,9 @@ import { strictParseJson, utf8ByteLength } from './strict-json-parser';
 /* eslint-disable @typescript-eslint/no-require-imports */
 const brokerDisclosure = require('../../containers/bounded-execution/finite-disclosure') as typeof hostDisclosure;
 const brokerSchema = require('../../containers/bounded-execution/schema-validation') as typeof hostSchema;
+const brokerSchemaValue = require('../../containers/bounded-execution/schema-value') as Pick<typeof hostSchema,
+  'validateValueAgainstSchema' | 'canonicalizeSchemaValue'
+>;
 const brokerCardinality = require('../../containers/bounded-execution/cardinality') as typeof hostCardinality;
 const brokerJson = require('../../containers/bounded-execution/strict-json') as {
   strictParseJson: typeof strictParseJson;
@@ -43,7 +46,12 @@ describe('finite disclosure focused modules', () => {
     }
     for (const [name, value] of Object.entries(brokerSchema)) {
       expect(brokerDisclosure[name as keyof typeof hostSchema]).toBe(value);
+      if (typeof value !== 'function') {
+        expect(value).toEqual(hostSchema[name as keyof typeof hostSchema]);
+      }
     }
+    expect(brokerSchema.validateValueAgainstSchema).toBe(brokerSchemaValue.validateValueAgainstSchema);
+    expect(brokerSchema.canonicalizeSchemaValue).toBe(brokerSchemaValue.canonicalizeSchemaValue);
     expect(brokerDisclosure.ceilLog2BigInt).toBe(brokerCardinality.ceilLog2BigInt);
     expect(brokerDisclosure.schemaCardinality).toBe(brokerCardinality.schemaCardinality);
     expect(brokerDisclosure.strictParseJson).toBe(brokerJson.strictParseJson);
