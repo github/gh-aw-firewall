@@ -204,11 +204,12 @@ image builds. The browser check remains a required gate for the Codex job.
    - The check disables only Chromium's nested sandbox because AWF's chroot and `no-new-privileges` prevent it from working. This smoke-only exception does not change AWF defaults or grant the browser access to the Codex job's workspace or credentials.
 4. **File Writing Testing**: Create a test file `/tmp/gh-aw/agent/smoke-test-codex-${{ github.run_id }}.txt` with content "Smoke test passed for Codex at $(date)" (create the directory if it doesn't exist)
 5. **Bash Tool Testing**: Execute bash commands to verify file creation was successful (use `cat` to read the file back)
-6. **Discussion Interaction Testing**: 
+6. **Optional Discussion Interaction (schedule or workflow_dispatch only)**:
+   - On a pull request trigger, do not look up or comment on a discussion. Mark this step as N/A; the required PR comment below tests `add_comment`.
    - Use the GitHub tools to get the latest discussion from `__GH_AW_GITHUB_REPOSITORY__`
    - Extract the discussion number from the result (e.g., if the result is `{"number": 123, "title": "...", ...}`, extract 123) and validate it is a positive integer (>0)
    - Only if a valid discussion number exists, use the `add_comment` tool with `item_number: <extracted_number>` to add a mystical, oracle-themed comment stating that the smoke test agent was here
-   - If no valid discussion number is available, skip the discussion comment and continue (do not call `add_comment` with empty or null targets)
+   - If the lookup returns no usable discussion, mark this optional step as skipped and continue. Do not call `add_comment` with an empty target or call `report_incomplete` for this skip.
 8. **Build AWF**: Build a scratch copy of the AWF project to verify the agent can successfully build it. The workspace's `dist`, `node_modules`, `package.json`, and `containers` are read-only because they back the running AWF binary, so do not build in place. Run: `rm -rf /tmp/gh-aw/agent/awf-build && mkdir -p /tmp/gh-aw/agent/awf-build && tar --exclude=./node_modules --exclude=./dist --exclude=./.git -cf - . | tar -xf - -C /tmp/gh-aw/agent/awf-build && cd /tmp/gh-aw/agent/awf-build && npm ci && npm run build`. If the command fails, mark this test as ❌ and report the failure.
 
 ## Output
