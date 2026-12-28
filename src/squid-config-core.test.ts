@@ -222,6 +222,29 @@ describe('generateSquidConfig', () => {
   });
 
   describe('Raw IP Address Allow Rules', () => {
+    it('limits IPv4 exceptions to the listed protocols before denying other raw IP requests', () => {
+      const result = generateSquidConfig({
+        domains: ['192.0.2.1', 'https://192.0.2.2', 'http://192.0.2.3', 'https://example.org'],
+        port: defaultPort,
+      });
+
+      expect(result.split('\n').filter(line =>
+        line.includes('allow_ip_') || line.startsWith('http_access deny dst_ip') ||
+        line === 'http_access deny CONNECT !SSL_ports' || line === 'http_access allow CONNECT allowed_https_only'
+      )).toEqual([
+        'http_access deny CONNECT !SSL_ports',
+        'acl allow_ip_192_0_2_1 dst -n 192.0.2.1',
+        'http_access allow allow_ip_192_0_2_1',
+        'acl allow_ip_192_0_2_2 dst -n 192.0.2.2',
+        'http_access allow CONNECT allow_ip_192_0_2_2',
+        'acl allow_ip_192_0_2_3 dst -n 192.0.2.3',
+        'http_access allow !CONNECT allow_ip_192_0_2_3',
+        'http_access deny dst_ipv4',
+        'http_access deny dst_ipv6',
+        'http_access allow CONNECT allowed_https_only',
+      ]);
+    });
+
     it('should add dst-based allow rules for raw IPs in allowed domains before raw-IP deny', () => {
       const config: SquidConfig = {
         domains: ['github.com', '172.30.0.1', 'api.openai.com'],
