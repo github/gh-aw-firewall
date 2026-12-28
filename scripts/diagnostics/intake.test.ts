@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {
   collectIntake, fetchMergedWindow, fetchRuntimeMergeMetadata, fetchSeededMergedPullRequests, fetchUpdatedWindow,
-  IntakeState, parseSeedPullRequestNumbers, readIntakeJson, readReceipts, Receipt,
+  IntakeState, parseSeedPullRequestNumbers, readIntakeJson, readReceipts, Receipt, RuntimeMergeMetadataFailure,
   sanitizeForAgentText, selectRuntimeMetadataCandidates, validateState,
 } from './intake';
 
@@ -348,6 +348,42 @@ describe('diagnosis merged intake', () => {
       exec.mockReturnValueOnce(JSON.stringify(invalid));
       expect(fetchRuntimeMergeMetadata(repository, [candidate(1)])).toEqual([]);
     }
+  });
+
+  it.each([
+    { response: () => { throw new Error('denied with sensitive details'); }, reason: 'request-failed' },
+    { response: () => '{', reason: 'invalid-response' },
+  ])('records bounded metadata failures without retrying after $reason', ({ response, reason }) => {
+    const failures: RuntimeMergeMetadataFailure[] = [];
+    exec.mockReturnValueOnce(JSON.stringify({
+      ...candidate(1), merged_at: now, merge_commit_sha: 'a'.repeat(40),
+      base: { ref: 'main', repo: { full_name: repository } },
+    }));
+    exec.mockImplementationOnce(response);
+    expect(fetchRuntimeMergeMetadata(repository, [candidate(1), candidate(2), candidate(3)], failures))
+      .toEqual([{ number: 1, updated_at: candidate(1).updated_at, merge_commit_sha: 'a'.repeat(40) }]);
+    expect(failures).toEqual([
+      { number: 2, updated_at: candidate(2).updated_at, reason },
+      { number: 3, updated_at: candidate(3).updated_at, reason: 'not-attempted' },
+    ]);
+    expect(exec).toHaveBeenCalledTimes(2);
+  });
+
+  it('records invalid metadata per candidate without leaking the response', () => {
+    const failures: RuntimeMergeMetadataFailure[] = [];
+    exec.mockReturnValueOnce('null');
+    exec.mockReturnValueOnce(JSON.stringify({
+      ...candidate(2), merged_at: now, merge_commit_sha: 'a'.repeat(40),
+      base: { ref: 'main', repo: { full_name: repository } },
+    }));
+    expect(fetchRuntimeMergeMetadata(repository, [candidate(1), candidate(2)], failures))
+      .toEqual([{ number: 2, updated_at: candidate(2).updated_at, merge_commit_sha: 'a'.repeat(40) }]);
+    expect(failures).toEqual([{ number: 1, updated_at: candidate(1).updated_at, reason: 'invalid-response' }]);
+  });
+
+  it('keeps metadata errors fatal when failure capture is not enabled', () => {
+    exec.mockImplementationOnce(() => { throw new Error('API down'); });
+    expect(() => fetchRuntimeMergeMetadata(repository, [candidate(1)])).toThrow('API down');
   });
 
   it('limits runtime metadata fetches to the active bounded queues', () => {

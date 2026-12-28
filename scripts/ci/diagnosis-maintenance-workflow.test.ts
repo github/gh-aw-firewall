@@ -558,6 +558,7 @@ describe('shared diagnosis-maintenance contract', () => {
       env: {
         DIAGNOSIS_INTAKE_RUNTIME_MERGE_METADATA: 'true',
         DIAGNOSIS_INTAKE_RUNTIME_METADATA_BATCH_LIMIT: '5',
+        DIAGNOSIS_INTAKE_CAPTURE_METADATA_FAILURES: 'true',
       },
       checkout: { ref: 'refs/heads/main', 'fetch-depth': 1000, 'pull-request': false, submodules: 'false', lfs: false },
     });
@@ -597,6 +598,24 @@ describe('shared diagnosis-maintenance contract', () => {
     ]) {
       expect(source).toContain(fragment);
     }
+  });
+
+  it('handles selected metadata failures and parks confirmed unavailable history', () => {
+    const source = read('.github/workflows/ci-integration-doctor-updater.md');
+    for (const fragment of [
+      '`runtimeMergeMetadataFailures` for the selected batch',
+      '`request-failed` or `invalid-response`',
+      '`not-attempted` entry stays unreviewed and pending',
+      'Do not retry failed or unattempted\nmetadata through MCP, Git, another credential or transport',
+      'Failures outside\nthe selected batch are carry-forward backlog',
+      'Do not set `deferredAttemptedAt` without a PR-content read',
+      'confirmed missing from the\nbounded checkout after successful metadata/body checks',
+      'write a `human-review`\nreceipt',
+      'full-SHA commit URLs',
+      'without a confirmed published tracker call `report-incomplete`',
+      'Do not treat Git command errors as proof of a missing object',
+      'ancestry, ambiguous ranges or incomplete output require\n`needs-evidence`',
+    ]) expect(source).toContain(fragment);
   });
 
   it('keeps CI batches small enough for evidence, receipt persistence and final output', () => {
