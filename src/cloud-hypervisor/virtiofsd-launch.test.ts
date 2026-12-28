@@ -28,6 +28,10 @@ describe('VirtiofsdManager', () => {
       extendEnv: false,
     });
     await expect(tool('mount', ['--version'])).rejects.toThrow('mount --version exited with code 1: failed');
+
+    (execa as unknown as jest.Mock)
+      .mockResolvedValueOnce({ exitCode: 1, stderr: '   ', stdout: ' output ' });
+    await expect(tool('mount', ['--version'])).rejects.toThrow('mount --version exited with code 1: output');
   });
 
   it('starts one daemon per export, assigns the shared cgroup, and cleans residue', async () => {
