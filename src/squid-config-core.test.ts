@@ -234,9 +234,12 @@ describe('generateSquidConfig', () => {
       );
     });
 
-    it.each([[], ['^https://192\\.0\\.2\\.2/allowed', '^https://192\\.0\\.2\\.2/other']])(
-      'isolates HTTP from bumped HTTPS and applies URL policies: %j',
-      urlPatterns => {
+    it.each([
+      { urlPatterns: [] },
+      { urlPatterns: ['^https://192\\.0\\.2\\.2/allowed', '^https://192\\.0\\.2\\.2/other'] },
+    ])(
+      'isolates HTTP from bumped HTTPS and applies URL policies: $urlPatterns',
+      ({ urlPatterns }) => {
         const result = generateSquidConfig({
           domains: ['192.0.2.1', 'https://192.0.2.2', 'http://192.0.2.2', 'http://192.0.2.3', 'https://192.0.2.4'],
           blockedDomains: ['192.0.2.2', '*.example.org'],
@@ -258,7 +261,7 @@ describe('generateSquidConfig', () => {
         expect(ipRules).toContain(`http_access allow !CONNECT !ip_bumped_https allow_ip_192_0_2_2${guards}`);
         expect(ipRules).toContain(`http_access allow CONNECT allow_ip_192_0_2_2${guards}`);
         expect(ipRules).toContain(`http_access allow !CONNECT !ip_bumped_https allow_ip_192_0_2_3${guards}`);
-        expect(ipRules.some(line => line.includes('ip_bumped_https allow_ip_192_0_2_3'))).toBe(false);
+        expect(ipRules.some(line => line.includes(' ip_bumped_https allow_ip_192_0_2_3'))).toBe(false);
         expect(ipRules).toContain(`http_access allow CONNECT allow_ip_192_0_2_4${guards}`);
         expect(ipRules.some(line => line.includes('!ip_bumped_https allow_ip_192_0_2_4'))).toBe(false);
         for (const ip of ['192_0_2_1', '192_0_2_2', '192_0_2_4']) {
