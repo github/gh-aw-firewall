@@ -35,7 +35,7 @@ FIXTURE_ENTRYPOINT="${TMPDIR_TEST}/entrypoint-fixture.sh"
   printf 'set -e\n'
   cat "$(dirname "${ENTRYPOINT}")"/lib/*.sh
 } > "${FIXTURE_ENTRYPOINT}"
-sed -i "s#/host#${HOST_ROOT}#g" "${FIXTURE_ENTRYPOINT}"
+sed -i "s#/host\\>#${HOST_ROOT}#g" "${FIXTURE_ENTRYPOINT}"
 
 # Fixture layout: copilot lives only in a tool-cache directory exported through
 # GITHUB_PATH, exactly like a warm Copilot CLI cache hit.
@@ -93,6 +93,44 @@ if [ -L "${HOST_ROOT}/usr/local/bin/copilot" ] && \
   pass "ensure_usr_local_bin_shims() creates /usr/local/bin/copilot pointing at the resolved binary"
 else
   fail "ensure_usr_local_bin_shims() did not create the expected /usr/local/bin/copilot symlink"
+fi
+
+# Compare the generated command's lookup with a freshly staged shim. Translate
+# PATH into fixture paths only for command -v, before the shim exists.
+check_command_lookup() (
+  # shellcheck disable=SC1090
+  . "${FIXTURE_ENTRYPOINT}"
+  # shellcheck disable=SC2317
+  configure_chromium_config() { :; }
+  SCRIPT_FILE=/command.sh
+  export CHROOT_HOME_OVERRIDE=/home/runner
+  AWF_HOST_PATH="$1"
+  export NPM_CONFIG_PREFIX="$2" HOST_ROOT
+  AWF_ENSURE_USR_LOCAL_BIN=copilot
+  rm -f "${HOST_ROOT}/usr/local/bin/copilot"
+  # shellcheck disable=SC2016
+  build_path_script /bin/bash -c 'PATH="$HOST_ROOT${PATH//:/:$HOST_ROOT}" command -v copilot' >/dev/null
+  # Do not create npm directories outside the fixture.
+  local selected
+  selected="$(bash -c 'mkdir() { :; }; source "$1"' _ "${HOST_ROOT}${SCRIPT_FILE}")"
+  ensure_usr_local_bin_shims >/dev/null
+  [ "${selected}" = "${HOST_ROOT}$3/copilot" ] &&
+    [ "$(readlink "${HOST_ROOT}/usr/local/bin/copilot")" = "$3/copilot" ]
+)
+
+mkdir -p "${HOST_ROOT}/opt/npm/bin" "${HOST_ROOT}/opt/copilot-cache/bin"
+cp "${HOST_ROOT}${CACHE_BIN}/copilot" "${HOST_ROOT}/opt/copilot-cache/bin/copilot"
+printf '#!/bin/sh\necho npm\n' > "${HOST_ROOT}/opt/npm/bin/copilot"
+chmod +x "${HOST_ROOT}/opt/npm/bin/copilot"
+if GITHUB_PATH="${GITHUB_PATH_FILE}" check_command_lookup /opt/copilot-cache/bin:/usr/bin:/bin /opt/npm /opt/npm/bin; then
+  pass "shim and command prefer npm over host PATH and GitHub entries"
+else
+  fail "shim and command disagree on npm precedence"
+fi
+if GITHUB_PATH="" check_command_lookup /usr/bin:/bin /opt/npm /opt/npm/bin; then
+  pass "shim and command find a binary available only in the npm prefix"
+else
+  fail "npm-only binary was not selected"
 fi
 
 # 4. An existing /usr/local/bin entry is left untouched
