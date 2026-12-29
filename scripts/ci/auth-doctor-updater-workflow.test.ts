@@ -48,10 +48,9 @@ describe('auth doctor updater workflow config', () => {
     expect(source).toContain('/tmp/gh-aw/agent/candidates.json');
     expect(source).not.toContain('/tmp/gh-aw/cache-memory/diagnosis/receipts.json');
     expect(source).not.toContain('## Output');
-    expect(source).toContain('reviewQueue.firstTime` first, up to 10 candidates');
-    expect(source).toContain('reviewQueue.deferred');
-    expect(source).toContain('without exceeding 10 total');
-    expect(source).toContain('This smaller cap overrides the shared 50-candidate default');
+    expect(shared).toContain('`reviewQueue.firstTime` first, then fill remaining slots from the rotated `reviewQueue.deferred`');
+    expect(shared).toContain('Count publication checks toward the total cap: 10 for Auth Doctor');
+    expect(source).toContain('Review only the prepared queue in shared order');
     expect(source).toContain('auth-relevant pull requests updated since the scan date');
     expect(source).toContain('only for a specific open question from the selected batch or an overdue auth record');
     expect(shared).toContain('Count prefetch blocks and publication and search filters together');
@@ -278,7 +277,7 @@ describe('auth doctor updater workflow config', () => {
     expect(source).toContain('use `sed -n` only for missing or clipped');
     expect(source).toContain('bounded surrounding sections');
     expect(source).toContain('at most 40 lines per call');
-    expect(source).toContain('Read only the files named in Step 1');
+    expect(source).toContain('read only the files named in Step 1');
     expect(source).toContain('Do not investigate model routing, subagent selection, tier selection, or router internals');
     expect(source).toContain('auth-<merge_commit_sha>-<index>.patch');
     expect(source).toContain('never run `git diff` for candidate evidence');
@@ -288,7 +287,9 @@ describe('auth doctor updater workflow config', () => {
     expect(source).toContain('Only for `ready` without a truncated path list');
     expect(source).toContain('a missing or `[patch truncated]` preview leaves required evidence unclear, keep `needs-evidence`');
     expect(source).toContain('/tmp/gh-aw/cache-memory/auth-claims.json');
-    expect(source).toContain('read `/tmp/gh-aw/agent/auth-evidence.jsonl` once');
+    expect(source).toContain('In one bash call under `/tmp/gh-aw/agent`, read `auth-review.json` and `auth-bodies.json` once');
+    expect(source).toContain('only if below 3, also read `auth-evidence.jsonl`, `scan-since.txt` and `freshness.txt` in that call');
+    expect(source).toContain('ignoring `evidenceStatus` for publication-only or unattempted entries');
     expect(shared).toContain('Apply the shared receipt rules after each attempt');
     expect(shared).toContain('For Auth Doctor only: after 3 integrity-filtered reads');
     expect(shared).toContain('including partially filtered responses');
@@ -368,7 +369,7 @@ describe('auth doctor updater workflow config', () => {
     expect(lock.env?.DIAGNOSIS_INTAKE_RUNTIME_MERGE_METADATA).toBe('true');
     expect(lock.env?.DIAGNOSIS_INTAKE_RUNTIME_METADATA_BATCH_LIMIT).toBe('10');
     for (const fragment of [
-      'Auth-only evidence-source override',
+      'Use the compiler-prepared checkout for integrated changes and tests',
       'never a fallback after an integrity denial',
       'Use only prefetched candidate bodies',
       'do not request `get_files`, `get_diff`, `get_commit` or base/head source reads',
@@ -386,7 +387,7 @@ describe('auth doctor updater workflow config', () => {
     expect(source).not.toContain('Fetch changed files, body, and relevant tests');
     expect(source).not.toContain('method: get_files');
     expect(source.split('---')[2]).not.toContain('pull_request_read');
-    expect(source).toContain('/tmp/gh-aw/agent/auth-bodies.json');
+    expect(source).toContain('`auth-bodies.json`');
     expect(shared).toContain('Before any candidate metadata or delta checks');
     expect(shared).toContain('preserve existing evidence if unconfirmed');
     expect(shared).toContain('Do not review the delta again or require merge metadata');
