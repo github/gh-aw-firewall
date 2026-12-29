@@ -1,11 +1,10 @@
 'use strict';
 
-const http = require('http');
-const tls = require('tls');
 const crypto = require('crypto');
 const { URL } = require('url');
 const { computeTokenBudgetUsage } = require('./token-budget-log');
-const { applyCopilotHostHeaders, mergeInjectedHeaders, applyRequestTraceHeaders } = require('./request-headers');
+const { connectWebSocket } = require('./websocket-connect');
+const { buildWebSocketUpgradeRequest } = require('./websocket-upgrade-request');
 const { rememberInjectedCredentials, redactCredentialText } = require('./credential-protection');
 const { createWebSocketCredentialTransform } = require('./credential-websocket');
 
@@ -107,136 +106,68 @@ function createWebSocketTunnel({
       startTime,
     });
 
-    if (!HTTPS_PROXY) {
-      abort('No Squid proxy configured (HTTPS_PROXY not set)');
-      return;
-    }
+    connectWebSocket({ HTTPS_PROXY, targetHost, targetScheme, abort }, (upstreamSocket) => {
+      upstreamSocket.write(buildWebSocketUpgradeRequest({
+        headers: req.headers, shouldStripHeader, injectHeaders, provider, targetHost, targetScheme, upstreamPath,
+      }));
 
-    let proxyUrl;
-    try {
-      proxyUrl = new URL(HTTPS_PROXY);
-    } catch (err) {
-      abort(`Invalid proxy URL: ${err.message}`);
-      return;
-    }
+      if (head && head.length > 0) upstreamSocket.write(head);
 
-    const proxyHost = proxyUrl.hostname;
-    const proxyPort = parseInt(proxyUrl.port, 10) || 3128;
-    const isHttps = targetScheme !== 'http';
-    const targetUrl = new URL(`${targetScheme}://${targetHost}`);
-    const targetPort = targetUrl.port || (isHttps ? 443 : 80);
-    const targetAuthority = `${targetUrl.hostname}:${targetPort}`;
-
-    const connectReq = http.request({
-      host: proxyHost,
-      port: proxyPort,
-      method: 'CONNECT',
-      path: targetAuthority,
-      headers: { 'Host': targetAuthority },
-    });
-
-    connectReq.once('error', (err) => abort(`CONNECT error: ${err.message}`));
-
-    connectReq.once('connect', (connectRes, tunnel) => {
-      if (connectRes.statusCode !== 200) {
-        abort(`CONNECT failed: HTTP ${connectRes.statusCode}`, tunnel);
-        return;
+      if (typeof onSocketsReady === 'function') {
+        onSocketsReady(socket, upstreamSocket);
       }
 
-      const sendUpgrade = (upstreamSocket) => {
-        const forwardHeaders = {};
-        for (const [name, value] of Object.entries(req.headers)) {
-          // Compression is optional in WebSockets; keep payloads inspectable.
-          if (!shouldStripHeader(name) && name.toLowerCase() !== 'sec-websocket-extensions') forwardHeaders[name] = value;
+      const protectedStream = createWebSocketCredentialTransform(req);
+      protectedStream.on('ping', payload => {
+        if (!upstreamSocket.destroyed && upstreamSocket.writable) {
+          upstreamSocket.write(createMaskedPong(payload));
         }
-        mergeInjectedHeaders(forwardHeaders, injectHeaders, targetHost);
-        applyRequestTraceHeaders(forwardHeaders, { provider, targetHost, targetScheme });
-        applyCopilotHostHeaders(forwardHeaders, targetHost);
-        forwardHeaders.host = targetHost;
-
-        let upgradeReqStr = `GET ${upstreamPath} HTTP/1.1\r\n`;
-        for (const [name, value] of Object.entries(forwardHeaders)) {
-          upgradeReqStr += `${name}: ${value}\r\n`;
-        }
-        upgradeReqStr += '\r\n';
-        upstreamSocket.write(upgradeReqStr);
-
-        if (head && head.length > 0) upstreamSocket.write(head);
-
-        if (typeof onSocketsReady === 'function') {
-          onSocketsReady(socket, upstreamSocket);
-        }
-
-        const protectedStream = createWebSocketCredentialTransform(req);
-        protectedStream.on('ping', payload => {
-          if (!upstreamSocket.destroyed && upstreamSocket.writable) {
-            upstreamSocket.write(createMaskedPong(payload));
-          }
-        });
-        let rejectedUpgrade = false;
-        protectedStream.once('upgradeRejected', () => {
-          rejectedUpgrade = true;
-          upstreamSocket.unpipe(protectedStream);
-          protectedStream.end();
-          upstreamSocket.destroy();
-        });
-        protectedStream.on('error', (error) => {
-          finalize(true, error.message);
-          upstreamSocket.destroy();
-          socket.destroy();
-        });
-        upstreamSocket.pipe(protectedStream).pipe(socket);
-        socket.pipe(upstreamSocket);
-
-        trackWebSocketTokenUsage(protectedStream, {
-          requestId,
-          provider,
-          path: sanitizeForLog(req.url),
-          startTime,
-          metrics,
-          requestModel: requestModel || extractRequestModelFromUrl(req.url),
-          caller: req.awfCaller || null,
-          onUsage: (normalizedUsage, model) =>
-            computeTokenBudgetUsage({
-              logRequest, requestId, provider, catalogue: req.awfCatalogue,
-              runtimeCatalog: req.awfRuntimePricing, baseline: req.awfBaseline,
-            }, normalizedUsage, model),
-        });
-
-        socket.once('close', () => {
-          finalize(false);
-          upstreamSocket.destroy();
-          protectedStream.destroy();
-        });
-        upstreamSocket.once('close', () => {
-          finalize(false);
-          if (!upstreamSocket.readableEnded && !rejectedUpgrade) {
-            protectedStream.destroy();
-            socket.destroy();
-          }
-        });
-        socket.on('error', () => socket.destroy());
-        upstreamSocket.on('error', () => upstreamSocket.destroy());
-      };
-
-      if (!isHttps) {
-        // Explicit http:// target — the tunnelled connection is already
-        // plaintext, so skip the TLS handshake entirely.
-        sendUpgrade(tunnel);
-        return;
-      }
-
-      const tlsSocket = tls.connect({ socket: tunnel, servername: targetUrl.hostname.replace(/^\[|\]$/g, ''), rejectUnauthorized: true });
-      const onTlsError = (err) => abort(`TLS handshake error: ${err.message}`, tunnel);
-      tlsSocket.once('error', onTlsError);
-
-      tlsSocket.once('secureConnect', () => {
-        tlsSocket.removeListener('error', onTlsError);
-        sendUpgrade(tlsSocket);
       });
-    });
+      let rejectedUpgrade = false;
+      protectedStream.once('upgradeRejected', () => {
+        rejectedUpgrade = true;
+        upstreamSocket.unpipe(protectedStream);
+        protectedStream.end();
+        upstreamSocket.destroy();
+      });
+      protectedStream.on('error', (error) => {
+        finalize(true, error.message);
+        upstreamSocket.destroy();
+        socket.destroy();
+      });
+      upstreamSocket.pipe(protectedStream).pipe(socket);
+      socket.pipe(upstreamSocket);
 
-    connectReq.end();
+      trackWebSocketTokenUsage(protectedStream, {
+        requestId,
+        provider,
+        path: sanitizeForLog(req.url),
+        startTime,
+        metrics,
+        requestModel: requestModel || extractRequestModelFromUrl(req.url),
+        caller: req.awfCaller || null,
+        onUsage: (normalizedUsage, model) =>
+          computeTokenBudgetUsage({
+            logRequest, requestId, provider, catalogue: req.awfCatalogue,
+            runtimeCatalog: req.awfRuntimePricing, baseline: req.awfBaseline,
+          }, normalizedUsage, model),
+      });
+
+      socket.once('close', () => {
+        finalize(false);
+        upstreamSocket.destroy();
+        protectedStream.destroy();
+      });
+      upstreamSocket.once('close', () => {
+        finalize(false);
+        if (!upstreamSocket.readableEnded && !rejectedUpgrade) {
+          protectedStream.destroy();
+          socket.destroy();
+        }
+      });
+      socket.on('error', () => socket.destroy());
+      upstreamSocket.on('error', () => upstreamSocket.destroy());
+    });
   };
 }
 
