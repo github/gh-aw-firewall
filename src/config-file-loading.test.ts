@@ -119,13 +119,12 @@ describe('loadAwfFileConfig', () => {
     expect(() => loadAwfFileConfig(jsonPath)).toThrow(`Failed to parse AWF config from ${jsonPath}:`);
   });
 
-  it('throws on invalid YAML file', () => {
+  it('reports the source and syntax error for an invalid YAML file', () => {
     const filePath = path.join(testDir, 'awf.yaml');
-    // Intentionally malformed YAML to exercise parse-error handling
     fs.writeFileSync(filePath, ': invalid yaml\n  bad indent:\n');
 
-    // May throw on parse or validation
-    expect(() => loadAwfFileConfig(filePath)).toThrow();
+    expect(() => loadAwfFileConfig(filePath))
+      .toThrow(`Failed to parse AWF config from ${filePath}: bad indentation of a mapping entry`);
   });
 
   it('includes path in validation error message', () => {
