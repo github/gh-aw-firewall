@@ -62,6 +62,18 @@ function env(endpoint = 'http://127.0.0.1:8080/mcp/awf-enclave'): NodeJS.Process
   };
 }
 
+function mockGatewayInspect({ identity = 'test-run-identity', networkMode = 'bridge' } = {}) {
+  return {
+    exitCode: 0,
+    stdout: JSON.stringify({
+      Name: '/awmg-mcpg',
+      State: { Running: true },
+      HostConfig: { NetworkMode: networkMode },
+      Config: { Labels: { [ENCLAVE_MCP_GATEWAY_RUN_LABEL]: identity } },
+    }),
+  };
+}
+
 function controlNetworkContainers(serverAddress = '172.30.0.2/24'): string {
   return JSON.stringify({
     first: { Name: 'awf-enclave-mcp-server', IPv4Address: serverAddress },
@@ -510,15 +522,7 @@ describe('enclave mcpg handoff', () => {
 
   it('attaches only the expected labelled gateway to the private control network', async () => {
     mockExeca
-      .mockResolvedValueOnce({
-        exitCode: 0,
-        stdout: JSON.stringify({
-          Name: '/awmg-mcpg',
-          State: { Running: true },
-          HostConfig: { NetworkMode: 'bridge' },
-          Config: { Labels: { [ENCLAVE_MCP_GATEWAY_RUN_LABEL]: 'test-run-identity' } },
-        }),
-      })
+      .mockResolvedValueOnce(mockGatewayInspect())
       .mockResolvedValueOnce({ exitCode: 0, stdout: '', stderr: '' })
       .mockResolvedValueOnce({
         exitCode: 0,
@@ -575,15 +579,7 @@ describe('enclave mcpg handoff', () => {
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
         mockExeca
-          .mockResolvedValueOnce({
-            exitCode: 0,
-            stdout: JSON.stringify({
-              Name: '/awmg-mcpg',
-              State: { Running: true },
-              HostConfig: { NetworkMode: 'bridge' },
-              Config: { Labels: { [ENCLAVE_MCP_GATEWAY_RUN_LABEL]: 'test-run-identity' } },
-            }),
-          })
+          .mockResolvedValueOnce(mockGatewayInspect())
           .mockResolvedValueOnce({ exitCode: 0, stdout: '', stderr: '' })
           .mockResolvedValueOnce({ exitCode: 0, stdout: controlNetworkContainers(), stderr: '' })
           .mockImplementationOnce((_file, args: string[]) => realExeca('/bin/sh', [
@@ -598,17 +594,13 @@ describe('enclave mcpg handoff', () => {
     }
   });
 
-  it('fails closed on gateway identity mismatch', async () => {
-    mockExeca.mockResolvedValueOnce({
-      exitCode: 0,
-      stdout: JSON.stringify({
-        Name: '/awmg-mcpg',
-        State: { Running: true },
-        HostConfig: { NetworkMode: 'bridge' },
-        Config: { Labels: { [ENCLAVE_MCP_GATEWAY_RUN_LABEL]: 'wrong-run' } },
-      }),
-    });
+  it.each([
+    { identity: 'wrong-run' },
+    { networkMode: 'host' },
+])('fails closed when gateway identity or network mode does not match: %j', async (overrides) => {
+    mockExeca.mockResolvedValueOnce(mockGatewayInspect(overrides));
     await expect(connectEnclaveGateway(config(), env())).rejects.toThrow(/identity did not match/);
+    expect(mockExeca).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -621,15 +613,7 @@ describe('enclave mcpg handoff', () => {
 
   it('fails closed when the gateway cannot attach to the control network', async () => {
     mockExeca
-      .mockResolvedValueOnce({
-        exitCode: 0,
-        stdout: JSON.stringify({
-          Name: '/awmg-mcpg',
-          State: { Running: true },
-          HostConfig: { NetworkMode: 'bridge' },
-          Config: { Labels: { [ENCLAVE_MCP_GATEWAY_RUN_LABEL]: 'test-run-identity' } },
-        }),
-      })
+      .mockResolvedValueOnce(mockGatewayInspect())
       .mockResolvedValueOnce({ exitCode: 1, stdout: '', stderr: 'denied' });
     await expect(connectEnclaveGateway(config(), env())).rejects.toThrow(/Failed to attach/);
   });
@@ -653,15 +637,7 @@ describe('enclave mcpg handoff', () => {
     }, /expected: awf-enclave-mcp-server, awmg-mcpg; actual: awf-enclave-mcp-server, awmg-mcpg, unexpected/],
   ])('fails closed on invalid control-network membership', async (networkResult, expected) => {
     mockExeca
-      .mockResolvedValueOnce({
-        exitCode: 0,
-        stdout: JSON.stringify({
-          Name: '/awmg-mcpg',
-          State: { Running: true },
-          HostConfig: { NetworkMode: 'bridge' },
-          Config: { Labels: { [ENCLAVE_MCP_GATEWAY_RUN_LABEL]: 'test-run-identity' } },
-        }),
-      })
+      .mockResolvedValueOnce(mockGatewayInspect())
       .mockResolvedValueOnce({ exitCode: 0, stdout: '', stderr: '' })
       .mockResolvedValueOnce(networkResult)
       .mockResolvedValueOnce({ exitCode: 0, stdout: '', stderr: '' });
@@ -676,15 +652,7 @@ describe('enclave mcpg handoff', () => {
 
   it('fails closed when the gateway cannot map the enclave service address', async () => {
     mockExeca
-      .mockResolvedValueOnce({
-        exitCode: 0,
-        stdout: JSON.stringify({
-          Name: '/awmg-mcpg',
-          State: { Running: true },
-          HostConfig: { NetworkMode: 'bridge' },
-          Config: { Labels: { [ENCLAVE_MCP_GATEWAY_RUN_LABEL]: 'test-run-identity' } },
-        }),
-      })
+      .mockResolvedValueOnce(mockGatewayInspect())
       .mockResolvedValueOnce({ exitCode: 0, stdout: '', stderr: '' })
       .mockResolvedValueOnce({ exitCode: 0, stdout: controlNetworkContainers(), stderr: '' })
       .mockResolvedValueOnce({ exitCode: 1, stdout: '', stderr: 'not writable' })
