@@ -1,7 +1,6 @@
 'use strict';
 
-const { logRequest, sanitizeForLog } = require('../../logging');
-const pricingByModel = require('../../model-information.pricing.generated.json');
+const { logRequest } = require('../../logging');
 const { getRuntimePricingFact, getRuntimePricingCaptureTime } = require('../../runtime-model-catalog');
 const { getCatalogueLoader } = require('../../catalogue-loader');
 const { getCentralPricingFact, getMaintainedPricingFact, getImportedPricingFact,
@@ -9,115 +8,24 @@ const { getCentralPricingFact, getMaintainedPricingFact, getImportedPricingFact,
 const { resolveApiKey, deriveCopilotApiTarget, isGithubCopilotCatalogTarget } = require('../../providers/copilot-auth');
 const { getProviderPricingFact } = require('../../provider-pricing-overlays');
 const { getConfiguredPricingFact } = require('../../model-pricing-catalog');
-const { PROVIDER_COPILOT, PROVIDER_OPENAI } = require('../../provider-names');
+const { PROVIDER_COPILOT } = require('../../provider-names');
 const { resolvePricing, selectPricingFact } = require('../../catalogue-contract/pricing-resolution');
 const { resolveModelIdentity } = require('../../model-identity');
-const { lookupExactModelEndpoints } = require('../../model-api-mapping');
 const { getDecisionProtocol, SYSTEM_ONE_PATH } = require('../../proxy-utils');
-const exact = require('../../catalogue-contract/exact-pricing');
-
-const PRICING_REPORT_URL = 'https://github.com/github/gh-aw-firewall/issues/new?template=pricing.yml';
-const SYSTEM_ONE_PRICING = Object.freeze({
-  source: 'endpoint_policy',
-  tier: 'default',
-  pricing: Object.freeze(exact.rates({ input: 0, cachedInput: 0, cacheWrite: 0, output: 0 })),
-});
-
-// Conservative fallback pricing ($/1M tokens) used when the model is the
-// 'unknown' sentinel — i.e., both response and request omitted the model name.
-// Uses claude-sonnet-4 level rates so credits are tracked rather than lost.
-const BUILTIN_FALLBACK_PRICING = Object.freeze({
-  input: 3.00,
-  cachedInput: 0.30,
-  cacheWrite: 3.75,
-  output: 15.00,
-});
-
-// Minimum ceiling for dynamic selectors, retained even if catalog rates fall.
-const DYNAMIC_SELECTOR_PRICING_CEILING = Object.freeze({
-  input: 10.00,
-  cachedInput: 1.00,
-  cacheWrite: 12.50,
-  output: 50.00,
-});
-
-function buildDynamicSelectorFallbackPricing() {
-  const pricing = { ...DYNAMIC_SELECTOR_PRICING_CEILING };
-  function include(field, rate) {
-    if (rate == null || rate.unavailable) return;
-    if (exact.compare(exact.decimal(rate), exact.decimal(pricing[field])) > 0) {
-      pricing[field] = rate;
-    }
-  }
-
-  // Bound every tier independently of which model or tariff is active at startup.
-  for (const catalogPricing of Object.values(pricingByModel)) {
-    for (const field of Object.keys(pricing)) {
-      include(field, catalogPricing[field]);
-      include(field, catalogPricing.longContext?.[field]);
-      for (const tariff of catalogPricing.tariffs || []) {
-        include(field, tariff.components[field]?.price);
-      }
-    }
-  }
-  return Object.freeze(pricing);
-}
-
-const DYNAMIC_SELECTOR_FALLBACK_PRICING = buildDynamicSelectorFallbackPricing();
-
-// Kept separate from the generic unknown-model fallback because a dynamic
-// selector is an explicit provider-supported request, not an unknown model.
-const DYNAMIC_SELECTOR_FALLBACK_PRICING_SOURCE = 'dynamic_selector_fallback';
-
-function getDynamicSelectorDescriptor(model, provider = undefined) {
-  if (typeof model !== 'string') return null;
-  if (provider !== PROVIDER_COPILOT) return null;
-  if (model.toLowerCase() !== 'auto') return null;
-  return { name: 'copilot:auto' };
-}
-
-function isRecognizedDynamicSelector(model, provider = undefined) {
-  return !!getDynamicSelectorDescriptor(model, provider);
-}
-
-/**
- * Historical compatibility helper; active pricing uses scoped source adapters.
- * Canonicalize a model name by stripping provider prefix and normalizing
- * common deployment suffixes and separators (dash, dot, underscore are all
- * treated as equivalent).
- * E.g. "copilot/claude-sonnet-4.6" → "claude-sonnet-4-6"
- *      "claude_sonnet_4_6"          → "claude-sonnet-4-6"
- *      "gpt-5-codex-mini-alpha-2025-11-07" → "gpt-5-codex-mini"
- */
-function canonicalizeModel(model) {
-  const bare = model.includes('/') ? model.slice(model.indexOf('/') + 1) : model;
-  const parameterIndex = bare.indexOf('?');
-  const withoutParameters = parameterIndex === -1 ? bare : bare.slice(0, parameterIndex);
-  const withoutDateSuffix = withoutParameters.replace(/(-alpha)?-(\d{4}-\d{2}-\d{2}|\d{8})$/, '');
-  return withoutDateSuffix.replace(/[._]/g, '-');
-}
-
-function buildPricingResolutionError() {
-  return { error: {
-    type: 'pricing_resolution_error',
-    message: 'AI-credit pricing resolution failed; accounting could not be completed. Restart the proxy after correcting pricing configuration.',
-  } };
-}
-
-function getPricingEndpoint(model, provider, options, resolvedIdentity) {
-  if (options.endpoint || provider !== PROVIDER_COPILOT) return options.endpoint;
-  const rawId = resolvedIdentity?.rawId || resolveModelIdentity(model, provider, {
-    policy: { providerPrefix: false },
-  }).identity?.rawId || model;
-  const endpoints = lookupExactModelEndpoints(rawId, provider)?.endpoints;
-  return endpoints?.length === 1 ? getDecisionProtocol(endpoints[0]) : undefined;
-}
-
-function needsNativeDecisionsTariff(provider, { endpoint, purpose }) {
-  return provider === PROVIDER_OPENAI && endpoint === 'decisions' && purpose === 'routing_classification';
-}
+const {
+  SYSTEM_ONE_PRICING, BUILTIN_FALLBACK_PRICING,
+  DYNAMIC_SELECTOR_FALLBACK_PRICING, DYNAMIC_SELECTOR_FALLBACK_PRICING_SOURCE,
+  getDynamicSelectorDescriptor, isRecognizedDynamicSelector,
+} = require('./pricing-fallbacks');
+const {
+  canonicalizeModel, buildPricingResolutionError, getPricingEndpoint, needsNativeDecisionsTariff,
+} = require('./pricing-model-identity');
+const { createPricingWarnings } = require('./pricing-warnings');
 
 function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
+  const { warnUnsupportedEndpointPricing, warnSelectedModelPricing, warnMissingModelPricing } =
+    createPricingWarnings({ getState });
+
   function resolveModelPricing(model, state = getState(), provider = undefined, inputTokens = 0, options = {}) {
     if (provider === PROVIDER_COPILOT && options.githubCopilotBackend === true &&
         options.purpose === 'routing_classification' && options.upstreamPath === SYSTEM_ONE_PATH &&
@@ -211,35 +119,6 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
     return resolution.result ? { ...resolution.result, componentSources: resolution.componentSources } : null;
   }
 
-  function warnUnsupportedEndpointPricing(provider, endpoint, state = getState()) {
-    const key = `${provider}:${endpoint}:unpriced`;
-    if (state.warnedUnknownModels.has(key)) return;
-    logRequest('warn', 'unsupported_endpoint_ai_credits_pricing', {
-      provider, endpoint,
-      reason: 'no_supported_scoped_tariff',
-      message: 'Decision endpoint pricing is unknown; ordinary model tariffs and fallback estimates are not applicable. ' +
-        'Unpriced usage is excluded from AI-credit totals and budget enforcement may undercount spending.',
-    });
-    state.warnedUnknownModels.add(key);
-  }
-
-  function warnSelectedModelPricing(model, provider, result, state = getState()) {
-    if (!result?.estimate) return warnMissingModelPricing(model, state);
-    const estimate = result.estimate;
-    const key = `${provider}:${model}:${estimate.basis}`;
-    if (state.warnedUnknownModels.has(key)) return;
-    logRequest('warn', 'estimated_model_ai_credits_pricing', {
-      provider: sanitizeForLog(provider), basis: estimate.basis,
-      ...(estimate.family ? { family: sanitizeForLog(estimate.family).slice(0, 120) } : {}),
-      donor_count: estimate.donorCount, component_donors: estimate.componentDonors,
-      sources: estimate.sources,
-      report_url: PRICING_REPORT_URL,
-      message: 'Model pricing is unavailable; using a same-backend per-component median accounting estimate. ' +
-        'Estimated usage counts toward AI-credit totals and budgets; this is not verified provider billing.',
-    });
-    state.warnedUnknownModels.add(key);
-  }
-
   /**
    * Side-effect-free check for whether a model has resolvable AI-credits pricing.
    *
@@ -263,17 +142,6 @@ function createAiCreditsPricing({ getState, getAiCreditsConfig }) {
       { ...options, quiet: true },
     );
     return !!highestTier;
-  }
-
-  function warnMissingModelPricing(model, state = getState()) {
-    if (state.warnedUnknownModels.has(model)) return;
-    logRequest('warn', 'unknown_model_ai_credits_pricing', {
-      modelProvided: Boolean(model),
-      report_url: PRICING_REPORT_URL,
-      message: 'Neither model-specific pricing nor defaultAiCreditsPricing is available. ' +
-        'Unpriced usage is excluded from AI-credit totals and budget enforcement may undercount spending.',
-    });
-    state.warnedUnknownModels.add(model);
   }
 
   function checkModelPricing(model, provider = undefined, options = {}) {

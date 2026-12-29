@@ -256,6 +256,24 @@ test('custom Copilot backend retains operator prices for Decisions despite GitHu
   expect(charge('gpt-6-luna', { ...options, githubCopilotBackend: true })).toBeNull();
 });
 
+test('native Decisions bypasses generative pricing and warns once per guard state', () => {
+  process.env.AWF_DEFAULT_AI_CREDITS_PRICING = JSON.stringify(rates);
+  const model = 'gpt-6-luna';
+  const options = { endpoint: 'decisions', purpose: 'routing_classification' };
+  const warnings = () => logs.lines.filter(line => line.event === 'unsupported_endpoint_ai_credits_pricing');
+
+  expect(isModelPriceable(model, 'openai', options)).toBe(false);
+  expect(warnings()).toHaveLength(0);
+  checkModelPricing(model, 'openai', options);
+  expect(charge(model, options, 'openai')).toBeNull();
+  expect(resolvePricing).not.toHaveBeenCalled();
+  expect(warnings()).toHaveLength(1);
+
+  resetAiCreditsGuardForTests();
+  checkModelPricing(model, 'openai', options);
+  expect(warnings()).toHaveLength(2);
+});
+
 test('only the exact dispatched Copilot System One classification has the no-charge tariff', () => {
   process.env.AWF_DEFAULT_AI_CREDITS_PRICING = JSON.stringify(rates);
   const model = 'microsoft-decision-1-1';
