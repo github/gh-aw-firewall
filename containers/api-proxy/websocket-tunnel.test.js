@@ -2,6 +2,7 @@ const { EventEmitter } = require('events');
 const http = require('http');
 const tls = require('tls');
 const { parseCallerHeader } = require('./caller-header');
+const { redactCredentialText } = require('./credential-protection');
 const { shouldStripHeader } = require('./proxy-utils');
 const { createWebSocketTunnel, extractRequestModelFromUrl } = require('./websocket-tunnel');
 
@@ -74,6 +75,8 @@ describe('websocket-tunnel', () => {
         expect(tlsSpy).toHaveBeenCalledWith({
           socket: tunnel, servername: 'gateway.example.com', rejectUnauthorized: true,
         });
+        expect(tunnel.write).not.toHaveBeenCalled();
+        expect(tlsSocket.write).not.toHaveBeenCalled();
         tlsSocket.emit('secureConnect');
         expect(tlsSocket.write).toHaveBeenCalledWith(expect.stringContaining(`host: ${authority}\r\n`));
       } else {
@@ -104,6 +107,8 @@ describe('websocket-tunnel', () => {
         headers: {
           'x-awf-caller': 'subagent/file-summarizer',
           'X-AWF-Caller': 'main',
+          'Sec-WebSocket-Extensions': 'permessage-deflate',
+          authorization: 'caller-value',
           connection: 'Upgrade',
           upgrade: 'websocket',
         },
@@ -124,7 +129,7 @@ describe('websocket-tunnel', () => {
         head: Buffer.alloc(0),
         targetHost: 'api.openai.com',
         targetScheme: 'http',
-        injectHeaders: {},
+        injectHeaders: { Authorization: 'injected-value' },
         provider: 'openai',
         requestId: 'req-caller',
         startTime: Date.now(),
@@ -149,6 +154,9 @@ describe('websocket-tunnel', () => {
       expect(upgradeRequest).toContain(`GET ${req.url} HTTP/1.1\r\n`);
       expect(upgradeRequest).toContain('upgrade: websocket\r\n');
       expect(upgradeRequest.toLowerCase()).not.toContain('x-awf-caller');
+      expect(upgradeRequest.toLowerCase()).not.toContain('sec-websocket-extensions');
+      expect(upgradeRequest).not.toContain('caller-value');
+      expect(upgradeRequest).toContain('Authorization: injected-value\r\n');
       expect(tunnel.pipe).toHaveBeenCalledWith(expect.objectContaining({ pipe: expect.any(Function) }));
       expect(socket.pipe).toHaveBeenCalledWith(tunnel);
     } finally {
@@ -162,7 +170,9 @@ describe('websocket-tunnel', () => {
       increment: jest.fn(),
       observe: jest.fn(),
     };
-    const logRequest = jest.fn();
+    const req = { url: '/v1/responses', headers: {} };
+    const injected = 'upstream-value';
+    const logRequest = jest.fn(() => redactCredentialText(req, injected));
     const socket = makeSocket();
     const openWebSocketTunnel = createWebSocketTunnel({
       HTTPS_PROXY: '',
@@ -174,17 +184,18 @@ describe('websocket-tunnel', () => {
     });
 
     openWebSocketTunnel({
-      req: { url: '/v1/responses', headers: {} },
+      req,
       socket,
       head: Buffer.alloc(0),
       targetHost: 'api.openai.com',
-      injectHeaders: {},
+      injectHeaders: { Authorization: injected },
       provider: 'openai',
       requestId: 'req-1',
       startTime: Date.now(),
       upstreamPath: '/v1/responses',
     });
 
+    expect(logRequest).toHaveReturnedWith(expect.not.stringContaining(injected));
     expect(socket.write).toHaveBeenCalledWith(expect.stringContaining('HTTP/1.1 502 Bad Gateway'));
     expect(socket.destroy).toHaveBeenCalled();
   });
