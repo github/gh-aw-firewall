@@ -14,6 +14,7 @@ function copyDiagnostic(source: string, destination: string): void {
 
   // Recursive cpSync can create directories with the process default mode.
   fs.mkdirSync(destination, { mode: 0o700 });
+  fs.chmodSync(destination, 0o700);
   for (const name of fs.readdirSync(source)) {
     copyDiagnostic(path.join(source, name), path.join(destination, name));
   }
@@ -32,6 +33,7 @@ function moveDiagnostic(source: string, destination: string): void {
   // existing files atomically without following destination symlinks.
   const staging = fs.mkdtempSync(path.join(path.dirname(destination), '.awf-'));
   try {
+    fs.chmodSync(staging, 0o700);
     const copy = path.join(staging, 'entry');
     copyDiagnostic(source, copy);
     fs.renameSync(copy, destination);
