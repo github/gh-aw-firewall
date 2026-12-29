@@ -29,11 +29,11 @@ const patchedNode26Images: Record<string, string> = {
 
 describe('container base image pins', () => {
   it.each([
-    ['api-proxy', 'alpine3.24'],
-    ['cli-proxy', 'alpine3.24'],
-    ['gh-aw-node', 'alpine3.24'],
-    ['enclave', 'alpine3.24'],
-    ['enclave', 'trixie-slim'],
+    ['api-proxy', 'alpine3.24', undefined],
+    ['cli-proxy', 'alpine3.24', undefined],
+    ['gh-aw-node', 'alpine3.24', undefined],
+    ['enclave', 'alpine3.24', undefined],
+    ['enclave', 'trixie-slim', undefined],
     ['cloud-hypervisor', 'trixie-slim', '26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e'],
   ])('keeps %s on a Node 26 %s image patched for CVE-2026-143945', (directory, variant, expectedImage) => {
     const source = fs.readFileSync(path.join(repositoryRoot, 'containers', directory, 'Dockerfile'), 'utf-8');
