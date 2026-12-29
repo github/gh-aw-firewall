@@ -5,6 +5,42 @@ import { isBenignArtifactPermissionError } from '../artifact-permissions';
 import { chmodPublicArtifacts } from '../artifact-public-permissions';
 import { preservedArtifactDirectory } from '../log-paths';
 
+function copyDiagnostic(source: string, destination: string): void {
+  const stat = fs.lstatSync(source);
+  if (!stat.isDirectory()) {
+    fs.cpSync(source, destination, { verbatimSymlinks: true });
+    return;
+  }
+
+  // Recursive cpSync can create directories with the process default mode.
+  fs.mkdirSync(destination, { mode: 0o700 });
+  for (const name of fs.readdirSync(source)) {
+    copyDiagnostic(path.join(source, name), path.join(destination, name));
+  }
+  fs.chmodSync(destination, stat.mode & 0o777);
+}
+
+function moveDiagnostic(source: string, destination: string): void {
+  try {
+    fs.renameSync(source, destination);
+    return;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
+  }
+
+  // Stage privately on the destination filesystem so publication still replaces
+  // existing files atomically without following destination symlinks.
+  const staging = fs.mkdtempSync(path.join(path.dirname(destination), '.awf-'));
+  try {
+    const copy = path.join(staging, 'entry');
+    copyDiagnostic(source, copy);
+    fs.renameSync(copy, destination);
+    fs.rmSync(source, { recursive: true });
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
+}
+
 export function preserveAuditArtifacts({ workDir, auditDir }: { workDir: string; auditDir?: string }): void {
   if (auditDir) {
     if (fs.existsSync(auditDir)) {
@@ -43,12 +79,12 @@ export function preserveAuditArtifacts({ workDir, auditDir }: { workDir: string;
       try {
         fs.mkdirSync(auditDiagnosticsDir, { recursive: true });
         for (const file of fs.readdirSync(diagnosticsDir)) {
-          fs.renameSync(path.join(diagnosticsDir, file), path.join(auditDiagnosticsDir, file));
+          moveDiagnostic(path.join(diagnosticsDir, file), path.join(auditDiagnosticsDir, file));
         }
         chmodPublicArtifacts(auditDiagnosticsDir);
         logger.info(`Diagnostic logs available at: ${auditDiagnosticsDir}`);
       } catch (error) {
-        logger.debug('Could not move diagnostics to audit dir:', error);
+        logger.warn('Could not move diagnostics to audit dir:', error);
       }
     } else {
       const diagnosticsDestination = preservedArtifactDirectory(workDir, 'awf-diagnostics');
