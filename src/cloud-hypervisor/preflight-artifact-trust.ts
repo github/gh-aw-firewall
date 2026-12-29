@@ -47,6 +47,7 @@ export async function verifyManifestAttestation(
 
 async function verifyAttestation(
   ghBinaryPath: string, artifact: string, repo: string, workflow: string, bundlePath?: string,
+  timeout = 30_000,
 ): Promise<void> {
   const result = await execa(ghBinaryPath, [
     'attestation', 'verify', artifact, '--repo', repo,
@@ -55,7 +56,7 @@ async function verifyAttestation(
     '--deny-self-hosted-runners',
   ], {
     reject: false,
-    timeout: 30_000,
+    timeout,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   if (result.exitCode !== 0) {
@@ -63,6 +64,18 @@ async function verifyAttestation(
       `GitHub artifact attestation verification failed with code ${result.exitCode}: ${result.stderr.trim()
       }`,
     ), 'command-failed');
+  }
+}
+
+async function assertCustomRootfsGhVersion(ghBinaryPath: string): Promise<void> {
+  const result = await execa(ghBinaryPath, ['--version'], {
+    reject: false, timeout: 10_000, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const match = /^gh version (\d+)\.(\d+)\.(\d+)(?= |\r?$)/.exec(result.stdout ?? '');
+  const version = match?.slice(1).map(Number);
+  if (result.exitCode !== 0 || !version || !version.every(Number.isSafeInteger) ||
+      version[0] < 2 || (version[0] === 2 && version[1] < 102)) {
+    throw new Error('Custom Cloud Hypervisor rootfs requires GitHub CLI 2.102.0 or newer');
   }
 }
 
@@ -213,6 +226,7 @@ export async function verifyPreflightArtifactBinaries(
   if (!commonOnly && !hasPrimaryRootfs(snapshot)) {
     throw new Error('Primary Cloud Hypervisor rootfs snapshot is missing');
   }
+  if (!custom) report.notRequired('rootfs-attestation');
   let artifactDigests: Required<CloudHypervisorArtifactDigests>;
   if (developmentBypass) {
     if (!hasCompleteArtifactDigests(config.sha256)) {
@@ -228,12 +242,20 @@ export async function verifyPreflightArtifactBinaries(
     const manifestPath = snapshot.manifestPath;
     const bundlePath = snapshot.bundlePath;
     const ghBinaryPath = await report.check('tool-gh', () => dependencies.assertToolAvailable('gh'));
-    await report.check('manifest-attestation', async () => {
-      await dependencies.verifyManifestAttestation(ghBinaryPath, manifestPath, bundlePath);
-      if (custom && hasPrimaryRootfs(snapshot)) {
-        await verifyAttestation(ghBinaryPath, snapshot.rootfsPath, custom.repo, custom.workflow);
-      }
-    });
+    await report.check('manifest-attestation', () =>
+      dependencies.verifyManifestAttestation(ghBinaryPath, manifestPath, bundlePath));
+    if (custom && hasPrimaryRootfs(snapshot)) {
+      await report.check('rootfs-attestation', async () => {
+        try {
+          await assertCustomRootfsGhVersion(ghBinaryPath);
+          await verifyAttestation(ghBinaryPath, snapshot.rootfsPath, custom.repo, custom.workflow, undefined, 30 * 60_000);
+        } catch (error) {
+          throw markHostPreflightError(new Error(
+            `Custom Cloud Hypervisor rootfs ${custom.file} attestation failed: ${error instanceof Error ? error.message : String(error)}`,
+          ), 'attestation-failed');
+        }
+      });
+    }
     const manifest = await report.check('manifest-contents', async () => {
       const parsed = parseCloudHypervisorArtifactManifest(
         await dependencies.readFile(manifestPath),

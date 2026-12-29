@@ -167,6 +167,7 @@ export const schema = {
       "snapshot-journal": null,
       "tool-gh": null,
       "manifest-attestation": null,
+      "rootfs-attestation": null,
       "manifest-contents": null,
       "cloud-hypervisor-digest": null,
       "virtiofsd-digest": null,
@@ -296,7 +297,7 @@ export const schema = {
     "artifact-snapshot/bundle-copy", "artifact-snapshot/bundle-mode",
     "artifact-snapshot/sbom-copy", "artifact-snapshot/sbom-mode",
     "artifact-snapshot/rootfs-copy", "artifact-snapshot/rootfs-mode",
-    "bounded-runtime/rootfs-trust", "bounded-runtime/rootfs-digest",
+    "bounded-runtime/rootfs-trust", "bounded-runtime/rootfs-digest", "bounded-runtime/rootfs-attestation",
     "bounded-runtime/sbom-trust", "bounded-runtime/sbom-digest", "bounded-runtime/sbom-contents",
     "bounded-artifacts/sbom-contents",
     "artifact-snapshot/partial-remove", "bounded-cleanup/directory-release"

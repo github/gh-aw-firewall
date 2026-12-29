@@ -1209,7 +1209,8 @@ Stage a regular file at an absolute path. The file and parent directories must
 belong to root or the trusted operator, must not be symlinks, and must not be
 group- or world-writable. AWF checks the protected snapshot against the pin
 and runs `gh attestation verify` on that snapshot with `--repo`,
-`--signer-workflow` and `--deny-self-hosted-runners`. Host `gh` needs access
+`--signer-workflow` and `--deny-self-hosted-runners`. Host `gh` must be version
+2.102.0 or newer and needs access
 to read the repository's attestations. The release rootfs SBOM does not apply.
 AWF still verifies the release manifest and the four remaining artifacts.
 Only after verification can `debugfs` and `e2fsck` process a per-run copy
@@ -1218,7 +1219,9 @@ derived from the snapshot; the VM boots that prepared copy.
 Use an uncompressed, unpartitioned ext4 filesystem compatible with the
 release kernel. Preserve `/usr/sbin` for AWF's injected `awf-supervisor`,
 `/etc/hosts` for service aliases, `/etc/passwd`, `/home/awf` (UID/GID 1000),
-`/bin/bash`, `ip`, `curl`, and the workload's executables and libraries.
+`/bin/bash`, `/bin/sh`, `ip`, `curl`, and the workload's executables and
+libraries. Startup probes require `nc` supporting `-v -z -w` and, when the
+API proxy is enabled, `wget` supporting `-q -T -O`.
 Leave space for injection and writes, including on the host under
 `/run/awf-cloud-hypervisor`. Do not assume `/dev/fd` or a working guest DNS
 resolver; use the configured HTTP(S) proxy for external destinations.

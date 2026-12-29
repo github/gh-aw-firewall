@@ -145,7 +145,8 @@ describe('Cloud Hypervisor preflight (foundation only)', () => {
       readFile: jest.fn().mockResolvedValue(JSON.stringify(release)),
       sha256: jest.fn(async file => file === '/snapshot/rootfs.ext4' ? custom.customRootfsSha256! : digest),
     });
-    mockedExeca.mockResolvedValueOnce({ exitCode: 0 } as never);
+    mockedExeca.mockResolvedValueOnce({ exitCode: 0, stdout: 'gh version 2.102.0 (2026-01-01)' } as never)
+      .mockResolvedValueOnce({ exitCode: 0 } as never);
     const result = await runCloudHypervisorPreflight(custom, deps);
     expect(deps.access).toHaveBeenCalledWith('/opt/custom.ext4', constants.R_OK);
     expect(deps.createArtifactSnapshot).toHaveBeenCalledWith(
@@ -156,7 +157,7 @@ describe('Cloud Hypervisor preflight (foundation only)', () => {
     expect(mockedExeca).toHaveBeenCalledWith('/usr/bin/gh', [
       'attestation', 'verify', '/snapshot/rootfs.ext4', '--repo', 'octo/images',
       '--signer-workflow', 'octo/images/.github/workflows/build.yml', '--deny-self-hosted-runners',
-    ], expect.objectContaining({ timeout: 30_000 }));
+    ], expect.objectContaining({ timeout: 30 * 60_000 }));
     expect(result.rootfsPath).toBe('/snapshot/rootfs.ext4');
     expect(result.artifactDigests).toEqual({
       cloudHypervisor: digest, virtiofsd: digest, kernel: digest, supervisor: digest,
@@ -176,19 +177,48 @@ describe('Cloud Hypervisor preflight (foundation only)', () => {
       sha256: jest.fn(async file => file === `/snapshot/${name}` ? 'c'.repeat(64)
         : file === '/snapshot/rootfs.ext4' ? custom.customRootfsSha256! : digest),
     });
-    mockedExeca.mockResolvedValueOnce({ exitCode: 0 } as never);
+    mockedExeca.mockResolvedValueOnce({ exitCode: 0, stdout: 'gh version 2.102.0 (2026-01-01)' } as never)
+      .mockResolvedValueOnce({ exitCode: 0 } as never);
     await expect(runCloudHypervisorPreflight(custom, deps)).rejects.toThrow(error);
     expect(deps.removeArtifactSnapshot).toHaveBeenCalledTimes(1);
     expect(deps.assertDockerInfrastructure).not.toHaveBeenCalled();
   });
 
   it('removes an unverified custom snapshot before any filesystem preparation', async () => {
-    const deps = dependencies();
-    mockedExeca.mockResolvedValueOnce({ exitCode: 1, stderr: 'wrong signer' } as never);
-    await expect(runCloudHypervisorPreflight(custom, deps)).rejects.toThrow(/wrong signer/);
+    const records: HostPreflightProgress[] = [];
+    const deps = dependencies({ onHostPreflight: value => records.push(value) });
+    mockedExeca.mockResolvedValueOnce({ exitCode: 0, stdout: 'gh version 2.102.0 (2026-01-01)' } as never)
+      .mockResolvedValueOnce({ exitCode: 1, stderr: 'wrong signer' } as never);
+    await expect(runCloudHypervisorPreflight(custom, deps)).rejects.toThrow(/custom.ext4 attestation failed.*wrong signer/);
+    expect(records[records.length - 1]?.checks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'manifest-attestation', result: 'passed' }),
+      expect.objectContaining({ id: 'rootfs-attestation', result: 'failed', reason: 'attestation-failed' }),
+    ]));
     expect(deps.removeArtifactSnapshot).toHaveBeenCalledTimes(1);
     expect(deps.runVersion).not.toHaveBeenCalled();
     expect(deps.assertDockerInfrastructure).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['gh version 2.101.0 (2026-01-01)', 0],
+    ['gh version 2.102.0-rc.1 (2026-01-01)', 0],
+    ['unrecognized', 0],
+    ['gh version 2.102.0 (2026-01-01)', 1],
+  ])('rejects unsafe or invalid gh version output %s (exit %i)', async (stdout, exitCode) => {
+    const deps = dependencies();
+    mockedExeca.mockResolvedValueOnce({ exitCode, stdout } as never);
+    await expect(runCloudHypervisorPreflight(custom, deps)).rejects.toThrow(/requires GitHub CLI 2\.102\.0 or newer/);
+    expect(mockedExeca).not.toHaveBeenCalledWith('/usr/bin/gh', expect.arrayContaining(['attestation']), expect.anything());
+    expect(deps.removeArtifactSnapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['2.102.1', '2.103.0', '3.0.0'])('accepts supported gh version %s', async version => {
+    const deps = dependencies({
+      sha256: jest.fn(async file => file === '/snapshot/rootfs.ext4' ? custom.customRootfsSha256! : digest),
+    });
+    mockedExeca.mockResolvedValueOnce({ exitCode: 0, stdout: `gh version ${version} (2026-01-01)` } as never)
+      .mockResolvedValueOnce({ exitCode: 0 } as never);
+    await expect(runCloudHypervisorPreflight(custom, deps)).resolves.toMatchObject({ rootfsPath: '/snapshot/rootfs.ext4' });
   });
 
   it('rejects custom guest options in common enclave preflight', async () => {
@@ -280,7 +310,7 @@ describe('Cloud Hypervisor preflight (foundation only)', () => {
         'kernel-trust', common ? 'rootfs-trust:not-required' : 'rootfs-trust', 'supervisor-trust',
         ...(development ? [] : ['manifest-trust', 'bundle-trust']),
         common || development ? 'sbom-trust:not-required' : 'sbom-trust',
-        'artifact-snapshot',
+        'artifact-snapshot', 'rootfs-attestation:not-required',
         ...(development ? [] : ['tool-gh', 'manifest-attestation', 'manifest-contents']),
         'sbom-digest:not-required', 'sbom-contents:not-required',
         'cloud-hypervisor-digest', 'virtiofsd-digest',
