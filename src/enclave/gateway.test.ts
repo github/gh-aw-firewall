@@ -597,7 +597,7 @@ describe('enclave mcpg handoff', () => {
   it.each([
     { identity: 'wrong-run' },
     { networkMode: 'host' },
-  ])('fails closed on gateway identity mismatch: %j', async (overrides) => {
+])('fails closed when gateway identity or network mode does not match: %j', async (overrides) => {
     mockExeca.mockResolvedValueOnce(mockGatewayInspect(overrides));
     await expect(connectEnclaveGateway(config(), env())).rejects.toThrow(/identity did not match/);
     expect(mockExeca).toHaveBeenCalledTimes(1);
