@@ -22,6 +22,16 @@ export function dockerMemoryBytes(value: string | number): number {
   return bytes;
 }
 
+const HOST_PAGE_BYTES = 4096;
+
+export function dockerHostWritableBytes(tmpfsLimit: string): number {
+  const bytes = dockerMemoryBytes(tmpfsLimit);
+  if (bytes < HOST_PAGE_BYTES) {
+    throw new Error(`Docker enclave tmpfsLimit must be at least ${HOST_PAGE_BYTES} bytes`);
+  }
+  return bytes - bytes % HOST_PAGE_BYTES;
+}
+
 /** Docker's implicit script shm allocation must be counted too. */
 export function dockerWritableBudget(
   kind: 'script' | 'agent', tmpfsLimit: string | undefined, hostBytes: number, aggregateBytes: number,
@@ -30,7 +40,7 @@ export function dockerWritableBudget(
     ? dockerMemoryBytes(tmpfsLimit || '16m') + dockerMemoryBytes(tmpfsLimit || '1g') + 64 * 1024 ** 2
     : 2 * dockerMemoryBytes(tmpfsLimit!);
   if (![hostBytes, aggregateBytes].every((v) => Number.isSafeInteger(v) && v > 0)
-    || hostBytes % 4096 !== 0 || hostBytes + containerBytes > aggregateBytes) {
+    || hostBytes % HOST_PAGE_BYTES !== 0 || hostBytes + containerBytes > aggregateBytes) {
     throw new Error('Docker enclave writable allocations exceed the aggregate budget');
   }
   return { hostBytes, containerBytes, aggregateBytes };

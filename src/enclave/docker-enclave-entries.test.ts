@@ -4,6 +4,7 @@ import { normalizeEnclavesConfig } from '../parsers/enclave-parser';
 import { parseImageTag } from '../image-tag';
 import { deriveDockerEnclaveRunnerConfig } from '../services/enclave-mcp-service';
 import { deriveDockerEnclaveEntries } from './docker-enclave-entries';
+import { validateEnclavesConfig } from './preflight';
 
 jest.mock('../services/enclave-mcp-service', () => ({
   deriveDockerEnclaveRunnerConfig: jest.fn((_config, _imageConfig, kind) => ({ executorKind: kind })),
@@ -19,6 +20,39 @@ describe('Docker enclave entry derivation', () => {
   } as WrapperConfig;
 
   beforeEach(() => { jest.clearAllMocks(); });
+
+  function dockerScript(tmpfsLimit: string): WrapperConfig {
+    return {
+      ...config,
+      enclaves: normalizeEnclavesConfig([
+        { runtime: 'docker', script: {}, tmpfsLimit, repos: [{ repo: 'octo/private', sensitivity: 'internal' }] },
+      ]),
+    };
+  }
+
+  it('rounds down only the host allocation for a validated Docker script', () => {
+    const wrapper = dockerScript('65537k');
+    expect(validateEnclavesConfig(wrapper)).toEqual([]);
+    expect(deriveDockerEnclaveEntries(wrapper)).toMatchObject([{
+      hostWritableBytes: 64 * 1024 ** 2,
+      aggregateWritableBytes: 64 * 1024 ** 2 + 2 * 65537 * 1024 + 64 * 1024 ** 2,
+    }]);
+  });
+
+  it('keeps one whole host page for an agent with a partial second page', () => {
+    const wrapper = structuredClone(config);
+    wrapper.enclaves!.executors.agent.tmpfsLimit = '4097B';
+    expect(deriveDockerEnclaveEntries(wrapper)[1]).toMatchObject({
+      hostWritableBytes: 4096, aggregateWritableBytes: 4096 + 2 * 4097,
+    });
+  });
+
+  it('requires at least one host page in both validation and derivation', () => {
+    const wrapper = dockerScript('4095b');
+    expect(validateEnclavesConfig(wrapper)).toEqual([expect.stringMatching(/tmpfsLimit.*4096/)]);
+    expect(() => deriveDockerEnclaveEntries(wrapper)).toThrow(/tmpfsLimit.*4096/);
+    expect(validateEnclavesConfig(dockerScript('4k'))).toEqual([]);
+  });
 
   it('preserves executor order, runner configuration, and writable budgets', () => {
     expect(deriveDockerEnclaveEntries(config)).toEqual([

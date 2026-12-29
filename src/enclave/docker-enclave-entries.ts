@@ -4,7 +4,7 @@ import { parseImageTag } from '../image-tag';
 import { resolveRuntimeImage } from '../image-resolver';
 import { deriveDockerEnclaveRunnerConfig } from '../services/enclave-mcp-service';
 import type { DockerHostExecutorEntry } from './docker-host-executor';
-import { dockerMemoryBytes, dockerWritableBudget } from './docker-host-storage';
+import { dockerHostWritableBytes, dockerWritableBudget } from './docker-host-storage';
 
 export function deriveDockerEnclaveEntries(config: WrapperConfig): DockerHostExecutorEntry[] {
   const registry = config.imageRegistry || 'ghcr.io/github/gh-aw-firewall';
@@ -22,7 +22,7 @@ export function deriveDockerEnclaveEntries(config: WrapperConfig): DockerHostExe
     .map(([kind, entry]) => {
       const executorKind = kind as 'script' | 'agent';
       const runner = deriveDockerEnclaveRunnerConfig(config, imageConfig, executorKind);
-      const hostWritableBytes = dockerMemoryBytes(entry.tmpfsLimit);
+      const hostWritableBytes = dockerHostWritableBytes(entry.tmpfsLimit);
       const { containerBytes } = dockerWritableBudget(
         executorKind, entry.tmpfsLimit, hostWritableBytes, Number.MAX_SAFE_INTEGER,
       );
