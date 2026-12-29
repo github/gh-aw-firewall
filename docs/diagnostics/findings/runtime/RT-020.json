@@ -10,7 +10,7 @@
   ],
   "conditions": [
     "The agent runs in the Docker/Compose runtime, including gVisor, where AWF streams the agent container's stdout and stderr through CredentialRedactingStream",
-    "The output contains a GitHub token shape (ghp_, gho_, ghu_, ghs_, ghr_ or github_pat_ prefix) or a three-part JWT shape (eyJ... . ... . ...), including a short-lived read-only signed-URL JWT",
+    "The output contains a GitHub token shape (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` or `github_pat_` prefix) or a three-part JWT shape (eyJ... . ... . ...), including a short-lived read-only signed-URL JWT",
     "The engine echoes tool results to stdout (for example a JSON event mode), so content fetched from untrusted PR comments reaches the scanner without the model emitting it",
     "A GitHub token shape always stops the container; only JWT matches can be downgraded to mask-only, and only through the host opt-in AWF_JWT_MASK_ONLY=1"
   ],
