@@ -6,7 +6,12 @@ jest.mock('./model-discovery', () => ({
   httpProbe: jest.fn(),
 }));
 jest.mock('./logging', () => ({ logRequest: jest.fn() }));
+jest.mock('timers/promises', () => ({
+  ...jest.requireActual('timers/promises'),
+  setTimeout: jest.fn(jest.requireActual('timers/promises').setTimeout),
+}));
 
+const { setTimeout: delay } = require('timers/promises');
 const discovery = require('./model-discovery');
 const { logRequest } = require('./logging');
 const validation = require('./key-validation');
@@ -126,7 +131,6 @@ describe('startup key validation', () => {
   });
 
   test('same-provider subagent classification waits for the main discovery retry', async () => {
-    jest.useFakeTimers();
     const fs = require('fs');
     const path = require('path');
     const outputDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'awf-retry-'));
@@ -185,8 +189,9 @@ describe('startup key validation', () => {
       }),
     });
     try {
+      delay.mockResolvedValueOnce(undefined);
       const startup = session.start({ waitForProvider: () => Promise.resolve() });
-      await jest.advanceTimersByTimeAsync(2000);
+      await new Promise(resolve => setImmediate(resolve));
       expect(discovery.fetchJson).toHaveBeenCalledTimes(2);
       expect(catalogue.getSnapshot).not.toHaveBeenCalled();
       retry.resolve({ data: [{ id: 'claude-sonnet-5' }], has_more: false });
@@ -201,7 +206,6 @@ describe('startup key validation', () => {
       await session.shutdown();
       validation.configureKeyValidation({ getRegisteredAdapters: () => [] });
       fs.rmSync(outputDir, { recursive: true, force: true });
-      jest.useRealTimers();
     }
   });
 

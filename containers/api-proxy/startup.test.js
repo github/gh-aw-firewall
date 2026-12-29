@@ -258,7 +258,7 @@ describe('bootPrimary routing lifecycle', () => {
     const writeModelsJson = jest.fn();
     const validateRequestedModel = jest.fn();
     const closeLogStream = jest.fn();
-    const routing = { start: jest.fn(), shutdown: jest.fn(), completeShutdown: jest.fn() };
+    const routing = { start: jest.fn(), shutdown: jest.fn().mockResolvedValue(undefined), completeShutdown: jest.fn() };
     bootPrimary({
       registeredAdapters: [{
         name: 'copilot', port: 10002, alwaysBind: true, participatesInValidation: true,

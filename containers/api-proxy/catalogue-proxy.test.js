@@ -209,6 +209,7 @@ test('startup shares readiness with every adapter and drains the loader before e
     bootPrimary({
       registeredAdapters: [{ name: 'copilot', alwaysBind: true, isEnabled: () => true }],
       createProviderServer: create, catalogue,
+      writeModelsJson: jest.fn(),
       logRequest: jest.fn(), closeLogStream: jest.fn(), otelShutdown: jest.fn(),
     });
     expect(create.mock.calls[0][1]).toBe(ready);

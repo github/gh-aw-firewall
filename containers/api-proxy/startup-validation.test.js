@@ -68,41 +68,6 @@ test('marks failed validation and model discovery complete and logs routing fail
     routing: { start: jest.fn().mockRejectedValue(new Error('routing failed')) },
   });
 
-  test('drains both reporting tasks and prevents late routing during shutdown', async () => {
-    const validation = deferred();
-    const models = deferred();
-    const { options, ready } = setup({
-      validateApiKeys: jest.fn(() => validation.promise),
-      fetchStartupModels: jest.fn(() => models.promise),
-    });
-    ready();
-    ready();
-    await flush();
-    ready.stop();
-    let drained = false;
-    const drain = ready.drain().then(() => { drained = true; });
-    ready.writeIncomplete();
-    expect(options.writeModelsJson).toHaveBeenCalledWith(undefined, { startupIncomplete: true });
-    validation.resolve();
-    await flush();
-    expect(drained).toBe(false);
-    models.resolve();
-    await drain;
-    expect(options.validateRequestedModel).toHaveBeenCalledTimes(1);
-    expect(options.routing.start).not.toHaveBeenCalled();
-    ready.writeIncomplete();
-    expect(options.writeModelsJson).toHaveBeenCalledTimes(2);
-  });
-
-  test('passes pricing readiness to routing', async () => {
-    const pricing = deferred();
-    const { options, ready } = setup({ catalogueReady: pricing.promise });
-    ready();
-    ready();
-    await flush();
-    expect(options.routing.start).toHaveBeenCalledWith(expect.objectContaining({ catalogueReady: pricing.promise }));
-    pricing.resolve();
-  });
   ready();
   ready();
   await flush();
@@ -112,4 +77,40 @@ test('marks failed validation and model discovery complete and logs routing fail
   expect(options.validateRequestedModel).not.toHaveBeenCalled();
   expect(options.routing.start).toHaveBeenCalledTimes(1);
   expect(options.logRequest).toHaveBeenCalledWith('error', 'model_routing_bootstrap_error', expect.any(Object));
+});
+
+test('drains both reporting tasks and prevents late routing during shutdown', async () => {
+  const validation = deferred();
+  const models = deferred();
+  const { options, ready } = setup({
+    validateApiKeys: jest.fn(() => validation.promise),
+    fetchStartupModels: jest.fn(() => models.promise),
+  });
+  ready();
+  ready();
+  await flush();
+  ready.stop();
+  let drained = false;
+  const drain = ready.drain().then(() => { drained = true; });
+  ready.writeIncomplete();
+  expect(options.writeModelsJson).toHaveBeenCalledWith(undefined, { startupIncomplete: true });
+  validation.resolve();
+  await flush();
+  expect(drained).toBe(false);
+  models.resolve();
+  await drain;
+  expect(options.validateRequestedModel).toHaveBeenCalledTimes(1);
+  expect(options.routing.start).not.toHaveBeenCalled();
+  ready.writeIncomplete();
+  expect(options.writeModelsJson).toHaveBeenCalledTimes(2);
+});
+
+test('passes pricing readiness to routing', async () => {
+  const pricing = deferred();
+  const { options, ready } = setup({ catalogueReady: pricing.promise });
+  ready();
+  ready();
+  await flush();
+  expect(options.routing.start).toHaveBeenCalledWith(expect.objectContaining({ catalogueReady: pricing.promise }));
+  pricing.resolve();
 });
