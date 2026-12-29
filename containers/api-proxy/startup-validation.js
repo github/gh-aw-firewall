@@ -11,22 +11,26 @@ function createListenerReadyGate({
   setModelFetchComplete,
   logRequest,
   routing,
+  catalogueReady,
 }) {
   const expectedListeners = adaptersToStart.filter(a => a.participatesInValidation).length;
   let readyListeners = 0;
+  let stopping = false;
+  let startupComplete = false;
+  let startupWork;
   const reportModels = () => {
     writeModelsJson();
     validateRequestedModel();
   };
 
-  return function onListenerReady() {
+  function onListenerReady() {
     readyListeners++;
-    if (readyListeners === expectedListeners) {
+    if (!stopping && readyListeners === expectedListeners) {
       logRequest('info', 'startup_complete', {
         message: `All ${expectedListeners} validation-participating listeners ready, starting key validation`,
       });
 
-      Promise.all(oidcInitPromises).then(async () => {
+      startupWork = Promise.all(oidcInitPromises).then(() => {
         const checks = new Map();
         const fetches = new Map();
         const strict = process.env.AWF_VALIDATE_KEYS?.toLowerCase() === 'strict';
@@ -47,25 +51,38 @@ function createListenerReadyGate({
         }).catch((err) => {
           logRequest('error', 'model_fetch_error', { message: 'Failed to write startup models', error: String(err) });
         });
-        if (!routing) return;
-        // Implementations without per-provider promises retain the global barrier.
-        if (strict || checks.size === 0) {
-          if (await validation === false) return;
+        if (routing) {
+          (async () => {
+            // Implementations without per-provider promises retain the global barrier.
+            if (strict || checks.size === 0) {
+              if (await validation === false) return;
+            }
+            if (fetches.size === 0) await reporting;
+            if (stopping) return;
+            // Failed discovery is terminal: the route owns retry and failure handling.
+            await routing.start({
+              catalogueReady,
+              waitForProvider: provider => Promise.allSettled([checks.get(provider), fetches.get(provider)]),
+              onModelListReloaded: () => {
+                if (discoveryComplete) reportModels();
+              },
+            });
+          })().catch(() => {
+            logRequest('error', 'model_routing_bootstrap_error', { message: 'Private model routing bootstrap failed' });
+          });
         }
-        if (fetches.size === 0) await reporting;
-
-        // Failed discovery is also terminal: the route owns retry and failure handling.
-        await routing.start({
-          waitForProvider: provider => Promise.allSettled([checks.get(provider), fetches.get(provider)]),
-          onModelListReloaded: () => {
-            if (discoveryComplete) reportModels();
-          },
-        });
+        return Promise.all([validation, reporting]).then(() => { startupComplete = true; });
       }).catch(() => {
-        logRequest('error', 'model_routing_bootstrap_error', { message: 'Private model routing bootstrap failed' });
+        logRequest('error', 'startup_reporting_error', { message: 'Startup reporting failed' });
       });
     }
+  }
+  onListenerReady.stop = () => { stopping = true; };
+  onListenerReady.drain = () => startupWork;
+  onListenerReady.writeIncomplete = () => {
+    if (!startupComplete) writeModelsJson(undefined, { startupIncomplete: true });
   };
+  return onListenerReady;
 }
 
 module.exports = { createListenerReadyGate };

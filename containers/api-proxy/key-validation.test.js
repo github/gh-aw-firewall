@@ -56,7 +56,8 @@ describe('startup key validation', () => {
     ['warn', 'validation'],
     ['warn', 'discovery'],
     ['strict', 'discovery'],
-  ])('%s routing waits for Anthropic %s while OpenAI is pending', async (mode, last) => {
+    ['strict', 'discovery', true],
+  ])('%s routing waits for Anthropic %s while OpenAI is pending', async (mode, last, strictSuccess = false) => {
     process.env.AWF_VALIDATE_KEYS = mode;
     const fs = require('fs');
     const outputDir = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'awf-startup-'));
@@ -96,29 +97,108 @@ describe('startup key validation', () => {
       expect(run).not.toHaveBeenCalled();
       checks.anthropic.resolve(200);
       models.anthropic.resolve(catalogue);
+      if (strictSuccess) checks.openai.resolve(200);
       await flush();
       expect(validation.getProviderDiscoveryState('anthropic')).toBe('ready');
       expect(validation.getProviderDiscoveryState('openai')).toBe('pending');
-      expect(validation.isKeyValidationComplete()).toBe(false);
+      expect(validation.isKeyValidationComplete()).toBe(strictSuccess);
       expect(writeModelsJson).not.toHaveBeenCalled();
-      if (mode === 'warn') {
+      if (mode === 'warn' || strictSuccess) {
         expect(run).toHaveBeenCalledWith(expect.objectContaining({ modelList: { attempts: 1, result: 'loaded' } }));
       } else {
         expect(run).not.toHaveBeenCalled();
       }
 
-      checks.openai.resolve(401);
+      checks.openai.resolve(strictSuccess ? 200 : 401);
       models.openai.resolve(null);
       await flush();
       expect(validation.isKeyValidationComplete()).toBe(true);
       expect(validation.isModelFetchComplete()).toBe(true);
       expect(writeModelsJson).toHaveBeenCalledTimes(1);
       expect(validateRequestedModel).toHaveBeenCalledTimes(1);
-      expect(run).toHaveBeenCalledTimes(mode === 'strict' ? 0 : 1);
-      if (mode === 'strict') expect(exit).toHaveBeenCalledWith(1);
+      expect(run).toHaveBeenCalledTimes(mode === 'strict' && !strictSuccess ? 0 : 1);
+      if (mode === 'strict' && !strictSuccess) expect(exit).toHaveBeenCalledWith(1);
+      if (strictSuccess) expect(exit).not.toHaveBeenCalled();
     } finally {
       await routing.shutdown();
       fs.rmSync(outputDir, { recursive: true, force: true });
+    }
+  });
+
+  test('same-provider subagent classification waits for the main discovery retry', async () => {
+    jest.useFakeTimers();
+    const fs = require('fs');
+    const path = require('path');
+    const outputDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'awf-retry-'));
+    const subagentsFile = path.join(outputDir, 'subagents.json');
+    const conversation = [{ role: 'user', parts: [{ text: 'Classify failure logs.' }] }];
+    fs.writeFileSync(subagentsFile, JSON.stringify({ reviewer: { provider: 'anthropic', conversation } }));
+    const adapter = {
+      name: 'anthropic', isEnabled: () => true, getTargetHost: () => 'api.anthropic.com',
+      getModelsFetchConfig: () => ({ url: 'https://api.anthropic.com/v1/models', cacheKey: 'anthropic', opts: {} }),
+    };
+    const retry = deferred();
+    discovery.fetchJson.mockResolvedValueOnce(null).mockImplementationOnce(() => retry.promise);
+    validation.configureKeyValidation({ getRegisteredAdapters: () => [adapter] });
+    await validation.fetchStartupModels([adapter]);
+    const catalogue = {
+      getSnapshot: jest.fn(async () => ({
+        provider: 'anthropic', configured: true, discovery: 'complete',
+        models: validation.cachedModels.anthropic.map(id => ({
+          id, efforts: ['medium'], protocols: ['messages'], contextWindow: 128_000,
+        })),
+      })),
+    };
+    const classification = { labels: { task_type: 'analyze', scope: 'local', task_complexity: 'easy' }, mode: 'economy' };
+    const classify = jest.fn(async request => ({
+      system_prompt: 'classify', prompt: 'classify',
+      ranked_choices: request.models.map(choice => ({ ...choice })),
+    }));
+    const { createSubagentClassifier } = require('./routing-subagents');
+    const session = createProductionRoutingSession({
+      rawConfig: JSON.stringify({
+        provider: 'anthropic', objective: { goal: 'cost', mode: 'balanced' },
+        task: { conversationFile: '/run/awf-routing/input/conversation.json' }, subagentsFile,
+      }),
+      outputDir,
+      getAdapter: () => adapter,
+      createController: () => ({ run: async () => ({ ok: true, selection: { provider: 'anthropic' } }) }),
+      createSubagents: ({ initialSubagents }) => createSubagentClassifier({
+        initialSubagents, subagentsFile, catalogue,
+        planner: {
+          health: async () => 204,
+          capabilities: async () => ({
+            name: 'gh-aw-router', version: '1.0.0',
+            routing_profiles: [{ goal: 'cost', mode: 'economy' }, { goal: 'cost', mode: 'balanced' }, { goal: 'cost', mode: 'robust' }],
+            execution_catalogue: { models: [] },
+          }),
+          classify,
+        },
+        executor: {
+          execute: async () => ({ statusCode: 200, body: Buffer.from(JSON.stringify({ output_text: JSON.stringify(classification) })) }),
+          checkBeforePrimary: jest.fn(),
+        },
+        observer: { record() {} },
+      }),
+    });
+    try {
+      const startup = session.start({ waitForProvider: () => Promise.resolve() });
+      await jest.advanceTimersByTimeAsync(2000);
+      expect(discovery.fetchJson).toHaveBeenCalledTimes(2);
+      expect(catalogue.getSnapshot).not.toHaveBeenCalled();
+      retry.resolve({ data: [{ id: 'claude-sonnet-5' }], has_more: false });
+      await startup;
+      expect(catalogue.getSnapshot).toHaveBeenCalledTimes(1);
+      expect(classify).toHaveBeenCalledWith(expect.objectContaining({
+        models: expect.arrayContaining([expect.objectContaining({ model: 'anthropic/claude-sonnet-5' })]),
+      }), expect.anything());
+      expect(session.getSubagentClassification('reviewer').classification).toEqual(classification);
+      expect(JSON.parse(fs.readFileSync(path.join(outputDir, 'subagents-ready.json'))).status).toBe('ready');
+    } finally {
+      await session.shutdown();
+      validation.configureKeyValidation({ getRegisteredAdapters: () => [] });
+      fs.rmSync(outputDir, { recursive: true, force: true });
+      jest.useRealTimers();
     }
   });
 

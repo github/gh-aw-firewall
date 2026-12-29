@@ -250,6 +250,44 @@ describe('bootPrimary routing lifecycle', () => {
     expect(processExitSpy).toHaveBeenCalledWith(0);
   });
 
+  test('waits for pending global startup reporting after routing shuts down', async () => {
+    let finishValidation;
+    let finishDiscovery;
+    const validation = new Promise(resolve => { finishValidation = resolve; });
+    const discovery = new Promise(resolve => { finishDiscovery = resolve; });
+    const writeModelsJson = jest.fn();
+    const validateRequestedModel = jest.fn();
+    const closeLogStream = jest.fn();
+    const routing = { start: jest.fn(), shutdown: jest.fn(), completeShutdown: jest.fn() };
+    bootPrimary({
+      registeredAdapters: [{
+        name: 'copilot', port: 10002, alwaysBind: true, participatesInValidation: true,
+        isEnabled: () => true, getTargetHost: () => 'api.githubcopilot.com',
+      }],
+      createProviderServer: () => ({
+        listen: (_port, _host, callback) => callback(), close: callback => callback(),
+      }),
+      validateApiKeys: (_adapters, checks) => { checks.set('copilot', Promise.resolve()); return validation; },
+      fetchStartupModels: (_adapters, fetches) => { fetches.set('copilot', Promise.resolve()); return discovery; },
+      writeModelsJson, validateRequestedModel,
+      setKeyValidationComplete: jest.fn(), setModelFetchComplete: jest.fn(),
+      closeLogStream, otelShutdown: jest.fn(), logRequest: jest.fn(), routing,
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(routing.start).toHaveBeenCalledTimes(1);
+    const shutdown = handlers.SIGTERM();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(closeLogStream).not.toHaveBeenCalled();
+    finishDiscovery();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(writeModelsJson).toHaveBeenCalledTimes(1);
+    expect(validateRequestedModel).toHaveBeenCalledTimes(1);
+    expect(closeLogStream).not.toHaveBeenCalled();
+    finishValidation();
+    await shutdown;
+    expect(closeLogStream).toHaveBeenCalledTimes(1);
+  });
+
   test('exits 78 when the routing completion record cannot be published', async () => {
     const routing = {
       start: jest.fn().mockResolvedValue(undefined),

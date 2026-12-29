@@ -153,10 +153,12 @@ function createProductionRoutingSession({
     return result;
   }
 
-  async function prepareModelList(waitForProvider, onModelListReloaded) {
+  async function prepareModelList(waitForProvider, onModelListReloaded, catalogueReady) {
     if (!parsedConfig?.task) return;
-    if (waitForProvider) {
-      await runBoundedOperation(() => waitForProvider(parsedConfig.provider), {
+    if (waitForProvider || catalogueReady) {
+      await runBoundedOperation(() => Promise.all([
+        waitForProvider?.(parsedConfig.provider), catalogueReady,
+      ]), {
         signal: abortController.signal, deadline, timeoutMs: Infinity,
       });
     }
@@ -169,12 +171,13 @@ function createProductionRoutingSession({
     });
   }
 
-  async function execute({ onModelListReloaded, waitForProvider } = {}) {
-    const modelList = prepareModelList(waitForProvider, onModelListReloaded);
+  async function execute({ onModelListReloaded, waitForProvider, catalogueReady } = {}) {
+    const modelList = prepareModelList(waitForProvider, onModelListReloaded, catalogueReady);
     const mainPromise = hasMainRouting ? executeMain(modelList) : Promise.resolve(null);
     // Only roles using the main provider need to wait for its catalogue retry.
     const subagentsPromise = hasSubagents ? subagents.execute(provider =>
-      parsedConfig.task && provider === parsedConfig.provider ? modelList : waitForProvider?.(provider)
+      parsedConfig.task && provider === parsedConfig.provider ? modelList
+        : Promise.all([waitForProvider?.(provider), catalogueReady])
     ) : Promise.resolve(null);
     const [mainResult, subagentsResult] = await Promise.all([mainPromise, subagentsPromise]);
     return hasMainRouting ? mainResult : subagentsResult;

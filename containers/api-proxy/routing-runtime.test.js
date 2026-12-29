@@ -945,6 +945,66 @@ describe('createProductionRoutingSession', () => {
     }
   });
 
+  test('waits for pricing before main and subagent routing without waiting for unrelated providers', async () => {
+    const outputDir = makeOutputDir();
+    let releasePricing;
+    const catalogueReady = new Promise(resolve => { releasePricing = resolve; });
+    const run = jest.fn(async () => ({ ok: true, selection: SELECTION }));
+    const classify = jest.fn(async () => ({ status: 'ready' }));
+    const session = createProductionRoutingSession({
+      rawConfig: JSON.stringify({
+        objective: { goal: 'cost', mode: 'balanced' },
+        task: { conversationFile: '/run/awf-routing/input/conversation.json' },
+        subagentsFile: '/run/awf-routing/input/subagents.json',
+      }),
+      outputDir,
+      createController: () => ({ run }),
+      createSubagents: () => ({
+        run: async ({ waitForProvider }) => { await waitForProvider('openai'); return classify(); },
+      }),
+    });
+    const startup = session.start({ catalogueReady, waitForProvider: () => Promise.resolve() });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(run).not.toHaveBeenCalled();
+    expect(classify).not.toHaveBeenCalled();
+    releasePricing();
+    await startup;
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(classify).toHaveBeenCalledTimes(1);
+    await session.shutdown();
+  });
+
+  test('pricing readiness is bounded by the original routing deadline and shutdown cancellation', async () => {
+    jest.useFakeTimers();
+    try {
+      const session = createProductionRoutingSession({
+        rawConfig: JSON.stringify({
+          objective: { goal: 'cost', mode: 'balanced' },
+          task: { conversationFile: '/run/awf-routing/input/conversation.json' },
+        }),
+        outputDir: makeOutputDir(),
+      });
+      await jest.advanceTimersByTimeAsync(10_000);
+      const startup = session.start({ catalogueReady: new Promise(() => {}) });
+      await jest.advanceTimersByTimeAsync(80_000);
+      await expect(startup).resolves.toMatchObject({ ok: false, failure: { code: 'routing_timeout' } });
+      await session.shutdown();
+
+      const cancelled = createProductionRoutingSession({
+        rawConfig: JSON.stringify({
+          objective: { goal: 'cost', mode: 'balanced' },
+          task: { conversationFile: '/run/awf-routing/input/conversation.json' },
+        }),
+        outputDir: makeOutputDir(),
+      });
+      const pending = cancelled.start({ catalogueReady: new Promise(() => {}) });
+      await cancelled.shutdown();
+      await expect(pending).resolves.toMatchObject({ ok: false, failure: { code: 'routing_cancelled' } });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('subagents can finish on a different provider while main discovery is pending until shutdown', async () => {
     const outputDir = makeOutputDir();
     const createController = jest.fn();
