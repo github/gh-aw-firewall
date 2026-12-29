@@ -6,7 +6,7 @@ interface Coverage {
   statements: { pct: number; total: number };
 }
 
-const priority = /^src\/(container-(lifecycle|cleanup)|host-iptables-|squid\/|domain-patterns\.ts|cli-workflow\.ts)/;
+const priority = /^src\/(container-(lifecycle|cleanup|startup|stop)|agent-run\.ts|host-iptables-|squid\/|domain-patterns\.ts|cli-workflow\.ts)/;
 
 export function stageCoverageTarget(root: string, output: string): void {
   const summary: Record<string, Coverage> = JSON.parse(
