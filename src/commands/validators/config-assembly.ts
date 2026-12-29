@@ -143,6 +143,7 @@ export function assembleAndValidateConfig(
           isCloudHypervisorUnsupportedHostError(error)
           && isPrimaryCloudHypervisorRuntime(config)
           && !config.cloudHypervisor?.selfHosted
+          && !config.cloudHypervisor?.customRootfsPath
           && !usesCloudHypervisorEnclaveRuntime(config)
         ) {
           fallBackCloudHypervisorToDocker(config, error);

@@ -50,6 +50,10 @@ export interface CloudHypervisorOptions {
   cloudHypervisorBinary: string;
   kernelPath?: string;
   rootfsPath?: string;
+  customRootfsPath?: string;
+  customRootfsSha256?: string;
+  customRootfsAttestationRepo?: string;
+  customRootfsSignerWorkflow?: string;
   supervisorPath?: string;
   artifactManifestPath?: string;
   artifactManifestBundlePath?: string;

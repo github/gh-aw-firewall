@@ -139,7 +139,7 @@ boots.
 
 ### 4.2 Cloud Hypervisor microVM preview
 
-The `cloudHypervisor` surface binds Cloud Hypervisor v53.0, `virtiofsd`, the
+By default, `cloudHypervisor` binds Cloud Hypervisor v53.0, `virtiofsd`, the
 PCI-capable guest kernel, rootfs, and shared AWF guest supervisor to one
 release-pinned GitHub-attested manifest. It requires explicit
 `--cloud-hypervisor-preview` opt-in plus
@@ -166,6 +166,11 @@ the VM lifecycle, and [`guest/cloud-hypervisor/`](../guest/cloud-hypervisor/)
 for the guest artifact build/verification pipeline. See
 [docs/cloud-hypervisor-foundation.md](./cloud-hypervisor-foundation.md) for
 the full architecture and security-boundary writeup.
+
+For a GitHub-hosted primary without enclaves, supply all four
+[`customRootfs` fields](./cloud-hypervisor-foundation.md#attested-custom-primary-rootfs)
+below to replace only the release guest image. The release manifest, bundle,
+and release tag remain mandatory. Custom guests never fall back to Docker.
 
 `cloudHypervisor.mountPolicy` controls host directory exposure:
 
@@ -360,6 +365,10 @@ for shell and GitHub Actions examples.
 - `cloudHypervisor.cloudHypervisorBinary` → `--cloud-hypervisor-binary`
 - `cloudHypervisor.kernelPath` → `--cloud-hypervisor-kernel`
 - `cloudHypervisor.rootfsPath` → `--cloud-hypervisor-rootfs`
+- `cloudHypervisor.customRootfsPath` → `--cloud-hypervisor-custom-rootfs`
+- `cloudHypervisor.customRootfsSha256` → `--cloud-hypervisor-custom-rootfs-sha256`
+- `cloudHypervisor.customRootfsAttestationRepo` → `--cloud-hypervisor-custom-rootfs-attestation-repo`
+- `cloudHypervisor.customRootfsSignerWorkflow` → `--cloud-hypervisor-custom-rootfs-signer-workflow`
 - `cloudHypervisor.supervisorPath` → `--cloud-hypervisor-supervisor`
 - `cloudHypervisor.artifactManifestPath` → `--cloud-hypervisor-artifact-manifest`
 - `cloudHypervisor.artifactManifestBundlePath` → `--cloud-hypervisor-artifact-manifest-bundle`

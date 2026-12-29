@@ -66,6 +66,10 @@ export interface ParsedCliOptions extends Record<string, unknown>, Omit<Partial<
   cloudHypervisorBinary?: string;
   cloudHypervisorKernel?: string;
   cloudHypervisorRootfs?: string;
+  cloudHypervisorCustomRootfs?: string;
+  cloudHypervisorCustomRootfsSha256?: string;
+  cloudHypervisorCustomRootfsAttestationRepo?: string;
+  cloudHypervisorCustomRootfsSignerWorkflow?: string;
   cloudHypervisorSupervisor?: string;
   cloudHypervisorArtifactManifest?: string;
   cloudHypervisorArtifactManifestBundle?: string;

@@ -55,6 +55,44 @@ describe('Cloud Hypervisor runtime validation', () => {
     eligibilitySpy.mockRestore();
   });
 
+  const custom = makeCloudHypervisorPreviewConfig({
+    rootfsPath: undefined,
+    customRootfsPath: '/opt/custom.ext4',
+    customRootfsSha256: digest,
+    customRootfsAttestationRepo: 'octo/images',
+    customRootfsSignerWorkflow: 'octo/images/.github/workflows/build.yml',
+  });
+
+  it('accepts a custom primary instead of a release rootfs only with the normal isolation gates', () => {
+    const valid = config({ cloudHypervisor: custom });
+    expect(() => assertCloudHypervisorRuntimeCompatibility(valid)).not.toThrow();
+    expect(eligibilitySpy).toHaveBeenCalled();
+    for (const override of [
+      { enableHostAccess: true }, { enableApiProxy: false }, { networkIsolation: false },
+      { enableDind: true }, { volumeMounts: ['/host:/guest'] },
+    ]) {
+      expect(() => assertCloudHypervisorRuntimeCompatibility({ ...valid, ...override })).toThrow();
+    }
+    expect(() => assertCloudHypervisorSelection({ ...valid, containerRuntime: 'gvisor' })).toThrow(/primary/);
+    expect(() => assertCloudHypervisorRuntimeCompatibility({
+      ...acceptanceConfig('v0.23.1'), cloudHypervisor: custom,
+    })).toThrow(/without enclaves/);
+  });
+
+  it.each([
+    { customRootfsPath: undefined }, { customRootfsPath: 'relative.ext4' },
+    { customRootfsSha256: undefined }, { customRootfsSha256: '${{ inputs.digest }}' },
+    { customRootfsAttestationRepo: undefined }, { customRootfsAttestationRepo: '${{ github.repository }}' },
+    { customRootfsSignerWorkflow: undefined }, { customRootfsSignerWorkflow: 'octo/images/.github/workflows/*.yml' },
+    { customRootfsSignerWorkflow: 'other/repo/.github/workflows/build.yml' },
+    { selfHosted: true }, { developmentAllowUnattestedArtifacts: true }, { sha256: { rootfs: digest } },
+    { artifactManifestPath: undefined }, { artifactManifestBundlePath: undefined }, { artifactReleaseTag: undefined },
+  ])('fails closed on invalid custom guest settings: %j', override => {
+    expect(() => assertCloudHypervisorRuntimeCompatibility(config({
+      cloudHypervisor: { ...custom, ...override },
+    }))).toThrow(/Custom rootfs|artifact manifest/);
+  });
+
   it('admits standalone VM servers outside acceptance workflows and requires a boot rootfs', () => {
     const server = config({
       enclaves: normalizeEnclavesConfig([{ server: {
