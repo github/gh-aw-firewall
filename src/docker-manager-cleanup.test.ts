@@ -300,6 +300,69 @@ describe('docker-manager cleanup', () => {
       }
     });
 
+    it.each([false, true])('merges existing private diagnostics (cross-filesystem: %s)', async (crossFilesystem) => {
+      const auditDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-audit-test-'));
+      const diagnostics = path.join(getDir(), 'diagnostics');
+      const source = path.join(diagnostics, 'cloud-hypervisor');
+      const destination = path.join(auditDir, 'diagnostics', 'cloud-hypervisor');
+      const outside = path.join(auditDir, 'outside.log');
+      const rename = fs.renameSync;
+      const spy = jest.spyOn(jest.requireActual<typeof import('fs')>('fs'), 'renameSync')
+        .mockImplementation((from, to) => {
+          if (crossFilesystem && String(from).startsWith(`${diagnostics}${path.sep}`)) {
+            throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' });
+          }
+          rename(from, to);
+        });
+      try {
+        fs.mkdirSync(path.join(source, 'nested'), { recursive: true, mode: 0o700 });
+        fs.mkdirSync(path.join(destination, 'nested'), { recursive: true, mode: 0o700 });
+        fs.chmodSync(destination, 0o700);
+        fs.chmodSync(path.join(destination, 'nested'), 0o700);
+        fs.writeFileSync(path.join(destination, 'nested', 'old.log'), 'old', { mode: 0o600 });
+        fs.writeFileSync(path.join(source, 'nested', 'new.log'), 'new', { mode: 0o600 });
+        fs.writeFileSync(path.join(source, 'nested', 'replace.log'), 'replacement', { mode: 0o600 });
+        fs.writeFileSync(path.join(diagnostics, 'z-agent.log'), 'agent');
+        fs.writeFileSync(outside, 'outside');
+        fs.symlinkSync(outside, path.join(destination, 'nested', 'replace.log'));
+
+        await cleanup(getDir(), false, undefined, auditDir);
+
+        expect(fs.readFileSync(path.join(destination, 'nested', 'old.log'), 'utf8')).toBe('old');
+        expect(fs.readFileSync(path.join(destination, 'nested', 'new.log'), 'utf8')).toBe('new');
+        expect(fs.readFileSync(path.join(destination, 'nested', 'replace.log'), 'utf8')).toBe('replacement');
+        expect(fs.readFileSync(outside, 'utf8')).toBe('outside');
+        expect(fs.readFileSync(path.join(auditDir, 'diagnostics', 'z-agent.log'), 'utf8')).toBe('agent');
+        expect(fs.statSync(destination).mode & 0o777).toBe(0o700);
+        expect(fs.statSync(path.join(destination, 'nested')).mode & 0o777).toBe(0o700);
+        expect(fs.statSync(path.join(destination, 'nested', 'new.log')).mode & 0o777).toBe(0o600);
+        expect(fs.existsSync(getDir())).toBe(false);
+      } finally {
+        spy.mockRestore();
+        fs.rmSync(auditDir, { recursive: true, force: true });
+      }
+    });
+
+    it('continues preserving other diagnostics when an entry cannot be moved', async () => {
+      const auditDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-audit-test-'));
+      try {
+        const diagnostics = path.join(getDir(), 'diagnostics');
+        const destination = path.join(auditDir, 'diagnostics');
+        fs.mkdirSync(path.join(diagnostics, 'a-conflict'), { recursive: true });
+        fs.writeFileSync(path.join(diagnostics, 'a-conflict', 'private.log'), 'private');
+        fs.writeFileSync(path.join(diagnostics, 'z-agent.log'), 'agent');
+        fs.mkdirSync(destination, { recursive: true });
+        fs.writeFileSync(path.join(destination, 'a-conflict'), 'existing');
+
+        await cleanup(getDir(), false, undefined, auditDir);
+
+        expect(fs.readFileSync(path.join(destination, 'a-conflict'), 'utf8')).toBe('existing');
+        expect(fs.readFileSync(path.join(destination, 'z-agent.log'), 'utf8')).toBe('agent');
+      } finally {
+        fs.rmSync(auditDir, { recursive: true, force: true });
+      }
+    });
+
     it('should not create diagnostics destination when diagnostics dir is empty', async () => {
       // Empty diagnostics dir
       const diagnosticsDir = path.join(getDir(), 'diagnostics');

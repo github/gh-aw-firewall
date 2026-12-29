@@ -22,6 +22,20 @@ function copyDiagnostic(source: string, destination: string): void {
 }
 
 function moveDiagnostic(source: string, destination: string): void {
+  let destinationStat: fs.Stats | undefined;
+  try {
+    destinationStat = fs.lstatSync(destination);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  if (destinationStat?.isDirectory() && fs.lstatSync(source).isDirectory()) {
+    for (const name of fs.readdirSync(source)) {
+      moveDiagnostic(path.join(source, name), path.join(destination, name));
+    }
+    fs.rmdirSync(source);
+    return;
+  }
+
   try {
     fs.renameSync(source, destination);
     return;
@@ -80,11 +94,17 @@ export function preserveAuditArtifacts({ workDir, auditDir }: { workDir: string;
       const auditDiagnosticsDir = path.join(auditDir, 'diagnostics');
       try {
         fs.mkdirSync(auditDiagnosticsDir, { recursive: true });
+        let failed = false;
         for (const file of fs.readdirSync(diagnosticsDir)) {
-          moveDiagnostic(path.join(diagnosticsDir, file), path.join(auditDiagnosticsDir, file));
+          try {
+            moveDiagnostic(path.join(diagnosticsDir, file), path.join(auditDiagnosticsDir, file));
+          } catch (error) {
+            failed = true;
+            logger.warn(`Could not move diagnostic ${file} to audit dir:`, error);
+          }
         }
         chmodPublicArtifacts(auditDiagnosticsDir);
-        logger.info(`Diagnostic logs available at: ${auditDiagnosticsDir}`);
+        if (!failed) logger.info(`Diagnostic logs available at: ${auditDiagnosticsDir}`);
       } catch (error) {
         logger.warn('Could not move diagnostics to audit dir:', error);
       }
