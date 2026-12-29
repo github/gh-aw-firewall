@@ -46,6 +46,15 @@ describe('log-streamer', () => {
     stdoutWriteSpy.mockRestore();
   });
 
+  it.each([false, true])('directs diagnostic-only sources to summary (follow: %s)', async (follow) => {
+    const source = { ...preservedLogSource('/tmp/latest'), hasAccessLog: false };
+    await expect(streamLogs({ source, follow, formatter: jsonLogFormatter() }))
+      .rejects.toThrow(/startup diagnostic only.*awf logs summary.*\/tmp\/latest\/awf-startup-error.json/i);
+    expect(mockedFs.existsSync).not.toHaveBeenCalled();
+    expect(mockedExeca).not.toHaveBeenCalled();
+    expect(stdoutWriteSpy).not.toHaveBeenCalled();
+  });
+
   describe('streamLogs - from container', () => {
     it('should stream logs from running container using docker exec cat', async () => {
       const source: LogSource = {

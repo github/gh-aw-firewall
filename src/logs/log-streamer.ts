@@ -9,6 +9,7 @@ import execa from 'execa';
 import { LogSource, EnhancedLogEntry } from '../types';
 import { LogFormatter } from './log-formatter';
 import { parseLogLine } from './log-parser';
+import { getStartupDiagnosticPath } from './startup-diagnostics';
 import { logger } from '../logger';
 import { trackPidForPortSync, isPidTrackingAvailable } from '../pid-tracker';
 
@@ -43,6 +44,10 @@ export async function streamLogs(options: StreamOptions): Promise<void> {
 
   if (source.type === 'running') {
     await streamFromContainer(source.containerName!, follow, formatter, parse, withPid);
+  } else if (source.hasAccessLog === false) {
+    throw new Error(
+      `Startup diagnostic only: no access.log to stream. Run awf logs summary with the same source or read ${getStartupDiagnosticPath(source.path!)}`
+    );
   } else {
     await streamFromFile(source.path!, follow, formatter, parse, withPid);
   }
