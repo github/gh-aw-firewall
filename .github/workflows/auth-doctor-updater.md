@@ -115,6 +115,25 @@ steps:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_AW_GITHUB_BLOCKED_USERS: ${{ vars.GH_AW_GITHUB_BLOCKED_USERS || '' }}
     run: ./node_modules/.bin/tsx scripts/diagnostics/auth-bodies.ts
+  - name: Project auth evidence status and check freshness
+    shell: bash
+    run: |
+      dir=/tmp/gh-aw/agent
+      jq --slurpfile evidence "$dir/auth-evidence.jsonl" --slurpfile bodies "$dir/auth-bodies.json" '
+        def annotate:
+          . as $pr
+          | [$evidence[] | select(.number == $pr.number and .updated_at == $pr.updated_at)][0] as $merge
+          | .evidenceStatus = (
+              if any($bodies[0].rows[]; .number == $pr.number and .updated_at == $pr.updated_at and .status == "ready") then
+                if $merge.status == "shallow" or ($merge.status == "ready" and $merge.truncated) then "human-review"
+                elif $merge.status == "ready" then "ready"
+                else "needs-evidence" end
+              else "needs-evidence" end);
+        (.reviewQueue.firstTime[], .reviewQueue.deferred[]) |= annotate
+      ' "$dir/auth-review.json" > "$dir/auth-review.tmp"
+      mv "$dir/auth-review.tmp" "$dir/auth-review.json"
+      npm run -s diagnostics:freshness > "$dir/freshness.txt" || test "$?" -eq 1
+      jq -e '.overdue | type == "array"' "$dir/freshness.txt" > /dev/null
   - name: Extract auth doc excerpts
     run: |
       python3 - <<'PY' > /tmp/gh-aw/agent/auth-doc-excerpts.md

@@ -177,6 +177,39 @@ describe('auth doctor updater workflow config', () => {
     }
   });
 
+  it('projects evidence without dropping gaps and accepts overdue but not invalid freshness', () => {
+    const source = fs.readFileSync(sourcePath, 'utf8');
+    const config = yaml.load(source.split('---')[1]) as { steps: { name: string; run: string }[] };
+    const step = config.steps.find(s => s.name === 'Project auth evidence status and check freshness')!;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auth-status-'));
+    try {
+      const candidates = [1, 2, 3, 4, 5, 6].map(number => ({ number, updated_at: 'current' }));
+      fs.writeFileSync(path.join(dir, 'auth-review.json'), JSON.stringify({
+        reviewQueue: { firstTime: candidates.slice(0, 3), deferred: candidates.slice(3) },
+      }));
+      fs.writeFileSync(path.join(dir, 'auth-bodies.json'), JSON.stringify({
+        rows: candidates.map(pr => ({ ...pr, status: pr.number === 4 ? 'blocked' : 'ready' })),
+      }));
+      fs.writeFileSync(path.join(dir, 'auth-evidence.jsonl'), candidates.slice(0, 5).map(pr => JSON.stringify({
+        ...pr, status: pr.number === 2 ? 'shallow' : 'ready', truncated: [3, 4].includes(pr.number),
+        updated_at: pr.number === 5 ? 'stale' : pr.updated_at,
+      })).join('\n'));
+      const run = (code: number) => execFileSync('bash', ['-eo', 'pipefail', '-c', `
+        npm() { [[ "$*" == "run -s diagnostics:freshness" ]] || return 127; echo '{"overdue":["AUTH-1"]}'; return ${code}; }
+        ${step.run.replace(/\/tmp\/gh-aw\/agent/g, dir)}
+      `]);
+      run(1);
+      const { firstTime, deferred } = JSON.parse(fs.readFileSync(path.join(dir, 'auth-review.json'), 'utf8')).reviewQueue;
+      expect([...firstTime, ...deferred].map(pr => pr.evidenceStatus)).toEqual([
+        'ready', 'human-review', 'human-review', 'needs-evidence', 'needs-evidence', 'needs-evidence',
+      ]);
+      expect(JSON.parse(fs.readFileSync(path.join(dir, 'freshness.txt'), 'utf8')).overdue).toEqual(['AUTH-1']);
+      expect(() => run(2)).toThrow();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('bounds and deduplicates auth excerpts while retaining late priority anchors', () => {
     const source = fs.readFileSync(sourcePath, 'utf8');
     const config = yaml.load(source.split('---')[1]) as { steps: { name: string; run: string }[] };
