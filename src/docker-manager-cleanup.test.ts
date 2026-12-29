@@ -271,6 +271,35 @@ describe('docker-manager cleanup', () => {
       }
     });
 
+    it('preserves diagnostics and private modes when the audit directory is on another filesystem', async () => {
+      const auditDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-audit-test-'));
+      const diagnostics = path.join(getDir(), 'diagnostics');
+      const destination = path.join(auditDir, 'diagnostics');
+      const rename = fs.renameSync;
+      const spy = jest.spyOn(jest.requireActual<typeof import('fs')>('fs'), 'renameSync')
+        .mockImplementation((source, target) => {
+          if (path.dirname(String(source)) === diagnostics) {
+            throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' });
+          }
+          rename(source, target);
+        });
+      try {
+        fs.mkdirSync(path.join(diagnostics, 'cloud-hypervisor'), { recursive: true, mode: 0o700 });
+        fs.writeFileSync(path.join(diagnostics, 'cloud-hypervisor', 'host.log'), 'private', { mode: 0o600 });
+        fs.writeFileSync(path.join(diagnostics, 'awf-agent.log'), 'agent output\n');
+
+        await cleanup(getDir(), false, undefined, auditDir);
+
+        expect(fs.readFileSync(path.join(destination, 'awf-agent.log'), 'utf8')).toBe('agent output\n');
+        expect(fs.statSync(path.join(destination, 'cloud-hypervisor')).mode & 0o777).toBe(0o700);
+        expect(fs.statSync(path.join(destination, 'cloud-hypervisor', 'host.log')).mode & 0o777).toBe(0o600);
+        expect(fs.existsSync(getDir())).toBe(false);
+      } finally {
+        spy.mockRestore();
+        fs.rmSync(auditDir, { recursive: true, force: true });
+      }
+    });
+
     it('should not create diagnostics destination when diagnostics dir is empty', async () => {
       // Empty diagnostics dir
       const diagnosticsDir = path.join(getDir(), 'diagnostics');
