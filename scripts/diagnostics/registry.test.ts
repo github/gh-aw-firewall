@@ -207,6 +207,33 @@ describe('diagnosis registry', () => {
     expect(searchFindings(loaded, { text, runtime, boundary: 'runtime' })[0]?.id).toBe('RT-019');
   });
 
+  it('routes RT-020 for Compose runtimes and prints only the fixed phrase from logs', () => {
+    const finding = loaded.find((entry) => entry.finding.id === 'RT-020')!.finding;
+    for (const runtime of ['docker', 'gvisor']) {
+      expect(searchFindings(loaded, {
+        text: finding.symptoms[0], runtime, boundary: 'runtime',
+      }).map(({ id }) => id)).toContain('RT-020');
+    }
+    expect(searchFindings(loaded, {
+      text: finding.symptoms[0], runtime: 'cloud-hypervisor', boundary: 'runtime',
+    }).map(({ id }) => id)).not.toContain('RT-020');
+
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-020-probe-'));
+    try {
+      const log = path.join(root, 'stderr.log');
+      fs.writeFileSync(log, `unrelated\nprivate-before ${finding.symptoms[0]} private-after\n`);
+      const command = finding.probe.command.replace('path/to/awf-stderr.log', log);
+      expect(execFileSync('sh', ['-c', command], { encoding: 'utf8' }))
+        .toBe('2:Suspected credential disclosure detected in agent output\n');
+      fs.writeFileSync(log, 'unrelated\n');
+      const result = spawnSync('sh', ['-c', command], { encoding: 'utf8' });
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe('');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('keeps every probe read-only and secret-safe', () => {
     for (const { finding } of loaded) {
       expect(finding.probe.readOnly).toBe(true);

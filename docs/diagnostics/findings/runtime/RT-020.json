@@ -1,0 +1,78 @@
+{
+  "$schema": "../../schema.json",
+  "id": "RT-020",
+  "boundary": "runtime",
+  "title": "Docker agent is stopped (exit 143) after JWT-shaped text such as a signed URL appears in its output",
+  "symptoms": [
+    "Suspected credential disclosure detected in agent output; stopping the agent container",
+    "The Docker agent container exits with code 143 mid-run although the model never chose to print a secret",
+    "The run dies after a tool result containing a signed upload URL (for example a ?signature=eyJ... link in a PR comment) is printed to agent stdout or stderr"
+  ],
+  "conditions": [
+    "The agent runs in the Docker/Compose runtime, including gVisor, where AWF streams the agent container's stdout and stderr through CredentialRedactingStream",
+    "The output contains a GitHub token shape (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` or `github_pat_` prefix) or a three-part JWT shape (eyJ... . ... . ...), including a short-lived read-only signed-URL JWT",
+    "The engine echoes tool results to stdout (for example a JSON event mode), so content fetched from untrusted PR comments reaches the scanner without the model emitting it",
+    "A GitHub token shape always stops the container; only JWT matches can be downgraded to mask-only, and only through the host opt-in AWF_JWT_MASK_ONLY=1"
+  ],
+  "affects": {
+    "runner": "any",
+    "runtime": "docker|gvisor",
+    "provider": "any",
+    "authMode": "any"
+  },
+  "versions": {
+    "introduced": "unknown",
+    "fixed": "unknown"
+  },
+  "status": "workaround",
+  "rootCause": "Intentional fail-closed credential containment, not a defect. createCredentialStop() in src/agent-run-credential-stop.ts pipes the agent's stdout and stderr through CredentialRedactingStream (src/credential-redactor.ts), which masks every match of the GitHub token and JWT patterns with a fixed-length marker and, on the first match, runs docker stop on the agent container. The scanner cannot tell a real credential from a signed URL's JWT, so any JWT-shaped string in output ends the run. The change on the default branch (#13311, closing issue #13295) adds an opt-in: when the host environment that launches AWF sets AWF_JWT_MASK_ONLY=1, JWT matches are still masked but no longer stop the container, while GitHub token matches still mask and stop, including when mixed with JWTs in the same chunk. Any value other than 1 keeps the default stop. The setting is read from the AWF host process environment, not the agent's --env options, and it applies to all JWT matches, including real credentials. The default is unchanged. Released version scope and acceptance on a hosted or self-hosted runner are not verified here. This is the runtime output-handling symptom; do not conflate it with credential isolation in the api-proxy or with SEC-001.",
+  "probe": {
+    "command": "grep -anFo \"Suspected credential disclosure detected in agent output\" path/to/awf-stderr.log",
+    "expect": "Run against the saved AWF stderr or step log of the failing job. A match means the phrase appears in the log; confirm it came from AWF rather than agent-supplied output before concluding AWF stopped the container because its output matched a GitHub token or JWT pattern. An agent exit code of 143 in the same log is consistent but not sufficient on its own. The probe prints only line numbers and the fixed phrase, not surrounding log content. Read-only: it searches one log file for one fixed string and does not start a container or dump the environment.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "First determine whether the matched text is a real credential: stop and rotate it through the credential owner if so, and treat the stop as correct. If it is a short-lived signed URL printed from untrusted content, prefer preventing the engine from echoing that content to stdout. Only if maintainers accept the trade-off, set AWF_JWT_MASK_ONLY=1 in the host environment that launches AWF, preserving it through sudo with --preserve-env=AWF_JWT_MASK_ONLY, as documented in docs/environment.md. That opt-in masks all JWTs, including real credentials, without stopping the run, and GitHub tokens still stop it. Do not weaken the redactor or the stop for GitHub tokens, and do not paste the masked output or any token into an issue. If the stop persists with the opt-in set, collect whether the process that launched AWF exported it before asserting a cause.",
+  "references": [
+    {
+      "kind": "issue",
+      "ref": "https://github.com/github/gh-aw-firewall/issues/13295",
+      "title": "Credential check stops the agent on JWTs in signed URLs: allow mask-only or an allowlist (closed by #13311)"
+    },
+    {
+      "kind": "pull-request",
+      "ref": "https://github.com/github/gh-aw-firewall/pull/13311",
+      "title": "Add opt-in JWT redaction without stopping the agent"
+    },
+    {
+      "kind": "code",
+      "ref": "src/agent-run-credential-stop.ts",
+      "title": "Reads AWF_JWT_MASK_ONLY and stops the agent container on a detected disclosure"
+    },
+    {
+      "kind": "code",
+      "ref": "src/credential-redactor.ts",
+      "title": "Masks token and JWT matches; only non-mask-only matches request the stop"
+    },
+    {
+      "kind": "code",
+      "ref": "src/agent-run-log-stream.ts",
+      "title": "Wires the redactor to the agent container stdout and stderr"
+    },
+    {
+      "kind": "test",
+      "ref": "src/agent-run-credential-stop.test.ts",
+      "title": "Masks signed URLs with and without AWF_JWT_MASK_ONLY; GitHub tokens still stop the container"
+    },
+    {
+      "kind": "doc",
+      "ref": "docs/environment.md",
+      "title": "Docker agent output: AWF_JWT_MASK_ONLY"
+    }
+  ],
+  "related": [
+    "SEC-001"
+  ],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-29"
+}

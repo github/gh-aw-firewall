@@ -331,6 +331,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | RT-017 | runtime | Agent entrypoint exits before the command when the sandbox /tmp is not writable | fixed | [`findings/runtime/RT-017.json`](./findings/runtime/RT-017.json) |
 | RT-018 | runtime | Compose rejects the agent volumes as non-unique when a mount is passed with and without the /host prefix | fixed | [`findings/runtime/RT-018.json`](./findings/runtime/RT-018.json) |
 | RT-019 | runtime | Testcontainers enclave rejects image builds: builds:true fails preflight and /build is denied by the broker | workaround | [`findings/runtime/RT-019.json`](./findings/runtime/RT-019.json) |
+| RT-020 | runtime | Docker agent is stopped (exit 143) after JWT-shaped text such as a signed URL appears in its output | workaround | [`findings/runtime/RT-020.json`](./findings/runtime/RT-020.json) |
 | NET-001 | network | Squid denies a request because the domain is not in the allowlist | workaround | [`findings/network/NET-001.json`](./findings/network/NET-001.json) |
 | NET-002 | network | DNS resolution fails because the resolver is not in the trusted DNS server list | workaround | [`findings/network/NET-002.json`](./findings/network/NET-002.json) |
 | NET-003 | network | Custom provider upstream port is lost or rejected by Squid | fixed | [`findings/network/NET-003.json`](./findings/network/NET-003.json) |
@@ -491,6 +492,9 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | AWF testcontainers broker denied: image builds and BuildKit sessions require an isolated per-run builder | RT-019 | runtime | workaround |
 | docker build or a Testcontainers ImageFromDockerfile call inside the agent fails with HTTP 403 from the scoped broker at /run/awf-docker/docker.sock | RT-019 | runtime | workaround |
 | AWF testcontainers broker denied: endpoint <METHOD> <path> is not permitted | RT-019 | runtime | workaround |
+| Suspected credential disclosure detected in agent output; stopping the agent container | RT-020 | runtime | workaround |
+| The Docker agent container exits with code 143 mid-run although the model never chose to print a secret | RT-020 | runtime | workaround |
+| The run dies after a tool result containing a signed upload URL (for example a ?signature=eyJ... link in a PR comment) is printed to agent stdout or stderr | RT-020 | runtime | workaround |
 | TCP_DENIED | NET-001 | network | workaround |
 | 403 Forbidden returned by the proxy for an outbound request | NET-001 | network | workaround |
 | curl: (56) Received HTTP code 403 from proxy after CONNECT | NET-001 | network | workaround |
