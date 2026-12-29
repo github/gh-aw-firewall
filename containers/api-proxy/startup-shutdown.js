@@ -1,13 +1,19 @@
 'use strict';
 
-function createGracefulShutdown({ catalogue, routing, startedServers, registeredAdapters, closeLogStream, otelShutdown, logRequest }) {
+function createGracefulShutdown({ catalogue, routing, startup, startedServers, registeredAdapters, closeLogStream, otelShutdown, logRequest }) {
   let shuttingDown = false;
   return async function shutdownGracefully(signal) {
     if (shuttingDown) return;
     shuttingDown = true;
+    startup?.stop();
     logRequest('info', 'shutdown', { message: `Received ${signal}, shutting down gracefully` });
     const forceExitMs = Number.parseInt(process.env.AWF_API_PROXY_SHUTDOWN_TIMEOUT_MS || '8000', 10);
     const forceExitTimer = setTimeout(() => {
+      try {
+        startup?.writeIncomplete();
+      } catch {
+        logRequest('error', 'startup_snapshot_error', { message: 'Failed to write incomplete startup snapshot' });
+      }
       logRequest('warn', 'shutdown_force_exit', {
         message: `Forced process exit after ${forceExitMs}ms shutdown timeout`,
       });
@@ -18,6 +24,8 @@ function createGracefulShutdown({ catalogue, routing, startedServers, registered
     await routing?.shutdown().catch(() => {
       logRequest('error', 'model_routing_shutdown_error', { message: 'Model routing shutdown failed' });
     });
+    await startup?.drain();
+    startup?.writeIncomplete();
     await Promise.all(startedServers.map((server) => {
       if (typeof server.shutdownConnections === 'function') {
         return server.shutdownConnections();

@@ -80,6 +80,20 @@ function makeHarness(overrides = {}) {
 }
 
 describe('createSubagentClassifier', () => {
+  test('waits for each staged provider before reading candidate pools', async () => {
+    const { classifier, catalogue } = makeHarness();
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    const waitForProvider = jest.fn(provider => provider === 'openai' ? pending : Promise.resolve());
+    const startup = classifier.run({ waitForProvider });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(waitForProvider.mock.calls.map(([provider]) => provider)).toEqual(['copilot', 'openai']);
+    expect(catalogue.getSnapshot).not.toHaveBeenCalled();
+    release();
+    await expect(startup).resolves.toEqual({ status: 'ready' });
+    expect(catalogue.getSnapshot).toHaveBeenCalledTimes(2);
+  });
+
   test('classifies multi-provider roles in parallel under bounded concurrency and caches frozen entries', async () => {
     let active = 0;
     let peak = 0;

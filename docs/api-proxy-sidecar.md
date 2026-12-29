@@ -1633,6 +1633,9 @@ supported endpoints, reasoning efforts, context windows, and output and prompt
 limits. Missing capability fields are unknown; an empty array is an explicit empty list. The session
 artifact uses this projection rather than inferring routing capabilities from
 `model_metadata`.
+If shutdown expires before startup validation and discovery reporting finish,
+the last snapshot includes `startup_complete: false`; `models_fetch_complete`
+continues to describe model discovery alone.
 
 Live `GET /models` responses are separate from these snapshots: the proxy forwards
 the upstream model list, including its full `capabilities` objects, unchanged.

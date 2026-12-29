@@ -251,8 +251,9 @@ function buildModelsJson() {
   return buildModelsSnapshot().modelsJson;
 }
 
-function writeModelsJson(logDir) {
+function writeModelsJson(logDir, options = {}) {
   const { filteredAliases, modelsJson } = buildModelsSnapshot();
+  if (options.startupIncomplete) modelsJson.startup_complete = false;
   return _writeModelsJson(registeredAdapters, cachedModels, filteredAliases, logDir, modelsJson);
 }
 

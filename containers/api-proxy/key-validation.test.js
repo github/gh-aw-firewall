@@ -6,7 +6,12 @@ jest.mock('./model-discovery', () => ({
   httpProbe: jest.fn(),
 }));
 jest.mock('./logging', () => ({ logRequest: jest.fn() }));
+jest.mock('timers/promises', () => ({
+  ...jest.requireActual('timers/promises'),
+  setTimeout: jest.fn(jest.requireActual('timers/promises').setTimeout),
+}));
 
+const { setTimeout: delay } = require('timers/promises');
 const discovery = require('./model-discovery');
 const { logRequest } = require('./logging');
 const validation = require('./key-validation');
@@ -14,7 +19,8 @@ const { createCopilotAdapter } = require('./providers/copilot');
 const { createCopilotTokenBrokerAdapter } = require('./providers/copilot-token-broker');
 const { getRuntimeModels } = require('./runtime-model-catalog');
 const { getRequestReasoning } = require('./model-reasoning');
-const { createProductionRoutingController } = require('./routing-runtime');
+const { createProductionRoutingController, createProductionRoutingSession } = require('./routing-runtime');
+const { createListenerReadyGate } = require('./startup-validation');
 
 function deferred() {
   let resolve, reject;
@@ -49,6 +55,158 @@ describe('startup key validation', () => {
     exit.mockRestore();
     if (originalMode === undefined) delete process.env.AWF_VALIDATE_KEYS;
     else process.env.AWF_VALIDATE_KEYS = originalMode;
+  });
+
+  test.each([
+    ['warn', 'validation'],
+    ['warn', 'discovery'],
+    ['strict', 'discovery'],
+    ['strict', 'discovery', true],
+  ])('%s routing waits for Anthropic %s while OpenAI is pending', async (mode, last, strictSuccess = false) => {
+    process.env.AWF_VALIDATE_KEYS = mode;
+    const fs = require('fs');
+    const outputDir = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'awf-startup-'));
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    const checks = { anthropic: deferred(), openai: deferred() };
+    const models = { anthropic: deferred(), openai: deferred() };
+    const adaptersToStart = ['openai', 'anthropic'].map(name => ({
+      name, participatesInValidation: true, isEnabled: () => true,
+      getTargetHost: () => `api.${name}.com`,
+      getValidationProbe: () => ({ url: name }),
+      getModelsFetchConfig: () => ({ url: `https://api.${name}.com/v1/models`, cacheKey: name, opts: {} }),
+    }));
+    discovery.httpProbe.mockImplementation(name => checks[name].promise);
+    discovery.fetchJson.mockImplementation(url => models[new URL(url).hostname.split('.')[1]].promise);
+    const run = jest.fn(async () => ({ ok: true, selection: { provider: 'anthropic' } }));
+    const routing = createProductionRoutingSession({
+      rawConfig: JSON.stringify({
+        provider: 'anthropic', objective: { goal: 'cost', mode: 'balanced' },
+        task: { conversationFile: '/run/awf-routing/input/conversation.json' },
+      }),
+      outputDir, getAdapter: provider => adaptersToStart.find(a => a.name === provider),
+      createController: () => ({ run }),
+    });
+    const writeModelsJson = jest.fn();
+    const validateRequestedModel = jest.fn();
+    const ready = createListenerReadyGate({
+      ...validation, adaptersToStart, oidcInitPromises: [], routing, logRequest,
+      writeModelsJson, validateRequestedModel,
+    });
+    try {
+      ready();
+      ready();
+      const catalogue = { data: [{ id: 'claude-sonnet-4-6' }], has_more: false };
+      if (last === 'validation') models.anthropic.resolve(catalogue);
+      else checks.anthropic.resolve(200);
+      await flush();
+      expect(run).not.toHaveBeenCalled();
+      checks.anthropic.resolve(200);
+      models.anthropic.resolve(catalogue);
+      if (strictSuccess) checks.openai.resolve(200);
+      await flush();
+      expect(validation.getProviderDiscoveryState('anthropic')).toBe('ready');
+      expect(validation.getProviderDiscoveryState('openai')).toBe('pending');
+      expect(validation.isKeyValidationComplete()).toBe(strictSuccess);
+      expect(writeModelsJson).not.toHaveBeenCalled();
+      if (mode === 'warn' || strictSuccess) {
+        expect(run).toHaveBeenCalledWith(expect.objectContaining({ modelList: { attempts: 1, result: 'loaded' } }));
+      } else {
+        expect(run).not.toHaveBeenCalled();
+      }
+
+      checks.openai.resolve(strictSuccess ? 200 : 401);
+      models.openai.resolve(null);
+      await flush();
+      expect(validation.isKeyValidationComplete()).toBe(true);
+      expect(validation.isModelFetchComplete()).toBe(true);
+      expect(writeModelsJson).toHaveBeenCalledTimes(1);
+      expect(validateRequestedModel).toHaveBeenCalledTimes(1);
+      expect(run).toHaveBeenCalledTimes(mode === 'strict' && !strictSuccess ? 0 : 1);
+      if (mode === 'strict' && !strictSuccess) expect(exit).toHaveBeenCalledWith(1);
+      if (strictSuccess) expect(exit).not.toHaveBeenCalled();
+    } finally {
+      await routing.shutdown();
+      fs.rmSync(outputDir, { recursive: true, force: true });
+    }
+  });
+
+  test('same-provider subagent classification waits for the main discovery retry', async () => {
+    const fs = require('fs');
+    const path = require('path');
+    const outputDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'awf-retry-'));
+    const subagentsFile = path.join(outputDir, 'subagents.json');
+    const conversation = [{ role: 'user', parts: [{ text: 'Classify failure logs.' }] }];
+    fs.writeFileSync(subagentsFile, JSON.stringify({ reviewer: { provider: 'anthropic', conversation } }));
+    const adapter = {
+      name: 'anthropic', isEnabled: () => true, getTargetHost: () => 'api.anthropic.com',
+      getModelsFetchConfig: () => ({ url: 'https://api.anthropic.com/v1/models', cacheKey: 'anthropic', opts: {} }),
+    };
+    const retry = deferred();
+    discovery.fetchJson.mockResolvedValueOnce(null).mockImplementationOnce(() => retry.promise);
+    validation.configureKeyValidation({ getRegisteredAdapters: () => [adapter] });
+    await validation.fetchStartupModels([adapter]);
+    const catalogue = {
+      getSnapshot: jest.fn(async () => ({
+        provider: 'anthropic', configured: true, discovery: 'complete',
+        models: validation.cachedModels.anthropic.map(id => ({
+          id, efforts: ['medium'], protocols: ['messages'], contextWindow: 128_000,
+        })),
+      })),
+    };
+    const classification = { labels: { task_type: 'analyze', scope: 'local', task_complexity: 'easy' }, mode: 'economy' };
+    const classify = jest.fn(async request => ({
+      system_prompt: 'classify', prompt: 'classify',
+      ranked_choices: request.models.map(choice => ({ ...choice })),
+    }));
+    const { createSubagentClassifier } = require('./routing-subagents');
+    const session = createProductionRoutingSession({
+      rawConfig: JSON.stringify({
+        provider: 'anthropic', objective: { goal: 'cost', mode: 'balanced' },
+        task: { conversationFile: '/run/awf-routing/input/conversation.json' }, subagentsFile,
+      }),
+      outputDir,
+      getAdapter: () => adapter,
+      createController: () => ({ run: async () => ({ ok: true, selection: { provider: 'anthropic' } }) }),
+      createSubagents: ({ initialSubagents }) => createSubagentClassifier({
+        initialSubagents, subagentsFile, catalogue,
+        planner: {
+          health: async () => 204,
+          capabilities: async () => ({
+            name: 'gh-aw-router', version: '1.0.0',
+            routing_profiles: [{ goal: 'cost', mode: 'economy' }, { goal: 'cost', mode: 'balanced' }, { goal: 'cost', mode: 'robust' }],
+            execution_catalogue: { models: [] },
+          }),
+          classify,
+        },
+        executor: {
+          execute: async () => ({
+            statusCode: 200,
+            body: Buffer.from(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(classification) }] })),
+          }),
+          checkBeforePrimary: jest.fn(),
+        },
+        observer: { record() {} },
+      }),
+    });
+    try {
+      delay.mockResolvedValueOnce(undefined);
+      const startup = session.start({ waitForProvider: () => Promise.resolve() });
+      await new Promise(resolve => setImmediate(resolve));
+      expect(discovery.fetchJson).toHaveBeenCalledTimes(2);
+      expect(catalogue.getSnapshot).not.toHaveBeenCalled();
+      retry.resolve({ data: [{ id: 'claude-sonnet-5' }], has_more: false });
+      await startup;
+      expect(catalogue.getSnapshot).toHaveBeenCalledTimes(1);
+      expect(classify).toHaveBeenCalledWith(expect.objectContaining({
+        models: expect.arrayContaining([expect.objectContaining({ model: 'anthropic/claude-sonnet-5' })]),
+      }), expect.anything());
+      expect(session.getSubagentClassification('reviewer').classification).toEqual(classification);
+      expect(JSON.parse(fs.readFileSync(path.join(outputDir, 'subagents-ready.json'))).status).toBe('ready');
+    } finally {
+      await session.shutdown();
+      validation.configureKeyValidation({ getRegisteredAdapters: () => [] });
+      fs.rmSync(outputDir, { recursive: true, force: true });
+    }
   });
 
   test.each([

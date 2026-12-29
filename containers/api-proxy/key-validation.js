@@ -181,7 +181,7 @@ async function probeProvider(provider, url, opts, timeoutMs, adapter) {
   }
 }
 
-async function validateApiKeys(adapters = []) {
+async function validateApiKeys(adapters = [], providerChecks) {
   const mode = (process.env.AWF_VALIDATE_KEYS || 'warn').toLowerCase();
   if (mode === 'off') {
     logRequest('info', 'key_validation', { message: 'Key validation disabled (AWF_VALIDATE_KEYS=off)' });
@@ -190,38 +190,39 @@ async function validateApiKeys(adapters = []) {
   }
 
   const TIMEOUT_MS = 10_000;
-  const probes = [];
-
-  for (const adapter of adapters) {
+  let probeCount = 0;
+  async function validateProvider(adapter) {
     let probe;
     try {
       probe = await adapter.getValidationProbe?.();
     } catch (err) {
       keyValidationResults[adapter.name] = validationPreparationFailure(err, adapter);
       logRequest('warn', 'key_validation', { provider: adapter.name, ...keyValidationResults[adapter.name] });
-      continue;
+      return;
     }
-    if (!probe) continue;
+    if (!probe) return;
 
     if (probe.skip) {
       keyValidationResults[adapter.name] = { status: 'skipped', message: probe.reason };
       logRequest('info', 'key_validation', { provider: adapter.name, ...keyValidationResults[adapter.name] });
-      continue;
+      return;
     }
 
-    probes.push(probeProvider(adapter.name, probe.url, probe.opts, TIMEOUT_MS, adapter));
+    probeCount++;
+    await probeProvider(adapter.name, probe.url, probe.opts, TIMEOUT_MS, adapter);
   }
 
-  if (probes.length === 0) {
+  const checks = adapters.map(adapter => {
+    const check = validateProvider(adapter);
+    providerChecks?.set(adapter.name, check);
+    return check;
+  });
+  await Promise.allSettled(checks);
+  if (probeCount === 0) {
     logRequest('info', 'key_validation', { message: 'No providers to validate' });
-    keyValidationComplete = true;
-    _summarizeValidationFailures(mode, adapters);
-    return;
   }
-
-  await Promise.allSettled(probes);
   keyValidationComplete = true;
-  _summarizeValidationFailures(mode, adapters);
+  return _summarizeValidationFailures(mode, adapters);
 }
 
 function _summarizeValidationFailures(mode, adapters) {
@@ -245,20 +246,25 @@ function _summarizeValidationFailures(mode, adapters) {
         providers: failures.map(([p]) => p),
       });
       process.exit(1);
+      return false;
     }
   } else if (Object.values(keyValidationResults).every(result => ['valid', 'skipped'].includes(result.status))) {
     logRequest('info', 'key_validation', { message: 'All configured API keys validated successfully' });
   }
 }
 
-async function fetchStartupModels(adapters = []) {
+async function fetchStartupModels(adapters = [], providerFetches) {
   for (const adapter of adapters) {
     if (providerDiscoveryStates[adapter.name] !== 'ready') {
       providerDiscoveryStates[adapter.name] = 'pending';
     }
   }
 
-  const fetches = adapters.map(adapter => runProviderDiscovery(adapter, { mode: 'startup' }));
+  const fetches = adapters.map(adapter => {
+    const fetch = runProviderDiscovery(adapter, { mode: 'startup' });
+    providerFetches?.set(adapter.name, fetch);
+    return fetch;
+  });
 
   await Promise.allSettled(fetches);
   setModelFetchComplete(true);
