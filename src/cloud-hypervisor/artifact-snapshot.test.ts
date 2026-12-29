@@ -191,6 +191,18 @@ describe('Cloud Hypervisor artifact snapshots', () => {
       expect(JSON.stringify(published)).not.toContain('secret');
     });
 
+    it.each([
+      ['an empty', ''],
+      ['a redirected', root],
+    ])('rejects %s invocation root before allocating a directory', async (_, invocationRoot) => {
+      (fs.realpath as jest.Mock).mockResolvedValue('/different/artifacts');
+      await expect(createArtifactSnapshot(sources, sparse, capture, invocationRoot, report))
+        .rejects.toThrow('Invalid invocation artifact root');
+      expect(latest().checks.find((check) => check.id === 'root'))
+        .toEqual({ id: 'root', result: 'failed', reason: 'requirement-not-met' });
+      expect(fs.mkdtemp).not.toHaveBeenCalled();
+    });
+
     it('identifies a noexec staging root before allocating or copying', async () => {
       (fs.readFile as jest.Mock).mockResolvedValue(
         `901 1 0:50 /artifacts ${root} rw,nosuid,nodev,noexec - tmpfs awf-enclave-invocation rw\n`,
