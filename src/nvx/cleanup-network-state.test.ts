@@ -1,4 +1,4 @@
-import { bridgeForwardRule, requireNetwork, sameInterface } from './cleanup-network-state';
+import { requireNetwork, sameInterface } from './cleanup-network-state';
 import type { NvxCleanupRecord } from './cleanup-record';
 
 describe('cleanup network state', () => {
@@ -26,14 +26,5 @@ describe('cleanup network state', () => {
       hostForwardRuleComment: `awf-microvm-${'a'.repeat(12)}`,
     };
     expect(requireNetwork(record)).toBe(record.network);
-  });
-
-  it.each(['-C', '-D'] as const)('builds the exact %s bridge forwarding rule', (operation) => {
-    expect(bridgeForwardRule(operation, 'bridge0', 'awf-microvm-test')).toEqual([
-      '-t', 'filter', operation, 'DOCKER-USER',
-      '-i', 'bridge0', '-o', 'bridge0',
-      '-m', 'comment', '--comment', 'awf-microvm-test',
-      '-j', 'ACCEPT',
-    ]);
   });
 });
