@@ -8,6 +8,7 @@ import {
   aggregateCampaign,
   createCampaignCells,
   createCampaignManifest,
+  isSuccessfulPilot,
   selectPendingCellSamples,
 } from './nvx-benchmark-campaign';
 import { buildMeasuredArtifact, buildMeasuredRecoveryArtifact, matchedRuntimeAdapterTestHelpers } from './nvx-matched-runtime-adapter';
@@ -17,11 +18,11 @@ const thresholds = JSON.parse(
   fs.readFileSync(path.join(__dirname, '..', '..', 'docs', 'nvx-promotion-thresholds.json'), 'utf8'),
 ) as Thresholds;
 
-function manifest(): CampaignManifest {
+function manifest(mode: 'canary' | 'pilot-100' = 'canary'): CampaignManifest {
   return createCampaignManifest(
     {
       campaignId: 'real-canary-test',
-      mode: 'canary',
+      mode,
       sourceCommit: 'a'.repeat(40),
       runnerClass: 'ubuntu-24.04',
       runnerImage: 'ubuntu24/20261001.1',
@@ -433,19 +434,7 @@ describe('matched runtime measurement adapter', () => {
     expect(() => aggregateCampaign(campaign, mismatchedToolchain, thresholds)).toThrow('NVX guest toolchain provenance differs');
   });
 
-  it('parses complete measured recovery evidence and fails closed on omissions', () => {
-    const campaign = createCampaignManifest(
-      {
-        campaignId: 'recovery-test',
-        mode: 'full',
-        sourceCommit: 'b'.repeat(40),
-        runnerClass: 'ubuntu-24.04',
-        runnerImage: 'ubuntu24/20261001.1',
-        guestImage: 'matched-guest-v1',
-      },
-      thresholds,
-    );
-    const sample = campaign.expectedRecoveries.find((item) => item.runtime === 'nvx' && item.kind === 'stale-recovery')!;
+  function recoveryMeasurement() {
     const assertions = {
       ...Object.fromEntries(thresholds.zeroTolerance.map((name) => [name, true])),
       processTreeGone: true,
@@ -459,7 +448,7 @@ describe('matched runtime measurement adapter', () => {
       kvmAclRestored: true,
       identityCheckedCleanup: true,
     };
-    const measurement = {
+    return {
       durationMs: 1234,
       success: true,
       failureCategory: 'success',
@@ -472,6 +461,43 @@ describe('matched runtime measurement adapter', () => {
       workloadAfterRecovery: true,
       guestTools: { node: 'v22.23.2', curl: 'curl 8.14.1' },
     };
+  }
+
+  it('requires matching NVX run and recovery inventories but permits different layers in a measured pilot', () => {
+    const campaign = manifest('pilot-100');
+    const inputs = campaign.expectedRuns.map((_, index) => evidence(campaign, index));
+    const runs = inputs.map(({ sample, input, lifecycle, assertions, metrics }) =>
+      buildMeasuredArtifact(campaign, sample, input, lifecycle, assertions, [], metrics, 0, thresholds),
+    );
+    const recoveries = campaign.expectedRecoveries.map((sample) => {
+      const { input } = inputs.find((data) => data.sample.runtime === sample.runtime)!;
+      return buildMeasuredRecoveryArtifact(campaign, sample, input, recoveryMeasurement(), thresholds);
+    });
+    const artifacts = [...runs, ...recoveries];
+    const recovery = recoveries.find(({ result }) => result.runtime === 'nvx')!;
+    const toolchain = recovery.result.provenance.nvxGuestToolchain!;
+    toolchain.layerSha256 = 'e'.repeat(64);
+    expect(isSuccessfulPilot(aggregateCampaign(campaign, artifacts, thresholds))).toBe(true);
+
+    toolchain.packages.push('phase4-extra-tool-1.0.0-r0');
+    toolchain.packageInventorySha256 = createHash('sha256').update(`${toolchain.packages.join('\n')}\n`).digest('hex');
+    expect(() => aggregateCampaign(campaign, artifacts, thresholds)).toThrow('NVX guest toolchain provenance differs');
+  });
+
+  it('parses complete measured recovery evidence and fails closed on omissions', () => {
+    const campaign = createCampaignManifest(
+      {
+        campaignId: 'recovery-test',
+        mode: 'full',
+        sourceCommit: 'b'.repeat(40),
+        runnerClass: 'ubuntu-24.04',
+        runnerImage: 'ubuntu24/20261001.1',
+        guestImage: 'matched-guest-v1',
+      },
+      thresholds,
+    );
+    const sample = campaign.expectedRecoveries.find((item) => item.runtime === 'nvx' && item.kind === 'stale-recovery')!;
+    const measurement = recoveryMeasurement();
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nvx-recovery-adapter-test-'));
     const toolchainPath = path.join(root, 'toolchain.json');
     const packages = ['bash-5.2.37-r0', 'curl-8.14.1-r3', 'nodejs-22.23.2-r0', 'npm-11.6.4-r0'];
