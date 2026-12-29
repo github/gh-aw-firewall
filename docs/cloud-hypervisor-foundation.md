@@ -1012,7 +1012,7 @@ constraining the certificate identity to this repository's release workflow
 and rejecting self-hosted signers. Only after that succeeds does AWF parse the
 manifest, require its release tag to match both the operator's expected tag and
 the checked-in guest compatibility pin, and verify the artifacts selected for
-the workload. Primary startup requires its rootfs and any manifest-declared
+the workload. Default primary startup requires its rootfs and any manifest-declared
 rootfs SBOM; enclave-only startup does not require either primary file. Before
 verification, AWF copies the manifest, bundle, VMM, `virtiofsd`, kernel,
 supervisor, and (for primary startup) rootfs and declared SBOM into a
@@ -1182,6 +1182,51 @@ unsupported.
 Do not bypass artifact verification. A substituted VMM, kernel, rootfs,
 supervisor, or filesystem daemon runs inside a trusted part of the boundary.
 :::
+
+### Attested custom primary rootfs
+
+On GitHub-hosted Ubuntu x86_64 KVM runners, a strict workflow compiler can
+select a separately built image for the **primary agent only**. Add these four
+arguments to the normal Cloud Hypervisor preview invocation, keeping the
+release manifest, bundle, tag, kernel, supervisor and host binaries:
+
+```text
+--cloud-hypervisor-custom-rootfs /var/lib/guest/integration.ext4
+--cloud-hypervisor-custom-rootfs-sha256 <64-hex-digits>
+--cloud-hypervisor-custom-rootfs-attestation-repo octo/images
+--cloud-hypervisor-custom-rootfs-signer-workflow octo/images/.github/workflows/build.yml
+```
+
+Pin the raw image digest in reviewed source and the workflow lock, not from
+a download in the job. Use a literal workflow filename in the named repository.
+Emit the options together, never for threat detection. No generic agent
+arguments, environment overrides or development bypass are needed. The custom
+path takes precedence over `--cloud-hypervisor-rootfs`, which can be omitted.
+AWF rejects incomplete policies, development pins or bypass, self-hosted
+execution and enclaves. There is no Docker fallback.
+
+Stage a regular file at an absolute path. The file and parent directories must
+belong to root or the trusted operator, must not be symlinks, and must not be
+group- or world-writable. AWF checks the protected snapshot against the pin
+and runs `gh attestation verify` on that snapshot with `--repo`,
+`--signer-workflow` and `--deny-self-hosted-runners`. Host `gh` needs access
+to read the repository's attestations. The release rootfs SBOM does not apply.
+AWF still verifies the release manifest and the four remaining artifacts.
+Only after verification can `debugfs` and `e2fsck` process a per-run copy
+derived from the snapshot; the VM boots that prepared copy.
+
+Use an uncompressed, unpartitioned ext4 filesystem compatible with the
+release kernel. Preserve `/usr/sbin` for AWF's injected `awf-supervisor`,
+`/etc/hosts` for service aliases, `/etc/passwd`, `/home/awf` (UID/GID 1000),
+`/bin/bash`, `ip`, `curl`, and the workload's executables and libraries.
+Leave space for injection and writes, including on the host under
+`/run/awf-cloud-hypervisor`. Do not assume `/dev/fd` or a working guest DNS
+resolver; use the configured HTTP(S) proxy for external destinations.
+
+The workflow owner trusts the image builder to supply safe filesystem input
+to host tools. Attestation proves provenance, not image safety. Treat guest
+code, including guest root, as untrusted: host network policy, API credential
+isolation and virtio-fs export permissions remain in force.
 
 ### Threat model and migration
 
