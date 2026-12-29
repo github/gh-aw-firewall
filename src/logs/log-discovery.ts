@@ -12,6 +12,12 @@ import { logger } from '../logger';
 import { SQUID_CONTAINER_NAME } from '../constants';
 import { hasStartupDiagnostic } from './startup-diagnostics';
 
+function preservedSource(dir: string): LogSource | null {
+  const hasAccessLog = fs.existsSync(path.join(dir, 'access.log'));
+  if (!hasAccessLog && !hasStartupDiagnostic(dir)) return null;
+  return { type: 'preserved', path: dir, hasAccessLog };
+}
+
 /**
  * Discovers all available log sources (running containers and preserved log directories)
  *
@@ -43,19 +49,18 @@ export async function discoverLogSources(): Promise<LogSource[]> {
   const envLogsDir = process.env.AWF_LOGS_DIR;
   if (envLogsDir) {
     // First check for direct access.log (from --proxy-logs-dir)
-    const directAccessLogPath = path.join(envLogsDir, 'access.log');
+    const directSource = preservedSource(envLogsDir);
     // Then check for nested squid-logs/access.log (legacy format)
     const nestedSquidLogsPath = path.join(envLogsDir, 'squid-logs');
     const nestedAccessLogPath = path.join(nestedSquidLogsPath, 'access.log');
 
-    if (fs.existsSync(directAccessLogPath) || hasStartupDiagnostic(envLogsDir)) {
+    if (directSource) {
       // Direct layout: logs are in AWF_LOGS_DIR directly
-      const stat = fs.statSync(fs.existsSync(directAccessLogPath) ? directAccessLogPath : envLogsDir);
+      const stat = fs.statSync(directSource.hasAccessLog ? path.join(envLogsDir, 'access.log') : envLogsDir);
       const timestamp = stat.mtimeMs;
       const date = new Date(timestamp);
       sources.push({
-        type: 'preserved',
-        path: envLogsDir,
+        ...directSource,
         timestamp,
         dateStr: date.toLocaleString(),
       });
@@ -68,6 +73,7 @@ export async function discoverLogSources(): Promise<LogSource[]> {
       sources.push({
         type: 'preserved',
         path: nestedSquidLogsPath,
+        hasAccessLog: true,
         timestamp,
         dateStr: date.toLocaleString(),
       });
@@ -96,8 +102,8 @@ export async function discoverLogSources(): Promise<LogSource[]> {
     }
 
     // Check if access.log or a startup diagnostic exists
-    const accessLogPath = path.join(dir, 'access.log');
-    if (!fs.existsSync(accessLogPath) && !hasStartupDiagnostic(dir)) {
+    const source = preservedSource(dir);
+    if (!source) {
       logger.debug(`Skipping log directory without access.log: ${dir}`);
       continue;
     }
@@ -106,8 +112,7 @@ export async function discoverLogSources(): Promise<LogSource[]> {
     const dateStr = date.toLocaleString();
 
     sources.push({
-      type: 'preserved',
-      path: dir,
+      ...source,
       timestamp,
       dateStr,
     });
@@ -191,27 +196,19 @@ export async function validateSource(source: string): Promise<LogSource> {
   // Assume it's a path
   const resolvedPath = path.resolve(source);
 
-  // Check if it's a directory containing access.log
   if (fs.existsSync(resolvedPath)) {
     const stat = fs.statSync(resolvedPath);
 
     if (stat.isDirectory()) {
-      const accessLogPath = path.join(resolvedPath, 'access.log');
-      if (fs.existsSync(accessLogPath) || hasStartupDiagnostic(resolvedPath)) {
-        return {
-          type: 'preserved',
-          path: resolvedPath,
-        };
-      }
+      const preserved = preservedSource(resolvedPath);
+      if (preserved) return preserved;
       throw new Error(`Directory does not contain access.log or AWF startup diagnostics: ${resolvedPath}`);
     }
 
     // If it's a file, assume it's the access.log itself
     if (stat.isFile()) {
-      return {
-        type: 'preserved',
-        path: path.dirname(resolvedPath),
-      };
+      const dir = path.dirname(resolvedPath);
+      return preservedSource(dir) ?? { type: 'preserved', path: dir };
     }
   }
 
@@ -244,7 +241,8 @@ export async function listLogSources(): Promise<string> {
       // Check if this is from AWF_LOGS_DIR
       const isFromEnv = envLogsDir && source.path?.startsWith(envLogsDir);
       const label = isFromEnv ? 'AWF_LOGS_DIR' : 'preserved';
-      lines.push(`  [${label}] ${source.path} (${source.dateStr})`);
+      const note = source.hasAccessLog === false ? ' (startup diagnostic only)' : '';
+      lines.push(`  [${label}] ${source.path}${note} (${source.dateStr})`);
     }
   }
 

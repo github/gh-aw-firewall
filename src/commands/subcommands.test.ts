@@ -11,6 +11,7 @@ jest.mock('./logs-audit', () => ({ auditCommand: jest.fn().mockResolvedValue(und
 jest.mock('./predownload', () => ({ predownloadCommand: jest.fn().mockResolvedValue(undefined) }));
 
 import { logger } from '../logger';
+import { summaryCommand } from './logs-summary';
 import { predownloadCommand } from './predownload';
 
 const mockedLogger = logger as jest.Mocked<typeof logger>;
@@ -177,6 +178,12 @@ describe('registerSubcommands', () => {
       await summaryCmd.parseAsync(['node', 'awf', '--format', 'bogus'], { from: 'node' });
       expect(getExit()).toHaveBeenCalledWith(1);
       expect(mockedLogger.error).toHaveBeenCalledWith(expect.stringContaining('Invalid format'));
+    });
+
+    it('forwards the selected log directory to summary', async () => {
+      const program = makeProgram();
+      await program.parseAsync(['logs', 'summary', '--source', '/tmp/startup'], { from: 'user' });
+      expect(summaryCommand).toHaveBeenCalledWith({ format: 'markdown', source: '/tmp/startup' });
     });
 
     it('does not exit for valid format in logs summary subcommand', async () => {

@@ -592,6 +592,7 @@ describe('log-aggregator', () => {
       const source: LogSource = {
         type: 'preserved',
         path: '/tmp/squid-logs-startup',
+        hasAccessLog: false,
       };
       mockedFs.existsSync.mockImplementation((p) => (
         p === '/tmp/squid-logs-startup/awf-startup-error.json'

@@ -98,7 +98,7 @@ describe('log-discovery', () => {
       });
     });
 
-    it('should include preserved logs from /tmp', async () => {
+    it('keeps preserved logs streamable when both access.log and diagnostics exist', async () => {
       const timestamp = Date.now();
       const logDir = path.join(os.tmpdir(), `squid-logs-${timestamp}`);
 
@@ -107,7 +107,7 @@ describe('log-discovery', () => {
 
       const sources = await discoverLogSources();
 
-      expect(sources.some((s) => s.type === 'preserved' && s.path === logDir)).toBe(true);
+      expect(sources[0]).toMatchObject({ type: 'preserved', path: logDir, hasAccessLog: true });
     });
 
     it('should skip preserved logs without access.log', async () => {
@@ -121,16 +121,20 @@ describe('log-discovery', () => {
       expect(sources).toEqual([]);
     });
 
-    it('should include preserved /tmp logs with startup diagnostics and no access.log', async () => {
+    it('selects the newest diagnostic-only run over an older streamable run', async () => {
       const logDir = path.join(os.tmpdir(), 'squid-logs-1234567890');
+      const olderDir = path.join(os.tmpdir(), 'squid-logs-1234567889');
       const startupDiagnosticPath = path.join(logDir, 'awf-startup-error.json');
 
-      mockedGlob.mockResolvedValue([logDir]);
-      mockedFs.existsSync.mockImplementation((p) => p === startupDiagnosticPath);
+      mockedGlob.mockResolvedValue([olderDir, logDir]);
+      mockedFs.existsSync.mockImplementation((p) =>
+        p === startupDiagnosticPath || p === path.join(olderDir, 'access.log'));
 
       const sources = await discoverLogSources();
 
-      expect(sources.some((s) => s.type === 'preserved' && s.path === logDir)).toBe(true);
+      expect(selectMostRecent(sources)).toMatchObject({ path: logDir, hasAccessLog: false });
+      expect(sources[1]).toMatchObject({ path: olderDir, hasAccessLog: true });
+      expect(await listLogSources()).toContain(`${logDir} (startup diagnostic only)`);
     });
 
     it('should skip directories with invalid timestamps', async () => {
@@ -184,7 +188,7 @@ describe('log-discovery', () => {
 
       const sources = await discoverLogSources();
 
-      expect(sources.some((s) => s.path === logsDir)).toBe(true);
+      expect(sources[0]).toMatchObject({ path: logsDir, hasAccessLog: false });
     });
 
     it('should put running container first, then preserved logs sorted by timestamp', async () => {
@@ -279,6 +283,7 @@ describe('log-discovery', () => {
       expect(result).toEqual({
         type: 'preserved',
         path: logDir,
+        hasAccessLog: true,
       });
     });
 
@@ -309,6 +314,7 @@ describe('log-discovery', () => {
       expect(result).toEqual({
         type: 'preserved',
         path: logDir,
+        hasAccessLog: false,
       });
     });
 
@@ -324,6 +330,7 @@ describe('log-discovery', () => {
       expect(result).toEqual({
         type: 'preserved',
         path: logDir,
+        hasAccessLog: true,
       });
     });
 
