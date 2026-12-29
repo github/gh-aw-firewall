@@ -164,6 +164,16 @@ describe('invocation-wide kernel-enforced storage', () => {
   function invocationStorageRoot(plan: HostExecutorInvocationPlan): string {
     return hostExecutorStorageDirectory(hostExecutorVmRunId(plan));
   }
+  function createStorageJournalMock(): HostExecutorResourceJournal {
+    return {
+      prepareStorage: jest.fn(), captureStorageDirectory: jest.fn(), prepareStorageMount: jest.fn(),
+      captureStorageMount: jest.fn(), verifyStorage: jest.fn(), closeStorage: jest.fn(),
+    } as unknown as HostExecutorResourceJournal;
+  }
+  function setupInvocationStorage(overrides?: Partial<HostExecutorInvocationPlan>) {
+    const plan = createInvocationPlan(overrides);
+    return { plan, root: invocationStorageRoot(plan), journal: createStorageJournalMock() };
+  }
 
   afterEach(async () => {
     jest.restoreAllMocks();
@@ -188,16 +198,18 @@ describe('invocation-wide kernel-enforced storage', () => {
     expect(invocationStorageRoot(plan)).not.toBe(invocationStorageRoot(original));
   });
 
+  it('keeps storage journal mocks isolated between invocations', async () => {
+    const first = setupInvocationStorage();
+    const second = setupInvocationStorage();
+    await first.journal.closeStorage(tools.umount);
+    expect(first.journal.closeStorage).toHaveBeenCalledTimes(1);
+    expect(second.journal.closeStorage).not.toHaveBeenCalled();
+  });
+
   it('uses the dedicated host cap and root ownership without weakening mount or capacity checks', async () => {
-    const plan = {
-      runId: 'a'.repeat(32), entryId: 'script', invocationId: 'b'.repeat(32), executorKind: 'script',
+    const { plan, root, journal } = setupInvocationStorage({
       invocationHostDir: '/private/invocations/script/verification',
-    } as HostExecutorInvocationPlan;
-    const root = hostExecutorStorageDirectory(hostExecutorVmRunId(plan));
-    const journal = {
-      prepareStorage: jest.fn(), captureStorageDirectory: jest.fn(), prepareStorageMount: jest.fn(),
-      captureStorageMount: jest.fn(), verifyStorage: jest.fn(), closeStorage: jest.fn(),
-    } as unknown as HostExecutorResourceJournal;
+    });
     jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined);
     jest.spyOn(fs, 'chown').mockResolvedValue(undefined);
     jest.spyOn(fs, 'lstat').mockResolvedValue({
@@ -389,12 +401,7 @@ describe('invocation-wide kernel-enforced storage', () => {
     { hypothesis: 'journal rejected changed identity', fault: 'journal', slot: 'invocationVerified',
       check: 'journal-identity', expected: null },
   ])('discriminates $hypothesis using the same table as the private propagation guard', async ({ fault, slot, check, expected }) => {
-    const plan = createInvocationPlan();
-    const root = invocationStorageRoot(plan);
-    const journal = {
-      prepareStorage: jest.fn(), captureStorageDirectory: jest.fn(), prepareStorageMount: jest.fn(),
-      captureStorageMount: jest.fn(), verifyStorage: jest.fn(), closeStorage: jest.fn(),
-    } as unknown as HostExecutorResourceJournal;
+    const { plan, root, journal } = setupInvocationStorage();
     jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined);
     jest.spyOn(fs, 'chown').mockResolvedValue(undefined);
     jest.spyOn(fs, 'lstat').mockResolvedValue({
@@ -475,12 +482,7 @@ describe('invocation-wide kernel-enforced storage', () => {
 
   it.each(['privatized', 'privatize-ignored', 'remount-shared', 'privatize-denied', 'privatize-command-failed'])(
     'privatizes only the captured invocation mount beneath a shared destination (%s)', async (outcome) => {
-      const plan = createInvocationPlan();
-      const root = invocationStorageRoot(plan);
-      const journal = {
-        prepareStorage: jest.fn(), captureStorageDirectory: jest.fn(), prepareStorageMount: jest.fn(),
-        captureStorageMount: jest.fn(), verifyStorage: jest.fn(), closeStorage: jest.fn(),
-      } as unknown as HostExecutorResourceJournal;
+      const { plan, root, journal } = setupInvocationStorage();
       jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined);
       jest.spyOn(fs, 'chown').mockResolvedValue(undefined);
       jest.spyOn(fs, 'lstat').mockResolvedValue({
@@ -551,12 +553,7 @@ describe('invocation-wide kernel-enforced storage', () => {
 
   it.each(['before-bind', 'after-bind'])(
     'keeps storage identity cleanup safe when the %s mountinfo read fails', async (failedRead) => {
-      const plan = createInvocationPlan();
-      const root = invocationStorageRoot(plan);
-      const journal = {
-        prepareStorage: jest.fn(), captureStorageDirectory: jest.fn(), prepareStorageMount: jest.fn(),
-        captureStorageMount: jest.fn(), verifyStorage: jest.fn(), closeStorage: jest.fn(),
-      } as unknown as HostExecutorResourceJournal;
+      const { plan, root, journal } = setupInvocationStorage();
       jest.spyOn(fs, 'mkdir').mockResolvedValue(undefined);
       jest.spyOn(fs, 'chown').mockResolvedValue(undefined);
       jest.spyOn(fs, 'lstat').mockResolvedValue({

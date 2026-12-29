@@ -1,4 +1,5 @@
 import fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { normalizeEnclavesConfig } from '../parsers/enclave-parser';
 import { parseImageTag } from '../image-tag';
@@ -15,7 +16,7 @@ import { typedDynamicEnclavePolicyFixture } from '../enclave/dynamic-policy.test
 import type { EnclaveRepository, RawEnclaveEntry } from '../types/enclave-options';
 import { withEnv } from './service-test-setup.test-utils';
 
-const workDir = fs.mkdtempSync(path.join(__dirname, 'awf-enclave-mcp-service-test-'));
+const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-enclave-mcp-service-test-'));
 
 function config(overrides: Partial<WrapperConfig> = {}): WrapperConfig {
   return {
@@ -528,7 +529,7 @@ describe('buildEnclaveMcpService', () => {
   it('assembles the service without primary-agent mounts or dependency wiring', () => {
     // generateDockerCompose materializes a chroot hosts stage under the work
     // directory, so this assertion needs a real one.
-    const workDir = fs.mkdtempSync(path.join(__dirname, 'awf-enclave-script-compose-'));
+    const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-enclave-script-compose-'));
     let compose;
     try {
       compose = generateDockerCompose(config({

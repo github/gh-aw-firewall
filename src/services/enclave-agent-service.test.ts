@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { withEnv } from './service-test-setup.test-utils';
 import { normalizeEnclavesConfig } from '../parsers/enclave-parser';
@@ -432,12 +433,11 @@ describe('dedicated enclave agent API proxy', () => {
 });
 
 describe('unified enclave compose topology', () => {
-  // generateDockerCompose materializes a chroot hosts stage under the work
-  // directory, so this suite needs a real one.
+  // Keep chroot staging outside the workspace scanned by other Jest workers.
   let composeWorkDir: string;
 
   beforeAll(() => {
-    composeWorkDir = fs.mkdtempSync(path.join(__dirname, 'awf-enclave-compose-'));
+    composeWorkDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-enclave-compose-'));
   });
 
   afterAll(() => {
