@@ -4,6 +4,7 @@ import { CLOUD_HYPERVISOR_MOUNT_POLICIES } from '../types/runtime-options';
 import { assertGithubHostedRunnerEligibility, assertSelfHostedRunnerEligibility } from './host-eligibility';
 import { isSelfHostedActionsRunner, resolveSelfHostedLocalDockerHost } from '../microvm/self-hosted-runner';
 import { assertDevelopmentArtifactBypassAllowed } from './artifact-trust';
+import { customRootfsPolicy } from './custom-rootfs';
 import {
   isCloudHypervisorAgentAcceptanceWorkflow,
   isCloudHypervisorScriptAcceptanceWorkflow,
@@ -73,6 +74,9 @@ function usesCloudHypervisorAgentRuntime(config: Pick<WrapperConfig, 'enclaves'>
 }
 
 export function assertCloudHypervisorSelection(config: WrapperConfig): void {
+  if (config.cloudHypervisor) {
+    customRootfsPolicy(config.cloudHypervisor, isPrimaryCloudHypervisorRuntime(config) && !config.enclaves?.enabled);
+  }
   assertUnifiedWorkloadBackend(config);
   const debugErrors = validatePublicEnclaveDebug(config);
   if (debugErrors.length) throw new Error(debugErrors.join('; '));
@@ -113,11 +117,12 @@ export function assertCloudHypervisorRuntimeCompatibility(
   ) {
     throw new Error('Cloud Hypervisor preview requires API proxy credential isolation');
   }
+  const custom = customRootfsPolicy(cloudHypervisor, isPrimaryCloudHypervisorRuntime(config) && !config.enclaves?.enabled);
   assertCloudHypervisorPreSecurityCompatibility(config);
   const needsRootfs = isPrimaryCloudHypervisorRuntime(config)
     || config.enclaves?.server?.runtime === 'cloud-hypervisor';
   if (!cloudHypervisor.kernelPath ||
-      (needsRootfs && !cloudHypervisor.rootfsPath) ||
+      (needsRootfs && !cloudHypervisor.rootfsPath && !custom) ||
       !cloudHypervisor.supervisorPath) {
     throw new Error(
       needsRootfs

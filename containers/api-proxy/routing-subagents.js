@@ -4,7 +4,7 @@ const { pinRequestEligibility, proxyEligibilityStore } = require('./model-eligib
 const { CLASSIFIER_MAX_ATTEMPTS } = require('./routing-classifier-attempts');
 const { validateSubagents } = require('./routing-contract');
 const { recordSubagentClassification } = require('./routing-observation-records');
-const { createSystemClock } = require('./routing-planner');
+const { createSystemClock, runBoundedOperation } = require('./routing-planner');
 const { createRoutingStages, deepFreezeJson } = require('./routing-stages');
 const { createAttemptReservation } = require('./routing-subagent-budget');
 const { classifyErrorReason, classifyStagedRoles } = require('./routing-subagent-workers');
@@ -84,7 +84,7 @@ function createSubagentClassifier(dependencies) {
   }
 
   async function execute(options = {}) {
-    const { signal, jobDeadlineMs } = options;
+    const { signal, jobDeadlineMs, waitForProvider } = options;
     let staged = preloadedRoles;
     if (!staged) {
       try {
@@ -110,6 +110,12 @@ function createSubagentClassifier(dependencies) {
 
     const stages = createRoutingStages({ signal, deadline, clock, random });
     try {
+      if (waitForProvider) {
+        const providers = [...new Set(staged.map(item => item.provider))];
+        await runBoundedOperation(() => Promise.all(providers.map(waitForProvider)), {
+          signal, deadline, clock, timeoutMs: Infinity,
+        });
+      }
       await stages.getCapabilities(planner, { objective: SUBAGENT_CAPABILITIES_OBJECTIVE }, routerIdentity);
     } catch (error) {
       const reason = classifyErrorReason(error, 'router_unavailable');

@@ -33,7 +33,7 @@ function bootPrimary({
   const onListenerReady = createListenerReadyGate({
     adaptersToStart, oidcInitPromises, validateApiKeys, fetchStartupModels,
     writeModelsJson, validateRequestedModel, setKeyValidationComplete,
-    setModelFetchComplete, logRequest, routing,
+    setModelFetchComplete, logRequest, routing, catalogueReady,
   });
 
   for (const adapter of adaptersToStart) {
@@ -58,7 +58,7 @@ function bootPrimary({
   }
 
   const shutdownGracefully = createGracefulShutdown({
-    catalogue, routing, startedServers, registeredAdapters, closeLogStream, otelShutdown, logRequest,
+    catalogue, routing, startup: onListenerReady, startedServers, registeredAdapters, closeLogStream, otelShutdown, logRequest,
   });
 
   process.on('SIGTERM', async () => shutdownGracefully('SIGTERM'));

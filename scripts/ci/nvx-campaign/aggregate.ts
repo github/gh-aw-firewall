@@ -125,7 +125,8 @@ export function aggregateCampaign(manifest: CampaignManifest, artifacts: SampleA
         throw new Error('guest tool versions differ across matched canary samples');
       }
     }
-    const nvxToolchains = canaryAttempts
+    const nvxToolchains = [...attempts.values(), ...recoveryAttempts.values()]
+      .flat()
       .filter((attempt) => attempt.runtime === 'nvx')
       .map((attempt) => {
         const toolchain = attempt.provenance.nvxGuestToolchain;
@@ -138,7 +139,7 @@ export function aggregateCampaign(manifest: CampaignManifest, artifacts: SampleA
         );
       });
     if (new Set(nvxToolchains).size > 1) {
-      throw new Error('NVX guest toolchain provenance differs across canary samples');
+      throw new Error('NVX guest toolchain provenance differs across campaign samples');
     }
   }
 

@@ -63,11 +63,12 @@ function createRoutingSessionSubagents({
     deadlineTimer.unref?.();
   }
 
-  async function execute() {
+  async function execute(waitForProvider) {
     let summary = { status: 'degraded' };
     try {
       if (classifier && !abortController.signal.aborted) {
         summary = await classifier.run({
+          waitForProvider,
           signal: abortController.signal,
           jobDeadlineMs: subagentDeadline,
         });

@@ -168,7 +168,7 @@ export function registerSubcommands(program: Command): void {
       const { summaryCommand } = await import('./logs-summary');
       await summaryCommand({
         format: options.format as 'json' | 'markdown' | 'pretty',
-        source: options.source,
+        source: options.source ?? logsCmd.opts().source,
       });
     });
 

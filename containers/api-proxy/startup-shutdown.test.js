@@ -69,4 +69,56 @@ describe('createGracefulShutdown', () => {
       else process.env.AWF_API_PROXY_SHUTDOWN_TIMEOUT_MS = oldTimeout;
     }
   });
+
+  test('drains startup reporting before closing logs', async () => {
+    let finish;
+    const startup = {
+      stop: jest.fn(),
+      drain: jest.fn(() => new Promise(resolve => { finish = resolve; })),
+      writeIncomplete: jest.fn(),
+    };
+    const closeLogStream = jest.fn();
+    const shutdown = createGracefulShutdown({
+      startup, startedServers: [], registeredAdapters: [], closeLogStream,
+      otelShutdown: jest.fn(), logRequest: jest.fn(),
+    });
+    const pending = shutdown('SIGTERM');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(startup.stop).toHaveBeenCalledTimes(1);
+    expect(closeLogStream).not.toHaveBeenCalled();
+    finish();
+    await pending;
+    expect(closeLogStream).toHaveBeenCalledTimes(1);
+  });
+
+  test('writes an incomplete startup snapshot before a forced exit', async () => {
+    jest.useFakeTimers();
+    const oldTimeout = process.env.AWF_API_PROXY_SHUTDOWN_TIMEOUT_MS;
+    process.env.AWF_API_PROXY_SHUTDOWN_TIMEOUT_MS = '25';
+    const order = [];
+    let finish;
+    const startup = {
+      stop: jest.fn(),
+      drain: () => new Promise(resolve => { finish = resolve; }),
+      writeIncomplete: () => order.push('snapshot'),
+    };
+    exit.mockImplementation(() => { order.push('exit'); });
+    try {
+      const shutdown = createGracefulShutdown({
+        startup, startedServers: [], registeredAdapters: [],
+        closeLogStream: jest.fn(), otelShutdown: jest.fn(), logRequest: jest.fn(),
+      });
+      const pending = shutdown('SIGTERM');
+      await Promise.resolve();
+      await Promise.resolve();
+      jest.advanceTimersByTime(25);
+      expect(order).toEqual(['snapshot', 'exit']);
+      finish();
+      await pending;
+    } finally {
+      if (oldTimeout === undefined) delete process.env.AWF_API_PROXY_SHUTDOWN_TIMEOUT_MS;
+      else process.env.AWF_API_PROXY_SHUTDOWN_TIMEOUT_MS = oldTimeout;
+    }
+  });
 });

@@ -96,6 +96,8 @@ export interface LogSource {
   type: 'running' | 'preserved';
   /** Path to preserved log directory (for preserved type) */
   path?: string;
+  /** False when discovery found only a startup diagnostic, not a streamable access.log. */
+  hasAccessLog?: boolean;
   /** Container name (for running type) */
   containerName?: string;
   /** Timestamp extracted from directory name (for preserved type) */

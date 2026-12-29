@@ -1,4 +1,5 @@
 import { promises as fs } from 'fs';
+import { customRootfsPolicy } from './custom-rootfs';
 import { getSafeHostGid, getSafeHostUid } from '../host-identity';
 import { resolveOperatorIdentity } from '../sudo-identity';
 import type { CloudHypervisorArtifactDigests, CloudHypervisorOptions } from '../types/runtime-options';
@@ -301,7 +302,8 @@ async function runPreflight(
       return overrides.uid ?? resolveTrustedOperatorUid();
     }),
   };
-  const artifactConfig = { ...config, commonOnly };
+  const custom = customRootfsPolicy(config, !commonOnly);
+  const artifactConfig = { ...config, commonOnly, custom, rootfsPath: custom?.file ?? config.rootfsPath };
   const virtiofsdBinary = await checkArtifactBinaryTrust(report, dependencies, artifactConfig);
   const hostTools = await resolvePreflightHostTools(report, dependencies);
   if (overrides.onArtifactSnapshotDirectoryCreated) {

@@ -711,6 +711,12 @@ describe('writeModelsJson', () => {
     expect(() => JSON.parse(content)).not.toThrow();
   });
 
+  it('marks a forced shutdown snapshot as incomplete', () => {
+    writeModelsJson(tmpDir, { startupIncomplete: true });
+    const data = JSON.parse(fs.readFileSync(path.join(tmpDir, 'models.json'), 'utf8'));
+    expect(data.startup_complete).toBe(false);
+  });
+
   it('should write JSON with the expected schema', () => {
     cachedModels.openai = ['gpt-4o'];
     writeModelsJson(tmpDir);

@@ -134,6 +134,10 @@ awf logs --format raw
 awf logs --format json
 ```
 
+If startup failed before Squid wrote `access.log`, `awf logs` identifies the
+startup diagnostic instead of streaming an older run. Use `awf logs summary`
+to read it, or pass the same `--source` directory to both commands.
+
 ### List Available Log Sources
 
 ```bash
