@@ -131,6 +131,72 @@ function selfHostedDependencies(files: Record<string, string> = {}) {
 }
 
 describe('Cloud Hypervisor preflight (foundation only)', () => {
+  const custom = config({
+    customRootfsPath: '/opt/custom.ext4',
+    customRootfsSha256: 'b'.repeat(64),
+    customRootfsAttestationRepo: 'octo/images',
+    customRootfsSignerWorkflow: 'octo/images/.github/workflows/build.yml',
+  });
+
+  it('verifies the custom snapshot independently of the release rootfs and SBOM', async () => {
+    const release = JSON.parse(manifest());
+    release.artifacts.rootfs.sbom = { file: 'rootfs.sbom.spdx.json', sha256: digest };
+    const deps = dependencies({
+      readFile: jest.fn().mockResolvedValue(JSON.stringify(release)),
+      sha256: jest.fn(async file => file === '/snapshot/rootfs.ext4' ? custom.customRootfsSha256! : digest),
+    });
+    mockedExeca.mockResolvedValueOnce({ exitCode: 0 } as never);
+    const result = await runCloudHypervisorPreflight(custom, deps);
+    expect(deps.access).toHaveBeenCalledWith('/opt/custom.ext4', constants.R_OK);
+    expect(deps.createArtifactSnapshot).toHaveBeenCalledWith(
+      expect.objectContaining({ rootfsPath: '/opt/custom.ext4' }), expect.any(Function),
+    );
+    expect(deps.lstat).not.toHaveBeenCalledWith('/opt/rootfs.sbom.spdx.json');
+    expect(deps.verifyManifestAttestation).toHaveBeenCalledTimes(1);
+    expect(mockedExeca).toHaveBeenCalledWith('/usr/bin/gh', [
+      'attestation', 'verify', '/snapshot/rootfs.ext4', '--repo', 'octo/images',
+      '--signer-workflow', 'octo/images/.github/workflows/build.yml', '--deny-self-hosted-runners',
+    ], expect.objectContaining({ timeout: 30_000 }));
+    expect(result.rootfsPath).toBe('/snapshot/rootfs.ext4');
+    expect(result.artifactDigests).toEqual({
+      cloudHypervisor: digest, virtiofsd: digest, kernel: digest, supervisor: digest,
+      rootfs: custom.customRootfsSha256,
+    });
+    expect(deps.sha256).toHaveBeenCalledTimes(5);
+  });
+
+  it.each([
+    ['rootfs.ext4', /rootfs SHA-256 mismatch/],
+    ['cloud-hypervisor', /binary SHA-256 mismatch/],
+    ['virtiofsd', /virtiofsd binary SHA-256 mismatch/],
+    ['vmlinux.bin', /kernel SHA-256 mismatch/],
+    ['awf-supervisor', /supervisor SHA-256 mismatch/],
+  ] as const)('rejects a modified %s snapshot with a custom guest', async (name, error) => {
+    const deps = dependencies({
+      sha256: jest.fn(async file => file === `/snapshot/${name}` ? 'c'.repeat(64)
+        : file === '/snapshot/rootfs.ext4' ? custom.customRootfsSha256! : digest),
+    });
+    mockedExeca.mockResolvedValueOnce({ exitCode: 0 } as never);
+    await expect(runCloudHypervisorPreflight(custom, deps)).rejects.toThrow(error);
+    expect(deps.removeArtifactSnapshot).toHaveBeenCalledTimes(1);
+    expect(deps.assertDockerInfrastructure).not.toHaveBeenCalled();
+  });
+
+  it('removes an unverified custom snapshot before any filesystem preparation', async () => {
+    const deps = dependencies();
+    mockedExeca.mockResolvedValueOnce({ exitCode: 1, stderr: 'wrong signer' } as never);
+    await expect(runCloudHypervisorPreflight(custom, deps)).rejects.toThrow(/wrong signer/);
+    expect(deps.removeArtifactSnapshot).toHaveBeenCalledTimes(1);
+    expect(deps.runVersion).not.toHaveBeenCalled();
+    expect(deps.assertDockerInfrastructure).not.toHaveBeenCalled();
+  });
+
+  it('rejects custom guest options in common enclave preflight', async () => {
+    const deps = dependencies();
+    await expect(runCloudHypervisorCommonPreflight(custom, deps)).rejects.toThrow(/without enclaves/);
+    expect(deps.createCommonArtifactSnapshot).not.toHaveBeenCalled();
+  });
+
   it('requires release attestation and host device opens on the self-hosted profile', async () => {
     const deps = selfHostedDependencies();
     await expect(runCloudHypervisorPreflight(config({ selfHosted: true }), deps)).resolves.toMatchObject({

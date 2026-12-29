@@ -284,9 +284,11 @@ describe('main action startup phases', () => {
       expect(state.performCleanup).toBe(jest.mocked(buildCleanupFn).mock.results[0].value);
     });
 
-    it('fails without a Docker fallback when the opted-in self-hosted runtime fails preflight', async () => {
+    it.each([
+      { selfHosted: true }, { customRootfsPath: '/opt/custom.ext4' },
+    ])('fails without a Docker fallback when preflight fails for %j', async profile => {
       config.containerRuntime = 'cloud-hypervisor';
-      config.cloudHypervisor = { previewEnabled: true, selfHosted: true } as WrapperConfig['cloudHypervisor'];
+      config.cloudHypervisor = { previewEnabled: true, ...profile } as WrapperConfig['cloudHypervisor'];
       const backend = makeBackend();
       state.externalRuntimeBackend = backend;
       const failure = new CloudHypervisorUnsupportedHostError('KVM unavailable');

@@ -1352,6 +1352,22 @@
           "type": "string",
           "description": "Absolute path to the trusted guest root filesystem image."
         },
+        "customRootfsPath": {
+          "type": "string",
+          "description": "Absolute path to an attested custom guest root filesystem image."
+        },
+        "customRootfsSha256": {
+          "$ref": "#/$defs/sha256Digest",
+          "description": "Expected SHA-256 digest of the custom rootfs."
+        },
+        "customRootfsAttestationRepo": {
+          "type": "string",
+          "description": "Repository hosting the custom rootfs attestation (owner/repo)."
+        },
+        "customRootfsSignerWorkflow": {
+          "type": "string",
+          "description": "Expected signing workflow for the custom rootfs."
+        },
         "supervisorPath": {
           "type": "string",
           "description": "Absolute path to the built AWF guest supervisor."

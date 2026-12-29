@@ -1,3 +1,4 @@
+import { program } from '../cli-options';
 import { buildConfig } from '../commands/build-config';
 import { mapAwfFileConfigToCliOptions } from '../config-mapper';
 import { validateAwfFileConfig } from '../config-file';
@@ -27,6 +28,50 @@ function buildCloudHypervisorConfig(options: Record<string, unknown>) {
 }
 
 describe('Cloud Hypervisor configuration (foundation only)', () => {
+  it('keeps compiler-supplied custom rootfs settings separate from release artifacts in CLI and JSON', () => {
+    const cloudHypervisor = {
+      previewEnabled: true,
+      artifactManifestPath: '/opt/manifest.json',
+      rootfsPath: '/opt/rootfs.ext4',
+      customRootfsPath: '/opt/custom.ext4',
+      customRootfsSha256: 'a'.repeat(64),
+      customRootfsAttestationRepo: 'octo/images',
+      customRootfsSignerWorkflow: 'octo/images/.github/workflows/build.yml',
+    };
+    program.parse([
+      '--container-runtime', 'cloud-hypervisor', '--cloud-hypervisor-preview',
+      '--cloud-hypervisor-artifact-manifest', cloudHypervisor.artifactManifestPath,
+      '--cloud-hypervisor-rootfs', cloudHypervisor.rootfsPath,
+      '--cloud-hypervisor-custom-rootfs', cloudHypervisor.customRootfsPath,
+      '--cloud-hypervisor-custom-rootfs-sha256', cloudHypervisor.customRootfsSha256,
+      '--cloud-hypervisor-custom-rootfs-attestation-repo', cloudHypervisor.customRootfsAttestationRepo,
+      '--cloud-hypervisor-custom-rootfs-signer-workflow', cloudHypervisor.customRootfsSignerWorkflow,
+      '--', 'true',
+    ], { from: 'user' });
+    const file = { cloudHypervisor };
+    expect(validateAwfFileConfig(file)).toEqual([]);
+    for (const options of [program.opts(), mapAwfFileConfigToCliOptions(file)]) {
+      const config = buildCloudHypervisorConfig(options);
+      expect(config).toMatchObject(cloudHypervisor);
+      expect(config?.sha256).toBeUndefined();
+    }
+  });
+
+  it.each([
+    { customRootfsPath: '/opt/custom.ext4' },
+    { customRootfsSha256: 'b'.repeat(64) },
+    { customRootfsAttestationRepo: 'octo/images' },
+    { customRootfsSignerWorkflow: 'octo/images/.github/workflows/build.yml' },
+  ])('preserves partial custom rootfs input for runtime validation: %j', cloudHypervisor => {
+    expect(buildCloudHypervisorConfig(mapAwfFileConfigToCliOptions({ cloudHypervisor })))
+      .toMatchObject(cloudHypervisor);
+  });
+
+  it('rejects malformed custom rootfs digests in JSON', () => {
+    expect(validateAwfFileConfig({ cloudHypervisor: { customRootfsSha256: 'bad' } }))
+      .toContain('config.cloudHypervisor.customRootfsSha256 must match pattern "^[A-Fa-f0-9]{64}$"');
+  });
+
   it.each([true, false])('maps and validates runtime-neutral public diagnostics=%s without creating CH config', enabled => {
     const mapped = mapAwfFileConfigToCliOptions({ enclaveDebugPublic: enabled });
     expect(mapped.enclaveDebugPublic).toBe(enabled);

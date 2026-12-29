@@ -154,6 +154,29 @@ describe('Cloud Hypervisor runtime backend', () => {
       }
     });
 
+    it('boots a custom guest from the verified snapshot with the normal host isolation policy', async () => {
+      const { deps, infra } = harness();
+      const primary = config();
+      primary.cloudHypervisor = {
+        ...primary.cloudHypervisor!,
+        customRootfsPath: '/opt/custom.ext4',
+        customRootfsSha256: preflightResult.artifactDigests.rootfs,
+        customRootfsAttestationRepo: 'octo/images',
+        customRootfsSignerWorkflow: 'octo/images/.github/workflows/build.yml',
+      };
+      const backend = createBackend(primary, deps);
+      await backend.start('/tmp/awf', ['github.com']);
+      expect(deps.resolveExports).toHaveBeenCalledWith('workspace-only');
+      expect(infra.revalidate).toHaveBeenCalled();
+      expect(deps.createManager).toHaveBeenCalledWith(
+        expect.objectContaining({ rootfsPath: '/snapshot/rootfs.ext4', sha256: preflightResult.artifactDigests }),
+        '/tmp/awf', infra,
+        [{ tag: 'workspace', source: '/workspace-host', target: '/workspace', mode: 'rw' }],
+        { uid: 1000, gid: 1000 }, undefined, preflightResult,
+      );
+      await backend.stop();
+    });
+
     it('plans filesystem.allowWrite before any boot attempt and passes it to the manager', async () => {
       const directory = await fsPromises.realpath(
         await fsPromises.mkdtemp(path.join(os.tmpdir(), 'ch-backend-write-')),
