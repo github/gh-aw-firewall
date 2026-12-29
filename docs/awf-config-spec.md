@@ -3706,7 +3706,11 @@ using the version-matched, narrowly authorized storage helper from `install.sh`.
 Install or upgrade the helper with
 `bash ./install.sh vX.Y.Z --install-enclave-storage-helper`; ordinary CLI
 installation does not provision it.
-This does **not** support a rootless Docker daemon. Helper-backed `tmpfsLimit`
+This does **not** support a rootless Docker daemon. Docker script and agent
+enclaves require a `tmpfsLimit` of at least 4096 bytes. AWF rounds the host
+allocation down to whole 4096-byte pages and budgets container mounts at the
+original limit. For example, `65537k` allocates 64 MiB on the host.
+Helper-backed `tmpfsLimit`
 has a hard 4 GiB host-allocation ceiling. Preflight requires noninteractive
 helper authorization and private host-only allocation paths; no configuration
 or environment variable may select another helper or weaken mount/network
