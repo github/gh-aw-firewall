@@ -175,7 +175,10 @@ describe('startup key validation', () => {
           classify,
         },
         executor: {
-          execute: async () => ({ statusCode: 200, body: Buffer.from(JSON.stringify({ output_text: JSON.stringify(classification) })) }),
+          execute: async () => ({
+            statusCode: 200,
+            body: Buffer.from(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(classification) }] })),
+          }),
           checkBeforePrimary: jest.fn(),
         },
         observer: { record() {} },
