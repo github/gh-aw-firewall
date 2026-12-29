@@ -168,6 +168,16 @@ describe('model selectors before inference guards', () => {
       .toBe('Team Deployment (private)');
   });
 
+  it('prefers a single-word alias over an advertised display name', async () => {
+    load({ AWF_MODEL_ALIASES: JSON.stringify({ models: { teamfast: ['openai/deployment-b'] } }) });
+    const transform = makeModelBodyTransform(
+      'openai', { openai: ['deployment-a', 'deployment-b'] }, refresh, () => new Set(['openai']),
+      () => [{ id: 'deployment-a', displayName: 'teamfast' }, { id: 'deployment-b' }],
+    );
+    const body = await transform(Buffer.from('{"model":"teamfast"}'));
+    expect(JSON.parse(body.toString()).model).toBe('deployment-b');
+  });
+
   it('uses operator aliases for display selectors before canonical policy and pricing', async () => {
     load({
       AWF_MODEL_ALIASES: JSON.stringify({ models: { 'Team Model': ['copilot/gpt-5.6-terra'] } }),
