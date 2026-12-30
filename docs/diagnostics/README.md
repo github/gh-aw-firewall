@@ -210,7 +210,10 @@ so only `reviewBy` moved to 2027-06-12. Status, version scope (`unknown`) and
 probes are unchanged. Backing tests: `src/enclave/gateway.test.ts`,
 `src/enclave/github-gateway.test.ts`, `src/cloud-hypervisor/runtime-validation.test.ts`,
 `src/enclave/claude-unattended.test.ts`,
-`src/enclave/agent-entrypoint-diagnostics.test.ts`,
+`src/enclave/agent-entrypoint-engine-policy.test.ts`,
+`src/enclave/agent-entrypoint-stream.test.ts`,
+`src/enclave/agent-entrypoint-output-ownership.test.ts`,
+`src/enclave/agent-entrypoint-transcript-redaction.test.ts`,
 `scripts/ci/enclave-agent-regression.test.ts`,
 `scripts/ci/collect-enclave-smoke-debug.test.ts`,
 `scripts/ci/collect-agent-regression-evidence.test.ts` and

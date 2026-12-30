@@ -31,7 +31,7 @@
     { "kind": "code", "ref": "containers/enclave/agent-executor/agent-provider-environment.js" },
     { "kind": "code", "ref": "containers/enclave/agent-entrypoint.py" },
     { "kind": "test", "ref": "src/enclave/agent-provider-environment.test.ts" },
-    { "kind": "test", "ref": "src/enclave/agent-entrypoint-diagnostics.test.ts" },
+    { "kind": "test", "ref": "src/enclave/agent-entrypoint-engine-policy.test.ts" },
     { "kind": "doc", "ref": "docs/enclaves-architecture.md" }
   ],
   "related": ["CI-004", "CI-006"],
