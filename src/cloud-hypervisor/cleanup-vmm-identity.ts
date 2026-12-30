@@ -49,7 +49,24 @@ export async function deleteVmmIdentity(
         deletionFailure = { error };
       }
       try {
-        await restoreVmmAclsLocked(dependencies, identity, tools, restoredTargets);
+        const restorationErrors: unknown[] = [];
+        for (const aclPath of [...identity.aclPaths].reverse()) {
+          try {
+            await restoreVmmAclsLocked(
+              dependencies,
+              { ...identity, aclPaths: [aclPath] },
+              tools,
+              restoredTargets,
+            );
+          } catch (error) {
+            restorationErrors.push(error);
+          }
+        }
+        if (restorationErrors.length > 0) {
+          throw new Error(
+            `Cloud Hypervisor VMM ACL cleanup failed: ${restorationErrors.map(formatError).join('; ')}`,
+          );
+        }
       } catch (error) {
         if (!deletionFailure) throw error;
         throw new Error(
