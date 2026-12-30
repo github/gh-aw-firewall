@@ -1,7 +1,7 @@
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
-import { sanitizeForAgentText } from './intake';
+import { IntakeCollection, sanitizeForAgentText } from './intake';
 
 function git(...args: string[]): string {
   return execFileSync('git', ['--no-lazy-fetch', ...args], {
@@ -18,10 +18,9 @@ export function checkMerge(sha: string, snapshot: string) {
       ancestor = true;
       const paths = git('diff', '--no-ext-diff', '--no-textconv', '--no-renames',
         '--name-only', '-z', `${sha}^1`, sha, '--').split('\0').slice(0, -1);
-      return {
-        validSha, ancestor, status: 'ready', pathCount: paths.length,
-        samplePaths: paths.slice(0, 5).map(file => sanitizeForAgentText(file, 120)),
-      };
+      const files = paths.map(file => sanitizeForAgentText(file, 500));
+      const complete = files.every((file, i) => file === paths[i] && !file.includes('\uFFFD'));
+      return { validSha, ancestor, status: complete ? 'ready' : 'needs-evidence', files };
     } catch {
       // Missing history, an unavailable first parent or an oversized diff is not an empty change.
     }
@@ -31,14 +30,29 @@ export function checkMerge(sha: string, snapshot: string) {
 
 if (require.main === module) {
   const dir = process.argv[2];
-  const file = path.join(dir, 'candidates.json');
-  const intake = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const intake: IntakeCollection & {
+    runtimeMergeMetadata: Array<{ number: number; updated_at: string; merge_commit_sha: string }>;
+  } = JSON.parse(fs.readFileSync(path.join(dir, 'candidates.json'), 'utf8'));
   const snapshot = git('rev-parse', 'HEAD').trim();
-  intake.snapshot = snapshot;
-  intake.scanSince = fs.readFileSync(path.join(dir, 'scan-since.txt'), 'utf8').trim();
-  // Intake already restricts metadata to the selected batch, excluding publication checks.
-  for (const merge of intake.runtimeMergeMetadata) {
-    merge.check = checkMerge(merge.merge_commit_sha, snapshot);
-  }
-  fs.writeFileSync(file, JSON.stringify(intake, null, 2) + '\n');
+  const { repository, since, updatedSince, historyBefore, historyFloor, reviewQueue } = intake;
+  const first = reviewQueue.firstTime.slice(0, 50);
+  const deferred = reviewQueue.deferred.slice(0, Math.min(10, 50 - first.length));
+  const entries = [...first, ...deferred].map((candidate, i) => {
+    const { number, updated_at } = candidate;
+    const entry = { number, updated_at, deferred: i >= first.length };
+    // Intake checks merged_at, repository and main, and omits publication-only slots.
+    const matches = intake.runtimeMergeMetadata.filter(merge => merge.number === number);
+    if (!Number.isSafeInteger(number) || number < 1 || matches.length !== 1 ||
+        matches[0].updated_at !== updated_at) {
+      return { ...entry, merged: null, status: 'needs-evidence' };
+    }
+    const { merge_commit_sha } = matches[0];
+    return { ...entry, merged: true, merge_commit_sha, ...checkMerge(merge_commit_sha, snapshot) };
+  });
+  fs.writeFileSync(path.join(dir, 'network-batch.json'), JSON.stringify({
+    repository, snapshot, since, updatedSince, historyBefore, historyFloor,
+    scanSince: fs.readFileSync(path.join(dir, 'scan-since.txt'), 'utf8').trim(),
+    pending: intake.pending.length, firstTime: reviewQueue.firstTime.length,
+    deferred: reviewQueue.deferredCount, humanReview: reviewQueue.humanReview.length, entries,
+  }) + '\n');
 }

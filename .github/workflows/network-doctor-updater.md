@@ -76,37 +76,28 @@ ports, subnet overlap and sidecar resolution.
 
 ## Batch PR review
 
-Aim for at most eight model requests on a routine run, without skipping evidence.
-Use one Bash script call for the batch, not separate SHA or verification lookups:
+In one Bash script call read `/tmp/gh-aw/agent/network-batch.json` once. Its
+`entries` include verified merge ancestry and first-parent file lists. Do not
+run `git merge-base`, `git diff` or jq projections over `candidates.json`.
+Require `snapshot` = `git rev-parse HEAD` = `origin/main` and
+`${{ github.event.repository.default_branch }}` = `main`; otherwise stop and
+call `report-incomplete`. Never fetch history or refs.
 
-1. Read `/tmp/gh-aw/agent/candidates.json` once with jq. Keep `scanSince`, cursors,
-   backlog counts, `snapshot`, `runtimeMergeMetadata` and the shared batch
-   (`.reviewQueue | (.firstTime[:50] + .deferred[:10])[:50]`) locally.
-   Require `snapshot` = `git rev-parse HEAD` = `origin/main` and
-   `${{ github.event.repository.default_branch }}` = `main`; otherwise stop and
-   call `report-incomplete`. Never fetch history or PR refs.
-2. Handle publication receipts first per shared policy. For remaining PRs use
-   gateway `github pull_request_read` sequentially: one `get` per distinct PR.
-   No retries or background loops. Skip CLI help probes and cache listings.
-   Keep `gh` unauthenticated. Use the gateway only for metadata/body, issues and
-   deduplication. Do not request `get_files`, `get_diff` or `get_commit`.
-   On denial or filtering (even partial), stop PR-content reads immediately.
-3. Save responses keyed by PR in one run-local JSONL file outside cache-memory
-   and the workspace. In the same loop verify complete MCP metadata/body,
-   merged state, base `github/gh-aw-firewall:main`, positive number and exact
-   `updated_at` against candidate and metadata. Require matching `merge_commit_sha`
-   and `check.status == "ready"` (40-hex SHA, `git merge-base --is-ancestor`
-   and first-parent diff succeeded). Missing, mismatched or ambiguous evidence
-   means `needs-evidence`, never a checkout fallback for denied reads.
-4. Print only cursor/count totals and per-PR number, verification booleans,
-   path count and one redacted match (≤120 characters), never full bodies or patches.
-   Reuse saved results for targeted excerpts; never dump records or refetch.
+Handle publication receipts first, even for missing metadata. For remaining
+entries require `status == "ready"` and complete gateway metadata/body matching
+number, `updated_at`, `merge_commit_sha`, merged state and `github/gh-aw-firewall:main`;
+otherwise `needs-evidence`. Use sequential `github pull_request_read`, one `get` per distinct PR.
+No retries or background loops. On denial or filtering (even partial), stop PR-content reads
+immediately. Do not request `get_files`, `get_diff` or `get_commit`. Keep `gh`
+unauthenticated; use the gateway also for issues and deduplication.
 
-Use the frozen checkout instead of PR file lists. `check.samplePaths` is a hint,
-not coverage. Inspect complete integrated changes and tests for verified merges
-and squashes against the first parent using `git diff --no-ext-diff --no-textconv`.
-For rebases independently verify the entire range and PR association; the last
-commit is insufficient. Check for superseding changes at `snapshot`.
+Save responses by PR in one run-local JSONL file outside cache-memory and the
+workspace. Print only counts, cursors, PR numbers, verdicts and one redacted
+match per PR (≤120 characters), never full bodies or patches.
+Review integrated changes and tests in the frozen checkout with
+`git show --diff-merges=first-parent --no-ext-diff --no-textconv` for verified
+merges and squashes. Independently verify the entire range and PR association
+for rebases; the last commit is insufficient. Check for superseding changes at `snapshot`.
 
 ## Network policy
 
