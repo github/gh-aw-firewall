@@ -268,7 +268,7 @@ npm test -- --testTimeout=10000
 
 The project includes the following test files:
 
-- `cli-workflow.test.ts`: Tests for the main workflow orchestration
+- `cli-workflow.*.test.ts`: Main workflow startup, topology and diagnostics tests
 - `cli.test.ts`: Tests for CLI argument parsing and command execution
 - `docker-manager.test.ts`: Tests for Docker container management
 - `host-iptables.test.ts`: Tests for iptables firewall configuration

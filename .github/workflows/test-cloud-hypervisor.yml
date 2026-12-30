@@ -368,7 +368,8 @@ jobs:
             scripts/ci/cloud-hypervisor-harness-live.test.ts \
             scripts/ci/test-cloud-hypervisor-workflow.test.ts \
             src/cloud-hypervisor/runtime-backend.*.test.ts src/harness-observation.test.ts \
-            src/cli-workflow.test.ts src/model-information-contract.test.ts \
+            src/cli-workflow.startup.test.ts src/cli-workflow.topology.test.ts \
+            src/cli-workflow.diagnostics.test.ts src/model-information-contract.test.ts \
             src/model-information-eligibility.test.ts \
             --json --outputFile=artifacts/cloud-hypervisor-harness-deterministic/results.json
           npm run build:bundle
