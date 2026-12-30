@@ -20,6 +20,8 @@ export interface PolicyRule {
   protocol: 'http' | 'https' | 'both';
   /** Domain values in this ACL (plain domains or regex patterns) */
   domains: string[];
+  /** Destination ports required by this rule, if port-scoped */
+  ports?: number[];
   /** Human-readable description of this rule */
   description: string;
 }
