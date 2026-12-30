@@ -1,11 +1,12 @@
 import * as path from 'path';
+import { bridgeForwardRule } from '../host-iptables-bridge';
 import {
   exists,
   validatePendingAccountGroup,
   validatePendingAccountPasswd,
 } from './cleanup-account-validation';
 import { captureFile, tryCaptureInterface } from './cleanup-capture';
-import { bridgeForwardRule, sameInterface } from './cleanup-network-state';
+import { sameInterface } from './cleanup-network-state';
 import { captureProcessIdentity, sameProcess } from './cleanup-process-identity';
 import type {
   NvxCleanupFileIdentity,
