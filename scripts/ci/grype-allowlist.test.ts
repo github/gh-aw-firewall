@@ -45,6 +45,8 @@ test('keeps current Grype exceptions scoped to the observed vulnerable package v
     'CVE-2026-154741',
     'CVE-2026-154742',
     'CVE-2026-152923',
+    'CVE-2026-157324',
+    'CVE-2026-120664',
   ];
   const actual = config.ignore
     .filter(entry => vulnerabilities.includes(entry.vulnerability))
@@ -90,6 +92,12 @@ test('keeps current Grype exceptions scoped to the observed vulnerable package v
       'CVE-2026-154742',
       'CVE-2026-152923',
     ].map(vulnerability => `${vulnerability}:sqlite-libs:3.55.0-r0:apk`),
+    ...['CVE-2026-154739', 'CVE-2026-154740']
+      .map(vulnerability => `${vulnerability}:sqlite-libs:3.55.0-r1:apk`),
+    ...['busybox', 'busybox-binsh', 'ssl_client']
+      .map(name => `CVE-2026-157324:${name}:1.37.0-r35:apk`),
+    ...['libcrypto3', 'libssl3', 'openssl']
+      .map(name => `CVE-2026-120664:${name}:3.5.10-r0:apk`),
   ].sort();
 
   expect(actual).toEqual(expected);
