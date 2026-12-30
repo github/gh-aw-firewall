@@ -14,7 +14,7 @@ AWF implements **granular selective mounting** to protect against credential exf
 
 **Fixed Implementation**: As of v0.14.1, AWF uses **granular mounting**:
 - Mount **only** the workspace directory (`$GITHUB_WORKSPACE` or current working directory), `/tmp/gh-aw` handoff, and selected system paths; `/tmp` itself is private tmpfs
-- Mount selected home tool directories and `~/.copilot/logs` separately for agent state
+- Mount selected home tool directories (including `~/.copilot` read-write when it exists, see [home-strategy.ts](../src/services/agent-volumes/home-strategy.ts)) and separately bind `~/.copilot/session-state` and `~/.copilot/logs` for agent state
 - Apply `/dev/null` overlays as defense-in-depth
 - Never mount the entire `$HOME` directory
 

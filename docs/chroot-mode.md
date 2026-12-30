@@ -52,7 +52,7 @@ If AWF_CHROOT_ENABLED=true:
     4. Map host user by UID
     5. Write command to temp script with PATH setup
     6. chroot /host
-    7. Drop capabilities (CAP_NET_ADMIN, CAP_SYS_CHROOT, CAP_SYS_ADMIN)
+    7. Drop capabilities (CAP_SYS_CHROOT, CAP_SYS_ADMIN; NET_ADMIN is never granted to the agent, see [execution.sh](../containers/agent/lib/execution.sh))
     8. Switch to host user
     9. Execute command
     ↓
