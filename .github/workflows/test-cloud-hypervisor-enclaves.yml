@@ -149,7 +149,10 @@ jobs:
             src/cloud-hypervisor/mount-topology.test.ts \
             src/cloud-hypervisor/artifact-trust.test.ts \
             src/cloud-hypervisor/artifact-snapshot.test.ts \
-            src/cloud-hypervisor/preflight.test.ts \
+            src/cloud-hypervisor/preflight-artifact-trust.test.ts \
+            src/cloud-hypervisor/preflight-version-probe.test.ts \
+            src/cloud-hypervisor/preflight-host-policy.test.ts \
+            src/cloud-hypervisor/preflight-self-hosted.test.ts \
             src/cloud-hypervisor/enclave-export-plan.test.ts \
             src/cloud-hypervisor/enclave-network.test.ts \
             src/cloud-hypervisor/workload-profile.test.ts \
