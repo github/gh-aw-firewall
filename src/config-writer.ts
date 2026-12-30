@@ -176,29 +176,16 @@ export async function writeConfigs(config: WrapperConfig): Promise<void> {
     logger.debug(`Auto-allowing OTLP collector endpoint(s): ${otlpEndpoints.map(({ hostname, port }) => `${hostname}:${port}`).join(', ')}`);
   }
 
-  // Note: Use container path for SSL database since it's mounted at /var/spool/squid_ssl_db
-  const squidConfig = generateSquidConfig({
-    // Combine non-sensitive and sensitive (secret-derived) domains so Squid allows
-    // all necessary egress without exposing the sensitive hostnames in logs or
-    // the audit artifact (where only config.allowedDomains is serialised).
-    domains: [...config.allowedDomains, ...(config.sensitiveAllowedDomains ?? [])],
-    sensitiveDomains: [
-      ...(config.sensitiveAllowedDomains ?? []),
-      ...(config.copilotTokenBroker
-        ? (resolveCopilotBrokerUpstreams(config).slice(0, 2).map(endpoint => endpoint.hostname))
-        : []),
-    ],
+  // Share resolved policy with the manifest, adding runtime-only settings below.
+  const policy = {
+    domains: config.allowedDomains,
     blockedDomains: config.blockedDomains,
     port: SQUID_PORT,
     sslBump: config.sslBump,
-    caFiles: sslConfig ? { ...sslConfig.caFiles, keyPath: SQUID_CA_KEY_PATH } : undefined,
-    sslDbPath: sslConfig ? '/var/spool/squid_ssl_db' : undefined,
-    urlPatterns,
     enableHostAccess: config.enableHostAccess,
     allowHostPorts: config.allowHostPorts,
     enableDlp: config.enableDlp,
     dnsServers: squidDnsServers,
-    upstreamProxy: config.upstreamProxy,
     // Allow the api-proxy sidecar IP through Squid before the raw-IP deny rule.
     // Some HTTP clients (e.g., Node.js fetch / undici ProxyAgent) route requests
     // to the api-proxy via HTTP_PROXY without honouring NO_PROXY for raw IPs.
@@ -208,15 +195,30 @@ export async function writeConfigs(config: WrapperConfig): Promise<void> {
       apiProxyBrokerUpstreams: resolveCopilotBrokerUpstreams(config),
       apiProxyPorts: Object.values(API_PROXY_PORTS),
     } : {}),
-    ...(config.difcProxyHost && networkConfig.cliProxyIp ? {
-      cliProxyIp: networkConfig.cliProxyIp,
-    } : {}),
     // Allow trusted topology peers (MCP gateway, DIFC/cli-proxy) on any port in
     // network-isolation mode, for proxy clients that ignore NO_PROXY. DNS for
     // these Docker-only names is provided via the squid-proxy extra_hosts patch
     // (see patchComposeWithTopologyHosts in topology.ts).
     topologyPeers: resolveTopologyPeerHosts(config),
     otlpEndpoints,
+  };
+  const squidConfig = generateSquidConfig({
+    ...policy,
+    // Secret-derived domains must not enter the manifest's domain allowlist.
+    domains: [...policy.domains, ...(config.sensitiveAllowedDomains ?? [])],
+    sensitiveDomains: [
+      ...(config.sensitiveAllowedDomains ?? []),
+      ...(config.copilotTokenBroker
+        ? resolveCopilotBrokerUpstreams(config).slice(0, 2).map(endpoint => endpoint.hostname)
+        : []),
+    ],
+    caFiles: sslConfig ? { ...sslConfig.caFiles, keyPath: SQUID_CA_KEY_PATH } : undefined,
+    sslDbPath: sslConfig ? '/var/spool/squid_ssl_db' : undefined,
+    urlPatterns,
+    upstreamProxy: config.upstreamProxy,
+    ...(config.difcProxyHost && networkConfig.cliProxyIp ? {
+      cliProxyIp: networkConfig.cliProxyIp,
+    } : {}),
   });
   const squidConfigPath = path.join(config.workDir, 'squid.conf');
   fs.writeFileSync(squidConfigPath, squidConfig, { mode: 0o644 });
@@ -234,7 +236,7 @@ export async function writeConfigs(config: WrapperConfig): Promise<void> {
   // These files contain no secrets (redacted compose, domain ACLs, policy rules)
   // and are made world-readable so the gh-aw post-run audit step (running as
   // non-root runner user) can stat/read them even if AWF cleanup is interrupted.
-  writeAuditArtifacts(config, networkConfig, dockerCompose, squidConfig, squidDnsServers);
+  writeAuditArtifacts(config, { ...policy, networkSubnet: networkConfig.subnet }, dockerCompose, squidConfig);
 }
 
 /** @internal Exposed only for unit tests — not part of the public API. */

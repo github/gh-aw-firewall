@@ -328,15 +328,16 @@ it.each([
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'broker-audit-'));
   try {
     const config = makeConfig({ auditDir: directory });
-    const squid = generateSquidConfig({
+    const policy = {
       domains: [], port: 3128, apiProxyIp: network.proxyIp,
       apiProxyBrokerUpstreams: resolveCopilotBrokerUpstreams(config),
-    });
+    };
+    const squid = generateSquidConfig(policy);
     const compose = { services: {
       'api-proxy': { environment: buildApiProxyBaseEnv(config, network) },
       'squid-proxy': { environment: { AWF_SQUID_CONFIG_B64: Buffer.from(squid).toString('base64') } },
     } };
-    configWriterTestHelpers.writeAuditArtifacts(config, network, compose as never, squid);
+    configWriterTestHelpers.writeAuditArtifacts(config, policy, compose as never, squid);
     const forms = copilotBrokerSensitiveValues(config);
     if (url === runtime.GH_AW_TOKEN_BROKER_URL) {
       expect(forms).toContain('broker\\.example\\.com');

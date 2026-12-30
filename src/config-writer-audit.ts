@@ -1,10 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { WrapperConfig, DockerComposeConfig, API_PROXY_PORTS } from './types';
+import type { WrapperConfig, DockerComposeConfig, SquidConfig } from './types';
 import { logger } from './logger';
 import { generatePolicyManifest } from './squid-config';
-import { resolveTopologyPeerHosts } from './topology-peers';
-import { SQUID_PORT } from './host-env';
 import { redactDockerComposeSecrets } from './compose-generator';
 import { renderDockerCompose } from './compose-renderer';
 import { collectResolvedRuntimeImages } from './image-resolver';
@@ -16,9 +14,7 @@ import {
   resolveSensitivePaths,
 } from './sensitive-paths';
 import { writeSensitivePathAudit } from './sensitive-path-audit';
-import { resolveApiProxyUpstreams } from './services/api-proxy-env-config';
-import { copilotBrokerSensitiveValues, resolveCopilotBrokerUpstreams } from './copilot-token-broker';
-import type { NetworkConfig } from './services/squid-service';
+import { copilotBrokerSensitiveValues } from './copilot-token-broker';
 
 /**
  * Phase 7 — Writes audit artifacts to the audit directory.
@@ -33,10 +29,9 @@ import type { NetworkConfig } from './services/squid-service';
  */
 export function writeAuditArtifacts(
   config: WrapperConfig,
-  networkConfig: NetworkConfig,
+  policy: SquidConfig,
   dockerCompose: DockerComposeConfig,
-  squidConfig: string,
-  squidDnsServers?: string[]
+  squidConfig: string
 ): void {
   const auditDir = config.auditDir || path.join(config.workDir, 'audit');
   fs.mkdirSync(auditDir, { recursive: true, mode: 0o755 });
@@ -82,30 +77,7 @@ export function writeAuditArtifacts(
   );
 
   // Generate and save policy manifest (structured description of all firewall rules)
-  const policyManifest = generatePolicyManifest({
-    domains: config.allowedDomains,
-    blockedDomains: config.blockedDomains,
-    port: SQUID_PORT,
-    sslBump: config.sslBump,
-    enableHostAccess: config.enableHostAccess,
-    allowHostPorts: config.allowHostPorts,
-    enableDlp: config.enableDlp,
-    dnsServers: squidDnsServers ?? config.dnsServers,
-    ...(config.enableApiProxy && networkConfig.proxyIp ? {
-      apiProxyIp: networkConfig.proxyIp,
-      apiProxyPorts: Object.values(API_PROXY_PORTS),
-      apiProxyUpstreams: resolveApiProxyUpstreams(config),
-      apiProxyBrokerUpstreams: resolveCopilotBrokerUpstreams(config),
-    } : {}),
-    // Include topology peer allow rules so the audit log correctly attributes
-    // allowed connections to topology-attached containers (e.g. awmg-mcpg:8080)
-    // rather than misidentifying them as "unknown" or blocked.
-    topologyPeers: resolveTopologyPeerHosts(config),
-    // Effective awf-net subnet (relocated by --network-subnet when set), so
-    // log analysis classifies denied in-subnet IPs as AWF-internal rather
-    // than external blocked domains.
-    networkSubnet: networkConfig.subnet,
-  });
+  const policyManifest = generatePolicyManifest(policy);
   writeAuditArtifact(
     auditDir,
     'policy-manifest.json',
