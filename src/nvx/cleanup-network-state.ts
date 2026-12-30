@@ -14,16 +14,3 @@ export function requireNetwork(record: NvxCleanupRecord): NonNullable<NvxCleanup
   if (!record.network) throw new Error('NVX cleanup network plan is not committed');
   return record.network;
 }
-
-export function bridgeForwardRule(
-  operation: '-C' | '-D',
-  bridge: string,
-  comment: string,
-): string[] {
-  return [
-    '-t', 'filter', operation, 'DOCKER-USER',
-    '-i', bridge, '-o', bridge,
-    '-m', 'comment', '--comment', comment,
-    '-j', 'ACCEPT',
-  ];
-}
