@@ -106,6 +106,8 @@ describe('diagnosis registry', () => {
     ['recursive mount: /snapshot/gh-aw-firewall/dist/agent-runtime', 'github-hosted', 'B42'],
     ['Cannot safely protect host executables through recursive mount: /snapshot/gh-aw-firewall/dist/agent-runtime', 'self-hosted', 'B42'],
     ['/usr/local/bin/runner-env missing after Copilot overlay', 'self-hosted', 'B43'],
+    ['Could not move diagnostic awf-agent.log to audit dir: EXDEV', 'self-hosted', 'B44'],
+    ['diagnostics/awf-agent.log missing from --audit-dir', 'self-hosted', 'B44'],
     ['Cloud Hypervisor stale cleanup is incomplete; retained recovery records: run.json: ENOENT', 'self-hosted', 'D18'],
     ['401 from api.github.com release or attestation lookups', 'ghe-com', 'C11'],
     ['Release provenance lookup failed: HTTP 401 on tenant.ghe.com', 'ghe-com', 'C11'],
@@ -157,7 +159,7 @@ describe('diagnosis registry', () => {
       expect(note).toContain('SSL_CERT_DIR');
       expect(note).not.toContain('/tmp/awf-lib/system-ca-certificates.crt');
     }
-    for (const id of ['A30', 'A31', 'A32', 'A33', 'B41', 'B42', 'B43', 'C11', 'D17', 'D18']) {
+    for (const id of ['A30', 'A31', 'A32', 'A33', 'B41', 'B42', 'B43', 'B44', 'C11', 'D17', 'D18']) {
       const row = catalog.split('\n').find((line) => line.startsWith(`| ${id} |`))!;
       expect(row).toBeDefined();
       expect(row.match(/(?<!\\)\|/g)).toHaveLength(7);

@@ -312,6 +312,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | B41 | runner | WSL2 startup rejects duplicate identical host mounts under /usr/lib/wsl/drivers | fixed | [`findings/runner/B41.json`](./findings/runner/B41.json) |
 | B42 | runner | Packaged AWF mistakes its snapshot for a recursive mount | fixed | [`findings/runner/B42.json`](./findings/runner/B42.json) |
 | B43 | runner | Copilot shim overlay drops existing absolute symlinks | fixed | [`findings/runner/B43.json`](./findings/runner/B43.json) |
+| B44 | runner | Diagnostic logs lost when --audit-dir is on a different filesystem | fixed | [`findings/runner/B44.json`](./findings/runner/B44.json) |
 | C11 | runner | GHE.com installs fail with 401 when public github.com release and attestation lookups carry an enterprise token | fixed | [`findings/runner/C11.json`](./findings/runner/C11.json) |
 | D17 | runner | Self-hosted Cloud Hypervisor / NVX run stops at the shared host preflight | workaround | [`findings/runner/D17.json`](./findings/runner/D17.json) |
 | D18 | runner | Concurrent Cloud Hypervisor startups race to recover a vanished record | fixed | [`findings/runner/D18.json`](./findings/runner/D18.json) |
@@ -423,6 +424,9 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | recursive mount: /snapshot/ | B42 | runner | fixed |
 | /usr/local/bin/<tool> missing after Copilot overlay | B43 | runner | fixed |
 | ENOENT: /usr/local/bin/runner-env | B43 | runner | fixed |
+| diagnostics/awf-agent.log missing from --audit-dir | B44 | runner | fixed |
+| Could not move diagnostic awf-agent.log to audit dir: EXDEV: cross-device link not permitted | B44 | runner | fixed |
+| Could not preserve diagnostic logs | B44 | runner | fixed |
 | 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
 | Release provenance lookup failed | C11 | runner | fixed |
 | Self-hosted Cloud Hypervisor requires Ubuntu 24.04 | D17 | runner | workaround |

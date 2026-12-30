@@ -153,6 +153,8 @@ For packaged AWF reporting `recursive mount: /snapshot/` (B42), check writable m
 
 For a missing tool after the Copilot shim overlay (B43), compare absolute symlinks on the host with those under `/host/usr/local/bin` in the retained agent.
 
+If `diagnostics/awf-agent.log` is missing after a command failed with `--diagnostic-logs` and `--audit-dir` (B44), ask the operator to run `stat -c '%d %n' "<audit-dir>" "<awf-work-dir-parent>"` on the runner with the actual paths. This read-only check compares device numbers. Different numbers confirm different filesystems; matching numbers do not rule out separate bind mounts.
+
 For concurrent Cloud Hypervisor cleanup failures (D18), a vanished record is inconclusive. Retry startup once without competing starts; do not read or delete recovery records.
 
 ### 3. Match symptom → failure mode
@@ -168,6 +170,7 @@ Prefer the narrowest match. Examples:
 - `Cannot safely protect host executables through stacked mounts` → B41 only for verified identical duplicates without child mounts
 - `recursive mount: /snapshot/` → B42 (not B41)
 - `/usr/local/bin/<tool>` missing after the Copilot overlay with absolute symlinks → B43
+- `Could not move diagnostic ... to audit dir: EXDEV` → B44
 - `Cloud Hypervisor stale cleanup is incomplete` with `ENOENT` during concurrent startup → D18
 - split filesystem / missing bind-mounted files → A1 or A3
 - `capsh` / musl / `node: command not found` in DinD chroot → A4, A8

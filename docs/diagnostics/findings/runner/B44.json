@@ -1,0 +1,34 @@
+{
+  "$schema": "../../schema.json",
+  "id": "B44",
+  "boundary": "runner",
+  "title": "Diagnostic logs lost when --audit-dir is on a different filesystem",
+  "symptoms": [
+    "diagnostics/awf-agent.log missing from --audit-dir",
+    "Could not move diagnostic awf-agent.log to audit dir: EXDEV: cross-device link not permitted",
+    "Could not preserve diagnostic logs"
+  ],
+  "conditions": [
+    "AWF collected diagnostics after a command failed with --diagnostic-logs and --audit-dir <path>.",
+    "The audit directory is on a different filesystem or mount from the AWF work directory, for example a separately mounted workspace."
+  ],
+  "affects": { "runner": "self-hosted", "runtime": "docker", "provider": "any", "authMode": "any" },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "fixed",
+  "rootCause": "AWF used rename alone to preserve diagnostics. Cross-filesystem renames failed with EXDEV, which AWF logged only at debug level. Cleanup then deleted the work directory containing the original logs.",
+  "probe": {
+    "command": "stat -c '%d %n' \"<audit-dir>\" \"<awf-work-dir-parent>\"",
+    "expect": "Different device numbers confirm different filesystems. Matching numbers do not rule out separate bind mounts.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Upgrade to a build containing github/gh-aw-firewall#14129 (merged 2026-12-29; release not verified). On EXDEV, moveDiagnostic copies to a private staging directory on the destination filesystem, atomically renames the copy, then removes the source. AWF now warns on preservation failures. Until then, use an audit directory on the same mount as the AWF work directory or use --keep-containers and copy diagnostics out before cleanup.",
+  "references": [
+    { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/14112" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/14129" },
+    { "kind": "code", "ref": "src/artifact-preservation/audit.ts#L39-L58" },
+    { "kind": "test", "ref": "src/docker-manager-cleanup.test.ts#L282" }
+  ],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-31"
+}
