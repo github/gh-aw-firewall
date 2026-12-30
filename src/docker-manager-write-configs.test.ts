@@ -1,5 +1,7 @@
 import { writeConfigs } from './config-writer';
-import { WrapperConfig } from './types';
+import { PolicyManifest, WrapperConfig } from './types';
+import { enrichWithPolicyRules } from './logs/audit-enricher';
+import { parseLogLine } from './logs/log-parser';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -105,6 +107,31 @@ describe('docker-manager writeConfigs', () => {
       const stats = actualFs.statSync(mcpLogsDir);
       expect(stats.isDirectory()).toBe(true);
       expect((stats.mode & 0o777).toString(8)).toBe('777');
+    });
+
+    it('attributes an auto-allowed HTTPS collector to its guarded OTLP CONNECT rule', async () => {
+      await writeConfigs(createWriteConfig({
+        blockedDomains: ['blocked.example'],
+        enableDlp: true,
+        additionalEnv: { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otel.example.com:4318' },
+      }));
+
+      const squid = fs.readFileSync(path.join(getDir(), 'squid.conf'), 'utf8');
+      expect(squid).toContain('http_access allow CONNECT otlp_endpoint_0_host otlp_endpoint_0_port');
+      const manifest: PolicyManifest = JSON.parse(
+        fs.readFileSync(path.join(getDir(), 'audit', 'policy-manifest.json'), 'utf8')
+      );
+      const rule = (id: string) => manifest.rules.find(entry => entry.id === id)!;
+      const admission = rule('allow-otlp-https-connect-0');
+      expect(admission).toMatchObject({ action: 'allow', domains: ['otel.example.com'] });
+      expect(rule('deny-otlp-connect-blocked-plain').order).toBeLessThan(admission.order);
+      expect(rule('deny-otlp-connect-dlp').order).toBeLessThan(admission.order);
+      expect(admission.order).toBeLessThan(rule('deny-connect-non-tls-ports').order);
+
+      const entry = parseLogLine(
+        '1761074374.646 172.30.0.20:39748 otel.example.com:4318 192.0.2.1:4318 1.1 CONNECT 200 TCP_TUNNEL:HIER_DIRECT otel.example.com:4318 "-"'
+      )!;
+      expect(enrichWithPolicyRules([entry], manifest)[0].matchedRuleId).toBe(admission.id);
     });
 
     it('should write squid.conf file', async () => {
