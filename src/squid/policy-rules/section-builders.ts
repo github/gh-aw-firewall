@@ -84,6 +84,7 @@ export function addPortSafetyRules(
         aclName: 'CONNECT otlp_https_connect_ports blocked_domains',
         protocol: 'https',
         domains: blockedPlain.map(entry => formatDomainForSquid(entry.domain)),
+        ports: otlpHttpsPorts,
         description: 'Deny CONNECT to configured OTLP custom ports when the endpoint host is explicitly blocked',
       });
     }
@@ -94,6 +95,7 @@ export function addPortSafetyRules(
         aclName: 'CONNECT otlp_https_connect_ports blocked_domains_regex',
         protocol: 'https',
         domains: blockedPatterns.map(pattern => pattern.regex),
+        ports: otlpHttpsPorts,
         description: 'Deny CONNECT to configured OTLP custom ports when the endpoint host matches a blocked pattern',
       });
     }
@@ -104,6 +106,7 @@ export function addPortSafetyRules(
         aclName: 'CONNECT otlp_https_connect_ports dlp_blocked',
         protocol: 'https',
         domains: [],
+        ports: otlpHttpsPorts,
         description: 'Deny CONNECT to configured OTLP custom ports when DLP detects a credential pattern',
       });
     }
@@ -116,6 +119,7 @@ export function addPortSafetyRules(
       aclName: `CONNECT otlp_endpoint_${index}_host otlp_endpoint_${index}_port`,
       protocol: 'https',
       domains: [endpoint.hostname],
+      ports: [endpoint.port],
       description: `Allow TLS CONNECT only to configured OTLP endpoint ${endpoint.hostname}:${endpoint.port}, subject to SNI validation`,
     });
   }
@@ -136,6 +140,7 @@ export function addPortSafetyRules(
       aclName: 'CONNECT otlp_https_connect_ports',
       protocol: 'https',
       domains: [],
+      ports: otlpHttpsPorts,
       description: `Deny CONNECT to custom HTTPS OTLP ports ${otlpHttpsPorts.join(', ')} except configured host/port pairs`,
     });
   }

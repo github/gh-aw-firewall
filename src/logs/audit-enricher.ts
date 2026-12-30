@@ -44,10 +44,12 @@ function domainMatchesRule(domain: string, rule: PolicyRule): boolean {
 
   // Detect regex rules: either the ACL name contains "regex", or the domain
   // entries contain regex metacharacters (e.g., dst_ipv4 uses ^[0-9]+ patterns)
-  const isRegexRule = rule.aclName.includes('regex') ||
-    rule.domains.some(d => /[\\^$*+?{}()[\]|]/.test(d));
+  const isOtlpHostRule = rule.id.startsWith('allow-otlp-https-connect-');
+  const isRegexRule = !isOtlpHostRule && (rule.aclName.includes('regex') ||
+    rule.domains.some(d => !d.includes('[REDACTED]') && /[\\^$*+?{}()[\]|]/.test(d)));
 
   for (const entry of rule.domains) {
+    if (entry.includes('[REDACTED]')) continue;
     if (isRegexRule) {
       // Regex match
       try {
@@ -83,6 +85,16 @@ function protocolMatches(rule: PolicyRule, isHttps: boolean): boolean {
   return false;
 }
 
+function portMatches(rule: PolicyRule, entry: ParsedLogEntry): boolean {
+  // Old manifests did not record OTLP ports; they cannot be replayed safely.
+  if (!rule.ports) return !rule.id.startsWith('allow-otlp-https-connect-') &&
+    !rule.id.startsWith('deny-otlp-connect-');
+
+  // CONNECT's request target is the requested authority, including on denial.
+  const match = entry.method === 'CONNECT' ? entry.url.match(/:(\d+)$/) : null;
+  return match !== null && rule.ports.includes(Number(match[1]));
+}
+
 /**
  * Finds the first matching policy rule for a log entry by replaying
  * the http_access evaluation order.
@@ -97,6 +109,7 @@ function findMatchingRule(entry: ParsedLogEntry, rules: PolicyRule[]): PolicyRul
 
   for (const rule of rules) {
     if (!protocolMatches(rule, entry.isHttps)) continue;
+    if (!portMatches(rule, entry)) continue;
 
     // The default deny rule (aclName: "all") matches everything denied
     if (rule.aclName === 'all') {

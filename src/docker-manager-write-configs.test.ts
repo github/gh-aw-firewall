@@ -123,7 +123,7 @@ describe('docker-manager writeConfigs', () => {
       );
       const rule = (id: string) => manifest.rules.find(entry => entry.id === id)!;
       const admission = rule('allow-otlp-https-connect-0');
-      expect(admission).toMatchObject({ action: 'allow', domains: ['otel.example.com'] });
+      expect(admission).toMatchObject({ action: 'allow', domains: ['otel.example.com'], ports: [4318] });
       expect(rule('deny-otlp-connect-blocked-plain').order).toBeLessThan(admission.order);
       expect(rule('deny-otlp-connect-dlp').order).toBeLessThan(admission.order);
       expect(admission.order).toBeLessThan(rule('deny-connect-non-tls-ports').order);
@@ -132,6 +132,22 @@ describe('docker-manager writeConfigs', () => {
         '1761074374.646 172.30.0.20:39748 otel.example.com:4318 192.0.2.1:4318 1.1 CONNECT 200 TCP_TUNNEL:HIER_DIRECT otel.example.com:4318 "-"'
       )!;
       expect(enrichWithPolicyRules([entry], manifest)[0].matchedRuleId).toBe(admission.id);
+    });
+
+    it('does not attribute unrelated traffic to a redacted collector', async () => {
+      await writeConfigs(createWriteConfig({
+        sensitiveAllowedDomains: ['https://private.example.com'],
+        additionalEnv: { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://private.example.com:4318' },
+      }));
+
+      const manifestText = fs.readFileSync(path.join(getDir(), 'audit', 'policy-manifest.json'), 'utf8');
+      expect(manifestText).not.toContain('private.example.com');
+      const manifest: PolicyManifest = JSON.parse(manifestText);
+      expect(manifest.rules.find(rule => rule.id === 'allow-otlp-https-connect-0')?.domains).toEqual(['[REDACTED]']);
+      const entry = parseLogLine(
+        '1761074374.646 172.30.0.20:39748 collector.example.com:4318 -:- 1.1 CONNECT 200 TCP_TUNNEL:HIER_DIRECT collector.example.com:4318 "-"'
+      )!;
+      expect(enrichWithPolicyRules([entry], manifest)[0].matchedRuleId).toBe('unknown');
     });
 
     it('should write squid.conf file', async () => {
