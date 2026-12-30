@@ -202,6 +202,29 @@ import {
     return { manager, deps, virtiofsd };
   }
 
+  it('retries rootfs removal before completing the cleanup record', async () => {
+    const { manager, deps } = await startGuestManager('rootfs-retry');
+    const handle = await jest.mocked(deps.cleanupRegistry.createPending).mock.results[0].value;
+    const removeRootfs = jest.fn()
+      .mockRejectedValueOnce(new Error('rootfs removal failed'))
+      .mockRejectedValueOnce(new Error('rootfs removal failed'))
+      .mockResolvedValue(undefined);
+    jest.mocked(deps.rm).mockImplementation(async (directory) => {
+      if (directory === '/prepared') await removeRootfs();
+    });
+
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      await expect(manager.stop()).rejects.toThrow('rootfs removal failed');
+      expect(removeRootfs).toHaveBeenCalledTimes(attempt);
+      expect(handle.complete).not.toHaveBeenCalled();
+      expect(manager.networkNamespace).toBeUndefined();
+    }
+
+    await manager.stop();
+    expect(removeRootfs).toHaveBeenCalledTimes(3);
+    expect(handle.complete).toHaveBeenCalledTimes(1);
+  });
+
   it('quiesces and stops virtiofsd while preserving the run directory and network in keep mode', async () => {
     const { manager, deps, virtiofsd } = await startGuestManager('keep');
     const namespace = manager.networkNamespace;
