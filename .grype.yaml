@@ -753,6 +753,63 @@ ignore:
       version: "3.55.0-r0"
       type: apk
 
+  # ── SQLite 3.55.0-r1 from Alpine Edge in enclave-script ────────────────────
+  #
+  # Alpine Edge rebuilt sqlite-libs as 3.55.0-r1, which is still affected by
+  # these High findings and has no fixed package yet. The same single-use,
+  # read-only, seccomp-confined, no-network enclave-script rationale applies.
+  # Remove these exceptions when Alpine publishes a fixed package.
+  - vulnerability: CVE-2026-154739
+    package:
+      name: sqlite-libs
+      version: "3.55.0-r1"
+      type: apk
+  - vulnerability: CVE-2026-154740
+    package:
+      name: sqlite-libs
+      version: "3.55.0-r1"
+      type: apk
+
+  # ── Alpine 3.24 BusyBox 1.37.0-r35 and OpenSSL 3.5.10-r0 ───────────────────
+  #
+  # The pinned Alpine 3.24 base images (node:26.15.1-alpine3.24 and
+  # python:3.15.3-alpine3.24) ship these packages, and the vulnerability
+  # database reports High findings with no fixed Alpine package available.
+  # AWF does not expose BusyBox applets or OpenSSL CLI/server code paths to
+  # untrusted callers; TLS egress is mediated by Squid. Accept only these exact
+  # package versions and remove the exceptions once Alpine publishes fixes.
+  # Supply-chain maintainers should revisit on the next base-image refresh.
+  - vulnerability: CVE-2026-157324
+    package:
+      name: busybox
+      version: "1.37.0-r35"
+      type: apk
+  - vulnerability: CVE-2026-157324
+    package:
+      name: busybox-binsh
+      version: "1.37.0-r35"
+      type: apk
+  - vulnerability: CVE-2026-157324
+    package:
+      name: ssl_client
+      version: "1.37.0-r35"
+      type: apk
+  - vulnerability: CVE-2026-120664
+    package:
+      name: libcrypto3
+      version: "3.5.10-r0"
+      type: apk
+  - vulnerability: CVE-2026-120664
+    package:
+      name: libssl3
+      version: "3.5.10-r0"
+      type: apk
+  - vulnerability: CVE-2026-120664
+    package:
+      name: openssl
+      version: "3.5.10-r0"
+      type: apk
+
   # ── stdlib@go1.24.6 embedded in gosu binary ──────────────────────────────────
   #
   # GO-2026-4337 (stdlib go1.24.6 -> 1.24.13 / 1.25.7 / 1.26.0-rc.3, CRITICAL):
