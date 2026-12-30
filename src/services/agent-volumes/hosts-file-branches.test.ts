@@ -34,6 +34,7 @@ jest.mock('fs', () => {
   };
 });
 
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -222,29 +223,44 @@ describe('generateHostsFileMount – EACCES writeFileSync fallback', () => {
   beforeEach(setup);
   afterEach(cleanup);
 
-  it('falls back to writing hosts file directly in hostsRootDir on EACCES', () => {
-    const eaccesError = Object.assign(new Error('EACCES'), { code: 'EACCES' });
+  it.each(['primary', 'fallback'])('keeps the %s hosts file agent-readable under umask 0177', route => {
+    if (route === 'fallback') {
+      mockWriteFileSync.mockImplementationOnce(() => {
+        throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      });
+    }
+    const chrootIdentity = { uid: 1000, gid: 1000 };
+    const config = makeConfig({ workDir: getTmpDir(), chrootIdentity });
+    const previous = process.umask(0o177);
+    let mount: string;
+    try {
+      mount = generateHostsFileMount(config, { 'service.test': '192.0.2.1' });
+    } finally {
+      process.umask(previous);
+    }
 
-    // First writeFileSync call (inside mkdtemp'd dir) throws EACCES;
-    // second call (fallback to hostsRootDir) succeeds.
-    mockWriteFileSync
-      .mockImplementationOnce(() => { throw eaccesError; })
-      .mockImplementation((...args: Parameters<typeof actual.writeFileSync>) =>
-        actual.writeFileSync(...args)
-      );
-
-    const config = makeConfig({
-      workDir: getTmpDir(),
-      allowedDomains: [],
-    });
-
-    const mount = generateHostsFileMount(config);
-
-    // Should return the fallback path (mkdtempSync in os.tmpdir)
-    expect(mount).toMatch(/awf-chroot-[A-Za-z0-9]+\/hosts:\/host\/etc\/hosts:ro$/);
     const hostsPath = mount.split(':')[0];
-    expect(actual.existsSync(hostsPath)).toBe(true);
-    expect(mockWriteFileSync).toHaveBeenCalledTimes(2);
+    const stage = path.dirname(hostsPath);
+    try {
+      expect(mount).toBe(`${hostsPath}:/host/etc/hosts:ro`);
+      expect(mockWriteFileSync).toHaveBeenCalledTimes(route === 'fallback' ? 2 : 1);
+      if (route === 'fallback') expect(path.basename(stage)).toMatch(/^awf-chroot-/);
+      expect(actual.statSync(stage).mode & 0o777).toBe(0o700);
+      const stat = actual.statSync(hostsPath);
+      expect(stat.mode & 0o777).toBe(0o644);
+      if (process.getuid?.() === 0) {
+        expect(stat.uid).toBe(0);
+        // Like a file bind mount, expose the same inode without traversing the private stage.
+        const guestHosts = path.join(getTmpDir(), 'hosts');
+        actual.linkSync(hostsPath, guestHosts);
+        actual.chmodSync(getTmpDir(), 0o711);
+        expect(execFileSync('cat', [guestHosts], { ...chrootIdentity, encoding: 'utf8' }))
+          .toContain('192.0.2.1\tservice.test\n');
+      }
+    } finally {
+      actual.unlinkSync(hostsPath);
+      actual.rmdirSync(stage);
+    }
   });
 
   it('re-throws non-EACCES write errors', () => {

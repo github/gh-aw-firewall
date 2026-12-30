@@ -95,7 +95,7 @@ export function generateHostsFileMount(
   // Explicitly set mode 0o700 to override restrictive umask (e.g., 0177 on some runners)
   // which causes mkdtempSync to create dirs with mode 0o600 (missing execute bit).
   fs.chmodSync(chrootHostsDir, 0o700);
-  const chrootHostsPath = path.join(chrootHostsDir, 'hosts');
+  let chrootHostsPath = path.join(chrootHostsDir, 'hosts');
 
   try {
     fs.writeFileSync(chrootHostsPath, hostsContent, { mode: 0o644 });
@@ -128,13 +128,15 @@ export function generateHostsFileMount(
       const fallbackDir = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-chroot-'));
       // Explicit chmod to override restrictive umask (same fix as primary path above)
       fs.chmodSync(fallbackDir, 0o700);
-      const fallbackPath = path.join(fallbackDir, 'hosts');
-      fs.writeFileSync(fallbackPath, hostsContent, { mode: 0o644 });
-      return `${fallbackPath}:/host/etc/hosts:ro`;
+      chrootHostsPath = path.join(fallbackDir, 'hosts');
+      fs.writeFileSync(chrootHostsPath, hostsContent, { mode: 0o644 });
+    } else {
+      throw err;
     }
-    throw err;
   }
 
+  // The non-root agent must be able to read the bind mount even under umask 0177.
+  fs.chmodSync(chrootHostsPath, 0o644);
   return `${chrootHostsPath}:/host/etc/hosts:ro`;
 }
 
