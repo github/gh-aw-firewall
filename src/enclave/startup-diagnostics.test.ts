@@ -5,6 +5,7 @@ import { useTempDir } from '../test-helpers/docker-test-fixtures.test-utils';
 import { mockExecaFn } from '../test-helpers/mock-execa.test-utils';
 import { logger } from '../logger';
 import { spawnSync } from 'child_process';
+import { runInNewContext } from 'vm';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 jest.mock('execa', () => require('../test-helpers/mock-execa.test-utils').execaMockFactory());
@@ -80,6 +81,28 @@ describe('bounded enclave startup evidence', () => {
     expect(collected.frames).toEqual(expected);
     expect(JSON.stringify(collected)).not.toContain(sensitive);
     expect(JSON.stringify(collected)).not.toContain('/awf/seed');
+  });
+
+  it('preserves a stable identity through host collection after a server module moves', () => {
+    const source = fs.readFileSync(
+      path.join(__dirname, '../../containers/enclave/mcp-server/startup-diagnostics.js'), 'utf8',
+    );
+    const original = "'mcp-server/environment-probes.js'";
+    const relocated = "'mcp-server/probes/environment.js'";
+    expect(source.split(original)).toHaveLength(2);
+    const fixture = { exports: {} as { startupDiagnostic: typeof startupDiagnostic } };
+    runInNewContext(source.replace(original, relocated), { require, module: fixture, exports: fixture.exports });
+
+    const error = new Error(sensitive);
+    error.stack = `Error: ${sensitive}\n`
+      + '    at probe (/opt/awf/enclave/mcp-server/probes/environment.js:22:3)\n'
+      + '    at old (/opt/awf/enclave/mcp-server/environment-probes.js:44:5)';
+    const diagnostic = fixture.exports.startupDiagnostic(error, 'environment-probes');
+    const expected = [{ module: 'v1:environment-probes', line: 22, column: 3 }];
+    expect(diagnostic.frames).toEqual(expected);
+    expect(classifyLogs(JSON.stringify(diagnostic)).frames).toEqual(expected);
+    expect(startupDiagnostic(error, 'environment-probes').frames)
+      .toEqual([{ module: 'v1:environment-probes', line: 44, column: 5 }]);
   });
 
   it('separates each startup operation and records the exact failing handler operation', async () => {
