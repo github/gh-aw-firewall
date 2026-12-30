@@ -162,6 +162,9 @@ for every accessed device after launch-time revocation completes. Account
 deletion still journals a fresh baseline under the shared device lock, but
 restoration composes it with those durable non-VMM entries so runner access,
 mask semantics, and live peer VMM entries survive normal or stale cleanup.
+If account or group deletion fails, stale recovery still attempts to reapply
+the retained ACLs under the same lock, reports any failures, and keeps the
+recovery record for retry.
 Recovery validates the account's random name, run-specific passwd metadata,
 numeric uid/gid, and exact numeric ACL entries before removing them.
 Any staged virtio-fs bind mounts are recorded by mount ID, device, root, target,

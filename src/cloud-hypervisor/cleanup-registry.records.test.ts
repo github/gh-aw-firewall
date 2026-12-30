@@ -65,7 +65,8 @@ describe('DurableCloudHypervisorCleanupRegistry orchestration', () => {
       expect((await fs.stat(path.dirname(recordPath))).mode & 0o777).toBe(0o700);
     });
 
-    it('restores the durable runner ACE during stale recovery after launch intent release', async () => {
+    it.each(['success', 'groupdel failure', 'groupdel and restore failure'])(
+      'reapplies the durable runner ACE after stale user deletion: %s', async outcome => {
       const paths = harness.runPaths('vmm-account-recovery');
       const account = 'awfvmm-0123456789abcdef0123';
       const recordPath = path.join(
@@ -127,6 +128,9 @@ describe('DurableCloudHypervisorCleanupRegistry orchestration', () => {
             harness.temporaryRoot,
             '.device-acl-lock',
           ))).resolves.toBeUndefined();
+          if (!userExists && outcome === 'groupdel and restore failure' && args[1] === '/dev/kvm') {
+            return { exitCode: 1, stdout: '', stderr: 'restore denied' };
+          }
           deviceAcls.set(args[1], args[0].slice('--set='.length).split(','));
         }
         if (command === tools.userdel) {
@@ -134,9 +138,14 @@ describe('DurableCloudHypervisorCleanupRegistry orchestration', () => {
             vmmIdentity: { aclPaths: string[] };
           };
           expect(persisted.vmmIdentity.aclPaths).toEqual(['/dev/kvm', '/dev/net/tun']);
+          expect(deviceAcls.get('/dev/kvm')).toEqual(runnerBaseline);
+          deviceAcls.set('/dev/kvm', [...maskOnly]);
           userExists = false;
         }
-        if (command === tools.groupdel) groupExists = false;
+        if (command === tools.groupdel) {
+          if (outcome !== 'success') return { exitCode: 1, stdout: '', stderr: 'group busy' };
+          groupExists = false;
+        }
         return { exitCode: 0, stdout: '', stderr: '' };
       });
       const registry = new DurableCloudHypervisorCleanupRegistry(harness.dependencies({ run }));
@@ -152,20 +161,27 @@ describe('DurableCloudHypervisorCleanupRegistry orchestration', () => {
       await handle.releaseVmmAcl('/dev/net/tun');
       harness.state.ownerStartTime = '2000';
 
-      await registry.reapPending(tools.ip, '/usr/bin/umount', tools);
+      const recovery = registry.reapPending(tools.ip, '/usr/bin/umount', tools);
+      if (outcome === 'success') {
+        await recovery;
+      } else {
+        await expect(recovery).rejects.toThrow(outcome === 'groupdel failure'
+          ? /group busy/
+          : /group busy.*final ACL restoration also failed.*restore denied/);
+      }
+      expect(await registry.hasPendingRecord(paths.runId)).toBe(outcome !== 'success');
 
       expect(run).toHaveBeenCalledWith(tools.setfacl, [
         `--set=${runnerBaseline.join(',')}`,
         '/dev/kvm',
       ]);
-      expect(deviceAcls.get('/dev/kvm')).toEqual(runnerBaseline);
+      expect(deviceAcls.get('/dev/kvm')).toEqual(
+        outcome === 'groupdel and restore failure' ? maskOnly : runnerBaseline,
+      );
       expect(deviceAcls.get('/dev/net/tun')).toEqual(runnerBaseline);
       expect(run).toHaveBeenCalledWith(tools.userdel, [account]);
       expect(run).toHaveBeenCalledWith(tools.groupdel, [account]);
       await expect(fs.access(snapshot)).rejects.toMatchObject({ code: 'ENOENT' });
-      await expect(fs.access(
-        recordPath,
-      )).rejects.toMatchObject({ code: 'ENOENT' });
     });
 
     it('requires root and refuses to replace an existing run record', async () => {

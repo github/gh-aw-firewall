@@ -6,7 +6,7 @@ import {
   type CloudHypervisorVmmIdentityDependencies,
   type CloudHypervisorVmmIdentityToolPaths,
 } from './vmm-identity';
-import { runChecked, type ResolvedCleanupDependencies } from './cleanup-dependencies';
+import { formatError, runChecked, type ResolvedCleanupDependencies } from './cleanup-dependencies';
 import {
   composeDeviceAcl,
   describeDeviceAclShape,
@@ -41,9 +41,40 @@ export async function deleteVmmIdentity(
         persist,
       );
       const restoredTargets = await restoreVmmAclsLocked(dependencies, identity, tools);
-      const expectedGid = await deleteVmmAccount(dependencies, record, identity, tools);
-      await deleteVmmGroup(dependencies, identity, tools, expectedGid);
-      await restoreVmmAclsLocked(dependencies, identity, tools, restoredTargets);
+      let deletionFailure: { error: unknown } | undefined;
+      try {
+        const expectedGid = await deleteVmmAccount(dependencies, record, identity, tools);
+        await deleteVmmGroup(dependencies, identity, tools, expectedGid);
+      } catch (error) {
+        deletionFailure = { error };
+      }
+      try {
+        const restorationErrors: unknown[] = [];
+        for (const aclPath of [...identity.aclPaths].reverse()) {
+          try {
+            await restoreVmmAclsLocked(
+              dependencies,
+              { ...identity, aclPaths: [aclPath] },
+              tools,
+              restoredTargets,
+            );
+          } catch (error) {
+            restorationErrors.push(error);
+          }
+        }
+        if (restorationErrors.length > 0) {
+          throw new Error(
+            `Cloud Hypervisor VMM ACL cleanup failed: ${restorationErrors.map(formatError).join('; ')}`,
+          );
+        }
+      } catch (error) {
+        if (!deletionFailure) throw error;
+        throw new Error(
+          `Cloud Hypervisor VMM identity cleanup failed: ${formatError(deletionFailure.error)}; ` +
+          `final ACL restoration also failed: ${formatError(error)}`,
+        );
+      }
+      if (deletionFailure) throw deletionFailure.error;
     });
     return;
   }
