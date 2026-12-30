@@ -24,7 +24,7 @@
     { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/11222" },
     { "kind": "code", "ref": "containers/enclave/agent-entrypoint.py" },
     { "kind": "test", "ref": "src/enclave/claude-unattended.test.ts" },
-    { "kind": "test", "ref": "src/enclave/agent-entrypoint-diagnostics.test.ts" }
+    { "kind": "test", "ref": "src/enclave/agent-entrypoint-stream.test.ts" }
   ],
   "related": ["CI-004"],
   "owner": "@github/gh-aw-firewall-maintainers",
