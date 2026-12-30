@@ -134,7 +134,9 @@ jobs:
             src/commands/main-action-startup-diagnostics.test.ts \
             src/commands/main-action/external-runtime-wiring.test.ts \
             src/commands/main-action/exit-handling.test.ts \
-            src/cli-workflow.test.ts \
+            src/cli-workflow.startup.test.ts \
+            src/cli-workflow.topology.test.ts \
+            src/cli-workflow.diagnostics.test.ts \
             src/cloud-hypervisor/host-enclave-executor.test.ts \
             src/cloud-hypervisor/host-enclave-executor.bounded-result.test.ts \
             src/cloud-hypervisor/host-enclave-executor.staging.test.ts \

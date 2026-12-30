@@ -240,7 +240,7 @@ error: --network-isolation requires a reachable Docker daemon, but none was foun
 - ✅ **New CLI surface** — `--topology-attach <name>` (repeatable, collected into a string[])
   passes the gateway/DIFC container names so AWF can `network connect` them.
 - ✅ **Tests** — `src/topology.test.ts` (preflight + connect, incl. idempotent + failure cases),
-  `src/cli-workflow.test.ts` (preflight ordering + attach gating), `src/compose-generator.test.ts`
+  `src/cli-workflow.topology.test.ts` (preflight ordering + attach gating), `src/compose-generator.test.ts`
   (`name: 'awf-net'`), and `config-assembly-flags.test.ts` (topology-attach validation).
 - ✅ **Fail-stop preflight (§7.1)** — `src/topology.ts` `assertTopologySupported()` probes the
   effective `DOCKER_HOST` via `docker info` and aborts (exit 1) with a clear platform-unsupported

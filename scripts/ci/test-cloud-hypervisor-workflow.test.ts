@@ -143,7 +143,9 @@ describe('Cloud Hypervisor CI workflow', () => {
     const deterministic = steps.find(step => step.name === 'Validate harness contracts and packaging separately from live evidence')!;
     expect(deterministic.run).toContain('cloud-hypervisor-harness-deterministic/results.json');
     expect(deterministic.run).toContain('src/cloud-hypervisor/runtime-backend.*.test.ts');
-    expect(deterministic.run).toContain('src/cli-workflow.test.ts');
+    expect(deterministic.run).toContain('src/cli-workflow.startup.test.ts');
+    expect(deterministic.run).toContain('src/cli-workflow.topology.test.ts');
+    expect(deterministic.run).toContain('src/cli-workflow.diagnostics.test.ts');
     expect(deterministic.run).toContain('npm run build:bundle');
     expect(deterministic.run).toContain('node release/awf-bundle.js --version');
     const upload = steps.find(step => step.name === 'Upload sanitized harness guest evidence')!;
