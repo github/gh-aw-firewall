@@ -316,7 +316,8 @@ export function boundaryContext(boundaries: Candidate[], inputs: SourceInput[]) 
 export function writeBoundaryContext(directory: string, context: string) {
   // Secure the parents top-down before creating or replacing the handoff file.
   for (const dir of [path.dirname(directory), directory]) {
-    const fd = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    // CodeQL requires an explicit private mode even for a non-creating open.
+    const fd = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW, 0o600);
     try {
       const stat = fstatSync(fd);
       if (!stat.isDirectory() || stat.uid !== process.getuid?.()) {
@@ -344,7 +345,7 @@ export function readArchitectureCandidates(includeContext = false) {
       (includeContext && testSource.test(file)));
   const inputs = files.map(file => ({ path: file, text: readFileSync(file, 'utf8') }));
   const report = collectCandidates(inputs);
-  if (includeContext) writeBoundaryContext(path.join(process.cwd(), '.gh-aw', 'agent'), boundaryContext(report.boundaries, inputs));
+  if (includeContext) writeBoundaryContext('/tmp/gh-aw/agent', boundaryContext(report.boundaries, inputs));
   return report;
 }
 
