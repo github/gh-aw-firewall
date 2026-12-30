@@ -46,26 +46,35 @@ describe('bounded enclave startup evidence', () => {
       code: 'ENOENT',
       stack: `TypeError: ${sensitive}\n`
         + '    at load (/opt/awf/enclave/mcp-server/config.js:22:3)\n'
+        + '    at /opt/awf/enclave/mcp-server/config.js:0:3\n'
+        + '    at /opt/awf/enclave/mcp-server/config.js:22:1000000\n'
+        + '    at /opt/awf/enclave/mcp-server/unknown.js:4:1\n'
+        + '    at /tmp/opt/awf/enclave/mcp-server/config.js:4:1\n'
         + '    at seed (/awf/seed/private.js:4:1)\n'
         + '    at evil (/tmp/mcp-server/config.js:1:2)',
     });
     const diagnostic = startupDiagnostic(error, 'server-config');
     expect(diagnostic).toMatchObject({
       stage: 'server-config', code: 'ENOENT', errorType: 'TypeError',
-      frames: [{ module: 'mcp-server/config.js', line: 22, column: 3 }],
+      frames: [{ module: 'v1:server-config', line: 22, column: 3 }],
     });
     expect(JSON.stringify(diagnostic)).not.toContain('SECRET');
     expect(startupDiagnostic({ message: sensitive, name: sensitive, code: sensitive }, sensitive))
       .toMatchObject({ stage: 'unknown', code: 'unknown', errorType: 'unknown', frames: [] });
   });
 
-  it.each(['startup-plan.js', 'startup-state.js', 'startup-executors.js'])('preserves bounded frames from %s through host collection', (name) => {
-    const module = `mcp-server/${name}`;
+  it.each([
+    ['environment-probes.js', 'v1:environment-probes'],
+    ['startup-plan.js', 'v1:startup-plan'],
+    ['startup-state.js', 'v1:startup-state'],
+    ['startup-executors.js', 'v1:startup-executors'],
+  ])('preserves the identity of %s across installation paths through host collection', (name, module) => {
     const error = new Error(sensitive);
-    error.stack = `Error: ${sensitive}\n    at startup (/opt/awf/enclave/${module}:22:3)\n`
+    error.stack = `Error: ${sensitive}\n    at startup (/opt/awf/enclave/mcp-server/${name}:22:3)\n`
+      + `    at /opt/awf/mcp-server/${name}:999999:1\n`
       + `    at private (/awf/seed/${name}:4:1)`;
-    const diagnostic = startupDiagnostic(error, 'agent-handler');
-    const expected = [{ module, line: 22, column: 3 }];
+    const diagnostic = startupDiagnostic(error, 'environment-probes');
+    const expected = [{ module, line: 22, column: 3 }, { module, line: 999999, column: 1 }];
     expect(diagnostic.frames).toEqual(expected);
     const collected = classifyLogs(JSON.stringify(diagnostic));
     expect(collected.frames).toEqual(expected);
@@ -233,6 +242,11 @@ describe('bounded enclave startup evidence', () => {
       errorType: sensitive, code: sensitive, message: sensitive,
       frames: [
         { module: sensitive, line: 1, column: 1 },
+        { module: 'v1:unknown', line: 1, column: 1 },
+        { module: 'v1:server', line: 0, column: 1 },
+        { module: 'v1:server', line: 1, column: 1000000 },
+        { module: 'v1:server', line: 1.5, column: 1 },
+        { module: 'v1:server', line: 2, column: 3, secret: sensitive },
         { module: 'mcp-server/server.js', line: sensitive, column: 1 },
         { module: 'mcp-server/server.js', line: 42, column: 9, secret: sensitive },
       ],
@@ -240,7 +254,10 @@ describe('bounded enclave startup evidence', () => {
     expect(output).toMatchObject({
       source: 'origin', stage: 'unknown', errorType: 'unknown', code: 'unknown',
       state: 'unknown', attemptId: 'unavailable', reasonId: 'startup-operation-failed',
-      frames: [{ module: 'mcp-server/server.js', line: 42, column: 9 }],
+      frames: [
+        { module: 'v1:server', line: 2, column: 3 },
+        { module: 'mcp-server/server.js', line: 42, column: 9 },
+      ],
     });
     expect(JSON.stringify(output)).not.toContain('SECRET');
   });

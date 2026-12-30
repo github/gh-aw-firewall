@@ -38,7 +38,12 @@ const reasons = new Set([
   'tool-budget-initialization-failed', 'listener-binding-failed',
   'ready-file-publication-failed', 'startup-operation-failed',
 ]);
-const modules = new Set([
+const frameIds = new Set([
+  'v1:server', 'v1:server-config', 'v1:environment-probes', 'v1:agent-github-config',
+  'v1:host-executor-runner', 'v1:host-executor-diagnostics', 'v1:host-executor-invocation',
+  'v1:startup-plan', 'v1:startup-state', 'v1:startup-executors',
+  'v1:tool-call-budget', 'v1:script-runner', 'v1:protected-audit',
+  // Frozen legacy IDs from older servers, not a list of current source files.
   'mcp-server/server.js', 'mcp-server/config.js', 'mcp-server/environment-probes.js',
   'mcp-server/agent-github-config.js',
   'mcp-server/startup-plan.js', 'mcp-server/startup-state.js', 'mcp-server/startup-executors.js',
@@ -129,7 +134,7 @@ function classifyLogs(text: string) {
     if (parsed.kind !== 'startup-error') continue;
     const frames = Array.isArray(parsed.frames) ? parsed.frames.slice(0, 8).flatMap(frame => {
       const value = record(frame);
-      return typeof value.module === 'string' && modules.has(value.module)
+      return typeof value.module === 'string' && frameIds.has(value.module)
         && Number.isSafeInteger(value.line) && Number(value.line) > 0 && Number(value.line) <= 999999
         && Number.isSafeInteger(value.column) && Number(value.column) > 0 && Number(value.column) <= 999999
         ? [{ module: value.module, line: value.line, column: value.column }] : [];

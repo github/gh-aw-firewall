@@ -29,14 +29,22 @@ const REASONS = [
   'tool-budget-initialization-failed', 'listener-binding-failed',
   'ready-file-publication-failed', 'startup-operation-failed',
 ];
-const MODULES = [
-  'mcp-server/server.js', 'mcp-server/config.js', 'mcp-server/host-executor-runner.js',
-  'mcp-server/agent-github-config.js',
-  'mcp-server/host-executor-diagnostics.js', 'mcp-server/host-executor-invocation.js',
-  'mcp-server/startup-plan.js', 'mcp-server/startup-state.js', 'mcp-server/startup-executors.js',
-  'mcp-server/tool-call-budget.js', 'script-executor/script-runner.js',
-  'bounded-execution/protected-audit.js',
-];
+// File moves change only the keys. Values are stable diagnostic IDs on the wire.
+const FRAME_IDS = new Map([
+  ['mcp-server/server.js', 'v1:server'],
+  ['mcp-server/config.js', 'v1:server-config'],
+  ['mcp-server/environment-probes.js', 'v1:environment-probes'],
+  ['mcp-server/agent-github-config.js', 'v1:agent-github-config'],
+  ['mcp-server/host-executor-runner.js', 'v1:host-executor-runner'],
+  ['mcp-server/host-executor-diagnostics.js', 'v1:host-executor-diagnostics'],
+  ['mcp-server/host-executor-invocation.js', 'v1:host-executor-invocation'],
+  ['mcp-server/startup-plan.js', 'v1:startup-plan'],
+  ['mcp-server/startup-state.js', 'v1:startup-state'],
+  ['mcp-server/startup-executors.js', 'v1:startup-executors'],
+  ['mcp-server/tool-call-budget.js', 'v1:tool-call-budget'],
+  ['script-executor/script-runner.js', 'v1:script-runner'],
+  ['bounded-execution/protected-audit.js', 'v1:protected-audit'],
+]);
 
 function safeBackend(value) {
   return ['docker', 'gvisor', 'sbx', 'cloud-hypervisor', 'mixed'].includes(value) ? value : 'unknown';
@@ -50,10 +58,9 @@ function startupDiagnostic(error, stage, context = {}) {
   const frames = [];
   const stack = typeof error?.stack === 'string' ? error.stack.slice(0, 16384) : '';
   for (const line of stack.split('\n').slice(1, 50)) {
-    const match = line.match(/^\s+at .*?(\/opt\/awf\/[^ ()]+):(\d{1,6}):(\d{1,6})\)?$/);
+    const match = line.match(/^\s+at (?:async |.*? \()?\/opt\/awf\/(?:enclave\/)?([^ ()]+):([1-9]\d{0,5}):([1-9]\d{0,5})\)?$/);
     if (!match) continue;
-    const module = MODULES.find(name => match[1] === `/opt/awf/enclave/${name}`
-      || match[1] === `/opt/awf/${name}`);
+    const module = FRAME_IDS.get(match[1]);
     if (module) frames.push({ module, line: Number(match[2]), column: Number(match[3]) });
     if (frames.length === 8) break;
   }
