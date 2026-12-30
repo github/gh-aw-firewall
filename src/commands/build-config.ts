@@ -2,6 +2,7 @@ import { WrapperConfig, LogLevel, UpstreamProxyConfig } from '../types';
 import type { ParsedCliOptions } from './parsed-cli-options';
 import { resolveApiCredentials } from './resolve-credentials';
 import { normalizeEnclavesConfig } from '../parsers/enclave-parser';
+import { resolveBrowserRunnerImage } from '../image-resolver';
 import { resolveSteeringBudget } from '../parsers/rate-limit-parsers';
 import { logger } from '../logger';
 import { resolveAgentHome } from '../agent-home';
@@ -155,7 +156,14 @@ export function buildConfig(
     ...apiProxy,
     enclaves: normalizeEnclavesConfig(
       options.enclaves,
-      { primaryRuntime: options.containerRuntime },
+      {
+        primaryRuntime: options.containerRuntime,
+        defaultBrowserImage: () => resolveBrowserRunnerImage({
+          images: options.images,
+          imageRegistry: options.imageRegistry,
+          imageTag: options.imageTag,
+        }),
+      },
     ),
   };
 }

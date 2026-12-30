@@ -235,6 +235,7 @@ describe('release publication DAG and permissions', () => {
       'build-cloud-hypervisor-test-artifacts', 'build-cloud-hypervisor-primary',
       'build-cloud-hypervisor-enclave', 'build-cloud-hypervisor-guest-base',
       'build-enclave-script', 'build-enclave-agent', 'build-enclave-mcp-server',
+      'build-browser-runner',
     ]));
     const publish = workflow.jobs.release.steps.find(step => step.name === 'Create GitHub Release')!;
     expect(publish.with?.draft).toBe(false);

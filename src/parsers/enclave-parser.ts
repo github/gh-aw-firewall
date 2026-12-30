@@ -20,6 +20,7 @@ import { validateWithSchema } from '../schema-validator';
 function normalizeBrowser(
   browser: RawEnclaveBrowserConfig,
   serverRuntime: 'cloud-hypervisor' | 'docker',
+  defaultImage?: () => string,
 ): EnclaveBrowserExecutorConfig {
   const runtime = browser.runtime ?? 'cloud-hypervisor';
   if (runtime !== 'cloud-hypervisor' || serverRuntime !== 'cloud-hypervisor') {
@@ -33,10 +34,15 @@ function normalizeBrowser(
   const pathErrors: string[] = [];
   validateServerWritablePaths(writablePaths, pathErrors, 'enclaves[].server.browser.writablePaths');
   if (pathErrors.length) throw new Error(pathErrors.join('; '));
+  let image = browser.image;
+  if (image === undefined) {
+    if (!defaultImage) throw new Error('enclaves[].server.browser.image is required');
+    image = defaultImage();
+  }
   return {
     enabled: true,
     runtime,
-    image: browser.image,
+    image,
     readinessTimeout: browser.readiness_timeout ?? 60,
     writablePaths,
     redactHeaders: [...(browser.redact_headers ?? DEFAULT_BROWSER_REDACT_HEADERS)],
@@ -57,14 +63,28 @@ function normalizeBrowser(
   };
 }
 
-function normalizeServer({ server, timeout }: RawEnclaveServerEntry): EnclavesConfig {
+/**
+ * Production assembly context. `defaultBrowserImage` resolves AWF's
+ * release-pinned browser runner when a browser enclave omits `image`.
+ */
+export interface EnclaveSelection {
+  primaryRuntime?: string;
+  defaultBrowserImage?: () => string;
+}
+
+function normalizeServer(
+  { server, timeout }: RawEnclaveServerEntry,
+  defaultBrowserImage?: () => string,
+): EnclavesConfig {
   const limits = server.limits ?? {};
   const runtime = server.runtime ?? 'cloud-hypervisor';
   const writablePaths = [...(server.writable_paths ?? [])];
   const pathErrors: string[] = [];
   validateServerWritablePaths(writablePaths, pathErrors);
   if (pathErrors.length) throw new Error(pathErrors.join('; '));
-  const browser = server.browser ? normalizeBrowser(server.browser, runtime) : undefined;
+  const browser = server.browser
+    ? normalizeBrowser(server.browser, runtime, defaultBrowserImage)
+    : undefined;
   return {
     enabled: true,
     privateRepos: [],
@@ -189,15 +209,15 @@ function entryCommon(entry: RawEnclaveScriptEntry | RawEnclaveAgentEntry | undef
  */
 export function normalizeEnclavesConfig(
   raw: (RawEnclaveScriptEntry | RawEnclaveAgentEntry)[] | undefined,
-  selection?: { primaryRuntime?: string },
+  selection?: EnclaveSelection,
 ): EnclavesConfig | undefined;
 export function normalizeEnclavesConfig(
   raw: RawEnclavesConfig | undefined,
-  selection?: { primaryRuntime?: string },
+  selection?: EnclaveSelection,
 ): EnclavesConfig | undefined;
 export function normalizeEnclavesConfig(
   raw: RawEnclavesConfig | undefined,
-  selection?: { primaryRuntime?: string },
+  selection?: EnclaveSelection,
 ): EnclavesConfig | undefined {
   if (!raw) return undefined;
   if (!Array.isArray(raw)) {
@@ -208,7 +228,7 @@ export function normalizeEnclavesConfig(
     if (raw.length !== 1) throw new Error('enclaves[].server must be the only enclave entry');
     const errors = validateWithSchema({ enclaves: raw });
     if (errors.length) throw new Error(errors.join('; '));
-    return validateSelection(normalizeServer(server), selection);
+    return validateSelection(normalizeServer(server, selection?.defaultBrowserImage), selection);
   }
   const testcontainers = raw.find(
     (entry): entry is RawEnclaveTestcontainersEntry => 'testcontainers' in entry,

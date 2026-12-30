@@ -138,6 +138,27 @@ describe('buildConfig', () => {
     expect(config.enclaves?.executors.script.runtime).toBe('cloud-hypervisor');
   });
 
+  it('defaults an omitted browser image to the release-pinned browser runner', () => {
+    const digest = `sha256:${'c'.repeat(64)}`;
+    const config = buildConfig(makeInputs({
+      options: {
+        ...makeInputs().options,
+        containerRuntime: 'cloud-hypervisor',
+        imageTag: `0.30.1,browser-runner=${digest}`,
+        enclaves: [{
+          server: {
+            image: `ghcr.io/example/app@sha256:${'a'.repeat(64)}`,
+            port: 8080,
+            healthcheck: '/health',
+            browser: {},
+          },
+        }],
+      },
+    }));
+    expect(config.enclaves?.server?.browser?.image)
+      .toBe(`ghcr.io/github/gh-aw-firewall/browser-runner:0.30.1@${digest}`);
+  });
+
   it.each([
     [{}, true],
     [{ steeringBudget: true }, true],

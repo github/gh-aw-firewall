@@ -172,7 +172,7 @@ export interface AwfFileConfig {
   container?: {
     images?: Partial<Record<
       'squid' | 'agent' | 'apiProxy' | 'router' | 'cliProxy' | 'buildTools' | 'dohProxy' |
-      'enclaveScript' | 'enclaveAgent' | 'enclaveMcpServer' | 'dindStaging',
+      'enclaveScript' | 'enclaveAgent' | 'enclaveMcpServer' | 'browserRunner' | 'dindStaging',
       string
     >>;
     memoryLimit?: string;

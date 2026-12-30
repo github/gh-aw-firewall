@@ -119,6 +119,26 @@ updates:
   schedule:
     day: monday
     interval: weekly
+- directory: /containers/enclave/browser-runner
+  groups:
+    all-docker-browser-runner:
+      patterns:
+      - "*"
+  open-pull-requests-limit: 1
+  package-ecosystem: docker
+  schedule:
+    day: monday
+    interval: weekly
+- directory: /containers/enclave/browser-runner
+  groups:
+    all-npm-browser-runner:
+      patterns:
+      - "*"
+  open-pull-requests-limit: 1
+  package-ecosystem: npm
+  schedule:
+    day: monday
+    interval: weekly
 - directory: /scripts/ci/copilot-cli
   groups:
     all-npm-copilot-cli:

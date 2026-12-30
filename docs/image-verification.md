@@ -47,6 +47,18 @@ cosign verify \
   ghcr.io/github/gh-aw-firewall/agent:latest
 ```
 
+### Verify Browser Runner Image
+
+The browser enclave guest runner is published for `linux/amd64` only. Verify
+the exact digest listed in the release's `containers.txt`:
+
+```bash
+cosign verify \
+  --certificate-identity-regexp 'https://github.com/github/gh-aw-firewall/.*' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  ghcr.io/github/gh-aw-firewall/browser-runner@sha256:<digest>
+```
+
 ## Verifying SBOM Attestations
 
 Images include Software Bill of Materials (SBOM) attestations for supply chain transparency.

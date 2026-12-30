@@ -4,7 +4,8 @@ import { isDigestPinnedImageReference } from './image-reference';
 
 export type RuntimeImageName =
   | 'squid' | 'agent' | 'agent-act' | 'api-proxy' | 'router' | 'cli-proxy' | 'build-tools'
-  | 'enclave-script' | 'enclave-agent' | 'enclave-mcp-server' | 'dind-staging' | 'doh-proxy';
+  | 'enclave-script' | 'enclave-agent' | 'enclave-mcp-server' | 'browser-runner'
+  | 'dind-staging' | 'doh-proxy';
 
 type ManifestKey = keyof NonNullable<WrapperConfig['images']>;
 
@@ -31,6 +32,7 @@ const MANIFEST_KEY: Record<RuntimeImageName, ManifestKey> = {
   'enclave-script': 'enclaveScript',
   'enclave-agent': 'enclaveAgent',
   'enclave-mcp-server': 'enclaveMcpServer',
+  'browser-runner': 'browserRunner',
   'dind-staging': 'dindStaging',
   'doh-proxy': 'dohProxy',
 };
@@ -137,6 +139,25 @@ export function resolveRuntimeImageFor(
     config.imageRegistry || DEFAULT_IMAGE_REGISTRY,
     parseImageTag(config.imageTag || 'latest'),
   );
+}
+
+/**
+ * Default image for a Cloud Hypervisor browser enclave whose config omits
+ * `browser.image`. Browser images must be digest-pinned, so the AWF-published
+ * runner is used only when the compiler-authorized manifest supplies
+ * `browserRunner` or `--image-tag` carries a `browser-runner=sha256:...` digest.
+ */
+export function resolveBrowserRunnerImage(config: ImageManifestConfig): string {
+  if (config.images) return resolveRuntimeImageFor(config, 'browser-runner');
+  const registry = config.imageRegistry || DEFAULT_IMAGE_REGISTRY;
+  const parsedTag = parseImageTag(config.imageTag || 'latest');
+  if (!parsedTag.digests['browser-runner']) {
+    throw new Error(
+      'enclaves[].server.browser.image is required unless the AWF browser-runner image is pinned '
+      + 'by container.images.browserRunner or --image-tag <tag>,browser-runner=sha256:<64-hex>',
+    );
+  }
+  return resolveRuntimeImage(config, 'browser-runner', registry, parsedTag);
 }
 
 /**

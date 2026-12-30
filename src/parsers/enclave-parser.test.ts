@@ -346,6 +346,24 @@ describe('normalizeEnclavesConfig', () => {
     });
   });
 
+  it('defaults an omitted browser image only through the production resolver', () => {
+    const image = `ghcr.io/example/app@sha256:${'a'.repeat(64)}`;
+    const browserImage = `ghcr.io/example/browser@sha256:${'b'.repeat(64)}`;
+    const entry = () => [{
+      server: { runtime: 'cloud-hypervisor' as const, image, port: 8080, healthcheck: '/health', browser: {} },
+    }];
+    const defaultBrowserImage = jest.fn(() => browserImage);
+    const selection = { primaryRuntime: 'cloud-hypervisor', defaultBrowserImage };
+
+    expect(normalizeEnclavesConfig(entry(), selection)?.server?.browser?.image).toBe(browserImage);
+    expect(() => normalizeEnclavesConfig(entry())).toThrow('enclaves[].server.browser.image is required');
+
+    defaultBrowserImage.mockClear();
+    const explicit = [{ server: { ...entry()[0].server, browser: { image: browserImage } } }];
+    normalizeEnclavesConfig(explicit, selection);
+    expect(defaultBrowserImage).not.toHaveBeenCalled();
+  });
+
   it('rejects server.browser when the server runtime is not cloud-hypervisor', () => {
     const image = `ghcr.io/example/app@sha256:${'a'.repeat(64)}`;
     const browserImage = `ghcr.io/example/browser@sha256:${'b'.repeat(64)}`;

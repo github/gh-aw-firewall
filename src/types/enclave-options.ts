@@ -365,7 +365,8 @@ export interface RawEnclaveAgentEntry extends RawEnclaveEntryBase {
 }
 
 export interface RawEnclaveBrowserConfig {
-  image: string;
+  /** Omission selects AWF's release-pinned browser-runner image. */
+  image?: string;
   runtime?: EnclaveBrowserExecutorConfig['runtime'];
   readiness_timeout?: number;
   writable_paths?: string[];

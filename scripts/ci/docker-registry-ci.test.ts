@@ -463,6 +463,7 @@ echo "$*" >> "$TRACE"
             images: ['api-proxy', 'router', 'cli-proxy', 'gh-aw-node', 'enclave-script', 'enclave-mcp-server'],
             timeout: 60,
           },
+          { scan: 'pr-browser', 'pr-images': true, images: ['browser-runner'], timeout: 60 },
         ],
       },
     });
@@ -481,7 +482,7 @@ echo "$*" >> "$TRACE"
     }
     const images = prShards.flatMap(shard => shard.images!);
     expect([...images].sort()).toEqual([
-      'agent', 'api-proxy', 'build-tools', 'cli-proxy', 'enclave-agent',
+      'agent', 'api-proxy', 'browser-runner', 'build-tools', 'cli-proxy', 'enclave-agent',
       'enclave-mcp-server', 'enclave-script', 'gh-aw-node', 'router',
     ]);
     expect(new Set(images).size).toBe(images.length);
