@@ -4,6 +4,7 @@ import { mapAwfFileConfigToCliOptions } from '../config-mapper';
 import { testHelpers as apiProxyEnvTestHelpers } from '../services/api-proxy-env-config';
 import { buildMinimalBuildConfigInput as makeInputs, useBuildConfigEnv } from '../test-helpers/build-config.test-utils';
 import type { ParsedCliOptions } from './parsed-cli-options';
+import { collectResolvedRuntimeImages, resetRuntimeImageLedger } from '../image-resolver';
 
 describe('buildConfig', () => {
   useBuildConfigEnv();
@@ -101,6 +102,67 @@ describe('buildConfig', () => {
     }));
     expect(config.containerRuntime).toBe('cloud-hypervisor');
     expect(config.enclaves?.executors.script.runtime).toBe('cloud-hypervisor');
+  });
+
+  it('defaults an omitted browser image to the release-pinned browser runner', () => {
+    const digest = `sha256:${'c'.repeat(64)}`;
+    const config = buildConfig(makeInputs({
+      options: {
+        ...makeInputs().options,
+        containerRuntime: 'cloud-hypervisor',
+        imageTag: `0.30.1,browser-runner=${digest}`,
+        enclaves: [{
+          server: {
+            image: `ghcr.io/example/app@sha256:${'a'.repeat(64)}`,
+            port: 8080,
+            healthcheck: '/health',
+            browser: {},
+          },
+        }],
+      },
+    }));
+    expect(config.enclaves?.server?.browser?.image)
+      .toBe(`ghcr.io/github/gh-aw-firewall/browser-runner:0.30.1@${digest}`);
+  });
+
+  it('enforces and records the browser runner role in manifest mode', () => {
+    const runner = `ghcr.io/example/browser:stable@sha256:${'b'.repeat(64)}`;
+    const server = {
+      image: `ghcr.io/example/app@sha256:${'a'.repeat(64)}`,
+      port: 8080,
+      healthcheck: '/health',
+      browser: {},
+    };
+    const inputs = makeInputs({
+      options: {
+        ...makeInputs().options,
+        containerRuntime: 'cloud-hypervisor',
+        images: { browserRunner: runner },
+        enclaves: [{ server }],
+      },
+    });
+    resetRuntimeImageLedger();
+    const config = buildConfig(inputs);
+    expect(config.enclaves?.server?.browser?.image).toBe(runner);
+    expect(collectResolvedRuntimeImages(config).browserRunner).toEqual({ image: runner, source: 'explicit' });
+    expect(() => buildConfig({
+      ...inputs,
+      options: { ...inputs.options, images: {} },
+    })).toThrow(/must include "browserRunner"/);
+    expect(() => buildConfig({
+      ...inputs,
+      options: { ...inputs.options, enclaves: [{ server: { ...server, browser: { image: runner } } }] },
+    })).toThrow(/container\.images cannot be combined with enclaves\[\]\.server\.browser\.image/);
+    const other = `ghcr.io/example/other:stable@sha256:${'c'.repeat(64)}`;
+    expect(() => buildConfig({
+      ...inputs,
+      options: { ...inputs.options, enclaves: [{ server: { ...server, browser: { image: other } } }] },
+    })).toThrow(/container\.images cannot be combined/);
+    expect(buildConfig({
+      ...inputs,
+      options: { ...inputs.options, images: undefined, enclaves: [{ server: { ...server, browser: { image: other } } }] },
+    }).enclaves?.server?.browser?.image).toBe(other);
+    resetRuntimeImageLedger();
   });
 
   it.each([

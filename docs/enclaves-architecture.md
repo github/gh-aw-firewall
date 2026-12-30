@@ -1533,8 +1533,11 @@ and data plane:
   and publishes `enclave_browser_run`, `enclave_browser_open`,
   `enclave_browser_action`, and `enclave_browser_close` (`containers/enclave/mcp-server/server-browser.js`)
   without exposing raw CDP, arbitrary JS evaluation, or external URLs. The
-  reference guest runner (`containers/enclave/browser-runner/runner.js`) listens
-  on `127.0.0.1:9223`, launches headless Chromium with
+  reference guest runner (`containers/enclave/browser-runner/runner.js`, published
+  each release as the digest-pinned `linux/amd64` image
+  `ghcr.io/github/gh-aw-firewall/browser-runner` and used when `browser.image`
+  is omitted and that digest is pinned) listens
+  on `127.0.0.1:9223`, launches the checksum-pinned Chrome Headless Shell with
   `--proxy-server=http://127.0.0.1:3128` and `--proxy-bypass-list=<-loopback>`
   inside an ephemeral profile, auto-intercepts and dismisses dialogs, redacts
   storage/cookie values, and enforces per-step and total timeouts.

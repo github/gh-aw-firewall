@@ -345,7 +345,7 @@ for shell and GitHub Actions examples.
 - `container.enableDind` → `--enable-dind`
 - `container.workDir` → `--work-dir`
 - `container.containerWorkDir` → `--container-workdir`
-- `container.images` → *(config-only; a closed compiler-authorized manifest of literal, registry-qualified `tag@sha256:<digest>` OCI references. Supported keys are `squid`, `agent`, `apiProxy`, `router`, `cliProxy`, `buildTools`, `dohProxy`, `enclaveScript`, `enclaveAgent`, `enclaveMcpServer`, and `dindStaging`. Every image AWF runs — including consumers outside Docker Compose such as DinD staging, `awf predownload --config`, and rootless artifact repair — resolves through this manifest, and the effective per-role references are recorded in `image-manifest.json`. AWF rejects missing enabled roles and never falls back to the official registry. It cannot be combined with controls that would select a different image: `container.imageRegistry`, `container.imageTag`, `container.agentImage`, `container.buildLocal`, `security.sslBump` (requires a locally built Squid image), `runner.sysrootImage`, `dind.stagingImage`, or per-enclave image overrides. Registry credentials are intentionally not configured by AWF; use a pre-authenticated Docker daemon.)*
+- `container.images` → *(config-only; a closed compiler-authorized manifest of literal, registry-qualified `tag@sha256:<digest>` OCI references. Supported keys are `squid`, `agent`, `apiProxy`, `router`, `cliProxy`, `buildTools`, `dohProxy`, `enclaveScript`, `enclaveAgent`, `enclaveMcpServer`, `browserRunner`, and `dindStaging`. Every image AWF runs — including consumers outside Docker Compose such as DinD staging, `awf predownload --config`, and rootless artifact repair — resolves through this manifest, and the effective per-role references are recorded in `image-manifest.json`. AWF rejects missing enabled roles and never falls back to the official registry. It cannot be combined with controls that would select a different image: `container.imageRegistry`, `container.imageTag`, `container.agentImage`, `container.buildLocal`, `security.sslBump` (requires a locally built Squid image), `runner.sysrootImage`, `dind.stagingImage`, or per-enclave image overrides. Registry credentials are intentionally not configured by AWF; use a pre-authenticated Docker daemon.)*
 - `container.imageRegistry` → `--image-registry`
 - `container.imageTag` → `--image-tag`
 - `container.skipPull` → `--skip-pull`
@@ -481,7 +481,7 @@ points, configured limit, and remaining budget.
 - `enclaves[].server.receipts` → *(config-only; no CLI equivalent, see §14.1b)*
 - `enclaves[].server.limits` → *(config-only; no CLI equivalent; keys `memory_limit`, `cpu_limit`, `pids_limit`, `tmpfs_limit`, `max_requests`, `max_request_bytes`, `max_response_bytes`, `requests_per_second`, `request_timeout_ms`, see §14.1b)*
 - `enclaves[].server.browser` → *(config-only; no CLI equivalent; Cloud Hypervisor headless browser enclave paired with `enclaves[].server`, see §14.1b)*
-- `enclaves[].server.browser.image` → *(config-only; digest-pinned OCI image for the browser enclave, see §14.1b)*
+- `enclaves[].server.browser.image` → *(config-only; optional digest-pinned OCI image for the browser enclave; defaults to AWF's published `browser-runner` image when it is digest-pinned by the image manifest or image tag, see §14.1b)*
 - `enclaves[].server.browser.runtime` → *(config-only; only `cloud-hypervisor` is permitted; no Docker fallback, see §14.1b)*
 - `enclaves[].server.browser.readiness_timeout` → *(config-only; seconds, default `60`, maximum `300`, see §14.1b)*
 - `enclaves[].server.browser.writable_paths` → *(config-only; up to 8 private tmpfs paths, see §14.1b)*
@@ -4113,6 +4113,17 @@ enclaves:
     timeout: 600
 ```
 
+- **Browser image:** `browser.image` is optional. Each AWF release publishes
+  the reference runner (`containers/enclave/browser-runner`) as the signed,
+  SBOM-attested, `linux/amd64`-only image
+  `ghcr.io/github/gh-aw-firewall/browser-runner` and lists its digest in the
+  release's `containers.txt`. When `browser.image` is omitted, AWF uses that
+  image, but only if its digest is pinned by `container.images.browserRunner`
+  or by a `browser-runner=sha256:<digest>` entry in `--image-tag` (for example
+  `--image-tag 0.30.1,browser-runner=sha256:...`); otherwise startup fails
+  closed. AWF never resolves the browser image from a mutable tag. An explicit
+  `browser.image` takes precedence only without `container.images`; manifest
+  mode rejects that override and requires `container.images.browserRunner`.
 - **Isolation:** The browser runs in its own zero-NIC Cloud Hypervisor microVM
   with a read-only rootfs, bounded `/tmp` (`tmpfs_limit`, default `256m`) and
   `/dev/shm` (`shm_limit`, default `256m`) `noexec,nosuid,nodev` tmpfs mounts,

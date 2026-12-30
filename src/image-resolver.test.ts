@@ -1,6 +1,7 @@
 import {
   collectResolvedRuntimeImages,
   resetRuntimeImageLedger,
+  resolveBrowserRunnerImage,
   resolveDindStagingImage,
   resolveDohProxyImage,
   resolveRuntimeImage,
@@ -165,5 +166,40 @@ describe('custom runtime image manifest', () => {
     expect(collectResolvedRuntimeImages(legacy)).toEqual({
       dindStaging: { image: 'ghcr.io/github/gh-aw-firewall/agent:latest', source: 'default' },
     });
+  });
+});
+
+describe('resolveBrowserRunnerImage', () => {
+  beforeEach(() => {
+    resetRuntimeImageLedger();
+  });
+
+  it('pins the published runner from a browser-runner image-tag digest', () => {
+    expect(resolveBrowserRunnerImage({ imageTag: `0.30.1,browser-runner=${digest}` }))
+      .toBe(`ghcr.io/github/gh-aw-firewall/browser-runner:0.30.1@${digest}`);
+    expect(collectResolvedRuntimeImages({}).browserRunner).toEqual({
+      image: `ghcr.io/github/gh-aw-firewall/browser-runner:0.30.1@${digest}`,
+      source: 'default',
+    });
+  });
+
+  it('uses the compiler manifest entry when container.images is configured', () => {
+    expect(resolveBrowserRunnerImage({ images: { browserRunner: image('browser-runner') } }))
+      .toBe(image('browser-runner'));
+    expect(() => resolveBrowserRunnerImage({ images: { squid: image('squid') } }))
+      .toThrow('container.images must include "browserRunner"');
+  });
+
+  it.each([undefined, '0.30.1', `0.30.1,agent=${digest}`])(
+    'fails closed without a browser-runner digest (imageTag=%s)',
+    (imageTag) => {
+      expect(() => resolveBrowserRunnerImage({ imageTag }))
+        .toThrow('enclaves[].server.browser.image is required');
+    },
+  );
+
+  it('accepts browserRunner in the config-file image manifest', () => {
+    expect(validateAwfFileConfig({ container: { images: { browserRunner: image('browser-runner') } } }))
+      .toEqual([]);
   });
 });

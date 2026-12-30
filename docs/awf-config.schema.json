@@ -1220,6 +1220,9 @@
             "enclaveMcpServer": {
               "$ref": "#/$defs/digestPinnedImage"
             },
+            "browserRunner": {
+              "$ref": "#/$defs/digestPinnedImage"
+            },
             "dindStaging": {
               "$ref": "#/$defs/digestPinnedImage"
             }
@@ -1959,16 +1962,13 @@
               "browser": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": [
-                  "image"
-                ],
                 "description": "Optional Cloud Hypervisor browser enclave microVM paired with this server enclave. Runs headless Chromium in a zero-NIC microVM whose HTTP/WS traffic is forced exclusively through a host-side origin-pinned, receipt-signing forward proxy over vsock.",
                 "properties": {
                   "image": {
                     "type": "string",
                     "maxLength": 500,
                     "pattern": "^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)+(?::[0-9]{1,5})?|[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?:[0-9]{1,5}|localhost)/[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[a-f0-9]{64}$",
-                    "description": "Registry-qualified OCI image pinned by SHA-256 digest containing headless Chromium and the minimal guest runner."
+                    "description": "Registry-qualified OCI image pinned by SHA-256 digest containing headless Chromium and the minimal guest runner. When omitted, AWF uses its release-published browser-runner image, which must be pinned by container.images.browserRunner or a browser-runner=sha256:<digest> entry in the image tag."
                   },
                   "runtime": {
                     "enum": [
