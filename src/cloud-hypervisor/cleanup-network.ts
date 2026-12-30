@@ -1,6 +1,6 @@
+import { bridgeForwardRule } from '../host-iptables-bridge';
 import type { CleanupRecord, FileIdentity, InterfaceIdentity } from './cleanup-identity';
 import {
-  bridgeForwardRule,
   captureFileIdentity,
   interfaceExists,
   tryCaptureInterfaceIdentity,
