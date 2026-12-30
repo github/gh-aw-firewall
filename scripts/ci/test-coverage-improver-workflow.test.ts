@@ -128,34 +128,80 @@ describe('test coverage improver workflow token optimization config', () => {
       fs.mkdirSync(path.join(root, 'coverage'));
       fs.mkdirSync(path.join(root, 'src'));
       fs.writeFileSync(path.join(root, 'src/docker-manager.ts'), "export { start } from './container-lifecycle';");
-      fs.writeFileSync(path.join(root, 'src/container-lifecycle.ts'), 'export function start() {}');
-      fs.writeFileSync(path.join(root, 'src/container-lifecycle.test.ts'), '// existing test');
+      fs.writeFileSync(path.join(root, 'src/container-lifecycle.ts'), "export { startContainers } from './container-startup';");
+      fs.writeFileSync(path.join(root, 'src/container-startup.ts'), 'export function startContainers() {}');
+      fs.writeFileSync(path.join(root, 'src/container-startup.test.ts'), '// startup test');
+      fs.writeFileSync(path.join(root, 'src/agent-run.ts'), 'export function runAgentCommand() {}');
+      fs.writeFileSync(path.join(root, 'src/container-stop.ts'), 'export function stopContainers() {}');
       fs.writeFileSync(path.join(root, 'src/other.ts'), 'export function other() {}');
     });
 
     afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
-    it('stages the current security implementation and matching test and metrics', () => {
-      stage({ 'src/docker-manager.ts': 100, 'src/container-lifecycle.ts': 79, 'src/other.ts': 10 });
-      expect(read('target-file')).toBe('src/container-lifecycle.ts');
-      expect(read('target-test-file')).toBe('src/container-lifecycle.test.ts');
-      expect(read('source-content')).toBe('export function start() {}');
-      expect(read('test-content')).toBe('// existing test');
+    it('prioritizes the startup implementation over an unrelated lower-coverage file and barrel', () => {
+      stage({
+        'src/docker-manager.ts': 100,
+        'src/container-lifecycle.ts': 99,
+        'src/container-startup.ts': 79,
+        'src/other.ts': 10,
+      });
+      expect(read('target-file')).toBe('src/container-startup.ts');
+      expect(read('target-test-file')).toBe('src/container-startup.test.ts');
+      expect(read('source-content')).toBe('export function startContainers() {}');
+      expect(read('test-content')).toBe('// startup test');
       expect(JSON.parse(read('coverage-md')).statements.pct).toBe(79);
-      expect(read('low-coverage')).toContain('src/container-lifecycle.ts — 79%');
+      expect(read('low-coverage')).toContain('src/container-startup.ts — 79%');
       expect(read('low-coverage')).not.toContain('docker-manager');
     });
 
+    it('prioritizes agent-run and shutdown implementations', () => {
+      for (const file of ['src/agent-run.ts', 'src/container-stop.ts']) {
+        stage({ [file]: 79, 'src/other.ts': 10 });
+        expect(read('target-file')).toBe(file);
+      }
+    });
+
     it('falls back to an under-covered implementation, not a barrel or test helper', () => {
-      stage({ 'src/docker-manager.ts': 0, 'src/fixture.test-utils.ts': 1, 'src/other.ts': 25 });
+      stage({
+        'src/docker-manager.ts': 0,
+        'src/container-lifecycle.ts': 1,
+        'src/fixture.test-utils.ts': 1,
+        'src/other.ts': 25,
+      });
       expect(read('target-file')).toBe('src/other.ts');
       expect(read('test-content')).toContain('does not exist yet');
     });
 
     it('signals no work when only re-exports fall below the threshold', () => {
-      stage({ 'src/docker-manager.ts': 0, 'src/other.ts': 80 });
+      stage({ 'src/docker-manager.ts': 0, 'src/container-lifecycle.ts': 0, 'src/other.ts': 80 });
       expect(read('target-file')).toBe('NONE');
       expect(read('target-test-file')).toBe('NONE');
+    });
+
+    it('stages into a private directory and replaces output symlinks without following them', () => {
+      const outside = path.join(root, 'outside.txt');
+      fs.writeFileSync(outside, 'preserve');
+      fs.mkdirSync(output);
+      fs.symlinkSync(outside, path.join(output, 'target-file.txt'));
+
+      stage({ 'src/other.ts': 25 });
+
+      expect(read('target-file')).toBe('src/other.ts');
+      expect(fs.readFileSync(outside, 'utf8')).toBe('preserve');
+      expect(fs.statSync(output).mode & 0o777).toBe(0o700);
+      expect(fs.statSync(path.join(output, 'target-file.txt')).mode & 0o777).toBe(0o600);
+    });
+
+    it('rejects a symlinked staging directory', () => {
+      const outside = path.join(root, 'outside');
+      fs.mkdirSync(outside);
+      fs.symlinkSync(outside, output);
+      fs.writeFileSync(path.join(root, 'coverage/coverage-summary.json'), JSON.stringify({
+        [path.join(root, 'src/other.ts')]: { statements: { total: 100, pct: 25 } },
+      }));
+
+      expect(() => stageCoverageTarget(root, output)).toThrow(/output must be a directory/);
+      expect(fs.readdirSync(outside)).toEqual([]);
     });
 
     it('rejects missing or invalid coverage instead of signaling no work', () => {

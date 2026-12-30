@@ -36,18 +36,45 @@ export function stageCoverageTarget(root: string, output: string): void {
     );
   });
 
-  fs.mkdirSync(output, { recursive: true });
-  const write = (name: string, text: string) =>
-    fs.writeFileSync(path.join(output, `${name}.txt`), text.endsWith('\n') ? text : `${text}\n`);
-  const test = target?.file.replace(/\.ts$/, '.test.ts');
-  write('target-file', target?.file ?? 'NONE');
-  write('target-test-file', test ?? 'NONE');
-  write('source-content', target ? fs.readFileSync(path.join(root, target.file), 'utf8') : 'NONE');
-  write('test-content', test && fs.existsSync(path.join(root, test))
-    ? fs.readFileSync(path.join(root, test), 'utf8') : '(test file does not exist yet)');
-  write('coverage-md', target ? JSON.stringify(target.coverage) : 'No eligible implementation below 80%.');
-  write('low-coverage', low.map(({ file, coverage }) => `${file} — ${coverage.statements.pct}%`).join('\n')
-    || 'No files below 80%.');
+  const resolvedOutput = path.resolve(output);
+  const parent = path.dirname(resolvedOutput);
+  fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
+  if (fs.realpathSync(parent) !== parent) {
+    throw new Error('Coverage staging parent must not be a symlink');
+  }
+  const parentStat = fs.lstatSync(parent);
+  if (!parentStat.isDirectory() || parentStat.isSymbolicLink() || (parentStat.mode & 0o022) !== 0) {
+    throw new Error('Coverage staging parent must be a private directory');
+  }
+  fs.mkdirSync(resolvedOutput, { recursive: true, mode: 0o700 });
+  const outputStat = fs.lstatSync(resolvedOutput);
+  if (!outputStat.isDirectory() || outputStat.isSymbolicLink()) {
+    throw new Error('Coverage staging output must be a directory');
+  }
+  fs.chmodSync(resolvedOutput, 0o700);
+
+  const staging = fs.mkdtempSync(path.join(resolvedOutput, '.coverage-target-'));
+  try {
+    const write = (name: string, text: string) =>
+      fs.writeFileSync(path.join(staging, `${name}.txt`), text.endsWith('\n') ? text : `${text}\n`, {
+        flag: 'wx',
+        mode: 0o600,
+      });
+    const test = target?.file.replace(/\.ts$/, '.test.ts');
+    write('target-file', target?.file ?? 'NONE');
+    write('target-test-file', test ?? 'NONE');
+    write('source-content', target ? fs.readFileSync(path.join(root, target.file), 'utf8') : 'NONE');
+    write('test-content', test && fs.existsSync(path.join(root, test))
+      ? fs.readFileSync(path.join(root, test), 'utf8') : '(test file does not exist yet)');
+    write('coverage-md', target ? JSON.stringify(target.coverage) : 'No eligible implementation below 80%.');
+    write('low-coverage', low.map(({ file, coverage }) => `${file} — ${coverage.statements.pct}%`).join('\n')
+      || 'No files below 80%.');
+    for (const file of fs.readdirSync(staging)) {
+      fs.renameSync(path.join(staging, file), path.join(resolvedOutput, file));
+    }
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
 }
 
 if (require.main === module) {
