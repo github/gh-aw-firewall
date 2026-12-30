@@ -2,6 +2,7 @@ import { randomBytes } from 'crypto';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import type { ExecaChildProcess } from 'execa';
+import type { EnclaveResourcePolicy } from '../enclave/execution-policy';
 import {
   assertSafeMicrovmRunId,
   type MicrovmControlPeer,
@@ -192,19 +193,7 @@ export interface CloudHypervisorManagerGuestConfig {
   readonly enclaveResources?: CloudHypervisorEnclaveResourceProfile;
 }
 
-export interface CloudHypervisorEnclaveResourceProfile {
-  readonly role: 'script' | 'agent';
-  readonly memoryMiB: number;
-  readonly vcpuCount: number;
-  readonly cpuQuotaMilli: number;
-  readonly maxProcesses: number;
-  readonly tmpfsBytes: number;
-  readonly maxFileBytes: number;
-  readonly maxOpenFiles: number;
-  readonly writableStorageBytes: number;
-  readonly uid: number;
-  readonly gid: number;
-}
+export type CloudHypervisorEnclaveResourceProfile = EnclaveResourcePolicy;
 
 export interface CloudHypervisorIdentity {
   uid: number;

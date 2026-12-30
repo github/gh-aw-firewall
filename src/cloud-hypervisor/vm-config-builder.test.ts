@@ -1,3 +1,4 @@
+import type { EnclaveResourcePolicy } from '../enclave/execution-policy';
 import type { MicrovmNetworkPlan } from '../microvm/network';
 import { createCloudHypervisorRunPaths, type CloudHypervisorEnclaveResourceProfile } from './manager-types';
 import { buildCloudHypervisorVmConfig } from './vm-config-builder';
@@ -106,9 +107,13 @@ describe('buildCloudHypervisorVmConfig', () => {
     expect(vmConfig.payload.cmdline).not.toContain(' rw ');
   });
 
-  it('rejects a caller-increased enclave VM budget', () => {
-    const trusted = CLOUD_HYPERVISOR_ENCLAVE_RESOURCE_PROFILES.script;
-    const resources = { ...trusted, memoryMiB: trusted.memoryMiB + 1 };
+  const trusted: CloudHypervisorEnclaveResourceProfile = CLOUD_HYPERVISOR_ENCLAVE_RESOURCE_PROFILES.script;
+  it.each([
+    { memoryMiB: trusted.memoryMiB + 1 },
+    { uid: trusted.uid + 1 },
+    { gid: trusted.gid + 1 },
+  ])('rejects a caller-modified enclave resource: %j', (override) => {
+    const resources: EnclaveResourcePolicy = { ...trusted, ...override };
     expect(() => buildEnclaveVm(resources)).toThrow(/closed guest resource profile/);
   });
 
