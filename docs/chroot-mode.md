@@ -52,7 +52,7 @@ If AWF_CHROOT_ENABLED=true:
     4. Map host user by UID
     5. Write command to temp script with PATH setup
     6. chroot /host
-    7. Drop capabilities (CAP_SYS_CHROOT, CAP_SYS_ADMIN; NET_ADMIN is never granted to the agent, see [execution.sh](../containers/agent/lib/execution.sh))
+    7. Drop capabilities (`CAP_SYS_CHROOT`, `CAP_SYS_ADMIN`; `NET_ADMIN` is never granted to the agent, see [execution.sh](../containers/agent/lib/execution.sh))
     8. Switch to host user
     9. Execute command
     ↓
@@ -253,11 +253,13 @@ With `--enable-dind` the socket is mounted read-write instead.
 
 ### Capability Management
 
-The container starts with capabilities needed for setup, then drops them before executing user commands:
+The agent container starts with capabilities needed for setup, then drops them
+before executing user commands. `CAP_NET_ADMIN` is never granted to the agent;
+iptables setup is handled by the separate `awf-iptables-init` container.
 
-| Capability | During Setup | Before User Command | Purpose |
-|------------|--------------|---------------------|---------|
-| `CAP_NET_ADMIN` | Granted | **Dropped** | iptables setup, then prevented |
+| Capability | During Agent Setup | Before User Command | Purpose |
+|------------|--------------------|---------------------|---------|
+| `CAP_NET_ADMIN` | Denied | Denied | Configured by `awf-iptables-init` |
 | `CAP_SYS_CHROOT` | Granted | **Dropped** | Entrypoint chroot, then prevented |
 | `CAP_SYS_ADMIN` | Granted (chroot mode) | **Dropped** | procfs mount for Java/dotnet, then prevented |
 | `CAP_NET_RAW` | Denied | Denied | Prevents raw socket bypass |
@@ -279,7 +281,7 @@ CapBnd: 00000000a00005fb  # Cannot regain NET_ADMIN or SYS_CHROOT
 | Attack Vector | Protection | Mechanism |
 |---------------|------------|-----------|
 | Bypass firewall via raw sockets | Protected | `CAP_NET_RAW` dropped |
-| Modify iptables rules | Protected | `CAP_NET_ADMIN` dropped |
+| Modify iptables rules | Protected | `CAP_NET_ADMIN` is never granted to the agent |
 | Nested chroot escape | Protected | `CAP_SYS_CHROOT` dropped |
 | Spawn container to bypass | Protected | Docker socket hidden (`/dev/null`) |
 | Direct host network access | Protected | Network namespace isolation |
