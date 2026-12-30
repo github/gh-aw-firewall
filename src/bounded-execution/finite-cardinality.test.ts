@@ -82,19 +82,46 @@ describe('informationChargeForSchema', () => {
     expect(informationChargeForSchema(int(0, 9), 0, 0)).toBe(4);
   });
 
-  it('matches exact cardinality for ordinary composite schemas', () => {
+  it('matches exact cardinality on both sides of a composite charge boundary', () => {
     const schema: FiniteSchemaNode = {
       type: 'object',
       fields: [
         { name: 'flags', schema: { type: 'array', items: bool, length: 8 } },
-        { name: 'pick', schema: { type: 'tuple', items: [int(0, 2), bool] } },
+        { name: 'pick', schema: { type: 'tuple', items: [int(0, 3), bool] } },
         {
           name: 'u',
-          schema: { type: 'union', variants: [{ tag: 'x', schema: bool }, { tag: 'y', schema: bool }] },
+          schema: {
+            type: 'union',
+            variants: [
+              { tag: 'x', schema: { type: 'const', value: 'x' } },
+              { tag: 'y', schema: { type: 'enum', values: ['a', 'b', 'c'] } },
+            ],
+          },
         },
       ],
     };
-    expect(informationChargeForSchema(schema, 1, 1)).toBe(2 + ceilLog2BigInt(schemaCardinality(schema)));
+    const withExtraOutcome: FiniteSchemaNode = {
+      type: 'union',
+      variants: [{ tag: 'data', schema }, { tag: 'empty', schema: { type: 'const', value: null } }],
+    };
+    expect(schemaCardinality(schema)).toBe(1n << 13n);
+    for (const node of [schema, withExtraOutcome]) {
+      expect(informationChargeForSchema(node, 1, 1)).toBe(2 + ceilLog2BigInt(schemaCardinality(node)));
+    }
+  });
+
+  it('keeps union sums exact through the cap and skips variants only after overflow', () => {
+    const half: FiniteSchemaNode = { type: 'array', items: bool, length: 1023 };
+    const variants = [{ tag: 'a', schema: half }, { tag: 'b', schema: half }];
+    const atLimit: FiniteSchemaNode = { type: 'union', variants };
+    expect(informationChargeForSchema(atLimit, 0, 0)).toBe(1024);
+
+    const overflow: FiniteSchemaNode = {
+      type: 'union',
+      variants: [...variants, { tag: 'c', schema: bool }, { tag: 'd', schema: str }],
+    };
+    expect(informationChargeForSchema(overflow, 0, 0)).toBe(1025);
+    expect(() => schemaCardinality(overflow)).toThrow('free-form string');
   });
 
   it('rejects free-form strings', () => {
