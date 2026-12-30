@@ -11,6 +11,7 @@ import * as path from 'path';
 import * as yaml from 'js-yaml';
 import { privateSocketTestHelpers } from './private-host-sockets';
 import { normalizeEnclavesConfig } from './parsers/enclave-parser';
+import * as testcontainers from './enclave/testcontainers-lifecycle';
 
 // Create mock functions (must remain per-file — jest.mock() is hoisted before imports)
 
@@ -55,6 +56,39 @@ describe('generateDockerCompose', () => {
 
   afterEach(() => {
     fs.rmSync(mockConfig.workDir, { recursive: true, force: true });
+  });
+
+  it('shares the active Testcontainers proxy address but not agent-only variables with iptables-init', () => {
+    const gatewayIp = '172.28.0.1';
+    const activeRun = jest.spyOn(testcontainers, 'getActiveTestcontainersRun').mockReturnValue({
+      runId: 'test-run',
+      networkName: 'awf-testcontainers-test-run',
+      gatewayIp,
+      socketPath: path.join(mockConfig.workDir, 'docker.sock'),
+      ryuk: 'scoped-broker',
+    });
+    try {
+      const { services } = generateDockerCompose({
+        ...mockConfig,
+        enclaves: normalizeEnclavesConfig([{ testcontainers: {} }], { primaryRuntime: 'docker' }),
+        additionalEnv: { AGENT_ONLY: 'test' },
+      }, mockNetworkConfig);
+
+      expect(services.agent.environment).toMatchObject({ AWF_TESTCONTAINERS_PROXY_IP: gatewayIp, AGENT_ONLY: 'test' });
+      expect(services['iptables-init'].environment?.AWF_TESTCONTAINERS_PROXY_IP).toBe(gatewayIp);
+      expect(services['iptables-init'].environment).not.toHaveProperty('AGENT_ONLY');
+    } finally {
+      activeRun.mockRestore();
+    }
+  });
+
+  it('keeps the Testcontainers proxy rule inactive without Testcontainers even with an explicit agent variable', () => {
+    const { services } = generateDockerCompose({
+      ...mockConfig,
+      additionalEnv: { AWF_TESTCONTAINERS_PROXY_IP: '172.28.0.1' },
+    }, mockNetworkConfig);
+
+    expect(services['iptables-init'].environment?.AWF_TESTCONTAINERS_PROXY_IP).toBeFalsy();
   });
 
   (process.platform === 'linux' ? it : it.skip)('gates the final agent service only with private socket declarations', () => {
