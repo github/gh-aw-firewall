@@ -35,6 +35,19 @@ export interface CleanupRegistryTestHarness {
   cleanup(): Promise<void>;
 }
 
+export function useCleanupRegistryTestHarness(setHarness: (harness: CleanupRegistryTestHarness) => void): void {
+  let harness: CleanupRegistryTestHarness;
+
+  beforeEach(async () => {
+    harness = await createCleanupRegistryTestHarness();
+    setHarness(harness);
+  });
+
+  afterEach(async () => {
+    await harness.cleanup();
+  });
+}
+
 export async function createCleanupRegistryTestHarness(): Promise<CleanupRegistryTestHarness> {
   const workspace = path.join(process.cwd(), '.test-workdir');
   await fs.mkdir(workspace, { recursive: true });
