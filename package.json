@@ -97,7 +97,7 @@
     "smol-toml": "1.9.0",
     "katex": "0.18.2",
     "js-yaml": "$js-yaml",
-    "tar": "8.0.2"
+    "tar": "8.1.12"
   },
   "engines": {
     "node": ">=22.0.0"
