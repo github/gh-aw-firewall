@@ -90,7 +90,7 @@
     },
     {
       "kind": "test",
-      "ref": "src/cloud-hypervisor/preflight.test.ts",
+      "ref": "src/cloud-hypervisor/preflight-self-hosted.test.ts",
       "title": "Self-hosted attestation, device, capability, Docker security option and identity cases"
     },
     {
