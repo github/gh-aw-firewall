@@ -75,41 +75,8 @@ steps:
     run: npm run test:coverage 2>&1 | tail -10
     id: coverage
 
-  - name: Read COVERAGE_SUMMARY.md
-    run: |
-      mkdir -p /tmp/gh-aw/agent
-      cat COVERAGE_SUMMARY.md > /tmp/gh-aw/agent/coverage-md.txt 2>/dev/null || echo "(COVERAGE_SUMMARY.md not found)" > /tmp/gh-aw/agent/coverage-md.txt
-
   - name: Select target file and inject content
-    run: |
-      TARGET=$(node -e "
-        const d = JSON.parse(require('fs').readFileSync('coverage/coverage-summary.json','utf8'));
-        const priority = ['src/docker-manager.ts','src/cli.ts','src/host-iptables.ts','src/squid-config.ts','src/domain-patterns.ts'];
-        const low = priority.find(f => {
-          const key = Object.keys(d).find(k => k !== 'total' && k.endsWith('/' + f));
-          return key && d[key]?.statements?.pct < 80;
-        });
-        console.log(low || priority[0]);
-      " 2>/dev/null || echo "src/docker-manager.ts")
-      mkdir -p /tmp/gh-aw/agent
-      echo "$TARGET" > /tmp/gh-aw/agent/target-file.txt
-      cat "$TARGET" > /tmp/gh-aw/agent/source-content.txt 2>/dev/null || echo "(not found)" > /tmp/gh-aw/agent/source-content.txt
-      TEST_FILE="${TARGET%.ts}.test.ts"
-      echo "$TEST_FILE" > /tmp/gh-aw/agent/target-test-file.txt
-      cat "$TEST_FILE" > /tmp/gh-aw/agent/test-content.txt 2>/dev/null || echo "(test file does not exist yet)" > /tmp/gh-aw/agent/test-content.txt
-
-  - name: List files below 80% coverage
-    run: |
-      {
-        node -e "
-          const d = JSON.parse(require('fs').readFileSync('coverage/coverage-summary.json', 'utf8'));
-          const low = Object.entries(d)
-            .filter(([k, v]) => k !== 'total' && v.statements.pct < 80)
-            .sort((a, b) => a[1].statements.pct - b[1].statements.pct);
-          if (low.length === 0) { console.log('All files are above 80% coverage.'); }
-          else { low.forEach(([k, v]) => console.log(k + ' \u2014 ' + v.statements.pct + '%')); }
-        " 2>/dev/null || echo "(coverage summary not available)"
-      } > /tmp/gh-aw/agent/low-coverage.txt
+    run: ./node_modules/.bin/tsx scripts/ci/stage-coverage-target.ts
 
   - name: Verify injected context
     run: |
@@ -144,7 +111,8 @@ This is **gh-aw-firewall**, a network firewall for GitHub Copilot CLI that provi
 **Complete this task in ≤ 7 tool calls.** Start with one batched read of all staged files before writing tests.
 
 Expected sequence:
-1. Read all staged files (1 call): `cat /tmp/gh-aw/agent/target-file.txt /tmp/gh-aw/agent/source-content.txt /tmp/gh-aw/agent/test-content.txt /tmp/gh-aw/agent/coverage-md.txt /tmp/gh-aw/agent/low-coverage.txt`
+1. Read all staged files (1 call): `cat /tmp/gh-aw/agent/target-file.txt /tmp/gh-aw/agent/target-test-file.txt /tmp/gh-aw/agent/source-content.txt /tmp/gh-aw/agent/test-content.txt /tmp/gh-aw/agent/coverage-md.txt /tmp/gh-aw/agent/low-coverage.txt`
+   If `target-file.txt` contains `NONE`, call `noop` explaining that no eligible implementation is below 80% statement coverage and stop without edits or a PR.
 2. Write the new/updated test file (1 call)
 3. Targeted rerun only when needed: `./node_modules/.bin/jest --testPathPattern=<file> --no-coverage 2>&1 | tail -60`
 4. Optional targeted lint for changed test file only: `./node_modules/.bin/eslint <file> --max-warnings=0`
@@ -173,22 +141,4 @@ Read all staged files with a single batched cat command (see Turn Budget step 1)
 
 ## Current Coverage Status
 
-Use this run-specific context after reviewing the static guidance above.
-
-| File | Expected Coverage | Priority |
-|------|-------------------|----------|
-| `src/docker-manager.ts` | <20% | High (container lifecycle) |
-| `src/cli.ts` | 0% | High (entry point) |
-| `src/host-iptables.ts` | ~84% | Medium (edge cases) |
-
-### COVERAGE_SUMMARY.md
-
-```
-(see `/tmp/gh-aw/agent/coverage-md.txt`)
-```
-
-### Files Below 80% Coverage
-
-```
-(see `/tmp/gh-aw/agent/low-coverage.txt`)
-```
+Use this run's Jest summary for the target (`/tmp/gh-aw/agent/coverage-md.txt`) and the list of files below 80% statement coverage (`/tmp/gh-aw/agent/low-coverage.txt`). Infer specific test cases from the staged implementation and existing tests.
