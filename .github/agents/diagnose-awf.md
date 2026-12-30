@@ -125,6 +125,8 @@ Reuse these instead of duplicating their commands:
 | recursive mount: /snapshot/ | B42 | runner | fixed |
 | /usr/local/bin/<tool> missing after Copilot overlay | B43 | runner | fixed |
 | ENOENT: /usr/local/bin/runner-env | B43 | runner | fixed |
+| diagnostics/awf-agent.log missing from --audit-dir | B44 | runner | fixed |
+| Could not move diagnostic awf-agent.log to audit dir: EXDEV: cross-device link not permitted | B44 | runner | fixed |
 | 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
 | Release provenance lookup failed | C11 | runner | fixed |
 | Self-hosted Cloud Hypervisor requires Ubuntu 24.04 | D17 | runner | workaround |
@@ -510,6 +512,19 @@ Reuse these instead of duplicating their commands:
 - **Safe probe:** `find /usr/local/bin -maxdepth 1 -type l -lname '/*' -print` → Look for the missing tool among the host's absolute symlinks. With retained containers, compare against docker exec awf-agent ls -l /host/usr/local/bin.
 - **Action:** Upgrade to a build containing github/gh-aw-firewall#13894 (merged 2026-12-25; release not verified). The shim farm copies links with cp -P so the chroot resolves their targets.
 - **Provenance:** issue: https://github.com/github/gh-aw-firewall/issues/13873 · pull-request: https://github.com/github/gh-aw-firewall/pull/13894 · code: containers/agent/lib/chroot-shims.sh#L103 · test: tests/usr-local-bin-shim.test.sh#L220-L245 · doc: docs/troubleshooting.md#harness-binary-resolution-issues
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
+
+### B44 — Diagnostic logs lost when --audit-dir is on a different filesystem
+
+- **Boundary:** runner · **Status:** fixed
+- **Affects:** runner=self-hosted, runtime=docker, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** diagnostics/awf-agent.log missing from --audit-dir · Could not move diagnostic awf-agent.log to audit dir: EXDEV: cross-device link not permitted
+- **Discriminating conditions:** AWF collected diagnostics after a command failed with --diagnostic-logs and --audit-dir <path>. · The audit directory is on a different filesystem or mount from the AWF work directory, for example a separately mounted workspace.
+- **Root cause:** AWF used rename alone to preserve diagnostics. Cross-filesystem renames failed with EXDEV, which AWF logged only at debug level. Cleanup then deleted the work directory containing the original logs.
+- **Safe probe:** `stat -c '%d %n' "<audit-dir>" "<awf-work-dir-parent>"` → Different device numbers confirm different filesystems. Matching numbers do not rule out separate bind mounts.
+- **Action:** Upgrade to a build containing github/gh-aw-firewall#14129 (merged 2026-12-29; release not verified). On EXDEV, moveDiagnostic copies to a private staging directory on the destination filesystem, atomically renames the copy, then removes the source. AWF now warns on preservation failures. Until then, use an audit directory on the same mount as the AWF work directory or use --keep-containers and copy diagnostics out before cleanup.
+- **Provenance:** issue: https://github.com/github/gh-aw-firewall/issues/14112 · pull-request: https://github.com/github/gh-aw-firewall/pull/14129 · code: src/artifact-preservation/audit.ts#L39-L58 · test: src/docker-manager-cleanup.test.ts#L282
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
 
 ### C11 — GHE.com installs fail with 401 when public github.com release and attestation lookups carry an enterprise token

@@ -426,7 +426,6 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | ENOENT: /usr/local/bin/runner-env | B43 | runner | fixed |
 | diagnostics/awf-agent.log missing from --audit-dir | B44 | runner | fixed |
 | Could not move diagnostic awf-agent.log to audit dir: EXDEV: cross-device link not permitted | B44 | runner | fixed |
-| Could not preserve diagnostic logs | B44 | runner | fixed |
 | 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
 | Release provenance lookup failed | C11 | runner | fixed |
 | Self-hosted Cloud Hypervisor requires Ubuntu 24.04 | D17 | runner | workaround |

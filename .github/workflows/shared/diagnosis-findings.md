@@ -58,7 +58,6 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 | ENOENT: /usr/local/bin/runner-env | B43 | runner | fixed |
 | diagnostics/awf-agent.log missing from --audit-dir | B44 | runner | fixed |
 | Could not move diagnostic awf-agent.log to audit dir: EXDEV: cross-device link not permitted | B44 | runner | fixed |
-| Could not preserve diagnostic logs | B44 | runner | fixed |
 | 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
 | Release provenance lookup failed | C11 | runner | fixed |
 | Self-hosted Cloud Hypervisor requires Ubuntu 24.04 | D17 | runner | workaround |
@@ -451,7 +450,7 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 - **Boundary:** runner · **Status:** fixed
 - **Affects:** runner=self-hosted, runtime=docker, provider=any, auth=any
 - **Versions:** introduced=unknown, fixed=unknown
-- **Symptoms:** diagnostics/awf-agent.log missing from --audit-dir · Could not move diagnostic awf-agent.log to audit dir: EXDEV: cross-device link not permitted · Could not preserve diagnostic logs
+- **Symptoms:** diagnostics/awf-agent.log missing from --audit-dir · Could not move diagnostic awf-agent.log to audit dir: EXDEV: cross-device link not permitted
 - **Discriminating conditions:** AWF collected diagnostics after a command failed with --diagnostic-logs and --audit-dir <path>. · The audit directory is on a different filesystem or mount from the AWF work directory, for example a separately mounted workspace.
 - **Root cause:** AWF used rename alone to preserve diagnostics. Cross-filesystem renames failed with EXDEV, which AWF logged only at debug level. Cleanup then deleted the work directory containing the original logs.
 - **Safe probe:** `stat -c '%d %n' "<audit-dir>" "<awf-work-dir-parent>"` → Different device numbers confirm different filesystems. Matching numbers do not rule out separate bind mounts.
