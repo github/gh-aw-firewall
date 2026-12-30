@@ -96,9 +96,9 @@ export async function stopCloudHypervisor(context: CloudHypervisorStopContext): 
   if (rootfsPreparer) {
     try {
       await context.dependencies.rm(path.dirname(rootfsPreparer.rootfsImagePath), { recursive: true, force: true });
+      state.rootfsPreparer = undefined;
     } catch (error) { errors.push(error); }
   }
-  state.rootfsPreparer = undefined;
   if (context.preserve) {
     try { await cgroup?.cleanup(); } catch (error) { errors.push(error); }
     state.cgroup = undefined;
