@@ -32,7 +32,7 @@
     "readOnly": true,
     "secretSafe": true
   },
-  "action": "Upgrade to a build containing github/gh-aw-firewall#13745 (merged on main 2026-12-23; release not verified). Until then, omit --dns-over-https in legacy mode or use the default trusted --dns-servers list. Do not disable DNS filtering or add the sidecar address to the host allowlist as a workaround.",
+  "action": "Upgrade to a build containing github/gh-aw-firewall#13745 (merged on main 2026-12-23; release not verified). Until then, omit --dns-over-https in legacy mode. With DoH disabled, ordinary DNS uses the default trusted resolver list or the trusted resolvers configured with --dns-servers. Changing --dns-servers while DoH is enabled does not work around the defect. Do not disable DNS filtering or add the sidecar address to the host allowlist as a workaround.",
   "references": [
     {
       "kind": "issue",

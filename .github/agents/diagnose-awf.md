@@ -234,6 +234,9 @@ Reuse these instead of duplicating their commands:
 | No Squid access.log entry exists for the failing plain-HTTP request while HTTPS through HTTPS_PROXY works | NET-012 | network | fixed |
 | CONNECT tunnel to a host on a non-443 port returns 403 from the proxy | NET-013 | network | workaround |
 | TCP_DENIED for a CONNECT request to a port outside the configured TLS ports | NET-013 | network | workaround |
+| Could not resolve host | NET-014 | network | fixed |
+| Temporary failure in name resolution | NET-014 | network | fixed |
+| getaddrinfo EAI_AGAIN inside the agent container with --legacy-security --dns-over-https | NET-014 | network | fixed |
 | 400 Bad Request: Authorization header is badly formatted | AUTH-001 | auth | fixed |
 | Copilot requests fail immediately against api.enterprise.githubcopilot.com or api.business.githubcopilot.com | AUTH-001 | auth | fixed |
 | api-proxy reports that no OIDC token could be minted | AUTH-002 | auth | workaround |
@@ -1013,6 +1016,20 @@ Reuse these instead of duplicating their commands:
 - **Related:** NET-001, NET-004
 - **Provenance:** pull-request: Close non-TLS CONNECT policy gap (https://github.com/github/gh-aw-firewall/pull/13333) · code: Scoped API sidecar and OTLP CONNECT exceptions precede http_access deny CONNECT !SSL_ports (src/squid/port-acl-sections.ts) · code: deny-connect-non-tls-ports policy rule (src/squid/policy-rules/section-builders.ts) · test: Non-TLS CONNECT to an external host is not exempted when API ports are configured (src/squid/config-sections.test.ts) · test: Sidecar CONNECT exception is ordered before the non-TLS tunnel deny (src/squid/policy-manifest.test.ts) · doc: Why Squid restricts CONNECT separately from HTTP (docs/egress-filtering.md)
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-06-17
+
+### NET-014 — DNS fails in legacy-security mode with --dns-over-https because iptables-init omits the DoH flag
+
+- **Boundary:** network · **Status:** fixed
+- **Affects:** runner=any, runtime=docker, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** Could not resolve host · Temporary failure in name resolution · getaddrinfo EAI_AGAIN inside the agent container with --legacy-security --dns-over-https
+- **Discriminating conditions:** The run uses --legacy-security with --dns-over-https, so the agent is directed to the DoH sidecar at 172.30.0.40 · The AWF build predates the iptables-init environment fix, so the init container receives the sidecar IP but not AWF_DOH_ENABLED · Strict mode intentionally disables DNS-over-HTTPS and is not affected · Resolver failures with a build containing the fix or without --dns-over-https are a different cause, see NET-002
+- **Root cause:** setup-iptables.sh selects its DoH filter and NAT rules only when both AWF_DOH_ENABLED=true and AWF_DOH_PROXY_IP are set. The legacy Docker iptables-init environment was built explicitly and forwarded only the sidecar IP, so the init container installed the ordinary trusted-resolver rules and dropped DNS to the sidecar by default policy.
+- **Safe probe:** `docker logs awf-iptables-init 2>&1 | grep -Fo -e 'DNS-over-HTTPS mode: routing DNS through DoH proxy' -e 'Allow DNS to configured upstream servers'` → Run while containers are kept (--keep-containers). The DoH-mode line confirms the init container selected the sidecar rules. Its absence on a --legacy-security --dns-over-https run points to this defect; do not print the container environment or inspect output. Resolver failures with the line present need separate investigation, see NET-002.
+- **Action:** Upgrade to a build containing github/gh-aw-firewall#13745 (merged on main 2026-12-23; release not verified). Until then, omit --dns-over-https in legacy mode. With DoH disabled, ordinary DNS uses the default trusted resolver list or the trusted resolvers configured with --dns-servers. Changing --dns-servers while DoH is enabled does not work around the defect. Do not disable DNS filtering or add the sidecar address to the host allowlist as a workaround.
+- **Related:** NET-002
+- **Provenance:** issue: Forward DNS-over-HTTPS mode to the init container (https://github.com/github/gh-aw-firewall/issues/13735) · pull-request: Forward DNS-over-HTTPS mode to the Docker iptables-init container (https://github.com/github/gh-aw-firewall/pull/13745) · code: iptables-init environment forwards AWF_DOH_ENABLED with AWF_DOH_PROXY_IP (src/services/iptables-init-service.ts) · code: DoH rules require both AWF_DOH_ENABLED and AWF_DOH_PROXY_IP (containers/agent/setup-iptables.sh) · code: Agent environment sets AWF_DOH_ENABLED and AWF_DOH_PROXY_IP (src/services/agent-environment/api-proxy-environment.ts) · test: Agent and iptables-init receive the same DoH mode and sidecar IP in legacy mode (src/services/doh-proxy-service.test.ts)
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-06-30
 
 ## Boundary: auth
 
