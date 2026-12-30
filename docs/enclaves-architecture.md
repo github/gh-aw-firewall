@@ -1537,7 +1537,7 @@ and data plane:
   each release as the digest-pinned `linux/amd64` image
   `ghcr.io/github/gh-aw-firewall/browser-runner` and used when `browser.image`
   is omitted and that digest is pinned) listens
-  on `127.0.0.1:9223`, launches headless Chromium with
+  on `127.0.0.1:9223`, launches Alpine's Chromium Headless Shell with
   `--proxy-server=http://127.0.0.1:3128` and `--proxy-bypass-list=<-loopback>`
   inside an ephemeral profile, auto-intercepts and dismisses dialogs, redacts
   storage/cookie values, and enforces per-step and total timeouts.
