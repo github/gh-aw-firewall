@@ -46,6 +46,9 @@ jobs:
       - name: Test privileged audit publication
         run: sudo "$(command -v node)" node_modules/jest/bin/jest.js --runInBand src/resolved-config-artifact-linux.test.ts
 
+      - name: Test privileged hosts file readability
+        run: sudo "$(command -v node)" node_modules/jest/bin/jest.js --runInBand src/services/agent-volumes/hosts-file-branches.test.ts
+
       - name: Verify build output
         run: |
           # Verify dist directory exists
