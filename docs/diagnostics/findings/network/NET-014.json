@@ -1,0 +1,71 @@
+{
+  "$schema": "../../schema.json",
+  "id": "NET-014",
+  "boundary": "network",
+  "title": "DNS fails in legacy-security mode with --dns-over-https because iptables-init omits the DoH flag",
+  "symptoms": [
+    "Could not resolve host",
+    "Temporary failure in name resolution",
+    "getaddrinfo EAI_AGAIN inside the agent container with --legacy-security --dns-over-https"
+  ],
+  "conditions": [
+    "The run uses --legacy-security with --dns-over-https, so the agent is directed to the DoH sidecar at 172.30.0.40",
+    "The AWF build predates the iptables-init environment fix, so the init container receives the sidecar IP but not AWF_DOH_ENABLED",
+    "Strict mode intentionally disables DNS-over-HTTPS and is not affected",
+    "Resolver failures with a build containing the fix or without --dns-over-https are a different cause, see NET-002"
+  ],
+  "affects": {
+    "runner": "any",
+    "runtime": "docker",
+    "provider": "any",
+    "authMode": "any"
+  },
+  "versions": {
+    "introduced": "unknown",
+    "fixed": "unknown"
+  },
+  "status": "fixed",
+  "rootCause": "setup-iptables.sh selects its DoH filter and NAT rules only when both AWF_DOH_ENABLED=true and AWF_DOH_PROXY_IP are set. The legacy Docker iptables-init environment was built explicitly and forwarded only the sidecar IP, so the init container installed the ordinary trusted-resolver rules and dropped DNS to the sidecar by default policy.",
+  "probe": {
+    "command": "docker logs awf-iptables-init 2>&1 | grep -Fo -e 'DNS-over-HTTPS mode: routing DNS through DoH proxy' -e 'Allow DNS to configured upstream servers'",
+    "expect": "Run while containers are kept (--keep-containers). The DoH-mode line confirms the init container selected the sidecar rules. Its absence on a --legacy-security --dns-over-https run points to this defect; do not print the container environment or inspect output. Resolver failures with the line present need separate investigation, see NET-002.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Upgrade to a build containing github/gh-aw-firewall#13745 (merged on main 2026-12-23; release not verified). Until then, omit --dns-over-https in legacy mode or use the default trusted --dns-servers list. Do not disable DNS filtering or add the sidecar address to the host allowlist as a workaround.",
+  "references": [
+    {
+      "kind": "issue",
+      "ref": "https://github.com/github/gh-aw-firewall/issues/13735",
+      "title": "Forward DNS-over-HTTPS mode to the init container"
+    },
+    {
+      "kind": "pull-request",
+      "ref": "https://github.com/github/gh-aw-firewall/pull/13745",
+      "title": "Forward DNS-over-HTTPS mode to the Docker iptables-init container"
+    },
+    {
+      "kind": "code",
+      "ref": "src/services/iptables-init-service.ts",
+      "title": "iptables-init environment forwards AWF_DOH_ENABLED with AWF_DOH_PROXY_IP"
+    },
+    {
+      "kind": "code",
+      "ref": "containers/agent/setup-iptables.sh",
+      "title": "DoH rules require both AWF_DOH_ENABLED and AWF_DOH_PROXY_IP"
+    },
+    {
+      "kind": "code",
+      "ref": "src/services/agent-environment/api-proxy-environment.ts",
+      "title": "Agent environment sets AWF_DOH_ENABLED and AWF_DOH_PROXY_IP"
+    },
+    {
+      "kind": "test",
+      "ref": "src/services/doh-proxy-service.test.ts",
+      "title": "Agent and iptables-init receive the same DoH mode and sidecar IP in legacy mode"
+    }
+  ],
+  "related": ["NET-002"],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-06-30"
+}
