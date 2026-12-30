@@ -9,6 +9,20 @@
  * Squid and dial the host directly.
  */
 
+it('starts without a runner proxy and honors an explicit HTTP_PROXY fallback', () => {
+  expect(require('./http-client').proxyAgent).toBeUndefined();
+  try {
+    process.env.HTTP_PROXY = 'http://127.0.0.1:3128';
+    jest.isolateModules(() => {
+      const { HTTPS_PROXY, proxyAgent } = require('./http-client');
+      expect(HTTPS_PROXY).toBe(process.env.HTTP_PROXY);
+      expect(proxyAgent).toBeDefined();
+    });
+  } finally {
+    delete process.env.HTTP_PROXY;
+  }
+});
+
 describe('model-discovery buildRequest proxyAgent attachment', () => {
   const originalHttpsProxy = process.env.HTTPS_PROXY;
 

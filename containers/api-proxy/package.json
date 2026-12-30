@@ -7,6 +7,9 @@
     "start": "node server.js",
     "test": "jest --verbose --ci"
   },
+  "jest": {
+    "setupFiles": ["<rootDir>/test-helpers/proxy-environment.js"]
+  },
   "dependencies": {
     "@opentelemetry/api": "^1.9.1",
     "@opentelemetry/resources": "^2.11.0",
