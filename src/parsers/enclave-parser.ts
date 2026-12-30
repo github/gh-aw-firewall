@@ -70,6 +70,7 @@ function normalizeBrowser(
 export interface EnclaveSelection {
   primaryRuntime?: string;
   defaultBrowserImage?: () => string;
+  imageManifest?: boolean;
 }
 
 function normalizeServer(
@@ -228,6 +229,9 @@ export function normalizeEnclavesConfig(
     if (raw.length !== 1) throw new Error('enclaves[].server must be the only enclave entry');
     const errors = validateWithSchema({ enclaves: raw });
     if (errors.length) throw new Error(errors.join('; '));
+    if (selection?.imageManifest && server.server.browser?.image !== undefined) {
+      throw new Error('container.images cannot be combined with enclaves[].server.browser.image');
+    }
     return validateSelection(normalizeServer(server, selection?.defaultBrowserImage), selection);
   }
   const testcontainers = raw.find(

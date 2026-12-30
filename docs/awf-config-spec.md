@@ -4122,7 +4122,8 @@ enclaves:
   or by a `browser-runner=sha256:<digest>` entry in `--image-tag` (for example
   `--image-tag 0.30.1,browser-runner=sha256:...`); otherwise startup fails
   closed. AWF never resolves the browser image from a mutable tag. An explicit
-  `browser.image` always takes precedence.
+  `browser.image` takes precedence only without `container.images`; manifest
+  mode rejects that override and requires `container.images.browserRunner`.
 - **Isolation:** The browser runs in its own zero-NIC Cloud Hypervisor microVM
   with a read-only rootfs, bounded `/tmp` (`tmpfs_limit`, default `256m`) and
   `/dev/shm` (`shm_limit`, default `256m`) `noexec,nosuid,nodev` tmpfs mounts,

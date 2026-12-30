@@ -700,6 +700,26 @@ describe('release bootstrap authentication', () => {
     },
   );
 
+  it.each(['absent', 'valid', 'duplicate', 'invalid'])(
+    'handles a %s browser-runner digest in the authenticated manifest',
+    kind => {
+      const base = images.map(image => `ghcr.io/github/gh-aw-firewall/${image}@sha256:${'a'.repeat(64)}\n`).join('');
+      const entry = `ghcr.io/github/gh-aw-firewall/browser-runner@sha256:${'B'.repeat(64)}\n`;
+      const containers = base + (kind === 'absent' ? '' : kind === 'duplicate' ? entry + entry :
+        kind === 'invalid' ? 'ghcr.io/github/gh-aw-firewall/browser-runner@sha256:bad\n' : entry);
+      const f = fixture({ containers });
+      const result = f.run('action');
+      if (kind === 'absent' || kind === 'valid') {
+        expect(result.status).toBe(0);
+        if (kind === 'valid') expect(f.log('output')).toContain(`browser-runner=sha256:${'b'.repeat(64)}`);
+        else expect(f.log('output')).not.toContain('browser-runner=');
+      } else {
+        expect(result.status).not.toBe(0);
+        expect(f.log('output')).not.toContain('image_tag=');
+      }
+    },
+  );
+
   it('pulls only authenticated digest-pinned images and does not retry latest on failure', () => {
     const f = fixture();
     const imageTag = `${tag.slice(1)},squid=sha256:${'a'.repeat(64)},agent=sha256:${'b'.repeat(64)}`;

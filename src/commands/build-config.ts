@@ -158,6 +158,7 @@ export function buildConfig(
       options.enclaves,
       {
         primaryRuntime: options.containerRuntime,
+        imageManifest: options.images !== undefined,
         defaultBrowserImage: () => resolveBrowserRunnerImage({
           images: options.images,
           imageRegistry: options.imageRegistry,

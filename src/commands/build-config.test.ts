@@ -7,6 +7,7 @@ import * as githubEnv from '../github-env';
 import { resolveDatabricksOidcHost } from '../api-proxy-config-validation';
 import { logger } from '../logger';
 import type { ParsedCliOptions } from './parsed-cli-options';
+import { collectResolvedRuntimeImages, resetRuntimeImageLedger } from '../image-resolver';
 
 const makeInputs = buildMinimalBuildConfigInput;
 
@@ -157,6 +158,46 @@ describe('buildConfig', () => {
     }));
     expect(config.enclaves?.server?.browser?.image)
       .toBe(`ghcr.io/github/gh-aw-firewall/browser-runner:0.30.1@${digest}`);
+  });
+
+  it('enforces and records the browser runner role in manifest mode', () => {
+    const runner = `ghcr.io/example/browser:stable@sha256:${'b'.repeat(64)}`;
+    const server = {
+      image: `ghcr.io/example/app@sha256:${'a'.repeat(64)}`,
+      port: 8080,
+      healthcheck: '/health',
+      browser: {},
+    };
+    const inputs = makeInputs({
+      options: {
+        ...makeInputs().options,
+        containerRuntime: 'cloud-hypervisor',
+        images: { browserRunner: runner },
+        enclaves: [{ server }],
+      },
+    });
+    resetRuntimeImageLedger();
+    const config = buildConfig(inputs);
+    expect(config.enclaves?.server?.browser?.image).toBe(runner);
+    expect(collectResolvedRuntimeImages(config).browserRunner).toEqual({ image: runner, source: 'explicit' });
+    expect(() => buildConfig({
+      ...inputs,
+      options: { ...inputs.options, images: {} },
+    })).toThrow(/must include "browserRunner"/);
+    expect(() => buildConfig({
+      ...inputs,
+      options: { ...inputs.options, enclaves: [{ server: { ...server, browser: { image: runner } } }] },
+    })).toThrow(/container\.images cannot be combined with enclaves\[\]\.server\.browser\.image/);
+    const other = `ghcr.io/example/other:stable@sha256:${'c'.repeat(64)}`;
+    expect(() => buildConfig({
+      ...inputs,
+      options: { ...inputs.options, enclaves: [{ server: { ...server, browser: { image: other } } }] },
+    })).toThrow(/container\.images cannot be combined/);
+    expect(buildConfig({
+      ...inputs,
+      options: { ...inputs.options, images: undefined, enclaves: [{ server: { ...server, browser: { image: other } } }] },
+    }).enclaves?.server?.browser?.image).toBe(other);
+    resetRuntimeImageLedger();
   });
 
   it.each([

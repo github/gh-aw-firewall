@@ -232,6 +232,16 @@ runs:
           ENCLAVE_SCRIPT_DIGEST="$(extract_digest enclave-script || true)"
           ENCLAVE_AGENT_DIGEST="$(extract_digest enclave-agent || true)"
           ENCLAVE_MCP_SERVER_DIGEST="$(extract_digest enclave-mcp-server || true)"
+          BROWSER_RUNNER_ENTRIES="$(grep -F "ghcr.io/${REPO}/browser-runner@" "$INSTALL_DIR/containers.txt" || true)"
+          BROWSER_RUNNER_DIGEST="$(extract_digest browser-runner || true)"
+
+          if [ -n "$BROWSER_RUNNER_ENTRIES" ] && {
+            [[ ! "$BROWSER_RUNNER_ENTRIES" =~ ^ghcr\.io/${REPO}/browser-runner@sha256:[a-fA-F0-9]{64}$ ]] ||
+            [[ ! "$BROWSER_RUNNER_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          }; then
+            echo "::error::containers.txt contains an invalid or duplicate browser-runner digest"
+            exit 1
+          fi
 
           for DIGEST in "$SQUID_DIGEST" "$AGENT_DIGEST" "$AGENT_ACT_DIGEST" \
               "$API_PROXY_DIGEST" "$ROUTER_DIGEST" "$CLI_PROXY_DIGEST" \
@@ -251,6 +261,7 @@ runs:
           [ -n "${ENCLAVE_SCRIPT_DIGEST:-}" ] && DIGEST_ENTRIES+=("enclave-script=${ENCLAVE_SCRIPT_DIGEST}")
           [ -n "${ENCLAVE_AGENT_DIGEST:-}" ] && DIGEST_ENTRIES+=("enclave-agent=${ENCLAVE_AGENT_DIGEST}")
           [ -n "${ENCLAVE_MCP_SERVER_DIGEST:-}" ] && DIGEST_ENTRIES+=("enclave-mcp-server=${ENCLAVE_MCP_SERVER_DIGEST}")
+          [ -n "${BROWSER_RUNNER_DIGEST:-}" ] && DIGEST_ENTRIES+=("browser-runner=${BROWSER_RUNNER_DIGEST}")
 
           if [ "${#DIGEST_ENTRIES[@]}" -gt 0 ]; then
             DIGEST_CSV="$(IFS=,; echo "${DIGEST_ENTRIES[*]}")"
