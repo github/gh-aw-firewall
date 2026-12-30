@@ -119,10 +119,10 @@ describe('shared diagnosis-maintenance contract', () => {
   it('bounds network review and keeps PR metadata and issue reads behind the gateway', () => {
     const source = read('.github/workflows/network-doctor-updater.md');
     const lock = read('.github/workflows/network-doctor-updater.lock.yml');
-    expect(source).toContain('(.firstTime[:50] + .deferred[:10])[:50]');
     expect(source).toContain('one Bash script call');
-    expect(source).toContain('`/tmp/gh-aw/agent/candidates.json` once');
-    expect(source).toContain('`check.status == "ready"`');
+    expect(source).toContain('`/tmp/gh-aw/agent/network-batch.json` once');
+    expect(source).not.toContain('/tmp/gh-aw/agent/candidates.json');
+    expect(source).toContain('`status == "ready"`');
     expect(source).toContain('≤120 characters');
     expect(source).not.toContain('--help');
     expect(source).toContain('one `get` per distinct PR');
@@ -157,9 +157,9 @@ describe('shared diagnosis-maintenance contract', () => {
     expect(lock).toContain('fetch-depth: 1000');
     expect(source).toContain('Do not request `get_files`, `get_diff`');
     expect(source).not.toContain('each required `get_files` page');
-    expect(source).toContain('`runtimeMergeMetadata`');
-    expect(source).toContain('`git merge-base --is-ancestor`');
-    expect(source).toContain('first parent using `git diff --no-ext-diff --no-textconv`');
+    expect(source).toContain('verified merge ancestry and first-parent file lists');
+    expect(source).toContain('run `git merge-base`, `git diff` or jq projections over `candidates.json`');
+    expect(source).toContain('`git show --diff-merges=first-parent --no-ext-diff --no-textconv`');
     expect(source).toContain('stop PR-content reads');
     expect(source).toContain('`needs-evidence`');
   });
