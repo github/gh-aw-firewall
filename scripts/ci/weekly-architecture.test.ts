@@ -1,6 +1,6 @@
 import childProcess from 'child_process';
 import fs from 'fs';
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'fs';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { boundaryContext, boundarySymbols, collectCandidates, isProductionSource, readArchitectureCandidates, writeBoundaryContext } from './weekly-architecture';
@@ -15,7 +15,7 @@ describe('weekly architecture candidate collector', () => {
       readArchitectureCandidates();
       expect(open).not.toHaveBeenCalled();
       expect(() => readArchitectureCandidates(true)).toThrow('stop before writing');
-      expect(open).toHaveBeenCalledWith('/tmp/gh-aw', expect.any(Number));
+      expect(open).toHaveBeenCalledWith('/tmp/gh-aw', expect.any(Number), 0o600);
     } finally {
       open.mockRestore();
       files.mockRestore();
@@ -61,7 +61,7 @@ describe('weekly architecture candidate collector', () => {
       try {
         expect(() => writeBoundaryContext(path.join(parentLink, 'agent'), 'context')).toThrow();
       } finally {
-        rmSync(parentLink);
+        unlinkSync(parentLink);
       }
     } finally {
       rmSync(root, { recursive: true, force: true });

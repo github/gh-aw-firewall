@@ -316,7 +316,8 @@ export function boundaryContext(boundaries: Candidate[], inputs: SourceInput[]) 
 export function writeBoundaryContext(directory: string, context: string) {
   // Secure the parents top-down before creating or replacing the handoff file.
   for (const dir of [path.dirname(directory), directory]) {
-    const fd = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    // CodeQL requires an explicit private mode even for a non-creating open.
+    const fd = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW, 0o600);
     try {
       const stat = fstatSync(fd);
       if (!stat.isDirectory() || stat.uid !== process.getuid?.()) {
