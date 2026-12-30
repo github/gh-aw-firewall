@@ -43,12 +43,15 @@ export function stageCoverageTarget(root: string, output: string): void {
     throw new Error('Coverage staging parent must not be a symlink');
   }
   const parentStat = fs.lstatSync(parent);
-  if (!parentStat.isDirectory() || parentStat.isSymbolicLink() || (parentStat.mode & 0o022) !== 0) {
+  const uid = process.getuid?.();
+  if (!parentStat.isDirectory() || parentStat.isSymbolicLink()
+    || (uid !== undefined && parentStat.uid !== uid) || (parentStat.mode & 0o022) !== 0) {
     throw new Error('Coverage staging parent must be a private directory');
   }
   fs.mkdirSync(resolvedOutput, { recursive: true, mode: 0o700 });
   const outputStat = fs.lstatSync(resolvedOutput);
-  if (!outputStat.isDirectory() || outputStat.isSymbolicLink()) {
+  if (!outputStat.isDirectory() || outputStat.isSymbolicLink()
+    || (uid !== undefined && outputStat.uid !== uid)) {
     throw new Error('Coverage staging output must be a directory');
   }
   fs.chmodSync(resolvedOutput, 0o700);

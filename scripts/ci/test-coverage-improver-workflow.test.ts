@@ -204,6 +204,18 @@ describe('test coverage improver workflow token optimization config', () => {
       expect(fs.readdirSync(outside)).toEqual([]);
     });
 
+    it('rejects a group- or world-writable staging parent', () => {
+      const unsafeParent = path.join(root, 'unsafe');
+      fs.mkdirSync(unsafeParent);
+      fs.chmodSync(unsafeParent, 0o777);
+      fs.writeFileSync(path.join(root, 'coverage/coverage-summary.json'), JSON.stringify({
+        [path.join(root, 'src/other.ts')]: { statements: { total: 100, pct: 25 } },
+      }));
+
+      expect(() => stageCoverageTarget(root, path.join(unsafeParent, 'agent')))
+        .toThrow(/parent must be a private directory/);
+    });
+
     it('rejects missing or invalid coverage instead of signaling no work', () => {
       expect(() => stageCoverageTarget(root, output)).toThrow(/ENOENT/);
       expect(() => stage({})).toThrow(/invalid source coverage/);
