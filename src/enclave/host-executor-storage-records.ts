@@ -5,7 +5,7 @@ import {
 import {
   HOST_EXECUTOR_STORAGE_ROOT, hostExecutorStorageDirectory, hostExecutorVmRunId,
 } from './host-executor-journal-shared';
-import type { ResolvedCleanupDependencies } from '../cloud-hypervisor/cleanup-dependencies';
+import { pathExists, type ResolvedCleanupDependencies } from '../cloud-hypervisor/cleanup-dependencies';
 import { captureFileIdentity, readMounts } from '../cloud-hypervisor/cleanup-process';
 import {
   sameMountIdentity, validateProcessIdentity, isTrustedArtifactSnapshotDirectory,
@@ -68,7 +68,7 @@ export function validateResourceRecord(record: ResourceRecord, file: string): vo
     path.basename(file) !== `${record.runId}-${record.invocationId}.resources.json` ||
     typeof record.root !== 'string' || !path.isAbsolute(record.root) || path.normalize(record.root) !== record.root ||
     record.directory !== path.join(record.root, record.entryId, record.invocationId) ||
-    !['pending', 'cleaned'].includes(record.state) || typeof record.bootId !== 'string' ||
+    !['pending', 'cleaned'].includes(record.state) || typeof record.bootId !== 'string' || !record.bootId.trim() ||
     (record.publicDebugRetentionPending !== undefined && typeof record.publicDebugRetentionPending !== 'boolean') ||
     typeof record.mountPending !== 'boolean' || typeof record.snapshotPending !== 'boolean' ||
     !Array.isArray(record.ancestors) || record.ancestors.length !== 2 ||
@@ -169,13 +169,41 @@ export function allowedStorageMount(record: ResourceRecord, directory: string): 
       /^run-[A-Za-z0-9_-]+$/.test(path.basename(directory)));
 }
 
-export async function verifyStorageRecord(
-  record: ResourceRecord, dependencies: ResolvedCleanupDependencies, allowRootMissing = false,
-): Promise<void> {
+export async function storageAbsentAfterReboot(
+  record: ResourceRecord, dependencies: ResolvedCleanupDependencies, mounts: MountIdentity[],
+): Promise<boolean> {
+  const storage = record.storage!;
+  if (mounts.some((mount) => mount.mountPoint === record.directory ||
+    storage.mounts.some((known) => mount.mountPoint === known.mountPoint))) {
+    throw new Error('Invocation storage mount belongs to a different boot');
+  }
+  committedStorageIdentity(record);
+  if (storage.mounts.length && !storage.mountedIdentity) {
+    throw new Error('Mounted storage inode identity is uncommitted');
+  }
+  // Device numbers may be reused after reboot; only current path conflicts are meaningful.
+  assertNoUnrecordedStorageMounts(record, mounts, false);
+  // /run may have been recreated. Walk only safe ancestors and never follow a dangling symlink as absence.
+  for (const ancestor of storage.ancestors) {
+    if (!await pathExists(ancestor.path, dependencies.lstat)) return true;
+    await trustedDirectory(ancestor.path, dependencies);
+  }
+  return !await pathExists(storage.directory, dependencies.lstat);
+}
+
+function committedStorageIdentity(record: ResourceRecord): FileIdentity {
   const storage = record.storage!;
   if (storage.pending || !storage.directoryIdentity) {
     throw markHostPreflightError(new Error('Storage identity is uncommitted'), 'storage-identity-uncommitted');
   }
+  return storage.directoryIdentity;
+}
+
+export async function verifyStorageRecord(
+  record: ResourceRecord, dependencies: ResolvedCleanupDependencies, allowRootMissing = false,
+): Promise<void> {
+  const storage = record.storage!;
+  const directoryIdentity = committedStorageIdentity(record);
   await assertIdentity(HOST_EXECUTOR_STORAGE_ROOT, storage.parentIdentity, dependencies);
   for (const ancestor of storage.ancestors) {
     await assertIdentity(ancestor.path, ancestor.identity, dependencies);
@@ -188,7 +216,7 @@ export async function verifyStorageRecord(
   if (!current.some((mount) => mount.mountPoint === storage.directory)) {
     if (!allowRootMissing) throw new Error('Invocation storage enforcement is missing');
     try {
-      await assertIdentity(storage.directory, storage.directoryIdentity, dependencies);
+      await assertIdentity(storage.directory, directoryIdentity, dependencies);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
@@ -200,10 +228,17 @@ export async function verifyStorageRecord(
       throw markHostPreflightError(new Error('Invocation storage mount identity changed'), 'storage-mount-identity-changed');
     }
   }
+  assertNoUnrecordedStorageMounts(record, current);
+}
+
+function assertNoUnrecordedStorageMounts(
+  record: ResourceRecord, current: MountIdentity[], checkDeviceAliases = true,
+): void {
+  const storage = record.storage!;
   if (current.some((mount) => (mount.mountPoint === storage.directory ||
     mount.mountPoint.startsWith(`${storage.directory}/`) ||
     mount.mountPoint.startsWith(`${record.directory}/`) ||
-    storage.mounts.some((known) => known.device === mount.device)) &&
+    (checkDeviceAliases && storage.mounts.some((known) => known.device === mount.device))) &&
     !storage.mounts.some((known) => sameMountIdentity(known, mount)))) {
     throw markHostPreflightError(new Error('Unrecorded invocation storage mount'), 'storage-mount-unrecorded');
   }
