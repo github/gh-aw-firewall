@@ -239,6 +239,8 @@ Reuse these instead of duplicating their commands:
 | Could not resolve host | NET-014 | network | fixed |
 | Temporary failure in name resolution | NET-014 | network | fixed |
 | getaddrinfo EAI_AGAIN inside the agent container with --legacy-security --dns-over-https | NET-014 | network | fixed |
+| TLS handshake or connection reset to a domain allowed with an https:// prefix when --ssl-bump is enabled, even though the CONNECT was accepted | NET-015 | network | fixed |
+| A URL allowed by --allow-urls on an https://-prefixed domain is refused after decryption while the same unprefixed domain works | NET-015 | network | fixed |
 | 400 Bad Request: Authorization header is badly formatted | AUTH-001 | auth | fixed |
 | Copilot requests fail immediately against api.enterprise.githubcopilot.com or api.business.githubcopilot.com | AUTH-001 | auth | fixed |
 | api-proxy reports that no OIDC token could be minted | AUTH-002 | auth | workaround |
@@ -1045,6 +1047,20 @@ Reuse these instead of duplicating their commands:
 - **Related:** NET-002
 - **Provenance:** issue: Forward DNS-over-HTTPS mode to the init container (https://github.com/github/gh-aw-firewall/issues/13735) · pull-request: Forward DNS-over-HTTPS mode to the Docker iptables-init container (https://github.com/github/gh-aw-firewall/pull/13745) · code: iptables-init environment forwards AWF_DOH_ENABLED with AWF_DOH_PROXY_IP (src/services/iptables-init-service.ts) · code: DoH rules require both AWF_DOH_ENABLED and AWF_DOH_PROXY_IP (containers/agent/setup-iptables.sh) · code: Agent environment sets AWF_DOH_ENABLED and AWF_DOH_PROXY_IP (src/services/agent-environment/api-proxy-environment.ts) · test: Agent and iptables-init receive the same DoH mode and sidecar IP in legacy mode (src/services/doh-proxy-service.test.ts)
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-06-30
+
+### NET-015 — HTTPS-only allowlist entry is terminated or denied under --ssl-bump
+
+- **Boundary:** network · **Status:** fixed
+- **Affects:** runner=any, runtime=docker, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** TLS handshake or connection reset to a domain allowed with an https:// prefix when --ssl-bump is enabled, even though the CONNECT was accepted · A URL allowed by --allow-urls on an https://-prefixed domain is refused after decryption while the same unprefixed domain works
+- **Discriminating conditions:** The run uses --ssl-bump (full inspection) and an --allow-domains or network.allowDomains entry with an explicit https:// prefix, plain or wildcard · The AWF build predates github/gh-aw-firewall#13901, so the HTTPS-only ACLs were omitted from the ssl_bump bump rules; affected release range unknown · Unprefixed domains, http://-only entries and guard-only mode (no --ssl-bump) are not affected by this cause · A 403 for a path outside --allow-urls on a bumped domain is expected URL-filter policy, not this defect
+- **Root cause:** Full SSL Bump generated ssl_bump bump rules only for the unprefixed allowed_domains and allowed_domains_regex ACLs. HTTPS-only entries (allowed_https_only and allowed_https_only_regex) were allowed at CONNECT but reached ssl_bump terminate all, and decrypted requests are no longer CONNECT so no http_access rule recognised them. Current main adds the HTTPS-only ACLs to the bump rules before the terminal terminate, allows decrypted requests to them only when proto is HTTPS and after blocklist checks, and applies the --allow-urls filter to them when URL patterns are configured. HTTP-only restrictions, unprefixed behavior and guard-only mode are unchanged. Verified from the merged diff, generated-configuration tests and an integration test that requires a container runtime; the release containing it is unknown.
+- **Safe probe:** `grep -nE '^(ssl_bump (bump|terminate)|acl bumped_https|http_access (allow|deny) .*bumped_https)' path/to/squid.conf` → On a fixed build with an https://-prefixed domain and --ssl-bump, an 'ssl_bump bump allowed_https_only' (or allowed_https_only_regex) line precedes 'ssl_bump terminate all'. Its absence while the domain is https://-prefixed points to this defect. Inspects emitted configuration only; no traffic is sent and no credentials or environment are read. Redact paths before sharing.
+- **Action:** Upgrade to a build containing github/gh-aw-firewall#13901 (merged on main 2026-12-25; release not verified). Until then, list the domain without the https:// prefix when using --ssl-bump, accepting that the entry then also covers plain HTTP. Keep the allowlist as narrow as the original entry and add no wildcards or extra ports. Use --allow-urls only for domains whose paths must be restricted.
+- **Related:** NET-001, NET-010
+- **Provenance:** issue: SSL Bump terminates HTTPS-only allowlisted domains (https://github.com/github/gh-aw-firewall/issues/13890) · pull-request: Honor HTTPS-only domains and wildcards in SSL Bump rules (https://github.com/github/gh-aw-firewall/pull/13901) · code: generateSslSections() collects HTTPS-only ACLs and emits bumped_https access and URL-filter rules (src/squid/ssl-config-sections.ts) · code: generateSslBumpSection() emits ssl_bump bump for HTTPS-only ACLs before ssl_bump terminate all (src/squid/ssl-bump.ts) · test: Plain and wildcard HTTPS-only domains are bumped, URL-filtered and ordered after the blocklist (src/squid-config-ssl-bump.test.ts) · test: HTTPS-only plain and wildcard domains are inspected and the URL allowlist enforced (tests/integration/protocol-support.test.ts) · doc: SSL Bump and --allow-urls (docs/ssl-bump.md)
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-12-31
 
 ## Boundary: auth
 

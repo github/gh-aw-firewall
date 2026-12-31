@@ -350,6 +350,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | NET-012 | network | Plain-HTTP curl or wget fails in a network-isolated Compose agent because lowercase http_proxy is unset | fixed | [`findings/network/NET-012.json`](./findings/network/NET-012.json) |
 | NET-013 | network | CONNECT to a non-TLS port is denied by Squid | workaround | [`findings/network/NET-013.json`](./findings/network/NET-013.json) |
 | NET-014 | network | DNS fails in legacy-security mode with --dns-over-https because iptables-init omits the DoH flag | fixed | [`findings/network/NET-014.json`](./findings/network/NET-014.json) |
+| NET-015 | network | HTTPS-only allowlist entry is terminated or denied under --ssl-bump | fixed | [`findings/network/NET-015.json`](./findings/network/NET-015.json) |
 | AUTH-001 | auth | Enterprise or Business Copilot target rejects the Authorization header prefix | fixed | [`findings/auth/AUTH-001.json`](./findings/auth/AUTH-001.json) |
 | AUTH-002 | auth | API-proxy OIDC mode is configured but the Actions token request variables are missing | workaround | [`findings/auth/AUTH-002.json`](./findings/auth/AUTH-002.json) |
 | AUTH-003 | auth | gh-aw-launched HTTP MCP GitHub server fails the OIDC boundary check | workaround | [`findings/auth/AUTH-003.json`](./findings/auth/AUTH-003.json) |
@@ -538,6 +539,8 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | Could not resolve host | NET-014 | network | fixed |
 | Temporary failure in name resolution | NET-014 | network | fixed |
 | getaddrinfo EAI_AGAIN inside the agent container with --legacy-security --dns-over-https | NET-014 | network | fixed |
+| TLS handshake or connection reset to a domain allowed with an https:// prefix when --ssl-bump is enabled, even though the CONNECT was accepted | NET-015 | network | fixed |
+| A URL allowed by --allow-urls on an https://-prefixed domain is refused after decryption while the same unprefixed domain works | NET-015 | network | fixed |
 | 400 Bad Request: Authorization header is badly formatted | AUTH-001 | auth | fixed |
 | Copilot requests fail immediately against api.enterprise.githubcopilot.com or api.business.githubcopilot.com | AUTH-001 | auth | fixed |
 | api-proxy reports that no OIDC token could be minted | AUTH-002 | auth | workaround |
