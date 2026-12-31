@@ -568,6 +568,48 @@ describe('NVX benchmark campaign evidence', () => {
     expect(() => selectPendingCellSamples(campaign, cell, [first, first], false)).toThrow('duplicate attemptId');
   });
 
+  it.each(['run', 'recovery'] as const)('validates %s retry chains before scheduling or scoring', (kind) => {
+    const campaign = manifest('pilot-1000');
+    const original = dryArtifacts().find(
+      (artifact) => artifact.kind === kind && artifact.result.runtime === 'cloud-hypervisor',
+    )!;
+    const { sampleId, attemptId } = original.result;
+    const cell = createCampaignCells(campaign).find((candidate) => candidate.sampleIds.includes(sampleId))!;
+    original.result.evidenceKind = 'measured';
+    original.result.provenance = {
+      ...campaign.provenance,
+      observedGuestTools: { node: 'v22.23.2', curl: 'curl 8.14.1' },
+    };
+    const retry = structuredClone(original);
+    retry.result.attemptId = `${attemptId}-retry`;
+    retry.result.rerunOf = attemptId;
+    retry.result.rerunReason = 'runner-preempted';
+
+    const pending = (...artifacts: SampleArtifact[]) => selectPendingCellSamples(campaign, cell, artifacts, true);
+    const expectRejected = (artifacts: SampleArtifact[], reason: string) => {
+      expect(() => aggregateCampaign(campaign, artifacts, thresholds)).toThrow(reason);
+      expect(() => pending(...artifacts)).toThrow(reason);
+    };
+    const missing = cell.sampleIds.map((id) => ({ sampleId: id, attempt: 1 }));
+    const remaining = missing.filter((sample) => sample.sampleId !== sampleId);
+    expect(pending()).toEqual(missing);
+    expect(pending(original)).toEqual(remaining);
+    expectRejected([original, retry], 'unauthorized rerun');
+
+    original.result.success = false;
+    original.result.failureCategory = 'runner-preempted';
+    expect(pending(original)).toContainEqual({ sampleId, attempt: 2, rerunOf: attemptId, rerunReason: 'runner-preempted' });
+    expect(pending(retry, original)).toEqual(remaining);
+    expectRejected([retry], 'exactly one original');
+    retry.result.rerunOf = 'another-attempt';
+    expectRejected([original, retry], 'unauthorized rerun');
+
+    retry.result.rerunOf = attemptId;
+    original.result.residue.push('run-directory');
+    expect(pending(original)).toEqual(remaining);
+    expectRejected([original, retry], 'unauthorized rerun');
+  });
+
   it('generates one explicitly marked pipeline sample for every dry-run shape', () => {
     const campaign = manifest();
     const artifacts = dryArtifacts(campaign);
