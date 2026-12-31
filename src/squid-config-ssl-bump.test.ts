@@ -110,7 +110,7 @@ describe('generateSquidConfig', () => {
       expect(result).toContain(`acl allowed_url_0 url_regex ${pattern}\n`);
       expect(result).toContain('acl bumped_https proto HTTPS\n');
       expect(result.split('\n').filter(line =>
-        /^http_access .* (blocked_domains|allowed_url_0|!?allowed_domains(?: !?allowed_domains_regex)?|localnet)$/.test(line)
+        /^http_access .* (blocked_domains|allowed_url_0|!?allowed_domains(?:_regex| !?allowed_domains_regex)?|localnet)$/.test(line)
       )).toEqual([
         'http_access allow allowed_url_0',
         'http_access deny !CONNECT bumped_https allowed_domains',
