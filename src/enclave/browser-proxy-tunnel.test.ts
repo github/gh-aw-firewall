@@ -62,7 +62,7 @@ describe('browser proxy upgrade decisions', () => {
 
   it('ends the exchange and denies with 502 when connect throws', () => {
     const { client, records, done } = upgrade('/ws', 2, new Error('connect failed'));
-    expect(client.output()).toBe('HTTP/1.1 502 Forbidden\r\nConnection: close\r\n\r\nTarget server request failed\n');
+    expect(client.output()).toBe('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\nTarget server request failed\n');
     expect(records).toEqual([expect.objectContaining({
       decision: 'denied', denyReason: 'upstream_failed', status: 502, requestBytes: 2, responseBytes: 0,
     })]);

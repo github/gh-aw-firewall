@@ -42,6 +42,7 @@ jest.mock('child_process', () => ({
 }));
 
 jest.mock('./server-http', () => ({
+  ServerHttpConnectError: jest.requireActual('./server-http').ServerHttpConnectError,
   ServerHttpBroker: jest.fn().mockImplementation(() => ({
     healthy: jest.fn(async () => true),
     request: (...args: unknown[]) => requestBroker(...args),
@@ -752,6 +753,7 @@ describe('server enclave lifecycle', () => {
     (failed.stream as EventEmitter).on('error', () => undefined);
     errorChild.emit('error', new Error('exec failed'));
     await expect(failed.settled).rejects.toThrow('exec failed');
+    await expect(failed.settled).rejects.toBeInstanceOf(jest.requireActual('./server-http').ServerHttpConnectError);
   });
 
   it('handles watchdog readiness failure, early exit cleanup, sweep errors, and readiness retry', async () => {
