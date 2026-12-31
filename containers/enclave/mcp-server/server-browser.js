@@ -131,8 +131,9 @@ const browserTools = Object.freeze([
 
 const BROWSER_TOOL_NAMES = Object.freeze(browserTools.map((tool) => tool.name));
 
-function toolError(reason, message) {
+function toolError(reason, message, details) {
   const result = message ? { status: 'error', reason, message } : { status: 'error', reason };
+  if (details) Object.assign(result, details);
   return {
     content: [{ type: 'text', text: JSON.stringify(result) }],
     structuredContent: result,
@@ -192,7 +193,11 @@ async function forwardBrowserBroker(socketPath, routePath, payload, signal) {
     const reason = result.status === 'error' && ERROR_REASONS.has(result.reason)
       ? result.reason
       : 'request_failed';
-    return toolError(reason, typeof result.message === 'string' ? result.message.slice(0, 256) : undefined);
+    const details = result.status === 'error' && typeof result.action_id === 'string'
+      && /^[a-f0-9-]{36}$/.test(result.action_id) && isPlainObject(result.diagnostics)
+      && JSON.stringify(result.diagnostics).length <= 1024
+      ? { action_id: result.action_id, diagnostics: result.diagnostics } : undefined;
+    return toolError(reason, typeof result.message === 'string' ? result.message.slice(0, 256) : undefined, details);
   }
   return {
     content: [{ type: 'text', text }],
@@ -215,13 +220,9 @@ function createEndpointHandler(socketPath, routePath, validator, shutdown) {
         if (signal) signals.push(signal);
         return await forwardBrowserBroker(socketPath, routePath, validated.value, AbortSignal.any(signals));
       } catch {
-        return toolError(
-          signal?.aborted || shutdown.signal.aborted
-            ? 'cancelled'
-            : deadline.aborted
-              ? 'timeout'
-              : 'request_failed',
-        );
+        if (signal?.aborted || shutdown.signal.aborted) return toolError('cancelled');
+        if (deadline.aborted) return toolError('timeout', undefined, { diagnostics: { stage: 'mcp_deadline', timeoutMs } });
+        return toolError('request_failed');
       }
     },
     close() {

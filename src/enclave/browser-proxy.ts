@@ -6,7 +6,7 @@ import { BrowserProxyAudit } from './browser-proxy-audit';
 import { handleHttpRequest } from './browser-proxy-pipeline';
 import {
   MAX_HEADER_BYTES, type BrowserProxyContext, type ExchangeProgress,
-  type BrowserForwardProxyOptions, type BrowserProxyDenyReason, type BrowserProxySummary,
+  type BrowserForwardProxyOptions, type BrowserHttpAuditRecord, type BrowserProxyDenyReason, type BrowserProxySummary,
   isStaticAssetRequest, validatePinnedProxyTarget,
 } from './browser-proxy-policy';
 import { attachTunnelHandlers } from './browser-proxy-tunnel';
@@ -40,7 +40,13 @@ export class BrowserForwardProxy {
   private readonly exchanges = new Map<string, Map<() => void, ExchangeProgress | undefined>>();
   private actionRecords = 0;
   private actionResponses = 0;
-  private settlementFailure?: { stage: 'audit_flush' | 'action_settlement'; pending: number; pendingStage?: string };
+  private firstHttpRecord?: Pick<BrowserHttpAuditRecord, 'decision' | 'status' | 'durationMs' | 'denyReason'>;
+  private settlementFailure?: {
+    stage: 'audit_flush' | 'action_settlement';
+    reason: 'timeout' | 'audit_failed';
+    pending: number;
+    pendingStage?: ExchangeProgress['stage'] | 'websocket';
+  };
   private socketPath?: string;
   private activeActionId?: string;
   private firstActionError?: { actionId: string; error: BrowserProxySummary['firstActionError'] };
@@ -66,13 +72,13 @@ export class BrowserForwardProxy {
       recordAudit: entry => {
         this.audit.recordAudit(entry);
         if (entry.actionId && entry.actionId === this.activeActionId) {
+          const { decision, status, durationMs, denyReason, failureStage } = entry;
           this.actionRecords++;
-          if (entry.decision === 'allowed' || entry.upstreamStatus !== undefined) this.actionResponses++;
-        }
-        if (entry.actionId && entry.actionId === this.activeActionId
-          && (entry.decision === 'error' || (entry.decision === 'denied' && entry.status >= 500))) {
-          const { status, denyReason, failureStage } = entry;
-          this.firstActionError ??= { actionId: entry.actionId, error: { status, denyReason, failureStage } };
+          this.firstHttpRecord ??= { decision, status, durationMs, denyReason };
+          if (decision === 'allowed' || entry.upstreamStatus !== undefined) this.actionResponses++;
+          if (decision === 'error' || (decision === 'denied' && status >= 500)) {
+            this.firstActionError ??= { actionId: entry.actionId, error: { status, denyReason, failureStage } };
+          }
         }
       },
       checkQuotaAndRate: (method, pathname) => this.checkQuotaAndRate(method, pathname),
@@ -111,14 +117,31 @@ export class BrowserForwardProxy {
     this.activeActionId = actionId;
     this.firstActionError = undefined;
     this.actionRecords = this.actionResponses = 0;
+    this.firstHttpRecord = undefined;
     this.settlementFailure = undefined;
+  }
+
+  private pendingExchanges(actionId: string) {
+    const active = this.exchanges.get(actionId);
+    return {
+      pending: active?.size ?? 0,
+      ...(active?.size && { pendingStage: active.values().next().value?.stage ?? 'websocket' as const }),
+    };
+  }
+
+  getActiveAction() {
+    const actionId = this.activeActionId;
+    if (!actionId) return;
+    return { actionId, ...this.getActionDiagnostics(), ...this.pendingExchanges(actionId) };
   }
 
   getActionDiagnostics() {
     return {
       httpAuditRecords: this.actionRecords,
+      firstHttpRecord: this.firstHttpRecord,
       serverResponses: this.actionResponses,
-      proxyReached: this.actionRecords > 0 || !!this.settlementFailure?.pending,
+      proxyReached: this.actionRecords > 0 || !!this.settlementFailure?.pending ||
+        (!!this.activeActionId && this.exchanges.has(this.activeActionId)),
       firstActionError: this.firstActionError?.error,
       settlementFailure: this.settlementFailure,
     };
@@ -147,8 +170,8 @@ export class BrowserForwardProxy {
       const active = this.exchanges.get(actionId);
       this.settlementFailure = {
         stage: flushing ? 'audit_flush' : 'action_settlement',
-        pending: active?.size ?? 0,
-        ...(active?.size && { pendingStage: active.values().next().value?.stage ?? 'websocket' }),
+        reason: error instanceof Error && error.message.includes('timed out') ? 'timeout' : 'audit_failed',
+        ...this.pendingExchanges(actionId),
       };
       for (const cancel of active?.keys() ?? []) cancel();
       throw error;

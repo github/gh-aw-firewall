@@ -29,6 +29,9 @@ import {
 import { ServerHttpBroker, type ServerHttpConnectResult } from './server-http';
 import { connect, listener } from './server-http-listener';
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { createProtectedAuditLog } = require('../../containers/bounded-execution/protected-audit');
+
 export { DurableCloudHypervisorCleanupRegistry } from '../cloud-hypervisor/cleanup-registry';
 export { exportServerImageToStream } from './server-container';
 
@@ -103,6 +106,8 @@ class ServerRun {
   private browserProxy?: BrowserForwardProxy;
   private browserBroker?: BrowserControlBroker;
   private browserSocket?: Server;
+  private browserAudit?: { lifecycle(event: string, detail: object): void; close(): void };
+  private browserEvents = 0;
   private timer?: NodeJS.Timeout;
   private stopping?: Promise<void>;
 
@@ -144,8 +149,24 @@ class ServerRun {
     await this.awaitReadiness(this.broker);
     await this.listen(this.broker);
     if (this.server.browser) {
-      await this.startBrowser(created.target, transport);
+      this.browserAudit = createProtectedAuditLog(this.paths.auditDir, 'enclave-host-executor.jsonl');
+      this.recordBrowser({ stage: 'vm_boot', status: 'started' });
+      try {
+        await this.startBrowser(created.target, transport);
+        this.recordBrowser({ stage: 'vm_readiness', status: 'ready' });
+      } catch (error) {
+        this.recordBrowser({
+          stage: this.browserVm ? 'vm_readiness' : 'vm_boot', status: 'error',
+          reason: Date.now() >= this.expiresAt ? 'ttl' :
+            error instanceof Error && error.message.includes('timed out') ? 'timeout' : 'startup_failed',
+        });
+        throw error;
+      }
     }
+  }
+
+  private recordBrowser(detail: object): void {
+    this.browserAudit?.lifecycle('browser', { browserRunId: this.browserRunId, ...detail });
   }
 
   private checkActive(): void {
@@ -281,7 +302,10 @@ class ServerRun {
     this.browserCreating = undefined;
     this.checkActive();
 
-    this.browserBroker = new BrowserControlBroker(browser, this.browserVm.connect, proxy);
+    this.browserBroker = new BrowserControlBroker(browser, this.browserVm.connect, proxy, detail => {
+      if (this.browserEvents++ < 1024) this.recordBrowser(detail);
+      else if (this.browserEvents === 1025) this.recordBrowser({ stage: 'diagnostics', status: 'limit_reached' });
+    });
     await this.awaitBrowserReadiness(this.browserBroker, browser.readinessTimeout);
     if (this.stopping || Date.now() >= this.expiresAt) {
       throw new Error('Browser enclave expired during startup');
@@ -306,6 +330,7 @@ class ServerRun {
   private async awaitBrowserReadiness(broker: BrowserControlBroker, readinessTimeout: number): Promise<void> {
     const { expiresAt } = this;
     const deadline = Math.min(Date.now() + readinessTimeout * 1000, expiresAt);
+    this.recordBrowser({ stage: 'vm_readiness', status: 'started', deadline });
     while (!this.stopping && !(await broker.healthy())) {
       if (Date.now() >= deadline) {
         throw new Error(Date.now() >= expiresAt
@@ -366,7 +391,7 @@ class ServerRun {
 
   stop(): Promise<void> {
     if (!this.stopping) {
-      this.stopping = this.cleanup();
+      this.stopping = this.cleanup().finally(() => this.browserAudit?.close());
       void this.stopping.finally(() => active.delete(this.config.workDir)).catch(() => undefined);
     }
     return this.stopping;
@@ -374,6 +399,9 @@ class ServerRun {
 
   private async cleanup(): Promise<void> {
     clearTimeout(this.timer);
+    const interrupted = this.browserProxy?.getActiveAction();
+    this.recordBrowser({ stage: 'cleanup', status: 'started', ...interrupted,
+      ...(interrupted && { reason: Date.now() >= this.expiresAt ? 'ttl' : 'shutdown' }) });
     if (this.browserSocket?.listening) this.browserSocket.close();
     this.browserSocket?.closeAllConnections();
     if (this.socket?.listening) this.socket.close();
@@ -393,6 +421,7 @@ class ServerRun {
       try {
         await browserVm.stop();
       } catch (error) {
+        this.recordBrowser({ stage: 'cleanup', status: 'error', reason: 'vm_stop_failed' });
         if (this.browserProxy) {
           await this.browserProxy.close().catch((err) => logger.error('Browser enclave proxy close failed', err));
           this.browserProxy = undefined;
@@ -406,6 +435,7 @@ class ServerRun {
       await this.browserProxy.close().catch((err) => logger.error('Browser enclave proxy close failed', err));
       this.browserProxy = undefined;
     }
+    this.recordBrowser({ stage: 'cleanup', status: 'complete' });
     const created = await this.creating?.catch(() => undefined);
     if (created && 'vm' in created) await created.vm.stop();
     if (created && 'id' in created) {

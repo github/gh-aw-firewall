@@ -632,7 +632,7 @@ describe('BrowserForwardProxy', () => {
     } finally { await proxy.close(); }
     expect(proxy.getReceipts()).toEqual([]);
     expect(JSON.parse(await fs.readFile(auditLogPath, 'utf8'))).toMatchObject({
-      decision: 'error', denyReason: 'timeout', status: 504, requestBytes: 0,
+      decision: 'error', denyReason: 'timeout', status: 504, requestBytes: 0, failureStage: 'request_upload',
     });
   });
 
@@ -656,7 +656,7 @@ describe('BrowserForwardProxy', () => {
       expect(proxy.getReceipts()).toHaveLength(0);
     } finally { await proxy.close(); }
     expect(JSON.parse(await fs.readFile(auditLogPath, 'utf8'))).toMatchObject({
-      decision: 'error', denyReason: 'timeout', status: 504, requestBytes: 0,
+      decision: 'error', denyReason: 'timeout', status: 504, requestBytes: 0, failureStage: 'relay_settlement',
     });
   });
 
@@ -844,10 +844,11 @@ describe('BrowserForwardProxy', () => {
     });
     await new Promise<void>(resolve => control.listen(0, '127.0.0.1', resolve));
     const controlPort = (control.address() as net.AddressInfo).port;
+    const events: object[] = [];
     const broker = new BrowserControlBroker(makeBrowserConfig({ requestTimeoutMs: 80 }), () => {
       const stream = net.connect(controlPort, '127.0.0.1');
       return { stream, settled: new Promise<void>(resolve => stream.once('close', resolve)) };
-    }, proxy);
+    }, proxy, event => events.push(event));
     const settleAction = proxy.settleAction.bind(proxy);
     let settlementFailure: unknown;
     proxy.settleAction = async (actionId, timeoutMs) => {
@@ -860,6 +861,14 @@ describe('BrowserForwardProxy', () => {
     };
     try {
       await expect(broker.execute({})).rejects.toThrow('Browser control request failed');
+      const { actionId } = events[0] as { actionId: string };
+      expect(events).toMatchObject([
+        { actionId, stage: 'admission' },
+        { actionId, stage: 'runner_transport', reason: 'request_failed' },
+        { actionId, stage: 'runner_transport', reason: 'request_failed', proxyReached: true,
+          settlementFailure: { stage: 'action_settlement', pendingStage: 'request_upload' } },
+      ]);
+      expect(JSON.stringify(events)).not.toContain('/echo');
       expect(settlementFailure).toBeInstanceOf(Error);
       expect((settlementFailure as Error).message).toContain('settlement timed out');
       await sendProxyRequest(port, { path: '/hello', headers: { Host: `127.0.0.1:${targetPort}` } });

@@ -60,7 +60,7 @@ describe('enclave-mcp-server declarative browser tools', () => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({
           status: 'ok',
-          action_id: 'act-mcp-1',
+          action_id: '11111111-1111-4111-8111-111111111111',
           untrusted_browser_observation: {
             trust: 'untrusted-browser-vm',
             path: body.steps[0].path,
@@ -167,6 +167,13 @@ describe('enclave-mcp-server declarative browser tools', () => {
       expect(goodCall.json.result.isError).toBeUndefined();
       expect(goodCall.json.result.structuredContent.browser_receipt.schema).toBe('awf-enclave-browser-receipt-v1');
       expect(auditEvents.some((e) => e.event === 'browser-receipt')).toBe(true);
+      const admissions = auditEvents.filter(e => e.event === 'tool-admission');
+      const { admissionId } = admissions[1].record as { admissionId: string };
+      expect(admissionId).toEqual(expect.any(String));
+      expect(auditEvents).toContainEqual({
+        event: 'browser-result',
+        record: { admissionId, actionId: goodCall.json.result.structuredContent.action_id, status: 'ok' },
+      });
 
       // Call 3: tool-call budget exhausted.
       const capped = await postMcp(port, {

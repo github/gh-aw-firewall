@@ -77,6 +77,12 @@ function createAuditLog(auditDir, fileName = DEFAULT_AUDIT_FILENAME, protectedOn
   }
 
   return {
+    close() {
+      if (fd !== undefined) {
+        fs.closeSync(fd);
+        fd = undefined;
+      }
+    },
     /** Records a successfully completed invocation. */
     invocation(record) {
       write({ kind: 'invocation', ...record });

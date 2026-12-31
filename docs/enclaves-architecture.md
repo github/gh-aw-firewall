@@ -1564,6 +1564,25 @@ response reads (`http_response`), and failed relay settlement after a complete
 response (`relay_settlement`). A stream closure alone does not identify why
 the peer disconnected.
 
+If `enclave_browser_open` fails before signing a receipt, check `action_id`
+and `diagnostics` rather than inferring browser coverage from a successful
+direct HTTP request. `callerTimeoutMs` bounds the runner action. After the
+runner returns or fails, the host separately allows `requestTimeoutMs` for
+proxy settlement, so increasing `timeout_ms` to 30000 does not extend a
+10000 ms settlement budget. `settlementDeadline` is Unix time in milliseconds.
+`stage` and `reason` identify the first observed failure; `settlementFailure`
+distinguishes audit flushing from outstanding exchanges and reports the count
+and oldest pending stage (including `request_upload`, `transport`,
+`http_response`, `relay_settlement`, or `websocket`).
+
+In the protected `enclave-host-executor.jsonl` audit, join `tool-admission`
+to `browser-result` by `admissionId`, then match `actionId` to `browser`
+events. `browserRunId` links actions to VM boot, readiness and cleanup.
+The host retains up to 1024 action events per browser run. The HTTP projection
+includes counts and the first decision, not raw targets, headers, runner
+output or page contents. `proxyReached: false` means no request was observed
+for that action; zero completed records alone can also mean a pending exchange.
+
 Durable cleanup records both VMs independently (`reapExpiredServerRun` and
 `reapExpiredBrowserRun`), and the detached expiry watchdog reaps both run IDs.
 

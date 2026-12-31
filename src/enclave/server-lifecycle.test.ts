@@ -331,6 +331,16 @@ describe('server enclave lifecycle', () => {
 
         await stopServerEnclave(config);
         expect(order).toEqual(['browser-stop', 'server-stop']);
+        const audit = path.join(testPaths.auditDir, 'enclave-host-executor.jsonl');
+        expect(fs.statSync(audit).mode & 0o777).toBe(0o600);
+        const records = fs.readFileSync(audit, 'utf8').trim().split('\n').map(line => JSON.parse(line).detail);
+        expect(records).toMatchObject([
+          { browserRunId: metadata.browserRunId, stage: 'vm_boot', status: 'started' },
+          { stage: 'vm_readiness', deadline: expect.any(Number) },
+          { stage: 'vm_readiness', status: 'ready' },
+          { stage: 'cleanup', status: 'started' },
+          { browserRunId: metadata.browserRunId, stage: 'cleanup', status: 'complete' },
+        ]);
         expect(fs.existsSync(`${browserVmHandle.vsockSocketPath}_5003`)).toBe(false);
         expect(fs.existsSync(path.join(testPaths.hostExecutorDir, 'browser.sock'))).toBe(false);
       } finally {

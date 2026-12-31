@@ -1,5 +1,6 @@
 'use strict';
 
+const { randomUUID } = require('node:crypto');
 const {
   MAX_SCRIPT_BYTES,
   MAX_SCHEMA_BYTES,
@@ -303,8 +304,10 @@ async function dispatchJsonRpc(message, deps) {
       }
     }
     try {
+      const admissionId = BROWSER_TOOL_NAME_SET.has(name) ? randomUUID() : undefined;
       deps.diagnosticAudit?.lifecycle('tool-admission', {
         status: 'admitted', executorKind: TOOL_EXECUTOR_KINDS[name], oversized: tooLarge === true,
+        ...(admissionId && { admissionId }),
       });
       if (name === serverTool.name) {
         const result = await handlers[name].handle(request, deps.signal);
@@ -316,6 +319,12 @@ async function dispatchJsonRpc(message, deps) {
       }
       if (BROWSER_TOOL_NAME_SET.has(name)) {
         const result = await handlers[name].handle(request, deps.signal);
+        const actionId = result.structuredContent?.action_id;
+        deps.diagnosticAudit?.lifecycle('browser-result', {
+          admissionId, status: result.isError ? 'error' : 'ok',
+          ...(typeof actionId === 'string' && /^[a-f0-9-]{36}$/.test(actionId) && { actionId }),
+          ...(result.structuredContent?.diagnostics?.stage === 'mcp_deadline' && { reason: 'mcp_deadline' }),
+        });
         const browserReceipt = result.structuredContent?.browser_receipt;
         if (!result.isError && browserReceipt) {
           deps.diagnosticAudit?.lifecycle('browser-receipt', browserReceipt);

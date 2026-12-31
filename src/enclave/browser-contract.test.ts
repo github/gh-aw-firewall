@@ -311,6 +311,31 @@ describe('BrowserControlBroker declarative /run and /session endpoints', () => {
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
+  it('preserves a receipt-less settlement timeout through MCP without disclosing runner content', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { createBrowserHandlers } = require('../../containers/enclave/mcp-server/server-browser');
+    const handler = createBrowserHandlers(socketPath).enclave_browser_open;
+    const settle = proxy.settleAction.bind(proxy);
+    jest.spyOn(proxy, 'settleAction').mockImplementationOnce((id) => settle(id, 0));
+    try {
+      const result = await handler.handle({ path: '/private', timeout_ms: 30000 });
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        status: 'error', reason: 'timeout', action_id: expect.any(String),
+        diagnostics: {
+          callerTimeoutMs: 30000, requestTimeoutMs: 5000, controlTimeoutMs: 35000,
+          settlementDeadline: expect.any(Number), proxyReached: false, httpAuditRecords: 0,
+          stage: 'action_settlement', reason: 'timeout', expiredBudget: 'requestTimeoutMs',
+        },
+      });
+      expect(result.structuredContent.browser_receipt).toBeUndefined();
+      expect(JSON.stringify(result)).not.toMatch(/private|sess_12345678|<p>open/);
+    } finally {
+      handler.close();
+      jest.restoreAllMocks();
+    }
+  });
+
   it('correlates proxy HTTP receipts and signs awf-enclave-browser-receipt-v1 on POST /run', async () => {
     const res = await unixPost(socketPath, '/run', {
       steps: [
