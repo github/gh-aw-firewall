@@ -98,6 +98,28 @@ describe('generateSquidConfig', () => {
       );
     });
 
+    it('leaves plain HTTP to the domain allowlist while filtering bumped HTTPS paths', () => {
+      const pattern = '^https://example\\.com/allowed$';
+      const result = generateSquidConfig({
+        ...sslBumpConfig,
+        domains: ['example.com'],
+        blockedDomains: ['blocked.example.com'],
+        urlPatterns: [pattern],
+      });
+
+      expect(result).toContain(`acl allowed_url_0 url_regex ${pattern}\n`);
+      expect(result).toContain('acl bumped_https proto HTTPS\n');
+      expect(result.split('\n').filter(line =>
+        /^http_access .* (blocked_domains|allowed_url_0|!?allowed_domains|localnet)$/.test(line)
+      )).toEqual([
+        'http_access allow allowed_url_0',
+        'http_access deny !CONNECT bumped_https allowed_domains',
+        'http_access deny blocked_domains',
+        'http_access deny !allowed_domains',
+        'http_access allow localnet',
+      ]);
+    });
+
     it('does not apply HTTPS-only wildcard URL denies to overlapping HTTP-only domains', () => {
       const result = generateSquidConfig({
         ...sslBumpConfig,
@@ -106,7 +128,7 @@ describe('generateSquidConfig', () => {
       });
       expect(result).toContain('http_access deny !CONNECT bumped_https allowed_https_only_regex\n');
       expect(result).toContain('http_access allow !CONNECT allowed_http_only\n');
-      expect(result).toContain('http_access deny !CONNECT allowed_domains\n');
+      expect(result).toContain('http_access deny !CONNECT bumped_https allowed_domains\n');
       expect(result).not.toContain('http_access deny !CONNECT allowed_https_only_regex\n');
     });
 

@@ -132,8 +132,10 @@ http_access deny dst_ipv6
 # Allow HTTPS requests matching URL patterns
 http_access allow allowed_url_0
 
-# Deny requests that don't match URL patterns
-http_access deny !CONNECT allowed_domains
+# Deny bumped HTTPS requests that don't match URL patterns
+acl bumped_https proto HTTPS
+http_access deny !CONNECT bumped_https allowed_domains
+http_access deny !CONNECT bumped_https allowed_domains_regex
 
 
 # Allow the CLI proxy to follow GitHub artifact redirects without widening
