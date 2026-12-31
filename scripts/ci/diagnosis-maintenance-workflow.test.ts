@@ -142,6 +142,12 @@ describe('shared diagnosis-maintenance contract', () => {
     expect(source).toContain('Print only counts and per-PR verdicts');
     expect(source).toContain('Do not reopen the batch or re-fetch any PR');
     expect(source).toContain('/tmp/gh-aw/agent/run/prs.jsonl');
+    expect(source).toContain('save one batch-metadata\nrow, even for an empty batch, followed by each entry');
+    const metadata = source.split('The metadata row')[1].split('coverage and backlog reporting.')[0];
+    for (const field of ['snapshot', 'since', 'updatedSince', 'historyBefore', 'historyFloor',
+      'scanSince', 'pending', 'firstTime', 'deferred', 'humanReview']) {
+      expect(metadata).toContain(`\`${field}\``);
+    }
     const checks = source.split('## Final checks')[1].split('```bash')[1].split('```')[0];
     expect(checks).toContain('npm run diagnostics:freshness || { rc=$?; [ "$rc" -eq 1 ] || exit "$rc"; }');
     expect(checks).toContain('npm run diagnostics:validate && npm run diagnostics:render && npm run diagnostics:check');
