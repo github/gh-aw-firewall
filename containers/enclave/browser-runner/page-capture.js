@@ -116,6 +116,20 @@ async function captureScreenshot(page) {
   };
 }
 
+function createObservation({ state, assertions = [], stepResults = [], currentUrl, title = '', dom } = {}) {
+  return {
+    path: extractRelativePath(currentUrl, state?.targetOrigin),
+    title,
+    dom_snapshot: dom?.text ?? '',
+    dom_truncated: dom?.truncated ?? false,
+    dialogs: state ? [...state.dialogs] : [],
+    console_errors: state ? [...state.consoleErrors] : [],
+    page_errors: state ? [...state.pageErrors] : [],
+    assertions,
+    step_results: stepResults,
+  };
+}
+
 async function buildObservation(state, assertions, stepResults) {
   const { context, page } = state.session;
   const currentUrl = typeof page.url === 'function' ? page.url() : '';
@@ -131,17 +145,7 @@ async function buildObservation(state, assertions, stepResults) {
   } catch {
     dom = { text: '', truncated: false };
   }
-  const observation = {
-    path: extractRelativePath(currentUrl, state.targetOrigin),
-    title,
-    dom_snapshot: dom.text,
-    dom_truncated: dom.truncated,
-    dialogs: [...state.dialogs],
-    console_errors: [...state.consoleErrors],
-    page_errors: [...state.pageErrors],
-    assertions,
-    step_results: stepResults,
-  };
+  const observation = createObservation({ state, assertions, stepResults, currentUrl, title, dom });
   if (state.includeStorage) {
     observation.storage_summary = await captureRedactedStorage(context, page);
   }
@@ -154,6 +158,7 @@ async function buildObservation(state, assertions, stepResults) {
 
 module.exports = {
   buildObservation,
+  emptyObservation: () => createObservation(),
   captureDomSnapshot,
   captureRedactedStorage,
   captureScreenshot,

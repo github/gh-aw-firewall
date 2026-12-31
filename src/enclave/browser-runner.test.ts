@@ -110,6 +110,32 @@ function createMockPlaywrightSession(options: {
 }
 
 describe('containers/enclave/browser-runner/runner.js', () => {
+  it('copies every runner module into the browser image', () => {
+    const dir = path.resolve(__dirname, '../../containers/enclave/browser-runner');
+    const dockerfile = fs.readFileSync(path.join(dir, 'Dockerfile'), 'utf8');
+    const copied = dockerfile.split('\n').filter(line => line.startsWith('COPY ')).join(' ').split(/\s+/);
+    expect(copied).toEqual(expect.arrayContaining(fs.readdirSync(dir).filter(file => file.endsWith('.js'))));
+  });
+
+  it('accepts exactly 512 KiB and maps oversized and unsupported actions to HTTP errors', async () => {
+    const app = createBrowserRunnerApp();
+    const server = app.createHttpServer();
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}/action`;
+    const post = (body: string) => fetch(url, { method: 'POST', body });
+    try {
+      const body = '{"action":"close"}'.padEnd(512 * 1024);
+      expect((await post(body)).status).toBe(200);
+      const oversized = await post(body + ' ');
+      expect(oversized.status).toBe(413);
+      expect(await oversized.json()).toEqual({ status: 'error', error: 'Request payload too large' });
+      expect((await post('{}')).status).toBe(400);
+    } finally {
+      server.close();
+      await app.shutdown();
+    }
+  });
+
   it('constructs mandatory proxy and loopback-bypass-override Chromium launch flags', () => {
     const opts = buildChromiumLaunchOptions({
       proxyUrl: 'http://127.0.0.1:3128',
@@ -198,6 +224,13 @@ describe('containers/enclave/browser-runner/runner.js', () => {
 
       expect(runRes.status).toBe(200);
       expect(runRes.json.status).toBe('ok');
+      expect(runRes.json.observation.step_results).toEqual([
+        { index: 0, action: 'goto', ok: true },
+        { index: 1, action: 'fill', ok: true },
+        { index: 2, action: 'click', ok: true },
+        { index: 3, action: 'assert_dialog', ok: true },
+        { index: 4, action: 'snapshot', ok: true },
+      ]);
       expect(runRes.json.observation.path).toBe('/spa?q=1');
       expect(runRes.json.observation.dialogs).toEqual([
         { type: 'alert', message: 'xss-poc-1', url: '/spa?q=1' },
@@ -220,7 +253,9 @@ describe('containers/enclave/browser-runner/runner.js', () => {
       // Verify defense-in-depth route interceptor allows target origin and aborts off-origin URLs.
       const openRes = await postAction({ action: 'open', path: '/spa' });
       expect(openRes.status).toBe(200);
+      expect(openRes.json.status).toBe('ok');
       expect(openRes.json.session_id).toMatch(/^sess_/);
+      expect(openRes.json.observation.step_results).toEqual([{ index: 0, action: 'goto', ok: true }]);
       expect(await latestMock!.testRoute('http://127.0.0.1:8080/api')).toEqual({
         url: 'http://127.0.0.1:8080/api',
         outcome: 'continue',
@@ -236,6 +271,8 @@ describe('containers/enclave/browser-runner/runner.js', () => {
         session_id: openRes.json.session_id,
         step: { action: 'snapshot' },
       });
+      expect(stepRes.json.status).toBe('ok');
+      expect(stepRes.json.observation.step_results).toEqual([{ index: 0, action: 'snapshot', ok: true }]);
       expect(stepRes.json.observation.console_errors).toEqual(['console boom']);
       expect(stepRes.json.observation.page_errors).toEqual(['page boom']);
 
@@ -246,6 +283,62 @@ describe('containers/enclave/browser-runner/runner.js', () => {
       await app.shutdown();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       fs.rmSync(baseProfileDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports failed steps and stops a run before subsequent steps', async () => {
+    const mock = createMockPlaywrightSession();
+    const app = createBrowserRunnerApp({
+      targetOrigin: 'http://127.0.0.1:8080',
+      createBrowserSession: async () => ({ ...mock, close: mock.context.close }),
+    });
+    try {
+      const result = await app.dispatchAction({
+        action: 'run',
+        steps: [{ action: 'snapshot' }, { action: 'click' }, { action: 'snapshot' }],
+      });
+      expect(result.status).toBe('error');
+      expect(result.error).toBe('click requires selector or ref');
+      expect(result.observation.step_results).toEqual([
+        { index: 0, action: 'snapshot', ok: true },
+        { index: 1, action: 'click', ok: false, error: 'click requires selector or ref' },
+      ]);
+      expect(mock.isClosed()).toBe(true);
+
+      const opened = await app.dispatchAction({ action: 'open' });
+      const failed = await app.dispatchAction({
+        action: 'step', session_id: opened.session_id, step: { action: 'click' },
+      });
+      expect(failed.status).toBe('error');
+      expect(failed.error).toBe('click requires selector or ref');
+      expect(failed.observation.step_results).toEqual([
+        { index: 0, action: 'click', ok: false, error: 'click requires selector or ref' },
+      ]);
+    } finally {
+      await app.shutdown();
+    }
+  });
+
+  it('reports the open-specific timeout in the response and step result', async () => {
+    const mock = createMockPlaywrightSession();
+    mock.page.goto = async () => new Promise<void>(() => {});
+    const app = createBrowserRunnerApp({
+      targetOrigin: 'http://127.0.0.1:8080',
+      createBrowserSession: async () => ({ ...mock, close: mock.context.close }),
+    });
+    jest.useFakeTimers();
+    try {
+      const opening = app.dispatchAction({ action: 'open', path: '/slow', timeout_ms: 100 });
+      await jest.advanceTimersByTimeAsync(100);
+      const result = await opening;
+      expect(result.status).toBe('error');
+      expect(result.error).toBe('Browser open timed out');
+      expect(result.observation.step_results).toEqual([
+        { index: 0, action: 'goto', ok: false, error: 'Browser open timed out' },
+      ]);
+    } finally {
+      jest.useRealTimers();
+      await app.shutdown();
     }
   });
 
@@ -269,7 +362,14 @@ describe('containers/enclave/browser-runner/runner.js', () => {
       });
       await app.dispatchAction({ action: 'close', session_id: opened.session_id });
       expect(mock.isClosed()).toBe(true);
-      expect((await app.dispatchAction(request)).status).toBe('error');
+      expect(await app.dispatchAction(request)).toEqual({
+        status: 'error',
+        error: 'Unknown or closed browser session',
+        observation: {
+          path: '', title: '', dom_snapshot: '', dom_truncated: false,
+          dialogs: [], console_errors: [], page_errors: [], assertions: [], step_results: [],
+        },
+      });
     } finally {
       await app.shutdown();
     }
@@ -334,7 +434,10 @@ describe('containers/enclave/browser-runner/runner.js', () => {
         steps: [{ action: 'goto', path: '/slow' }],
       });
       expect(result.status).toBe('error');
-      expect(result.error).toContain('timed out');
+      expect(result.error).toBe('Browser step timed out');
+      expect(result.observation.step_results).toEqual([
+        { index: 0, action: 'goto', ok: false, error: 'Browser step timed out' },
+      ]);
     } finally {
       fs.rmSync(baseProfileDir, { recursive: true, force: true });
     }
