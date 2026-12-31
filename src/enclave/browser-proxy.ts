@@ -40,6 +40,7 @@ export class BrowserForwardProxy {
   private readonly exchanges = new Map<string, Set<() => void>>();
   private socketPath?: string;
   private activeActionId?: string;
+  private firstActionError?: { actionId: string; error: BrowserProxySummary['firstActionError'] };
   private recentTimestamps: number[] = [];
   private requestCount = 0;
   private staticAssetCount = 0;
@@ -59,7 +60,13 @@ export class BrowserForwardProxy {
       signer: this.signer,
       getActionId: () => this.activeActionId,
       trackSocket: socket => this.trackSocket(socket),
-      recordAudit: entry => this.audit.recordAudit(entry),
+      recordAudit: entry => {
+        this.audit.recordAudit(entry);
+        if (entry.actionId && entry.actionId === this.activeActionId && entry.decision === 'error') {
+          const { status, denyReason, failureStage } = entry;
+          this.firstActionError ??= { actionId: entry.actionId, error: { status, denyReason, failureStage } };
+        }
+      },
       checkQuotaAndRate: (method, pathname) => this.checkQuotaAndRate(method, pathname),
       beginExchange: (actionId, cancel) => this.beginExchange(actionId, cancel),
     };
@@ -94,6 +101,7 @@ export class BrowserForwardProxy {
 
   setActiveActionId(actionId: string | undefined): void {
     this.activeActionId = actionId;
+    this.firstActionError = undefined;
   }
 
   async settleAction(actionId: string, timeoutMs: number): Promise<void> {
@@ -135,13 +143,14 @@ export class BrowserForwardProxy {
     return this.audit.getReceipts(actionId);
   }
 
-  getSummary(): BrowserProxySummary {
+  getSummary(actionId?: string): BrowserProxySummary {
     return {
       totalRequests: this.requestCount,
       staticAssetRequests: this.staticAssetCount,
       allowedRequests: this.audit.allowedCount,
       deniedRequests: this.audit.deniedCount,
       receiptCount: this.audit.receiptCount,
+      ...(actionId && this.firstActionError?.actionId === actionId && { firstActionError: this.firstActionError.error }),
       ...(this.signer ? { publicKeyPem: this.signer.publicKeyPem, keyId: this.signer.keyId } : {}),
     };
   }

@@ -1552,6 +1552,18 @@ and data plane:
   receipts using an ephemeral per-run Ed25519 key (`src/enclave/http-receipt.ts`,
   public key at `audit/browser-receipt-public-key.pem`).
 
+Browser tool `status: ok` and a browser receipt confirm action execution, not
+that the application loaded. Check `http_receipts` for the requested path and
+status. An application 502 can have an HTTP receipt; a proxy-generated 502
+does not. Unlike the cumulative counters, `proxy_summary.firstActionError`
+reports only the first proxy error for this action (including subresources).
+Match `action_id` to `actionId` in the host audit for the full request list.
+For HTTP `upstream_failed` errors, `failureStage` distinguishes connector setup
+(`connect`), stream failure (`transport`), HTTP parsing, header limits or
+response reads (`http_response`), and failed relay settlement after a complete
+response (`relay_settlement`). A stream closure alone does not identify why
+the peer disconnected.
+
 Durable cleanup records both VMs independently (`reapExpiredServerRun` and
 `reapExpiredBrowserRun`), and the detached expiry watchdog reaps both run IDs.
 

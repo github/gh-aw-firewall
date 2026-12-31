@@ -1,8 +1,8 @@
 import type * as http from 'http';
 import { normalizeHeaderEntries, redactHeaders, sha256Hex } from './browser-proxy-audit';
-import { forwardToServer, readRequestBody, type UpstreamResponse } from './browser-proxy-forward';
+import { forwardToServer, readRequestBody, UpstreamFailure, type UpstreamResponse } from './browser-proxy-forward';
 import {
-  ALLOWED_METHODS, REDIRECT_STATUSES, type BrowserProxyContext, type BrowserProxyDenyReason,
+  ALLOWED_METHODS, REDIRECT_STATUSES, type BrowserProxyContext, type BrowserProxyDenyReason, type UpstreamFailureStage,
   filterClientResponseHeaders, filterUpstreamRequestHeaders, isPinnedLocation, validatePinnedProxyTarget,
 } from './browser-proxy-policy';
 
@@ -36,6 +36,7 @@ function createExchange(
     message: string,
     path?: string,
     requestBytes = 0,
+    failureStage?: UpstreamFailureStage,
   ): void => {
     ctx.recordAudit({
       timestamp: new Date().toISOString(),
@@ -46,6 +47,7 @@ function createExchange(
       ...(path !== undefined ? { path } : {}),
       decision: status >= 500 ? 'error' : 'denied',
       denyReason: reason,
+      ...(failureStage && { failureStage }),
       status,
       requestBytes,
       responseBytes: Buffer.byteLength(message),
@@ -140,7 +142,8 @@ async function processHttpRequest(exchange: Exchange): Promise<void> {
     } else if (code === 'response_too_large') {
       finishDenied(502, 'response_too_large', 'Target server response exceeded max_response_bytes', path, requestBody.length);
     } else {
-      finishDenied(502, 'upstream_failed', 'Target server request failed', path, requestBody.length);
+      finishDenied(502, 'upstream_failed', 'Target server request failed', path, requestBody.length,
+        error instanceof UpstreamFailure ? error.stage : undefined);
     }
   }
 }

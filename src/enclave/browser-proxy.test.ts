@@ -498,6 +498,10 @@ describe('BrowserForwardProxy', () => {
       requestBytes: status === 502 ? 3 : 0, responseBytes: Buffer.byteLength(message),
     });
     expect(record.path).toBe('method' in request || 'Host' in request ? undefined : '/echo');
+    if (denyReason === 'upstream_failed') {
+      expect(record.failureStage).toBe('connect');
+      expect(JSON.stringify(record)).not.toContain('relay unavailable');
+    }
     expect(record.receipt).toBeUndefined();
   });
 
@@ -593,7 +597,7 @@ describe('BrowserForwardProxy', () => {
       expect(proxy.getReceipts()).toEqual([]);
     } finally { await proxy.close(); }
     expect(JSON.parse(await fs.readFile(auditLogPath, 'utf8'))).toMatchObject({
-      decision: 'error', denyReason: 'upstream_failed', status: 502,
+      decision: 'error', denyReason: 'upstream_failed', status: 502, failureStage: 'relay_settlement',
     });
   });
 
