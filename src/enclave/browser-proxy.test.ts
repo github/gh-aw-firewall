@@ -299,6 +299,104 @@ describe('BrowserForwardProxy', () => {
     }
   });
 
+  it('keeps the exchange in connect until vsock readiness, then marks transport', async () => {
+    const socketPath = join(tempDir, `browser-vsock-${randomUUID()}.sock`);
+    let wire = '';
+    let peer: net.Socket | undefined;
+    let connectReceived!: () => void;
+    let requestReceived!: () => void;
+    const connected = new Promise<void>(resolve => { connectReceived = resolve; });
+    const requestStarted = new Promise<void>(resolve => { requestReceived = resolve; });
+    const relay = net.createServer(socket => {
+      peer = socket;
+      socket.on('data', chunk => {
+        wire += chunk.toString();
+        if (wire.includes('CONNECT 5001\n')) connectReceived();
+        if (wire.includes('GET / HTTP/1.1\r\n')) requestReceived();
+      });
+    });
+    await new Promise<void>(resolve => relay.listen(socketPath, resolve));
+    const proxy = new BrowserForwardProxy({
+      runId: 'vsock-readiness', server: makeServerConfig(targetPort), browser: makeBrowserConfig(),
+      connect: ms => connectServerVsock(socketPath, ms),
+    });
+    try {
+      const port = await proxy.listenTcp();
+      proxy.setActiveActionId('act');
+      const response = sendProxyRequest(port, { path: '/', headers: { Host: `127.0.0.1:${targetPort}` } });
+      await connected;
+      expect(proxy.getActiveAction()).toMatchObject({
+        serverResponses: 0, pending: 1, pendingStage: 'connect',
+      });
+      peer!.write('OK 12345\n');
+      await requestStarted;
+      expect(wire).toMatch(/^CONNECT 5001\nAWF\/1 [1-9]\d*\nGET \/ HTTP\/1\.1\r\n/);
+      expect(proxy.getActiveAction()).toMatchObject({ pending: 1, pendingStage: 'transport' });
+      peer!.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok');
+      expect(await response).toMatchObject({ status: 200, body: 'ok' });
+      await proxy.settleAction('act', 1000);
+    } finally {
+      peer?.destroy();
+      await proxy.close();
+      await new Promise<void>(resolve => relay.close(() => resolve()));
+      await fs.rm(socketPath, { force: true });
+    }
+  });
+
+  it('counts an upstream response as soon as its headers arrive', async () => {
+    let releaseSettlement!: () => void;
+    const proxy = new BrowserForwardProxy({
+      runId: 'headers-count', server: makeServerConfig(targetPort),
+      browser: makeBrowserConfig({ requestTimeoutMs: 1000 }),
+      connect: () => ({
+        ...connectTarget(),
+        settled: new Promise<void>(resolve => { releaseSettlement = resolve; }),
+      }),
+    });
+    const port = await proxy.listenTcp();
+    try {
+      proxy.setActiveActionId('act');
+      let responseSettled = false;
+      const responsePending = sendProxyRequest(port, {
+        path: '/hello', headers: { Host: `127.0.0.1:${targetPort}` },
+      }).then(response => {
+        responseSettled = true;
+        return response;
+      });
+      await new Promise<void>((resolve, reject) => {
+        let finished = false;
+        const deadline = setTimeout(() => {
+          finished = true;
+          reject(new Error('Upstream response headers were not counted'));
+        }, 500);
+        const poll = (): void => {
+          if (finished) return;
+          const action = proxy.getActiveAction();
+          if (action?.serverResponses === 1 && action.pendingStage === 'relay_settlement') {
+            finished = true;
+            clearTimeout(deadline);
+            resolve();
+          } else {
+            setTimeout(poll, 5);
+          }
+        };
+        poll();
+      });
+      expect(responseSettled).toBe(false);
+      expect(proxy.getActionDiagnostics().httpAuditRecords).toBe(0);
+      releaseSettlement();
+      const response = await responsePending;
+      expect(response.status).toBe(200);
+      await proxy.settleAction('act', 1000);
+      expect(proxy.getActionDiagnostics()).toMatchObject({
+        serverResponses: 1, httpAuditRecords: 1,
+      });
+    } finally {
+      releaseSettlement?.();
+      await proxy.close();
+    }
+  });
+
   it.each(['missing', 'invalid', 'transport'] as const)(
     'classifies %s vsock failures at the correct stage', async failure => {
       const socketPath = `./browser-vsock-${randomUUID()}.sock`;

@@ -1570,14 +1570,17 @@ direct HTTP request. `callerTimeoutMs` bounds the runner action. After the
 runner returns or fails, the host separately allows `requestTimeoutMs` for
 proxy settlement, so increasing `timeout_ms` to 30000 does not extend a
 10000 ms settlement budget. `settlementDeadline` is Unix time in milliseconds.
+`expiredBudget: stepTimeoutMs` identifies a runner step limit rather than the
+overall caller deadline.
 `stage` and `reason` identify the first observed failure; `settlementFailure`
 distinguishes audit flushing from outstanding exchanges and reports the count
 and oldest pending stage (including `request_upload`, `transport`,
 `http_response`, `relay_settlement`, or `websocket`).
 
 In the protected `enclave-host-executor.jsonl` audit, join `tool-admission`
-to `browser-result` by `admissionId`, then match `actionId` to `browser`
-events. `browserRunId` links actions to VM boot, readiness and cleanup.
+to `browser-result` and host `browser` events by `admissionId`, even when the
+MCP deadline prevents a result. `actionId` links an action to proxy activity;
+`browserRunId` links actions to VM boot, readiness and cleanup.
 The host retains up to 1024 action events per browser run. The HTTP projection
 includes counts and the first decision, not raw targets, headers, runner
 output or page contents. `proxyReached: false` means no request was observed

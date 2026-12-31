@@ -3,6 +3,7 @@ import * as http from 'http';
 import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
+import { Duplex } from 'stream';
 import type { EnclaveBrowserExecutorConfig, EnclaveServerExecutorConfig } from '../types/enclave-options';
 import {
   BrowserValidationError,
@@ -24,7 +25,12 @@ import {
 const SERVER_IMAGE = `ghcr.io/example/app@sha256:${'a'.repeat(64)}`;
 const BROWSER_IMAGE = `ghcr.io/example/browser@sha256:${'b'.repeat(64)}`;
 
-function unixPost(socketPath: string, reqPath: string, body: unknown): Promise<{ status: number; json: any }> {
+function unixPost(
+  socketPath: string,
+  reqPath: string,
+  body: unknown,
+  extraHeaders: Record<string, string> = {},
+): Promise<{ status: number; json: any }> {
   return new Promise((resolve, reject) => {
     const payload = JSON.stringify(body);
     const req = http.request({
@@ -34,6 +40,7 @@ function unixPost(socketPath: string, reqPath: string, body: unknown): Promise<{
       headers: {
         'content-type': 'application/json',
         'content-length': Buffer.byteLength(payload),
+        ...extraHeaders,
       },
     }, (res) => {
       const chunks: Buffer[] = [];
@@ -136,6 +143,7 @@ describe('BrowserControlBroker declarative /run and /session endpoints', () => {
   let controlSocket: http.Server;
   let socketPath: string;
   let guestInvocations = 0;
+  const actionAudit: Array<Record<string, unknown>> = [];
   let broker: BrowserControlBroker;
 
   function makeBrowserConfig(receipts: boolean): EnclaveBrowserExecutorConfig {
@@ -307,6 +315,7 @@ describe('BrowserControlBroker declarative /run and /session endpoints', () => {
         };
       },
       proxy,
+      (record) => actionAudit.push(record as Record<string, unknown>),
     );
     socketPath = path.join(tempDir, 'b.sock');
     controlSocket = browserControlListener(broker);
@@ -327,8 +336,11 @@ describe('BrowserControlBroker declarative /run and /session endpoints', () => {
     const handler = createBrowserHandlers(socketPath).enclave_browser_open;
     const settle = proxy.settleAction.bind(proxy);
     jest.spyOn(proxy, 'settleAction').mockImplementationOnce((id) => settle(id, 0));
+    const admissionId = '12345678-1234-4234-8234-123456789abc';
     try {
-      const result = await handler.handle({ path: '/private', timeout_ms: 30000 });
+      const result = await handler.handle(
+        { path: '/private', timeout_ms: 30000 }, undefined, { admissionId },
+      );
       expect(result.isError).toBe(true);
       expect(result.structuredContent).toMatchObject({
         status: 'error', reason: 'timeout', action_id: expect.any(String),
@@ -340,6 +352,8 @@ describe('BrowserControlBroker declarative /run and /session endpoints', () => {
       });
       expect(result.structuredContent.browser_receipt).toBeUndefined();
       expect(JSON.stringify(result)).not.toMatch(/private|sess_12345678|<p>open/);
+      expect(actionAudit.some((record) => record.actionId
+        && record.admissionId === admissionId)).toBe(true);
     } finally {
       handler.close();
       jest.restoreAllMocks();
@@ -382,6 +396,49 @@ describe('BrowserControlBroker declarative /run and /session endpoints', () => {
       });
     } finally {
       jest.restoreAllMocks();
+    }
+  });
+
+  it('waits for control transport readiness before recording runner_transport', async () => {
+    let resolveReady!: () => void;
+    const ready = new Promise<void>((resolve) => { resolveReady = resolve; });
+    const stages: string[] = [];
+    const abort = new AbortController();
+    const readinessBroker = new BrowserControlBroker(
+      makeBrowserConfig(true),
+      () => ({
+        stream: new Duplex({
+          read() {},
+          write(_chunk, _encoding, callback) { callback(); },
+        }),
+        ready,
+        settled: new Promise<void>(() => {}),
+      }),
+      proxy,
+    );
+    const sendControl = (readinessBroker as unknown as {
+      sendControl: (
+        method: 'GET' | 'POST',
+        route: string,
+        body: Buffer | undefined,
+        timeoutMs: number,
+        signal?: AbortSignal,
+        progress?: (stage: string) => void,
+      ) => Promise<{ status: number; body: Buffer }>;
+    }).sendControl.bind(readinessBroker);
+    const request = sendControl('GET', '/health', undefined, 1000, abort.signal, (stage) => stages.push(stage));
+
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(stages).not.toContain('runner_transport');
+      resolveReady();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(stages).toContain('runner_transport');
+      abort.abort();
+      await expect(request).rejects.toThrow('Browser action cancelled');
+    } finally {
+      resolveReady();
+      abort.abort();
     }
   });
 

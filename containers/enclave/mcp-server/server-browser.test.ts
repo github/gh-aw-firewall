@@ -15,6 +15,10 @@ const { createBrowserHandlers, BROWSER_TOOL_NAMES } = require('./server-browser'
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { createToolCallBudget } = require('./tool-call-budget');
 const CAPABILITY = 'a'.repeat(64);
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { createProtectedAuditLog } = require('../../bounded-execution/protected-audit');
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const fsNative = require('fs');
 
 function postMcp(port: number, message: unknown): Promise<{ status: number; json: any }> {
   return new Promise((resolve, reject) => {
@@ -114,6 +118,26 @@ describe('enclave-mcp-server declarative browser tools', () => {
   afterAll(async () => {
     await new Promise<void>((resolve) => brokerServer.close(() => resolve()));
     fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('clears the protected audit descriptor and swallows close failures', () => {
+    const auditDir = fs.mkdtempSync(path.join(__dirname, '.protected-audit-test-'));
+    const audit = createProtectedAuditLog(auditDir);
+    const closeSpy = jest.spyOn(fsNative, 'closeSync').mockImplementation(() => {
+      throw new Error('close details must not escape');
+    });
+    let descriptor: number | undefined;
+
+    try {
+      expect(() => audit.close()).not.toThrow();
+      descriptor = closeSpy.mock.calls[0][0];
+      expect(() => audit.close()).not.toThrow();
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      closeSpy.mockRestore();
+      if (descriptor !== undefined) fsNative.closeSync(descriptor);
+      fs.rmSync(auditDir, { recursive: true, force: true });
+    }
   });
 
   it('publishes declarative browser tools, validates paths before broker dispatch, logs browser receipts, and enforces tool-call budget', async () => {

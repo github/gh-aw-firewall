@@ -317,6 +317,7 @@ describe('server enclave lifecycle', () => {
       );
 
       try {
+        config.auditDir = path.join(workDir, 'exported-audit');
         await startServerEnclave(config, testPaths);
         await expect(assertCloudHypervisorEnclaveLifecycleReady(config)).resolves.toBeUndefined();
 
@@ -326,6 +327,7 @@ describe('server enclave lifecycle', () => {
         expect(fs.existsSync(path.join(testPaths.auditDir, 'browser-receipt-public-key.pem'))).toBe(true);
         const metadata = JSON.parse(fs.readFileSync(path.join(testPaths.root, 'server-instance.json'), 'utf8'));
         expect(metadata.browserRunId).toMatch(/^[a-f0-9]{32}$/);
+        expect(metadata.hostExecutorAuditLogPath).toBe(path.join(testPaths.auditDir, 'enclave-host-executor.jsonl'));
         const watchdogArgs = spawn.mock.calls[0][1] as string[];
         expect(watchdogArgs[watchdogArgs.length - 1]).toBe(metadata.browserRunId);
 
@@ -341,6 +343,7 @@ describe('server enclave lifecycle', () => {
           { stage: 'cleanup', status: 'started' },
           { browserRunId: metadata.browserRunId, stage: 'cleanup', status: 'complete' },
         ]);
+        expect(fs.existsSync(path.join(config.auditDir, 'enclave-host-executor.jsonl'))).toBe(false);
         expect(fs.existsSync(`${browserVmHandle.vsockSocketPath}_5003`)).toBe(false);
         expect(fs.existsSync(path.join(testPaths.hostExecutorDir, 'browser.sock'))).toBe(false);
       } finally {
@@ -386,6 +389,8 @@ describe('server enclave lifecycle', () => {
       expect(audit).not.toContainEqual(expect.objectContaining({
         stage: 'vm_readiness', status: 'error',
       }));
+      const exportedAuditPath = path.join(workDir, 'audit', 'enclave-host-executor.jsonl');
+      expect(fs.readFileSync(exportedAuditPath, 'utf8')).toContain('"stage":"vm_boot","status":"error"');
     });
 
     it('retains the watchdog and metadata when stopping the browser VM fails', async () => {
@@ -451,6 +456,7 @@ describe('server enclave lifecycle', () => {
     it('retains recovery state when browser VM startup rejects without a handle', async () => {
       const tools = { ip: '/trusted/ip', umount: '/trusted/umount' } as CloudHypervisorNonDockerHostToolPaths;
       const serverVmHandle = { connect: jest.fn(), stop: jest.fn(async () => undefined) };
+      config.auditDir = path.join(workDir, 'exported-audit');
       config.enclaves = makeCloudHypervisorEnclaves();
       jest.spyOn(serverVm, 'startServerVm').mockImplementation(async (_cfg, _runId, arm) => {
         await arm(tools);
@@ -474,8 +480,10 @@ describe('server enclave lifecycle', () => {
         await expect(startServerEnclave(config, paths)).rejects.toThrow('browser VM startup failed');
         expect(serverVmHandle.stop).toHaveBeenCalledTimes(1);
         expect(killSpy).not.toHaveBeenCalledWith(-42425, 'SIGTERM');
-        expect(fs.existsSync(path.join(paths.root, 'server-instance.json'))).toBe(true);
         const auditPath = path.join(paths.auditDir, 'enclave-host-executor.jsonl');
+        const metadata = JSON.parse(fs.readFileSync(path.join(paths.root, 'server-instance.json'), 'utf8'));
+        expect(metadata.hostExecutorAuditLogPath).toBe(auditPath);
+        expect(fs.existsSync(path.join(paths.root, 'server-instance.json'))).toBe(true);
         expect(fs.existsSync(auditPath)).toBe(true);
         const audit = fs.readFileSync(auditPath, 'utf8').trim().split('\n').map(line => JSON.parse(line).detail);
         expect(audit).toContainEqual(expect.objectContaining({
@@ -487,6 +495,12 @@ describe('server enclave lifecycle', () => {
         expect(audit).not.toContainEqual(expect.objectContaining({
           stage: 'cleanup', status: 'complete',
         }));
+        const exportedAudit = fs.readFileSync(
+          path.join(config.auditDir, 'enclave-host-executor.jsonl'), 'utf8',
+        );
+        expect(exportedAudit).toContain('"stage":"vm_boot","status":"error","reason":"startup_failed"');
+        expect(exportedAudit).toContain('"reason":"vm_cleanup_unconfirmed"');
+        expect(fs.statSync(path.join(config.auditDir, 'enclave-host-executor.jsonl')).mode & 0o777).toBe(0o600);
       } finally {
         killSpy.mockRestore();
       }

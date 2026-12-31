@@ -99,36 +99,44 @@ export class BrowserControlBroker {
     }
   }
 
-  execute(action: unknown, signal?: AbortSignal): Promise<BrowserActionResult> {
-    const run = this.queue.then(() => this.executeSerialized(action, undefined, signal));
+  execute(action: unknown, signal?: AbortSignal, admissionId?: string): Promise<BrowserActionResult> {
+    const run = this.queue.then(() => this.executeSerialized(action, undefined, signal, admissionId));
     this.queue = run.then(() => undefined, () => undefined);
     return run;
   }
 
-  runSteps(rawRequest: unknown, signal?: AbortSignal): Promise<BrowserDeclarativeRunResult> {
+  runSteps(rawRequest: unknown, signal?: AbortSignal, admissionId?: string): Promise<BrowserDeclarativeRunResult> {
     const validated = validateBrowserRunRequest(rawRequest);
-    const run = this.queue.then(() => this.runStepsSerialized(validated, signal));
+    const run = this.queue.then(() => this.runStepsSerialized(validated, signal, admissionId));
     this.queue = run.then(() => undefined, () => undefined);
     return run;
   }
 
-  openSession(rawRequest: unknown, signal?: AbortSignal): Promise<BrowserDeclarativeRunResult> {
+  openSession(rawRequest: unknown, signal?: AbortSignal, admissionId?: string): Promise<BrowserDeclarativeRunResult> {
     const validated = validateBrowserOpenRequest(rawRequest);
-    const run = this.queue.then(() => this.openSessionSerialized(validated, signal));
+    const run = this.queue.then(() => this.openSessionSerialized(validated, signal, admissionId));
     this.queue = run.then(() => undefined, () => undefined);
     return run;
   }
 
-  sessionAction(rawRequest: unknown, signal?: AbortSignal): Promise<BrowserDeclarativeRunResult> {
+  sessionAction(
+    rawRequest: unknown,
+    signal?: AbortSignal,
+    admissionId?: string,
+  ): Promise<BrowserDeclarativeRunResult> {
     const validated = validateBrowserSessionActionRequest(rawRequest);
-    const run = this.queue.then(() => this.sessionActionSerialized(validated, signal));
+    const run = this.queue.then(() => this.sessionActionSerialized(validated, signal, admissionId));
     this.queue = run.then(() => undefined, () => undefined);
     return run;
   }
 
-  closeSession(rawRequest: unknown, signal?: AbortSignal): Promise<{ status: 'ok'; session_id: string }> {
+  closeSession(
+    rawRequest: unknown,
+    signal?: AbortSignal,
+    admissionId?: string,
+  ): Promise<{ status: 'ok'; session_id: string }> {
     const validated = validateBrowserCloseRequest(rawRequest);
-    const run = this.queue.then(() => this.closeSessionSerialized(validated, signal));
+    const run = this.queue.then(() => this.closeSessionSerialized(validated, signal, admissionId));
     this.queue = run.then(() => undefined, () => undefined);
     return run;
   }
@@ -195,6 +203,7 @@ export class BrowserControlBroker {
   private async runStepsSerialized(
     request: BrowserRunRequest,
     signal?: AbortSignal,
+    admissionId?: string,
   ): Promise<BrowserDeclarativeRunResult> {
     const timeoutMs = Math.min(
       request.timeout_ms ?? DEFAULT_TOTAL_RUN_TIMEOUT_MS,
@@ -214,6 +223,7 @@ export class BrowserControlBroker {
       },
       Math.max(timeoutMs + 5_000, this.browser.requestTimeoutMs),
       signal,
+      admissionId,
     );
     return this.buildDeclarativeResult(actionResult, request.steps, maxDomBytes);
   }
@@ -221,6 +231,7 @@ export class BrowserControlBroker {
   private async openSessionSerialized(
     request: BrowserOpenRequest,
     signal?: AbortSignal,
+    admissionId?: string,
   ): Promise<BrowserDeclarativeRunResult> {
     const timeoutMs = Math.min(
       request.timeout_ms ?? DEFAULT_TOTAL_RUN_TIMEOUT_MS,
@@ -235,6 +246,7 @@ export class BrowserControlBroker {
       },
       Math.max(timeoutMs + 5_000, this.browser.requestTimeoutMs),
       signal,
+      admissionId,
     );
     const stepsForDigest = request.path
       ? [{ action: 'goto', path: request.path, ...(request.wait_until ? { wait_until: request.wait_until } : {}) }]
@@ -245,6 +257,7 @@ export class BrowserControlBroker {
   private async sessionActionSerialized(
     request: BrowserSessionActionRequest,
     signal?: AbortSignal,
+    admissionId?: string,
   ): Promise<BrowserDeclarativeRunResult> {
     const timeoutMs = Math.min(
       request.timeout_ms ?? DEFAULT_TOTAL_RUN_TIMEOUT_MS,
@@ -262,6 +275,7 @@ export class BrowserControlBroker {
       },
       Math.max(timeoutMs + 5_000, this.browser.requestTimeoutMs),
       signal,
+      admissionId,
     );
     return this.buildDeclarativeResult(actionResult, [request.step], maxDomBytes);
   }
@@ -269,11 +283,13 @@ export class BrowserControlBroker {
   private async closeSessionSerialized(
     request: BrowserCloseRequest,
     signal?: AbortSignal,
+    admissionId?: string,
   ): Promise<{ status: 'ok'; session_id: string }> {
     await this.executeSerialized(
       { action: 'close', session_id: request.session_id },
       Math.min(10_000, Math.max(this.browser.requestTimeoutMs, 5_000)),
       signal,
+      admissionId,
     );
     return { status: 'ok', session_id: request.session_id };
   }
@@ -282,6 +298,7 @@ export class BrowserControlBroker {
     action: unknown,
     timeoutOverrideMs?: number,
     signal?: AbortSignal,
+    admissionId?: string,
   ): Promise<BrowserActionResult> {
     if (signal?.aborted) throw new Error('Browser action cancelled');
     const actionId = randomUUID();
@@ -293,7 +310,9 @@ export class BrowserControlBroker {
     const requestTimeoutMs = this.browser.requestTimeoutMs;
     const callerTimeoutMs = timeoutOverrideMs ? (action as { timeout_ms?: number }).timeout_ms : undefined;
     const budgets = { callerTimeoutMs, controlTimeoutMs, requestTimeoutMs };
-    this.record?.({ actionId, stage: 'admission', status: 'admitted', ...budgets });
+    this.record?.({
+      actionId, ...(admissionId && { admissionId }), stage: 'admission', status: 'admitted', ...budgets,
+    });
     this.proxy.setActiveActionId(actionId);
     let runnerStage = 'runner_connect';
     let response: { status: number; body: Buffer } | undefined;
@@ -328,7 +347,10 @@ export class BrowserControlBroker {
     const runnerOutcome = { stage: failure?.stage ?? 'runner_response', reason: runnerReason };
     const priorError = this.proxy.getActionDiagnostics().firstActionError;
     const settlementDeadline = Date.now() + requestTimeoutMs;
-    this.record?.({ actionId, ...runnerOutcome, status: runnerReason ? 'error' : 'ok', settlementDeadline });
+    this.record?.({
+      actionId, ...(admissionId && { admissionId }), ...runnerOutcome,
+      status: runnerReason ? 'error' : 'ok', settlementDeadline,
+    });
     try {
       await this.proxy.settleAction(actionId, requestTimeoutMs);
     } catch (error) {
@@ -359,7 +381,10 @@ export class BrowserControlBroker {
       expiredBudget = 'requestTimeoutMs';
     }
     const diagnostics = { ...budgets, settlementDeadline, ...proxy, ...outcome, runnerReason, expiredBudget };
-    this.record?.({ actionId, status: diagnostics.reason ? 'error' : 'ok', ...diagnostics });
+    this.record?.({
+      actionId, ...(admissionId && { admissionId }),
+      status: diagnostics.reason ? 'error' : 'ok', ...diagnostics,
+    });
     if (failure || !response) {
       throw new BrowserActionFailure(failure?.message ?? 'Browser control request failed', actionId, diagnostics);
     }
@@ -404,8 +429,15 @@ export class BrowserControlBroker {
         maxHeaderSize: MAX_CONTROL_HEADER_BYTES,
         createConnection: () => {
           const connection = this.connect(timeoutMs);
-          progress?.('runner_transport');
           relaySettlement = connection.settled.then(() => false, () => true);
+          if (connection.ready) {
+            void connection.ready.then(
+              () => progress?.('runner_transport'),
+              () => undefined,
+            );
+          } else {
+            progress?.('runner_transport');
+          }
           return connection.stream;
         },
       });
@@ -458,6 +490,7 @@ export class BrowserControlBroker {
 }
 
 const POST_ROUTES = new Set(['/action', '/run', '/session/open', '/session/action', '/session/close']);
+const ADMISSION_ID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 
 export function browserControlListener(broker: BrowserControlBroker): http.Server {
   const server = http.createServer({ requestTimeout: 10_000 }, async (req, res) => {
@@ -476,6 +509,15 @@ export function browserControlListener(broker: BrowserControlBroker): http.Serve
       res.writeHead(404).end();
       return;
     }
+    const admissionHeader = req.headers['x-awf-admission-id'];
+    if (admissionHeader !== undefined
+        && (typeof admissionHeader !== 'string' || !ADMISSION_ID_PATTERN.test(admissionHeader))) {
+      req.resume();
+      res.writeHead(400, { 'Content-Type': 'application/json' })
+        .end(JSON.stringify({ status: 'error', reason: 'invalid_request' }));
+      return;
+    }
+    const admissionId = admissionHeader as string | undefined;
     const controller = createRequestAbortController(req, res);
     try {
       const payload = await readBoundedJsonBody(req, res, { maxBytes: MAX_CONTROL_BODY_BYTES });
@@ -483,19 +525,19 @@ export function browserControlListener(broker: BrowserControlBroker): http.Serve
       let result: unknown;
       switch (req.url) {
         case '/action':
-          result = await broker.execute(payload, controller.signal);
+          result = await broker.execute(payload, controller.signal, admissionId);
           break;
         case '/run':
-          result = await broker.runSteps(payload, controller.signal);
+          result = await broker.runSteps(payload, controller.signal, admissionId);
           break;
         case '/session/open':
-          result = await broker.openSession(payload, controller.signal);
+          result = await broker.openSession(payload, controller.signal, admissionId);
           break;
         case '/session/action':
-          result = await broker.sessionAction(payload, controller.signal);
+          result = await broker.sessionAction(payload, controller.signal, admissionId);
           break;
         case '/session/close':
-          result = await broker.closeSession(payload, controller.signal);
+          result = await broker.closeSession(payload, controller.signal, admissionId);
           break;
         default:
           res.writeHead(404).end();

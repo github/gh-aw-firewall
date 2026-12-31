@@ -17,6 +17,7 @@ const ERROR_REASONS = new Set([
   'response_too_large',
   'request_failed',
 ]);
+const UUID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 
 const STEP_SCHEMA = Object.freeze({
   type: 'object',
@@ -168,7 +169,7 @@ async function forwardBrowserBroker(socketPath, routePath, payload, signal, admi
     'content-type': 'application/json',
     'content-length': body.length,
   };
-  if (typeof admissionId === 'string' && /^[a-f0-9-]{36}$/.test(admissionId)) {
+  if (typeof admissionId === 'string' && UUID_PATTERN.test(admissionId)) {
     headers['x-awf-admission-id'] = admissionId;
   }
   const response = await new Promise((resolve, reject) => {
