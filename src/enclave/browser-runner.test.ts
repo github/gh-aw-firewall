@@ -110,6 +110,32 @@ function createMockPlaywrightSession(options: {
 }
 
 describe('containers/enclave/browser-runner/runner.js', () => {
+  it('copies every runner module into the browser image', () => {
+    const dir = path.resolve(__dirname, '../../containers/enclave/browser-runner');
+    const dockerfile = fs.readFileSync(path.join(dir, 'Dockerfile'), 'utf8');
+    const copied = dockerfile.split('\n').filter(line => line.startsWith('COPY ')).join(' ').split(/\s+/);
+    expect(copied).toEqual(expect.arrayContaining(fs.readdirSync(dir).filter(file => file.endsWith('.js'))));
+  });
+
+  it('accepts exactly 512 KiB and maps oversized and unsupported actions to HTTP errors', async () => {
+    const app = createBrowserRunnerApp();
+    const server = app.createHttpServer();
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}/action`;
+    const post = (body: string) => fetch(url, { method: 'POST', body });
+    try {
+      const body = '{"action":"close"}'.padEnd(512 * 1024);
+      expect((await post(body)).status).toBe(200);
+      const oversized = await post(body + ' ');
+      expect(oversized.status).toBe(413);
+      expect(await oversized.json()).toEqual({ status: 'error', error: 'Request payload too large' });
+      expect((await post('{}')).status).toBe(400);
+    } finally {
+      server.close();
+      await app.shutdown();
+    }
+  });
+
   it('constructs mandatory proxy and loopback-bypass-override Chromium launch flags', () => {
     const opts = buildChromiumLaunchOptions({
       proxyUrl: 'http://127.0.0.1:3128',
@@ -269,7 +295,14 @@ describe('containers/enclave/browser-runner/runner.js', () => {
       });
       await app.dispatchAction({ action: 'close', session_id: opened.session_id });
       expect(mock.isClosed()).toBe(true);
-      expect((await app.dispatchAction(request)).status).toBe('error');
+      expect(await app.dispatchAction(request)).toEqual({
+        status: 'error',
+        error: 'Unknown or closed browser session',
+        observation: {
+          path: '', title: '', dom_snapshot: '', dom_truncated: false,
+          dialogs: [], console_errors: [], page_errors: [], assertions: [], step_results: [],
+        },
+      });
     } finally {
       await app.shutdown();
     }
