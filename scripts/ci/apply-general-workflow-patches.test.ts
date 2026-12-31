@@ -567,6 +567,9 @@ describe('applyGeneralWorkflowPatches published AWF maintenance workflows', () =
     );
     if (workflow === 'weekly-proxy-typecheck') {
       expect(source).toContain('  pull-request: false');
+      expect(source).toContain("exactly one file listed in that candidate's `files` array");
+      expect(lock).toContain("core.setOutput('pr_digest', prs.openSnapshotDigest)");
+      expect(lock).toContain('prs.openSnapshotDigest !== process.env.EXPECTED_PR_DIGEST');
     }
     expect(jobs.scan_open_issues.needs).toBe('activation');
     expect(jobs.agent.needs).toContain('scan_open_issues');
@@ -588,15 +591,12 @@ describe('applyGeneralWorkflowPatches published AWF maintenance workflows', () =
     expect(jobs.verify_issue_snapshot.permissions).toEqual({
       contents: 'read',
       issues: 'read',
-      'pull-requests': 'read',
+      ...(workflow === 'weekly-proxy-typecheck' ? { 'pull-requests': 'read' } : {}),
     });
-    expect(lock).toContain("core.setOutput('pr_digest', prs.openSnapshotDigest)");
-    expect(lock).toContain('prs.openSnapshotDigest !== process.env.EXPECTED_PR_DIGEST');
     expect(jobs.agent.steps.find(step => step.name === 'Provide sanitized issue overlap results')?.run)
       .toContain('/tmp/gh-aw/agent/package-pr-overlap.json');
     expect(jobs.safe_outputs.needs).toContain('verify_issue_snapshot');
     expect(jobs.safe_outputs.needs).toContain('scan_open_issues');
-    expect(lock).toContain("exactly one file listed in that candidate's `files` array");
     const outputCheckout = jobs.safe_outputs.steps.find(step => step.uses?.startsWith('actions/checkout@'));
     expect(outputCheckout?.with?.ref).toBe('${{ needs.scan_open_issues.outputs.revision }}');
     expect(jobs.safe_outputs.if).toContain("!contains(needs.agent.outputs.output_types, 'create_pull_request') ||");
