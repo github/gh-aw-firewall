@@ -224,6 +224,7 @@ describe('getModelPolicyBlockState', () => {
     expect(check.eventName).toBe(eventName);
     expect(check.statusCode).toBe(statusCode);
     expect(check.buildError(check.block).error.type).toBe(eventName);
+    expect(check.canDeferForLocalFallback(check.block)).toBe(true);
     if (reason) expect(check.block.reason).toBe(reason);
   });
 
@@ -265,7 +266,27 @@ describe('getModelPolicyBlockState', () => {
     }, 'gpt-4o', 'copilot').find(entry => entry.isBlocked(entry.block));
     expect(check.eventName).toBe(eventName);
     expect(check.statusCode).toBe(statusCode);
+    expect(check.canDeferForLocalFallback(check.block)).toBe(true);
   });
+
+  it.each(['model_unverifiable', 'dynamic_model_unverifiable'])(
+    'never defers a %s block for local fallback', reason => {
+      const { buildCommonGuardChecks } = require('./common-guard-checks');
+      const checks = buildCommonGuardChecks({
+        getMaxRunsBlockState: () => ({ maxExceeded: true }),
+        getMaxCacheMissesBlockState: () => null,
+        getPermissionDeniedBlockState: () => null,
+        getAiCreditsBlockState: () => null,
+        getModelMultiplierCapBlockState: () => ({ reason }),
+        getRetiredModelBlockState: () => null,
+        getModelPolicyBlockState: () => ({ reason }),
+        checkModelPricing: () => ({ reason }),
+      }, 'auto', 'copilot');
+      for (const check of checks.filter(entry => entry.isBlocked(entry.block))) {
+        expect(check.canDeferForLocalFallback?.(check.block)).toBeFalsy();
+      }
+    },
+  );
 
   describe('no policy configured', () => {
     it('should return null for any model', () => {
