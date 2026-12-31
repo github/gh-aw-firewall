@@ -15,6 +15,31 @@ const handlerStep = lock.jobs.safe_outputs.steps.find(
 );
 const handler = JSON.parse(handlerStep.env.GH_AW_SAFE_OUTPUTS_HANDLER_CONFIG);
 
+describe('test quality improver duplicate checks', () => {
+  it('prepares bounded repository-scoped open PR and issue metadata before the agent runs', () => {
+    const name = 'Gather bounded test-quality context';
+    const context = frontmatter.steps.find((step: { name: string }) => step.name === name);
+    const steps = lock.jobs.agent.steps as { name?: string; run?: string }[];
+    const launch = steps.findIndex(step => step.run?.includes('copilot_harness'));
+    expect(launch).toBeGreaterThan(0);
+    const compiled = steps.slice(0, launch).find(step => step.name === name);
+    expect(compiled?.run?.trimEnd()).toBe(context.run.trimEnd());
+    for (const kind of ['pr', 'issue']) {
+      expect(context.run.replace(/\\\n\s+/g, '')).toContain(
+        `gh ${kind} list --repo "$REPO" --state open --limit 50 --json number,title,url` +
+        (kind === 'pr' ? ',headRefName' : '') +
+        ` > /tmp/gh-aw/agent/test-quality/open-${kind}s.json`,
+      );
+    }
+  });
+
+  it('checks candidates locally without requiring live GitHub searches', () => {
+    expect(source).toContain('search `open-prs.json` and `open-issues.json` locally');
+    expect(source).toContain('Do not run live GitHub searches');
+    expect(source).not.toContain('with bounded `gh` queries');
+  });
+});
+
 describe('test quality improver file protection', () => {
   it.each([
     ['source', frontmatter['safe-outputs']['create-pull-request']['allowed-files']],
