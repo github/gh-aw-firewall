@@ -92,8 +92,12 @@ No retries or background loops. On denial or filtering (even partial), stop PR-c
 immediately. Do not request `get_files`, `get_diff` or `get_commit`. Keep `gh`
 unauthenticated; use the gateway also for issues and deduplication.
 
-In that same call, create `/tmp/gh-aw/agent/run/` and save each entry, verdict
-and available response by PR in one run-local JSONL file there (`prs.jsonl`).
+In that same call, create `/tmp/gh-aw/agent/run/` and save one batch-metadata
+row, even for an empty batch, followed by each entry, verdict and available
+response by PR in one run-local JSONL file there (`prs.jsonl`). The metadata row
+must retain `snapshot`, `since`, `updatedSince`, `historyBefore`, `historyFloor`,
+`scanSince`, `pending`, `firstTime`, `deferred` and `humanReview`; reuse it for
+coverage and backlog reporting.
 Print only counts and per-PR verdicts, never full bodies or patches.
 Do not reopen the batch or re-fetch any PR. For later evidence checks, reuse
 `/tmp/gh-aw/agent/run/prs.jsonl` with at most one redacted match per PR
