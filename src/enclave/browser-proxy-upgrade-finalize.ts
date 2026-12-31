@@ -12,7 +12,8 @@ export function denyUpgrade(
   recordAudit({
     method: method ?? 'GET', decision: 'denied', denyReason: reason, status, requestBytes, responseBytes: 0,
   });
-  clientSocket.end(`HTTP/1.1 ${status} ${status === 429 ? 'Too Many Requests' : 'Forbidden'}\r\nConnection: close\r\n\r\n${message}\n`);
+  const statusText = status === 429 ? 'Too Many Requests' : status === 502 ? 'Bad Gateway' : 'Forbidden';
+  clientSocket.end(`HTTP/1.1 ${status} ${statusText}\r\nConnection: close\r\n\r\n${message}\n`);
   clientSocket.destroy();
 }
 

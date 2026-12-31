@@ -161,7 +161,19 @@ describe('BrowserControlBroker declarative /run and /session endpoints', () => {
   }
 
   beforeAll(async () => {
-    targetServer = http.createServer((_req, res) => {
+    targetServer = http.createServer((req, res) => {
+      if (req.url === '/disconnect') {
+        res.destroy();
+        return;
+      }
+      if (req.url === '/malformed') {
+        res.socket!.end('not an HTTP response\r\n\r\n');
+        return;
+      }
+      if (req.url === '/application-error') {
+        res.writeHead(502).end();
+        return;
+      }
       res.writeHead(200, { 'Content-Type': 'text/html' });
       res.end('<title>SPA</title><div>hello</div>');
     });
@@ -323,6 +335,25 @@ describe('BrowserControlBroker declarative /run and /session endpoints', () => {
     expect(res.json.browser_receipt.dialog_count).toBe(1);
     expect(res.json.browser_receipt.http_receipt_digests).toHaveLength(1);
     expect(verifySignedBrowserReceipt(res.json.browser_receipt, proxy.publicKeyPem!)).toBe(true);
+  });
+
+  it.each([
+    ['/malformed', 'http_response'],
+    ['/disconnect', 'transport'],
+  ])('distinguishes a proxy 502 for %s from a signed application 502 across successful actions', async (path, stage) => {
+    const navigate = (path: string) => unixPost(socketPath, '/run', { steps: [{ action: 'goto', path }] });
+    const failed = await navigate(path);
+    expect(failed.json.status).toBe('ok');
+    expect(failed.json.http_receipts).toEqual([]);
+    expect(failed.json.browser_receipt.http_receipt_digests).toEqual([]);
+    expect(failed.json.proxy_summary.firstActionError).toEqual({
+      status: 502, denyReason: 'upstream_failed', failureStage: stage,
+    });
+
+    const forwarded = await navigate('/application-error');
+    expect(forwarded.json.status).toBe('ok');
+    expect(forwarded.json.proxy_summary.firstActionError).toBeUndefined();
+    expect(forwarded.json.http_receipts).toMatchObject([{ status: 502 }]);
   });
 
   it('rejects a UTF-8 body one byte over 1 MiB before contacting the guest runner', async () => {

@@ -39,6 +39,8 @@ export type BrowserProxyDenyReason =
   | 'timeout'
   | 'upstream_failed';
 
+export type UpstreamFailureStage = 'connect' | 'transport' | 'http_response' | 'relay_settlement';
+
 export interface BrowserHttpAuditRecord {
   timestamp: string;
   runId: string;
@@ -48,6 +50,7 @@ export interface BrowserHttpAuditRecord {
   path?: string;
   decision: 'allowed' | 'denied' | 'error';
   denyReason?: BrowserProxyDenyReason;
+  failureStage?: UpstreamFailureStage;
   status: number;
   upstreamStatus?: number;
   requestBytes: number;
@@ -85,6 +88,7 @@ export interface BrowserProxySummary {
   allowedRequests: number;
   deniedRequests: number;
   receiptCount: number;
+  firstActionError?: Pick<BrowserHttpAuditRecord, 'status' | 'denyReason' | 'failureStage'>;
   publicKeyPem?: string;
   keyId?: string;
 }

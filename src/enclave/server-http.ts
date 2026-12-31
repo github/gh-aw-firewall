@@ -41,6 +41,8 @@ export class ServerHttpBrokerError extends Error {
   }
 }
 
+export class ServerHttpConnectError extends Error {}
+
 export interface ServerHttpConnectResult {
   stream: Duplex;
   settled: Promise<void>;

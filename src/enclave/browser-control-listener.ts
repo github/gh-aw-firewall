@@ -299,7 +299,7 @@ export class BrowserControlBroker {
       status: response.status,
       result: parsed,
       receipts: this.proxy.getReceipts(actionId),
-      proxySummary: this.proxy.getSummary(),
+      proxySummary: this.proxy.getSummary(actionId),
     };
   }
 

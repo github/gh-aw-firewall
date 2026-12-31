@@ -1,5 +1,12 @@
 import * as http from 'http';
-import { type BrowserProxyContext, MAX_HEADERS, MAX_HEADER_BYTES } from './browser-proxy-policy';
+import { type BrowserProxyContext, MAX_HEADERS, MAX_HEADER_BYTES, type UpstreamFailureStage } from './browser-proxy-policy';
+import { ServerHttpConnectError } from './server-http';
+
+export class UpstreamFailure extends Error {
+  constructor(readonly stage: UpstreamFailureStage) {
+    super('upstream_failed');
+  }
+}
 
 export interface UpstreamResponse {
   status: number;
@@ -80,7 +87,12 @@ export function forwardToServer(
       headers: reqHeaders,
       maxHeaderSize: MAX_HEADER_BYTES,
       createConnection: () => {
-        const connection = ctx.options.connect(timeoutMs);
+        let connection;
+        try {
+          connection = ctx.options.connect(timeoutMs);
+        } catch {
+          throw new UpstreamFailure('connect');
+        }
         ctx.trackSocket(connection.stream);
         relaySettlement = connection.settled.then(() => false, () => true);
         return connection.stream;
@@ -102,11 +114,16 @@ export function forwardToServer(
     const cancel = (): void => finish(new Error('cancelled'));
     signal.addEventListener('abort', cancel, { once: true });
     req.maxHeadersCount = MAX_HEADERS + 1;
-    req.on('error', () => { if (!responseComplete) finish(new Error('upstream_failed')); });
+    req.on('error', (error: NodeJS.ErrnoException) => {
+      if (responseComplete) return;
+      if (error instanceof UpstreamFailure) finish(error);
+      else if (error instanceof ServerHttpConnectError) finish(new UpstreamFailure('connect'));
+      else finish(new UpstreamFailure(error.code?.startsWith('HPE_') ? 'http_response' : 'transport'));
+    });
     req.on('response', (res) => {
-      res.on('error', () => { if (!responseComplete) finish(new Error('upstream_failed')); });
+      res.on('error', () => { if (!responseComplete) finish(new UpstreamFailure('http_response')); });
       if (res.rawHeaders.length > MAX_HEADERS * 2) {
-        finish(new Error('upstream_failed'));
+        finish(new UpstreamFailure('http_response'));
         return;
       }
       const chunks: Buffer[] = [];
@@ -129,7 +146,7 @@ export function forwardToServer(
         req.destroy();
         void relaySettlement.then(failed => {
           if (performance.now() >= deadline) finish(new Error('timeout'));
-          else if (failed) finish(new Error('upstream_failed'));
+          else if (failed) finish(new UpstreamFailure('relay_settlement'));
           else finish(undefined, result);
         });
       });
