@@ -9,7 +9,7 @@ import {
 } from './host-executor-journal-shared';
 import {
   trustedDirectory, assertIdentity, validateResourceRecord, storageAncestors,
-  allowedStorageMount, verifyStorageRecord, closeStorageRecord, type ResourceRecord,
+  allowedStorageMount, verifyStorageRecord, closeStorageRecord, storageAbsentAfterReboot, type ResourceRecord,
 } from './host-executor-storage-records';
 import {
   resolveCleanupDependencies,
@@ -287,11 +287,9 @@ export async function reapHostExecutorResources(
       for (const ancestor of record.ancestors) await assertIdentity(ancestor.path, ancestor.identity, dependencies);
       const mounts = await readMounts(dependencies.readFile);
       const current = mounts.find((mount) => mount.mountPoint === record.directory);
-      if (record.storage && record.bootId !== bootId && mounts.some((mount) =>
-        record.storage!.mounts.some((known) => mount.mountPoint === known.mountPoint))) {
-        throw new Error('Invocation storage mount belongs to a different boot');
-      }
-      if (record.storage) await verifyStorageRecord(record, dependencies, true);
+      const storageGone = record.storage && record.bootId !== bootId &&
+        await storageAbsentAfterReboot(record, dependencies, mounts);
+      if (record.storage && !storageGone) await verifyStorageRecord(record, dependencies, true);
       if (current) {
         if (!record.mount || !sameMountIdentity(current, record.mount)) {
           throw new Error('Invocation mount identity is uncommitted or changed');
@@ -307,7 +305,7 @@ export async function reapHostExecutorResources(
       }
       await removeExactDirectory(record.directory, record.directoryIdentity, dependencies, true);
       if (record.storage) {
-        await closeStorageRecord(record, dependencies, tools.umount);
+        if (!storageGone) await closeStorageRecord(record, dependencies, tools.umount);
         record.state = 'cleaned';
         persist(file, record);
         continue;
