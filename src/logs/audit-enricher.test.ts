@@ -1,8 +1,8 @@
 import { enrichWithPolicyRules, computeRuleStats, EnrichedLogEntry } from './audit-enricher';
-import { PolicyManifest, PolicyRule } from '../types';
+import { PolicyManifest, PolicyRule, SquidConfig } from '../types';
 import { makeEntry, makeManifest } from './audit-enricher.test-utils';
 import { aclRule, defaultDenyRule } from './log-fixtures.test-utils';
-import { generatePolicyManifest } from '../squid/policy-manifest';
+import { generatePolicyManifest, generateSquidConfig } from '../squid-config';
 import { parseLogLine } from './log-parser';
 
 function makeDefaultManifest(
@@ -17,15 +17,38 @@ function makeDefaultManifest(
 
 describe('enrichWithPolicyRules', () => {
   it('replays OTLP CONNECT admissions and block guards only on their configured ports', () => {
-    const manifest = generatePolicyManifest({
+    const config: SquidConfig = {
       port: 3128,
       domains: ['otel.example.com'],
       blockedDomains: ['blocked.example.com', '*.bad.example.com'],
+      enableDlp: true,
       otlpEndpoints: [
+        { hostname: 'http.example.com', port: 4317, protocol: 'http' },
         { hostname: 'otel.example.com', port: 4318, protocol: 'https' },
+        { hostname: 'otel.example.com', port: 443, protocol: 'https' },
         { hostname: 'otel.example.com', port: 4319, protocol: 'https' },
       ],
-    });
+    };
+    const squid = generateSquidConfig(config).split('\n');
+    const manifest = generatePolicyManifest(config);
+    expect(manifest.version).toBe(1);
+    const rules = manifest.rules.filter(rule => rule.id.includes('otlp'));
+    expect(rules.map(rule => rule.id)).toEqual([
+      'deny-otlp-connect-blocked-plain',
+      'deny-otlp-connect-blocked-regex',
+      'deny-otlp-connect-dlp',
+      'allow-otlp-https-connect-1',
+      'allow-otlp-https-connect-3',
+      'deny-unconfigured-otlp-connect-ports',
+    ]);
+    expect(squid).toContain('acl otlp_https_connect_ports port 4318 4319');
+    expect(squid).toContain('acl otlp_endpoint_1_host dstdomain otel.example.com');
+    expect(squid).toContain('acl otlp_endpoint_1_port port 4318');
+    expect(squid.filter(line => line.startsWith('http_access ') && line.includes('otlp_'))).toEqual([
+      ...rules.map(rule => `http_access ${rule.action} ${rule.aclName}`),
+      'http_access allow !CONNECT otlp_endpoint_0_host otlp_endpoint_0_port',
+      'http_access allow CONNECT otlp_endpoint_2_host otlp_endpoint_2_port',
+    ]);
     const entry = (host: string, port: number, allowed: boolean) => parseLogLine(
       `1761074374.646 172.30.0.20:39748 ${host}:${port} -:- 1.1 CONNECT ${allowed ? '200 TCP_TUNNEL:HIER_DIRECT' : '403 TCP_DENIED:HIER_NONE'} ${host}:${port} "-"`
     )!;
@@ -39,8 +62,8 @@ describe('enrichWithPolicyRules', () => {
       entry('x.bad.example.com', 443, false),
     ];
     expect(enrichWithPolicyRules(entries, manifest).map(result => result.matchedRuleId)).toEqual([
-      'allow-otlp-https-connect-0',
       'allow-otlp-https-connect-1',
+      'allow-otlp-https-connect-3',
       'allow-both-plain',
       'deny-otlp-connect-blocked-plain',
       'deny-blocked-plain',
@@ -48,7 +71,7 @@ describe('enrichWithPolicyRules', () => {
       'deny-blocked-regex',
     ]);
     expect(manifest.rules.find(rule => rule.id === 'deny-otlp-connect-blocked-plain')?.ports).toEqual([4318, 4319]);
-    expect(manifest.rules.find(rule => rule.id === 'allow-otlp-https-connect-1')?.ports).toEqual([4319]);
+    expect(manifest.rules.find(rule => rule.id === 'allow-otlp-https-connect-3')?.ports).toEqual([4319]);
   });
 
   it('matches OTLP hosts literally and ignores redacted or portless rules', () => {
