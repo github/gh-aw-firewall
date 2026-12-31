@@ -145,12 +145,14 @@ describe('durable host executor journal', () => {
   async function aggregateStorageJournal(captureSnapshotMount = true, isolatedHostStorage = false) {
     const storageRoot = hostExecutorStorageDirectory(vmRunId());
     let storageExists = true;
+    let parentInode: number | undefined = 600;
     const originalLstat = fs.promises.lstat;
     dependencies = { ...dependencies, lstat: (async (file: fs.PathLike) => {
       const directory = String(file);
       if (['/', '/run', path.dirname(HOST_EXECUTOR_STORAGE_ROOT), HOST_EXECUTOR_STORAGE_ROOT].includes(directory) || directory === storageRoot ||
         directory.startsWith(`${storageRoot}/`)) {
-        if (!storageExists && (directory === storageRoot || directory.startsWith(`${storageRoot}/`))) {
+        if ((!parentInode && directory === HOST_EXECUTOR_STORAGE_ROOT) ||
+          (!storageExists && (directory === storageRoot || directory.startsWith(`${storageRoot}/`)))) {
           throw Object.assign(new Error('missing'), { code: 'ENOENT' });
         }
         return {
@@ -158,7 +160,7 @@ describe('durable host executor journal', () => {
           dev: isolatedHostStorage && directory.startsWith(`${storageRoot}/artifacts`) ? 51 :
             isolatedHostStorage && directory.startsWith(`${storageRoot}/runs`) ? 52 :
               isolatedHostStorage && directory.startsWith(`${storageRoot}/cloud-hypervisor-rootfs`) ? 53 : 50,
-          ino: directory === HOST_EXECUTOR_STORAGE_ROOT ? 600 : 700,
+          ino: directory === HOST_EXECUTOR_STORAGE_ROOT ? parentInode : 700,
           isDirectory: () => true, isSymbolicLink: () => false,
         };
       }
@@ -200,7 +202,12 @@ describe('durable host executor journal', () => {
     await journal.prepareStorageMount(snapshot);
     mountInfo += `1002 1 0:${isolatedHostStorage ? 51 : 50} ${isolatedHostStorage ? '/run-fixture' : '/artifacts/run-fixture'} ${snapshot} ro,nosuid,nodev - tmpfs awf-enclave-invocation rw\n`;
     if (captureSnapshotMount) await journal.captureStorageMount();
-    return { journal, storageRoot, snapshot };
+    function resetStorage(inode?: number, allocationExists = false) {
+      mountInfo = '';
+      parentInode = inode;
+      storageExists = allocationExists;
+    }
+    return { journal, storageRoot, snapshot, resetStorage };
   }
 
   it.each([16, 24, 32, 64])('discovers a real published resource journal with a %s-character invocation ID', async length => {
@@ -542,6 +549,36 @@ describe('durable host executor journal', () => {
     expect(dependencies.rm).not.toHaveBeenCalled();
     expect(readRecord().state).toBe('pending');
   });
+
+  it.each([undefined, 601])('recovers absent storage after reboot with parent inode %s', async (inode) => {
+    const { resetStorage } = await aggregateStorageJournal();
+    bootId = 'different-kernel-boot';
+    resetStorage(inode);
+    await reap();
+    expect(dependencies.run).not.toHaveBeenCalled();
+    expect(dependencies.rm).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(plan.invocationHostDir)).toBe(false);
+    expect(readRecord().state).toBe('cleaned');
+  });
+
+  it.each(['same boot', 'replacement allocation', 'pending mount', 'nested mount'])(
+    'retains uncertain storage with a recreated parent: %s', async (scenario) => {
+      const { resetStorage, storageRoot } = await aggregateStorageJournal(scenario !== 'pending mount');
+      resetStorage(601, scenario === 'replacement allocation');
+      if (scenario === 'same boot') {
+        const stale = readRecord();
+        stale.owner.startTime = '999';
+        fs.writeFileSync(recordFile(), JSON.stringify(stale));
+      } else bootId = 'different-kernel-boot';
+      if (scenario === 'nested mount') {
+        mountInfo = `2000 1 0:60 / ${storageRoot}/other rw - tmpfs other rw\n`;
+      }
+      await expect(reap()).rejects.toThrow(/changed|uncommitted|Unrecorded/);
+      expect(dependencies.run).not.toHaveBeenCalled();
+      expect(dependencies.rm).not.toHaveBeenCalled();
+      expect(readRecord().state).toBe('pending');
+    },
+  );
 
   it('rejects a remounted identity after a kernel reboot instead of guessing from reused IDs', async () => {
     await aggregateStorageJournal();
