@@ -105,8 +105,6 @@ function generateConfigSections(options: {
   dnsServers?: string[];
   topologyPeers?: string[];
   otlpEndpoints?: SquidConfig['otlpEndpoints'];
-  otlpConnectAccessRules?: string;
-  otlpConnectPolicyGuards?: string;
   cliProxyIp?: string;
   brokerTlsSection?: string;
 }): {
@@ -124,28 +122,14 @@ function generateConfigSections(options: {
 } {
   const {
     enableDlp,
-    enableHostAccess,
-    allowHostPorts,
-    apiProxyPorts,
     apiProxyIp,
     dnsServers,
     topologyPeers,
-    otlpEndpoints,
-    otlpConnectAccessRules,
-    otlpConnectPolicyGuards,
   } = options;
 
   const { aclSection: dlpAclSection, accessSection: dlpAccessSection } = generateDlpSections(enableDlp);
   const { portConfig, sslBumpSection, sslBumpUrlAccessSection, bumpedHttpsAccessSection } = generateSslSections(options);
-  const portAclsAndRules = generatePortAclsAndRules(
-    enableHostAccess,
-    allowHostPorts,
-    apiProxyPorts,
-    otlpEndpoints,
-    apiProxyIp,
-    otlpConnectAccessRules,
-    otlpConnectAccessRules ? otlpConnectPolicyGuards : '',
-  );
+  const portAclsAndRules = generatePortAclsAndRules(options);
   const apiProxySection = generateApiProxySection(apiProxyIp);
   const allowedIpSection = generateAllowedIpSection(options.domainsByProto, [
     ...(options.blockedAccessRules ?? []),

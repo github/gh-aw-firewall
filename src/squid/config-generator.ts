@@ -56,7 +56,6 @@ export function generateSquidConfig(config: SquidConfig): string {
   const {
     aclLines: otlpAclLines,
     accessRules: otlpAccessRules,
-    connectAccessRules: otlpConnectAccessRules,
   } = buildOtlpAclSections(otlpEndpoints);
   allAclLines.push(...otlpAclLines);
 
@@ -89,15 +88,6 @@ export function generateSquidConfig(config: SquidConfig): string {
     dnsServers: config.dnsServers,
     topologyPeers: config.topologyPeers,
     otlpEndpoints,
-    otlpConnectAccessRules,
-    otlpConnectPolicyGuards: [
-      ...blockedDomainConfig.accessRules.map(rule =>
-        rule.replace(/^http_access deny /, 'http_access deny CONNECT otlp_https_connect_ports ')
-      ),
-      ...(config.enableDlp
-        ? ['http_access deny CONNECT otlp_https_connect_ports dlp_blocked']
-        : []),
-    ].join('\n'),
     cliProxyIp,
     domainsByProto,
     patternsByProto,

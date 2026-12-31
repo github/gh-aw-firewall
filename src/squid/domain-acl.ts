@@ -4,6 +4,10 @@ import { SQUID_DANGEROUS_CHARS } from '../domain-validation';
 
 export const IPV4_REGEX = /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/;
 
+export function parseBlockedDomains(domains: string[]) {
+  return parseDomainList(domains.map(domain => domain.replace(/^https?:\/\//, '').replace(/\/$/, '')));
+}
+
 /**
  * Groups domains by their protocol restriction
  */

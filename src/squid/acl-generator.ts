@@ -1,5 +1,4 @@
-import { parseDomainList } from '../domain-matchers';
-import { formatDomainForSquid, parseDomainConfig } from './domain-acl';
+import { formatDomainForSquid, parseBlockedDomains, parseDomainConfig } from './domain-acl';
 
 type DomainsByProto = ReturnType<typeof parseDomainConfig>['domainsByProto'];
 type PatternsByProto = ReturnType<typeof parseDomainConfig>['patternsByProto'];
@@ -65,11 +64,7 @@ function generateBlockedDomainAcls(blockedDomains?: string[]): {
   const blockedAccessRules: string[] = [];
 
   if (blockedDomains && blockedDomains.length > 0) {
-    const normalizedBlockedDomains = blockedDomains.map(domain => {
-      return domain.replace(/^https?:\/\//, '').replace(/\/$/, '');
-    });
-
-    const { plainDomains: blockedPlainDomains, patterns: blockedPatterns } = parseDomainList(normalizedBlockedDomains);
+    const { plainDomains: blockedPlainDomains, patterns: blockedPatterns } = parseBlockedDomains(blockedDomains);
 
     if (blockedPlainDomains.length > 0) {
       blockedAclLines.push('# ACL definitions for blocked domains');

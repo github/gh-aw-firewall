@@ -1,4 +1,5 @@
 import { assertSafeForSquidConfig } from './domain-acl';
+import { usesCustomConnect } from './connect-policy';
 import type { SquidConfig } from '../types';
 
 export const SNI_GUARD_CERT_PATH = '/var/run/squid/awf-sni-guard-cert.pem';
@@ -86,7 +87,7 @@ export function generateTlsSniGuardSection(options: TlsSniGuardOptions): string 
     ...(cliProxyIp ? ['ssl_bump splice tls_sni_guard_cli_proxy'] : []),
   ];
   const otlpTlsPorts = [...new Set(otlpEndpoints
-    .filter(endpoint => endpoint.protocol === 'https' && endpoint.port !== 443)
+    .filter(usesCustomConnect)
     .map(endpoint => endpoint.port))];
   const otlpSniRules = otlpEndpoints.flatMap((endpoint, index) =>
     endpoint.protocol === 'https'

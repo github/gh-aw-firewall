@@ -1,16 +1,12 @@
 import type { SquidConfig } from '../types';
+import { buildConnectPolicy, type ConnectOptions } from './connect-policy';
 import { allowedIpEntries, type DomainsByProtocol } from './domain-acl';
 import { validateAndSanitizeHostAccessPort, validateApiProxyPort } from './validation';
 
 export function generatePortAclsAndRules(
-  enableHostAccess?: boolean,
-  allowHostPorts?: string,
-  apiProxyPorts?: number[],
-  otlpEndpoints?: SquidConfig['otlpEndpoints'],
-  apiProxyIp?: string,
-  otlpConnectAccessRules?: string,
-  otlpConnectPolicyGuards?: string,
+  options: ConnectOptions & Pick<SquidConfig, 'enableHostAccess' | 'allowHostPorts'>,
 ): string {
+  const { enableHostAccess, allowHostPorts, apiProxyPorts, otlpEndpoints, apiProxyIp } = options;
   let portAclsSection = `# Port ACLs
 acl SSL_ports port 443
 acl Safe_ports port 80          # HTTP
@@ -48,25 +44,28 @@ acl Safe_ports port 443         # HTTPS`;
     }
   }
 
-  for (const port of [...new Set((otlpEndpoints ?? [])
-    .filter(endpoint => endpoint.protocol === 'https' && endpoint.port !== 443)
-    .map(endpoint => endpoint.port))]) {
+  const { ports, rules } = buildConnectPolicy(options);
+  for (const port of ports) {
     const sanitizedPort = validateAndSanitizeHostAccessPort(String(port));
     portAclsSection += `\nacl SSL_ports port ${sanitizedPort}     # HTTPS OTLP collector endpoint`;
   }
-  const otlpHttpsPorts = [...new Set((otlpEndpoints ?? [])
-    .filter(endpoint => endpoint.protocol === 'https' && endpoint.port !== 443)
-    .map(endpoint => endpoint.port))];
-  if (otlpHttpsPorts.length > 0) {
-    portAclsSection += `\nacl otlp_https_connect_ports port ${otlpHttpsPorts.join(' ')}`;
+  if (ports.length > 0) {
+    portAclsSection += `\nacl otlp_https_connect_ports port ${ports.join(' ')}`;
   }
+
+  const connectRules = rules.map(rule => {
+    const comment = rule.id === 'allow-api-proxy-connect'
+      ? '# Preserve non-TLS CONNECT to the AWF API sidecar only on its configured ports.\n'
+      : '';
+    return `${comment}http_access ${rule.action} ${rule.aclName}\n`;
+  }).join('');
 
   return `${portAclsSection}
 
 # Access rules
 # Deny unsafe ports (only allow Safe_ports defined above)
 http_access deny !Safe_ports
-${apiProxyIp ? 'http_access allow from_api_proxy CONNECT\n' : ''}${otlpConnectPolicyGuards ? `${otlpConnectPolicyGuards}\n` : ''}${otlpConnectAccessRules ? `${otlpConnectAccessRules}\n` : ''}${apiProxyIp && apiProxyPorts?.length ? '# Preserve non-TLS CONNECT to the AWF API sidecar only on its configured ports.\nhttp_access allow CONNECT allow_api_proxy_ip api_proxy_connect_ports\n' : ''}${otlpHttpsPorts.length > 0 ? 'http_access deny CONNECT otlp_https_connect_ports\n' : ''}# Reject non-TLS tunnels: their HTTP Host header is invisible to domain ACLs.
+${apiProxyIp ? 'http_access allow from_api_proxy CONNECT\n' : ''}${connectRules}# Reject non-TLS tunnels: their HTTP Host header is invisible to domain ACLs.
 http_access deny CONNECT !SSL_ports`;
 }
 
