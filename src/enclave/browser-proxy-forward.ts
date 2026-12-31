@@ -1,5 +1,5 @@
 import * as http from 'http';
-import { type BrowserProxyContext, MAX_HEADERS, MAX_HEADER_BYTES, type UpstreamFailureStage } from './browser-proxy-policy';
+import { type BrowserProxyContext, type ExchangeProgress, MAX_HEADERS, MAX_HEADER_BYTES, type UpstreamFailureStage } from './browser-proxy-policy';
 import { ServerHttpConnectError } from './server-http';
 
 export class UpstreamFailure extends Error {
@@ -66,6 +66,7 @@ export function forwardToServer(
   body: Buffer,
   timeoutMs: number,
   signal: AbortSignal,
+  progress: ExchangeProgress,
 ): Promise<UpstreamResponse> {
   const maxResponseBytes = ctx.options.browser.maxResponseBytes;
   const deadline = performance.now() + timeoutMs;
@@ -79,6 +80,7 @@ export function forwardToServer(
         : {}),
     };
     let relaySettlement: Promise<boolean> = Promise.resolve(false);
+    progress.stage = 'connect';
     const req = http.request({
       hostname: '127.0.0.1',
       port: ctx.options.server.port,
@@ -94,6 +96,7 @@ export function forwardToServer(
           throw new UpstreamFailure('connect');
         }
         ctx.trackSocket(connection.stream);
+        progress.stage = 'transport';
         relaySettlement = connection.settled.then(() => false, () => true);
         return connection.stream;
       },
@@ -121,6 +124,7 @@ export function forwardToServer(
       else finish(new UpstreamFailure(error.code?.startsWith('HPE_') ? 'http_response' : 'transport'));
     });
     req.on('response', (res) => {
+      progress.stage = 'http_response';
       res.on('error', () => { if (!responseComplete) finish(new UpstreamFailure('http_response')); });
       if (res.rawHeaders.length > MAX_HEADERS * 2) {
         finish(new UpstreamFailure('http_response'));
@@ -138,6 +142,7 @@ export function forwardToServer(
       });
       res.on('end', () => {
         responseComplete = true;
+        progress.stage = 'relay_settlement';
         const result = {
           status: res.statusCode ?? 502,
           headers: res.headers,

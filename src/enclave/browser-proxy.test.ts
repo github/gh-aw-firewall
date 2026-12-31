@@ -711,8 +711,14 @@ describe('BrowserForwardProxy', () => {
       }).catch(() => undefined);
       await started;
       await expect(proxy.settleAction('cancelled', 30)).rejects.toThrow('settlement timed out');
+      expect(proxy.getActionDiagnostics()).toMatchObject({
+        proxyReached: true, httpAuditRecords: 0,
+        settlementFailure: { stage: 'action_settlement', pending: 1,
+          pendingStage: phase === 'forwarding' ? 'transport' : 'relay_settlement' },
+      });
       expect(upstream.destroyed).toBe(true);
       proxy.setActiveActionId('next');
+      expect(proxy.getActionDiagnostics()).toMatchObject({ proxyReached: false, settlementFailure: undefined });
       releaseSettlement();
       await pending;
       const next = await sendProxyRequest(port, { path: '/hello', headers: { Host: `127.0.0.1:${targetPort}` } });
@@ -747,6 +753,7 @@ describe('BrowserForwardProxy', () => {
       socket.write(`GET /cap-request HTTP/1.1\r\nHost: 127.0.0.1:${targetPort}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`);
       await handshake;
       await expect(proxy.settleAction('cancelled', 30)).rejects.toThrow('settlement timed out');
+      expect(proxy.getActionDiagnostics().settlementFailure?.pendingStage).toBe('websocket');
       expect(upstream.destroyed).toBe(true);
       if (!upstream.closed) await new Promise<void>(resolve => upstream.once('close', () => resolve()));
       expect(proxy.getReceipts('cancelled')).toEqual([]);
@@ -785,6 +792,7 @@ describe('BrowserForwardProxy', () => {
       socket.write(`POST /echo HTTP/1.1\r\nHost: 127.0.0.1:${targetPort}\r\nContent-Length: 10\r\n\r\nx`);
       await new Promise(resolve => setTimeout(resolve, 30));
       await expect(proxy.settleAction('stalled', 30)).rejects.toThrow('settlement timed out');
+      expect(proxy.getActionDiagnostics().settlementFailure?.pendingStage).toBe('request_upload');
       socket.destroy();
     } finally { await proxy.close(); }
   });

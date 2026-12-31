@@ -2,7 +2,7 @@ import type * as http from 'http';
 import { normalizeHeaderEntries, redactHeaders, sha256Hex } from './browser-proxy-audit';
 import { forwardToServer, readRequestBody, UpstreamFailure, type UpstreamResponse } from './browser-proxy-forward';
 import {
-  ALLOWED_METHODS, REDIRECT_STATUSES, type BrowserProxyContext, type BrowserProxyDenyReason, type UpstreamFailureStage,
+  ALLOWED_METHODS, REDIRECT_STATUSES, type BrowserProxyContext, type BrowserProxyDenyReason, type ExchangeProgress, type UpstreamFailureStage,
   filterClientResponseHeaders, filterUpstreamRequestHeaders, isPinnedLocation, validatePinnedProxyTarget,
 } from './browser-proxy-policy';
 
@@ -11,9 +11,10 @@ export async function handleHttpRequest(
 ): Promise<void> {
   const actionId = ctx.getActionId();
   const cancellation = new AbortController();
-  const done = ctx.beginExchange(actionId, () => { cancellation.abort(); req.destroy(); res.destroy(); });
+  const progress: ExchangeProgress = { stage: 'request_upload' };
+  const done = ctx.beginExchange(actionId, () => { cancellation.abort(); req.destroy(); res.destroy(); }, progress);
   try {
-    await processHttpRequest(createExchange(req, res, ctx, cancellation.signal, actionId));
+    await processHttpRequest(createExchange(req, res, ctx, cancellation.signal, actionId), progress);
   } finally {
     done();
   }
@@ -98,7 +99,7 @@ function admitRequest(exchange: Exchange): AdmittedRequest | undefined {
   }
 }
 
-async function processHttpRequest(exchange: Exchange): Promise<void> {
+async function processHttpRequest(exchange: Exchange, progress: ExchangeProgress): Promise<void> {
   const admitted = admitRequest(exchange);
   if (!admitted) return;
   const { path, upstreamHeaders } = admitted;
@@ -112,7 +113,7 @@ async function processHttpRequest(exchange: Exchange): Promise<void> {
     if (error instanceof Error && error.message === 'request_too_large') {
       finishDenied(413, 'request_too_large', 'Request body exceeds browser enclave max_request_bytes', path);
     } else if (error instanceof Error && error.message === 'timeout') {
-      finishDenied(504, 'timeout', 'Request upload timed out', path);
+      finishDenied(504, 'timeout', 'Request upload timed out', path, 0, 'request_upload');
     } else {
       finishDenied(400, 'origin_denied', 'Failed to read request body', path);
     }
@@ -124,7 +125,7 @@ async function processHttpRequest(exchange: Exchange): Promise<void> {
     // The guest parses the AWF/1 deadline as integer milliseconds. Never extend the budget.
     const remaining = Math.floor(requestTimeoutMs - (performance.now() - started));
     if (remaining <= 0) throw new Error('timeout');
-    const upstreamResponse = await forwardToServer(ctx, method, path, upstreamHeaders, requestBody, remaining, signal);
+    const upstreamResponse = await forwardToServer(ctx, method, path, upstreamHeaders, requestBody, remaining, signal, progress);
     if (signal.aborted) return;
     const location = upstreamResponse.headers.location;
     const redirectDenied = (
@@ -138,7 +139,7 @@ async function processHttpRequest(exchange: Exchange): Promise<void> {
     if (signal.aborted) return;
     const code = error instanceof Error ? error.message : 'upstream_failed';
     if (code === 'timeout') {
-      finishDenied(504, 'timeout', 'Target server request timed out', path, requestBody.length);
+      finishDenied(504, 'timeout', 'Target server request timed out', path, requestBody.length, progress.stage);
     } else if (code === 'response_too_large') {
       finishDenied(502, 'response_too_large', 'Target server response exceeded max_response_bytes', path, requestBody.length);
     } else {

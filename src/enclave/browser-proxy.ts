@@ -5,7 +5,7 @@ import type { Duplex } from 'stream';
 import { BrowserProxyAudit } from './browser-proxy-audit';
 import { handleHttpRequest } from './browser-proxy-pipeline';
 import {
-  MAX_HEADER_BYTES, type BrowserProxyContext,
+  MAX_HEADER_BYTES, type BrowserProxyContext, type ExchangeProgress,
   type BrowserForwardProxyOptions, type BrowserProxyDenyReason, type BrowserProxySummary,
   isStaticAssetRequest, validatePinnedProxyTarget,
 } from './browser-proxy-policy';
@@ -37,7 +37,10 @@ export class BrowserForwardProxy {
   private readonly signer?: HttpReceiptSigner;
   private readonly audit: BrowserProxyAudit;
   private readonly activeSockets = new Set<Duplex>();
-  private readonly exchanges = new Map<string, Set<() => void>>();
+  private readonly exchanges = new Map<string, Map<() => void, ExchangeProgress | undefined>>();
+  private actionRecords = 0;
+  private actionResponses = 0;
+  private settlementFailure?: { stage: 'audit_flush' | 'action_settlement'; pending: number; pendingStage?: string };
   private socketPath?: string;
   private activeActionId?: string;
   private firstActionError?: { actionId: string; error: BrowserProxySummary['firstActionError'] };
@@ -62,6 +65,10 @@ export class BrowserForwardProxy {
       trackSocket: socket => this.trackSocket(socket),
       recordAudit: entry => {
         this.audit.recordAudit(entry);
+        if (entry.actionId && entry.actionId === this.activeActionId) {
+          this.actionRecords++;
+          if (entry.decision === 'allowed' || entry.upstreamStatus !== undefined) this.actionResponses++;
+        }
         if (entry.actionId && entry.actionId === this.activeActionId
           && (entry.decision === 'error' || (entry.decision === 'denied' && entry.status >= 500))) {
           const { status, denyReason, failureStage } = entry;
@@ -69,7 +76,7 @@ export class BrowserForwardProxy {
         }
       },
       checkQuotaAndRate: (method, pathname) => this.checkQuotaAndRate(method, pathname),
-      beginExchange: (actionId, cancel) => this.beginExchange(actionId, cancel),
+      beginExchange: (actionId, cancel, progress) => this.beginExchange(actionId, cancel, progress),
     };
     this.server = http.createServer({ maxHeaderSize: MAX_HEADER_BYTES }, (req, res) => {
       void handleHttpRequest(req, res, ctx);
@@ -103,10 +110,23 @@ export class BrowserForwardProxy {
   setActiveActionId(actionId: string | undefined): void {
     this.activeActionId = actionId;
     this.firstActionError = undefined;
+    this.actionRecords = this.actionResponses = 0;
+    this.settlementFailure = undefined;
+  }
+
+  getActionDiagnostics() {
+    return {
+      httpAuditRecords: this.actionRecords,
+      serverResponses: this.actionResponses,
+      proxyReached: this.actionRecords > 0 || !!this.settlementFailure?.pending,
+      firstActionError: this.firstActionError?.error,
+      settlementFailure: this.settlementFailure,
+    };
   }
 
   async settleAction(actionId: string, timeoutMs: number): Promise<void> {
     const deadline = performance.now() + timeoutMs;
+    let flushing = false;
     try {
       for (;;) {
         const remaining = deadline - performance.now();
@@ -116,24 +136,32 @@ export class BrowserForwardProxy {
           continue;
         }
         const auditSequence = this.audit.sequence;
+        flushing = true;
         const flush = this.audit.flush(remaining);
         if (flush) await flush;
         if (performance.now() >= deadline) throw new Error('Browser proxy action settlement timed out');
         if (!this.exchanges.get(actionId)?.size && auditSequence === this.audit.sequence) return;
+        flushing = false;
       }
     } catch (error) {
-      for (const cancel of this.exchanges.get(actionId) ?? []) cancel();
+      const active = this.exchanges.get(actionId);
+      this.settlementFailure = {
+        stage: flushing ? 'audit_flush' : 'action_settlement',
+        pending: active?.size ?? 0,
+        ...(active?.size && { pendingStage: active.values().next().value?.stage ?? 'websocket' }),
+      };
+      for (const cancel of active?.keys() ?? []) cancel();
       throw error;
     } finally {
       if (this.activeActionId === actionId) this.activeActionId = undefined;
     }
   }
 
-  private beginExchange(actionId: string | undefined, cancel: () => void): () => void {
+  private beginExchange(actionId: string | undefined, cancel: () => void, progress?: ExchangeProgress): () => void {
     if (!actionId) return () => undefined;
     let active = this.exchanges.get(actionId);
-    if (!active) this.exchanges.set(actionId, active = new Set());
-    active.add(cancel);
+    if (!active) this.exchanges.set(actionId, active = new Map());
+    active.set(cancel, progress);
     return () => {
       active!.delete(cancel);
       if (!active!.size) this.exchanges.delete(actionId);

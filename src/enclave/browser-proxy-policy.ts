@@ -39,7 +39,10 @@ export type BrowserProxyDenyReason =
   | 'timeout'
   | 'upstream_failed';
 
-export type UpstreamFailureStage = 'connect' | 'transport' | 'http_response' | 'relay_settlement';
+export type UpstreamFailureStage = 'request_upload' | 'connect' | 'transport' | 'http_response' | 'relay_settlement';
+export interface ExchangeProgress {
+  stage: UpstreamFailureStage;
+}
 
 export interface BrowserHttpAuditRecord {
   timestamp: string;
@@ -79,7 +82,7 @@ export interface BrowserProxyContext {
   trackSocket(socket: Duplex): void;
   recordAudit(entry: BrowserHttpAuditRecord): void;
   checkQuotaAndRate(method: string, pathname: string): BrowserProxyDenyReason | undefined;
-  beginExchange(actionId: string | undefined, cancel: () => void): () => void;
+  beginExchange(actionId: string | undefined, cancel: () => void, progress?: ExchangeProgress): () => void;
 }
 
 export interface BrowserProxySummary {
