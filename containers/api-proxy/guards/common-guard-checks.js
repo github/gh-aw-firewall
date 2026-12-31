@@ -1,5 +1,9 @@
 'use strict';
 
+function canDeferForLocalFallback(block) {
+  return block.reason !== 'model_unverifiable' && block.reason !== 'dynamic_model_unverifiable';
+}
+
 /**
  * Builds the array of guard descriptors shared by the HTTP and WebSocket proxy
  * paths.  Centralising the list here ensures that every guard added to the HTTP
@@ -8,6 +12,8 @@
  * Each descriptor has:
  *   - block          — current block-state returned by the guard's getter
  *   - isBlocked      — predicate: returns true when the request should be halted
+ *   - canDeferForLocalFallback — optional predicate for a blocked primary with
+ *     a matching fallback handoff; omitted guards always block
  *   - statusCode     — HTTP status code to send when blocked
  *   - eventName      — event name used for log / telemetry
  *   - buildError     — function(block) → error body object (JSON-serialisable)
@@ -117,6 +123,7 @@ function buildCommonGuardChecks(deps, model, provider = null) {
       {
         block: getModelMultiplierCapBlockState(model, provider),
         isBlocked: block => !!block,
+        canDeferForLocalFallback,
         statusCode: 400,
         eventName: 'model_multiplier_cap_exceeded',
         buildError: buildModelMultiplierCapError,
@@ -129,6 +136,7 @@ function buildCommonGuardChecks(deps, model, provider = null) {
       {
         block: getRetiredModelBlockState(model, provider),
         isBlocked: block => !!block,
+        canDeferForLocalFallback,
         statusCode: 400,
         eventName: 'retired_model',
         buildError: buildRetiredModelError,
@@ -140,6 +148,7 @@ function buildCommonGuardChecks(deps, model, provider = null) {
       {
         block: getModelPolicyBlockState(model, provider),
         isBlocked: block => !!block,
+        canDeferForLocalFallback,
         statusCode: 403,
         eventName: 'model_policy_violation',
         buildError: buildModelPolicyError,
@@ -152,6 +161,7 @@ function buildCommonGuardChecks(deps, model, provider = null) {
     {
       block: pricingError,
       isBlocked: block => !!block,
+      canDeferForLocalFallback,
       statusCode: 500,
       eventName: 'pricing_resolution_error',
       buildError: block => block,
