@@ -63,12 +63,12 @@ steps:
       set -euo pipefail
       mkdir -p /tmp/gh-aw/agent/test-quality
       if ! gh pr list --repo "$REPO" --state open --limit 50 \
-        --json number,title,url,headRefName,body,changedFiles,files \
+        --json number,title,url,headRefName,changedFiles,files \
         > /tmp/gh-aw/agent/test-quality/open-prs.json ||
         ! jq -e 'type == "array" and length <= 50 and all(.[];
           (.number | type == "number") and (.title | type == "string") and
           (.url | type == "string") and (.headRefName | type == "string") and
-          (.body | type == "string") and (.files | type == "array") and
+          (.files | type == "array") and
           (.changedFiles == (.files | length)) and
           all(.files[]; (.path | type == "string")))' \
           /tmp/gh-aw/agent/test-quality/open-prs.json > /dev/null; then
@@ -76,11 +76,11 @@ steps:
         echo "Open PR snapshot unavailable or incomplete" >&2
       fi
       if ! gh issue list --repo "$REPO" --state open --limit 50 \
-        --json number,title,url,body \
+        --json number,title,url \
         > /tmp/gh-aw/agent/test-quality/open-issues.json ||
         ! jq -e 'type == "array" and length <= 50 and all(.[];
           (.number | type == "number") and (.title | type == "string") and
-          (.url | type == "string") and (.body | type == "string"))' \
+          (.url | type == "string"))' \
           /tmp/gh-aw/agent/test-quality/open-issues.json > /dev/null; then
         rm -f /tmp/gh-aw/agent/test-quality/open-issues.json
         echo "Open issue snapshot unavailable or incomplete" >&2
