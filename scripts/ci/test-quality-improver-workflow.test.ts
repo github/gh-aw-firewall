@@ -24,19 +24,88 @@ describe('test quality improver duplicate checks', () => {
     expect(launch).toBeGreaterThan(0);
     const compiled = steps.slice(0, launch).find(step => step.name === name);
     expect(compiled?.run?.trimEnd()).toBe(context.run.trimEnd());
-    for (const kind of ['pr', 'issue']) {
-      expect(context.run.replace(/\\\n\s+/g, '')).toContain(
-        `gh ${kind} list --repo "$REPO" --state open --limit 50 --json number,title,url` +
-        (kind === 'pr' ? ',headRefName' : '') +
-        ` > /tmp/gh-aw/agent/test-quality/open-${kind}s.json`,
-      );
-    }
+    const command = context.run.replace(/\\\n\s+/g, '');
+    expect(command).toContain(
+      'gh pr list --repo "$REPO" --state open --limit 50 --json number,title,url,headRefName,body,changedFiles,files',
+    );
+    expect(command).toContain(
+      'gh issue list --repo "$REPO" --state open --limit 50 --json number,title,url,body',
+    );
   });
 
   it('checks candidates locally without requiring live GitHub searches', () => {
     expect(source).toContain('search `open-prs.json` and `open-issues.json` locally');
+    expect(source).toContain('Search titles and bodies in both snapshots and changed-file paths');
+    expect(source).toContain('use `report_incomplete` rather than assuming there are no matches');
     expect(source).toContain('Do not run live GitHub searches');
     expect(source).not.toContain('with bounded `gh` queries');
+  });
+
+  it.each([
+    ['success', []],
+    ['pr-failure', ['prs']],
+    ['issue-failure', ['issues']],
+    ['pr-invalid', ['prs']],
+    ['issue-invalid', ['issues']],
+    ['pr-truncated-files', ['prs']],
+    ['closed-failure', ['previous-prs']],
+    ['all-failure', ['prs', 'issues', 'previous-prs']],
+  ])('handles snapshot collection: %s', (scenario, missing) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-quality-context-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'gh'), `#!/usr/bin/env node
+const [kind, , ...args] = process.argv.slice(2);
+const scenario = process.env.SCENARIO;
+if (args.includes('closed')) {
+  if (scenario === 'closed-failure' || scenario === 'all-failure') {
+    process.stdout.write('partial'); process.exit(1);
+  }
+  console.log('[]'); process.exit(0);
+}
+if (scenario === kind + '-failure' || scenario === 'all-failure') {
+  process.stdout.write('partial'); process.exit(1);
+}
+if (scenario === kind + '-invalid') { console.log('{}'); process.exit(0); }
+const item = { number: 1, title: 'Generic title', url: 'https://example.com/1', body: 'mentions targetSymbol' };
+if (kind === 'pr') {
+  item.headRefName = 'branch';
+  item.files = [{ path: 'src/affected.ts' }];
+  item.changedFiles = scenario === 'pr-truncated-files' ? 2 : 1;
+}
+console.log(JSON.stringify([item]));
+`, { mode: 0o755 });
+      fs.writeFileSync(path.join(dir, 'git'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      for (const kind of ['prs', 'issues']) {
+        fs.writeFileSync(path.join(dir, `open-${kind}.json`), 'stale');
+      }
+      const context = frontmatter.steps.find(
+        (step: { name: string }) => step.name === 'Gather bounded test-quality context',
+      );
+      const result = spawnSync('bash', ['-c', context.run.replace(
+        /\/tmp\/gh-aw\/agent\/test-quality/g, dir,
+      )], {
+        cwd: dir,
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, REPO: 'owner/repo', SCENARIO: scenario },
+        encoding: 'utf8',
+        timeout: 10000,
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(0);
+      for (const kind of ['prs', 'issues']) {
+        const snapshot = path.join(dir, `open-${kind}.json`);
+        if (missing.includes(kind)) {
+          expect(fs.existsSync(snapshot)).toBe(false);
+        } else {
+          const [item] = JSON.parse(fs.readFileSync(snapshot, 'utf8'));
+          expect(item.body).toBe('mentions targetSymbol');
+          if (kind === 'prs') expect(item.files[0].path).toBe('src/affected.ts');
+        }
+      }
+      expect(fs.existsSync(path.join(dir, 'previous-prs.json'))).toBe(!missing.includes('previous-prs'));
+      expect(fs.existsSync(path.join(dir, 'entrypoints.txt'))).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
