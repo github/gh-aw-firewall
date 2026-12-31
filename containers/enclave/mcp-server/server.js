@@ -74,17 +74,23 @@ function createBoundedToolAdmissionAudit(diagnosticAudit, limit = 4096) {
     throw new Error('Tool admission diagnostic limit must be a positive integer');
   }
   let records = 0;
+  let limitMarkerWritten = false;
+  const boundedEvents = new Set(['tool-admission', 'browser-result']);
   return {
     lifecycle(event, record) {
-      if (event !== 'tool-admission') {
+      if (!boundedEvents.has(event)) {
         diagnosticAudit.lifecycle(event, record);
         return;
       }
-      if (records > limit) return;
+      if (records >= limit) {
+        if (!limitMarkerWritten) {
+          limitMarkerWritten = true;
+          diagnosticAudit.lifecycle('tool-admission', { phase: 'diagnostics', status: 'limit-reached' });
+        }
+        return;
+      }
       records += 1;
-      diagnosticAudit.lifecycle(event, records > limit
-        ? { phase: 'diagnostics', status: 'limit-reached' }
-        : record);
+      diagnosticAudit.lifecycle(event, record);
     },
   };
 }

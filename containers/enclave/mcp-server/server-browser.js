@@ -158,11 +158,18 @@ const validateBrowserOpenRequest = mcpValidator((raw) => shared.validateBrowserO
 const validateBrowserActionRequest = mcpValidator(shared.validateBrowserSessionActionRequest);
 const validateBrowserCloseRequest = mcpValidator(shared.validateBrowserCloseRequest);
 
-async function forwardBrowserBroker(socketPath, routePath, payload, signal) {
+async function forwardBrowserBroker(socketPath, routePath, payload, signal, admissionId) {
   const http = require('node:http');
   const body = Buffer.from(JSON.stringify(payload), 'utf8');
   if (body.length > MAX_BROWSER_REQUEST_BYTES) {
     return toolError('invalid_request', 'Browser request exceeds maximum size');
+  }
+  const headers = {
+    'content-type': 'application/json',
+    'content-length': body.length,
+  };
+  if (typeof admissionId === 'string' && /^[a-f0-9-]{36}$/.test(admissionId)) {
+    headers['x-awf-admission-id'] = admissionId;
   }
   const response = await new Promise((resolve, reject) => {
     const request = http.request({
@@ -171,10 +178,7 @@ async function forwardBrowserBroker(socketPath, routePath, payload, signal) {
       path: routePath,
       signal,
       agent: false,
-      headers: {
-        'content-type': 'application/json',
-        'content-length': body.length,
-      },
+      headers,
     }, resolve);
     request.on('error', reject);
     request.end(body);
@@ -208,7 +212,7 @@ async function forwardBrowserBroker(socketPath, routePath, payload, signal) {
 
 function createEndpointHandler(socketPath, routePath, validator, shutdown) {
   return {
-    async handle(args, signal) {
+    async handle(args, signal, context) {
       const validated = validator(args);
       if (validated.error) {
         return toolError('invalid_request', validated.error);
@@ -218,7 +222,9 @@ function createEndpointHandler(socketPath, routePath, validator, shutdown) {
       try {
         const signals = [shutdown.signal, deadline];
         if (signal) signals.push(signal);
-        return await forwardBrowserBroker(socketPath, routePath, validated.value, AbortSignal.any(signals));
+        return await forwardBrowserBroker(
+          socketPath, routePath, validated.value, AbortSignal.any(signals), context?.admissionId,
+        );
       } catch {
         if (signal?.aborted || shutdown.signal.aborted) return toolError('cancelled');
         if (deadline.aborted) return toolError('timeout', undefined, { diagnostics: { stage: 'mcp_deadline', timeoutMs } });

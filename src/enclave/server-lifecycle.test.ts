@@ -378,6 +378,14 @@ describe('server enclave lifecycle', () => {
       await expect(starting).rejects.toThrow(/expired during startup/);
       expect(browserVmHandle.stop).toHaveBeenCalledTimes(1);
       expect(serverVmHandle.stop).toHaveBeenCalledTimes(1);
+      const audit = fs.readFileSync(path.join(paths.auditDir, 'enclave-host-executor.jsonl'), 'utf8')
+        .trim().split('\n').map(line => JSON.parse(line).detail);
+      expect(audit).toContainEqual(expect.objectContaining({
+        stage: 'vm_boot', status: 'error', reason: 'startup_failed',
+      }));
+      expect(audit).not.toContainEqual(expect.objectContaining({
+        stage: 'vm_readiness', status: 'error',
+      }));
     });
 
     it('retains the watchdog and metadata when stopping the browser VM fails', async () => {
@@ -467,6 +475,18 @@ describe('server enclave lifecycle', () => {
         expect(serverVmHandle.stop).toHaveBeenCalledTimes(1);
         expect(killSpy).not.toHaveBeenCalledWith(-42425, 'SIGTERM');
         expect(fs.existsSync(path.join(paths.root, 'server-instance.json'))).toBe(true);
+        const auditPath = path.join(paths.auditDir, 'enclave-host-executor.jsonl');
+        expect(fs.existsSync(auditPath)).toBe(true);
+        const audit = fs.readFileSync(auditPath, 'utf8').trim().split('\n').map(line => JSON.parse(line).detail);
+        expect(audit).toContainEqual(expect.objectContaining({
+          stage: 'vm_boot', status: 'error', reason: 'startup_failed',
+        }));
+        expect(audit).toContainEqual(expect.objectContaining({
+          stage: 'cleanup', status: 'error', reason: 'vm_cleanup_unconfirmed',
+        }));
+        expect(audit).not.toContainEqual(expect.objectContaining({
+          stage: 'cleanup', status: 'complete',
+        }));
       } finally {
         killSpy.mockRestore();
       }

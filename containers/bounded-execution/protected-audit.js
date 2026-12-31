@@ -79,8 +79,15 @@ function createAuditLog(auditDir, fileName = DEFAULT_AUDIT_FILENAME, protectedOn
   return {
     close() {
       if (fd !== undefined) {
-        fs.closeSync(fd);
+        const closingFd = fd;
         fd = undefined;
+        try {
+          fs.closeSync(closingFd);
+        } catch (error) {
+          process.stderr.write(protectedOnly
+            ? '[awf-enclave] protected audit unavailable (reason=close-failed)\n'
+            : `[awf-enclave] audit log unavailable: ${error.message}\n`);
+        }
       }
     },
     /** Records a successfully completed invocation. */

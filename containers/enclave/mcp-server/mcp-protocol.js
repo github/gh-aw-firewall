@@ -318,7 +318,7 @@ async function dispatchJsonRpc(message, deps) {
         return rpcResult(message.id, result);
       }
       if (BROWSER_TOOL_NAME_SET.has(name)) {
-        const result = await handlers[name].handle(request, deps.signal);
+        const result = await handlers[name].handle(request, deps.signal, { admissionId });
         const actionId = result.structuredContent?.action_id;
         deps.diagnosticAudit?.lifecycle('browser-result', {
           admissionId, status: result.isError ? 'error' : 'ok',

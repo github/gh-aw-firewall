@@ -318,11 +318,13 @@ export class BrowserControlBroker {
         ? error.message : 'Browser control request failed';
       failure = { stage: runnerStage, message };
     }
-    const guest = parsed as { status?: unknown; error?: unknown } | null;
+    const guest = parsed as { status?: unknown; error?: unknown; error_code?: unknown } | null;
     const runnerFailed = response && (response.status < 200 || response.status >= 300 || guest?.status === 'error');
-    const runnerTimeout = typeof guest?.error === 'string' && RUNNER_TIMEOUTS.has(guest.error);
+    const runnerStepTimeout = guest?.error_code === 'step_timeout';
+    const runnerTimeout = guest?.error_code === 'caller_timeout' ||
+      typeof guest?.error === 'string' && RUNNER_TIMEOUTS.has(guest.error);
     const runnerReason = failure ? failureReason(failure.message) :
-      runnerFailed ? (runnerTimeout ? 'caller_timeout' : 'runner_error') : undefined;
+      runnerFailed ? (runnerStepTimeout ? 'step_timeout' : runnerTimeout ? 'caller_timeout' : 'runner_error') : undefined;
     const runnerOutcome = { stage: failure?.stage ?? 'runner_response', reason: runnerReason };
     const priorError = this.proxy.getActionDiagnostics().firstActionError;
     const settlementDeadline = Date.now() + requestTimeoutMs;
@@ -330,10 +332,13 @@ export class BrowserControlBroker {
     try {
       await this.proxy.settleAction(actionId, requestTimeoutMs);
     } catch (error) {
-      failure ??= {
-        stage: this.proxy.getActionDiagnostics().settlementFailure?.stage ?? 'action_settlement',
-        message: error instanceof Error ? error.message : 'Browser proxy settlement failed',
-      };
+      failure ??= runnerFailed
+        ? { stage: 'runner_response', message: runnerTimeout || runnerStepTimeout
+          ? 'Browser runner timed out' : 'Browser runner failed' }
+        : {
+          stage: this.proxy.getActionDiagnostics().settlementFailure?.stage ?? 'action_settlement',
+          message: error instanceof Error ? error.message : 'Browser proxy settlement failed',
+        };
     }
     const proxy = this.proxy.getActionDiagnostics();
     const firstProxyError = priorError ?? (!runnerReason && proxy.firstActionError);
@@ -341,13 +346,17 @@ export class BrowserControlBroker {
       ? { stage: firstProxyError.failureStage ?? 'proxy_request', reason: firstProxyError.denyReason }
       : runnerReason ? runnerOutcome
         : { stage: failure?.stage ?? 'action_settlement', reason: failure && failureReason(failure.message) };
-    let expiredBudget: keyof typeof budgets | undefined;
-    if (proxy.settlementFailure?.reason === 'timeout' || firstProxyError && firstProxyError.denyReason === 'timeout') {
+    let expiredBudget: keyof typeof budgets | 'stepTimeoutMs' | undefined;
+    if (firstProxyError?.denyReason === 'timeout') {
       expiredBudget = 'requestTimeoutMs';
-    } else if (runnerReason === 'timeout') {
+    } else if (!firstProxyError && runnerReason === 'timeout') {
       expiredBudget = 'controlTimeoutMs';
-    } else if (runnerReason === 'caller_timeout') {
+    } else if (!firstProxyError && runnerReason === 'caller_timeout') {
       expiredBudget = 'callerTimeoutMs';
+    } else if (!firstProxyError && runnerReason === 'step_timeout') {
+      expiredBudget = 'stepTimeoutMs';
+    } else if (!firstProxyError && !runnerReason && proxy.settlementFailure?.reason === 'timeout') {
+      expiredBudget = 'requestTimeoutMs';
     }
     const diagnostics = { ...budgets, settlementDeadline, ...proxy, ...outcome, runnerReason, expiredBudget };
     this.record?.({ actionId, status: diagnostics.reason ? 'error' : 'ok', ...diagnostics });

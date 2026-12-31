@@ -9,12 +9,11 @@ const { loadServerConfig } = require('./config');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { selectedProbeIds } = require('./environment-probes');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { createMcpServer } = require('./server');
+const { createMcpServer, createBoundedToolAdmissionAudit } = require('./server');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { createBrowserHandlers, BROWSER_TOOL_NAMES } = require('./server-browser');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { createToolCallBudget } = require('./tool-call-budget');
-
 const CAPABILITY = 'a'.repeat(64);
 
 function postMcp(port: number, message: unknown): Promise<{ status: number; json: any }> {
@@ -48,11 +47,15 @@ describe('enclave-mcp-server declarative browser tools', () => {
   let brokerServer: http.Server;
   let brokerSocketPath: string;
   let brokerRequests = 0;
+  const brokerAdmissionIds: string[] = [];
 
   beforeAll(async () => {
     brokerSocketPath = path.join(tempDir, 'browser.sock');
     brokerServer = http.createServer(async (req, res) => {
       brokerRequests += 1;
+      if (typeof req.headers['x-awf-admission-id'] === 'string') {
+        brokerAdmissionIds.push(req.headers['x-awf-admission-id']);
+      }
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk as Buffer);
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as any;
@@ -170,6 +173,7 @@ describe('enclave-mcp-server declarative browser tools', () => {
       const admissions = auditEvents.filter(e => e.event === 'tool-admission');
       const { admissionId } = admissions[1].record as { admissionId: string };
       expect(admissionId).toEqual(expect.any(String));
+      expect(brokerAdmissionIds).toContain(admissionId);
       expect(auditEvents).toContainEqual({
         event: 'browser-result',
         record: { admissionId, actionId: goodCall.json.result.structuredContent.action_id, status: 'ok' },
@@ -191,6 +195,22 @@ describe('enclave-mcp-server declarative browser tools', () => {
       for (const h of Object.values(handlers) as Array<{ close(): void }>) h.close();
       await new Promise<void>((resolve) => mcpServer.close(() => resolve()));
     }
+  });
+
+  it('bounds browser result records together with admission records', () => {
+    const lifecycle = jest.fn();
+    const audit = createBoundedToolAdmissionAudit({ lifecycle }, 2);
+
+    audit.lifecycle('tool-admission', { admissionId: 'first' });
+    audit.lifecycle('browser-result', { admissionId: 'first', status: 'error' });
+    audit.lifecycle('browser-result', { admissionId: 'second', status: 'error' });
+    audit.lifecycle('tool-admission', { admissionId: 'third' });
+
+    expect(lifecycle.mock.calls).toEqual([
+      ['tool-admission', { admissionId: 'first' }],
+      ['browser-result', { admissionId: 'first', status: 'error' }],
+      ['tool-admission', { phase: 'diagnostics', status: 'limit-reached' }],
+    ]);
   });
 
   it('validates AWF_ENCLAVE_BROWSER_SOCKET in config.js and selects browser-socket probe', () => {

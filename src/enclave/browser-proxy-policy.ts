@@ -81,6 +81,7 @@ export interface BrowserProxyContext {
   getActionId(): string | undefined;
   trackSocket(socket: Duplex): void;
   recordAudit(entry: BrowserHttpAuditRecord): void;
+  recordUpstreamResponse?(actionId: string | undefined): void;
   checkQuotaAndRate(method: string, pathname: string): BrowserProxyDenyReason | undefined;
   beginExchange(actionId: string | undefined, cancel: () => void, progress?: ExchangeProgress): () => void;
 }

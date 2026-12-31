@@ -108,6 +108,7 @@ class ServerRun {
   private browserSocket?: Server;
   private browserAudit?: { lifecycle(event: string, detail: object): void; close(): void };
   private browserEvents = 0;
+  private browserStartupStage: 'vm_boot' | 'vm_readiness' = 'vm_boot';
   private timer?: NodeJS.Timeout;
   private stopping?: Promise<void>;
 
@@ -150,13 +151,14 @@ class ServerRun {
     await this.listen(this.broker);
     if (this.server.browser) {
       this.browserAudit = createProtectedAuditLog(this.paths.auditDir, 'enclave-host-executor.jsonl');
+      this.browserStartupStage = 'vm_boot';
       this.recordBrowser({ stage: 'vm_boot', status: 'started' });
       try {
         await this.startBrowser(created.target, transport);
         this.recordBrowser({ stage: 'vm_readiness', status: 'ready' });
       } catch (error) {
         this.recordBrowser({
-          stage: this.browserVm ? 'vm_readiness' : 'vm_boot', status: 'error',
+          stage: this.browserStartupStage, status: 'error',
           reason: Date.now() >= this.expiresAt ? 'ttl' :
             error instanceof Error && error.message.includes('timed out') ? 'timeout' : 'startup_failed',
         });
@@ -306,6 +308,9 @@ class ServerRun {
       if (this.browserEvents++ < 1024) this.recordBrowser(detail);
       else if (this.browserEvents === 1025) this.recordBrowser({ stage: 'diagnostics', status: 'limit_reached' });
     });
+    // Failures before readiness begins belong to VM boot, even if a VM handle
+    // was returned before the lifecycle was interrupted.
+    this.browserStartupStage = 'vm_readiness';
     await this.awaitBrowserReadiness(this.browserBroker, browser.readinessTimeout);
     if (this.stopping || Date.now() >= this.expiresAt) {
       throw new Error('Browser enclave expired during startup');
@@ -412,7 +417,7 @@ class ServerRun {
       try {
         browserVm = await this.browserCreating;
       } catch {
-        // A failed VM startup can leave an unconfirmed cleanup record behind.
+        // A failed VM startup does not prove that the VM cleanup completed.
         browserCreationFailed = true;
       }
     }
@@ -435,6 +440,10 @@ class ServerRun {
       await this.browserProxy.close().catch((err) => logger.error('Browser enclave proxy close failed', err));
       this.browserProxy = undefined;
     }
+    if (browserCreationFailed) {
+      this.recordBrowser({ stage: 'cleanup', status: 'error', reason: 'vm_cleanup_unconfirmed' });
+      return;
+    }
     this.recordBrowser({ stage: 'cleanup', status: 'complete' });
     const created = await this.creating?.catch(() => undefined);
     if (created && 'vm' in created) await created.vm.stop();
@@ -450,7 +459,6 @@ class ServerRun {
       // An unconfirmed create may still complete. Leave the watchdog and metadata in place.
       return;
     }
-    if (browserCreationFailed) return;
     rmSync(metadataPath(this.paths), { force: true });
     stopExpiryWatchdog(this.watchdog);
   }

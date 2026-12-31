@@ -67,6 +67,7 @@ export function forwardToServer(
   timeoutMs: number,
   signal: AbortSignal,
   progress: ExchangeProgress,
+  onResponseHeaders?: () => void,
 ): Promise<UpstreamResponse> {
   const maxResponseBytes = ctx.options.browser.maxResponseBytes;
   const deadline = performance.now() + timeoutMs;
@@ -96,7 +97,14 @@ export function forwardToServer(
           throw new UpstreamFailure('connect');
         }
         ctx.trackSocket(connection.stream);
-        progress.stage = 'transport';
+        if (connection.ready) {
+          void connection.ready.then(
+            () => { progress.stage = 'transport'; },
+            () => undefined,
+          );
+        } else {
+          progress.stage = 'transport';
+        }
         relaySettlement = connection.settled.then(() => false, () => true);
         return connection.stream;
       },
@@ -125,6 +133,7 @@ export function forwardToServer(
     });
     req.on('response', (res) => {
       progress.stage = 'http_response';
+      onResponseHeaders?.();
       res.on('error', () => { if (!responseComplete) finish(new UpstreamFailure('http_response')); });
       if (res.rawHeaders.length > MAX_HEADERS * 2) {
         finish(new UpstreamFailure('http_response'));

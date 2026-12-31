@@ -136,6 +136,7 @@ describe('BrowserControlBroker declarative /run and /session endpoints', () => {
   let controlSocket: http.Server;
   let socketPath: string;
   let guestInvocations = 0;
+  let broker: BrowserControlBroker;
 
   function makeBrowserConfig(receipts: boolean): EnclaveBrowserExecutorConfig {
     return {
@@ -225,6 +226,15 @@ describe('BrowserControlBroker declarative /run and /session endpoints', () => {
       const chunks: Buffer[] = [];
       for await (const c of req) chunks.push(c as Buffer);
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as any;
+      if (body.action === 'hang') return;
+      if (body.action === 'open' && (body.path === '/runner-error' || body.path === '/step-timeout')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          status: 'error', error: 'private runner detail',
+          ...(body.path === '/step-timeout' ? { error_code: 'step_timeout' } : {}),
+        }));
+        return;
+      }
       if (body.action === 'run') {
         const targetPath = body.steps[0]?.path || '/';
         await new Promise<void>((resolve, reject) => {
@@ -286,7 +296,7 @@ describe('BrowserControlBroker declarative /run and /session endpoints', () => {
     await new Promise<void>((resolve) => guestRunner.listen(0, '127.0.0.1', resolve));
     guestPort = (guestRunner.address() as net.AddressInfo).port;
 
-    const broker = new BrowserControlBroker(
+    broker = new BrowserControlBroker(
       makeBrowserConfig(true),
       (timeoutMs) => {
         const socket = net.createConnection({ host: '127.0.0.1', port: guestPort });
@@ -332,6 +342,45 @@ describe('BrowserControlBroker declarative /run and /session endpoints', () => {
       expect(JSON.stringify(result)).not.toMatch(/private|sess_12345678|<p>open/);
     } finally {
       handler.close();
+      jest.restoreAllMocks();
+    }
+  });
+
+  it('preserves a runner error when settlement also times out', async () => {
+    const settle = proxy.settleAction.bind(proxy);
+    jest.spyOn(proxy, 'settleAction').mockImplementationOnce((id) => settle(id, 0));
+    try {
+      const result = await unixPost(socketPath, '/session/open', { path: '/runner-error', timeout_ms: 30000 });
+      expect(result.status).toBe(502);
+      expect(result.json).toMatchObject({
+        reason: 'request_failed', message: 'Browser runner failed',
+        diagnostics: { stage: 'runner_response', reason: 'runner_error',
+          settlementFailure: { reason: 'timeout' } },
+      });
+      expect(JSON.stringify(result.json)).not.toContain('private runner detail');
+    } finally {
+      jest.restoreAllMocks();
+    }
+  });
+
+  it('attributes a runner step timeout to the step limit', async () => {
+    const result = await unixPost(socketPath, '/session/open', { path: '/step-timeout', timeout_ms: 60000 });
+    expect(result.json).toMatchObject({
+      status: 'error',
+      diagnostics: { stage: 'runner_response', reason: 'step_timeout', expiredBudget: 'stepTimeoutMs' },
+    });
+  });
+
+  it('retains the control budget when later settlement times out', async () => {
+    const settle = proxy.settleAction.bind(proxy);
+    jest.spyOn(proxy, 'settleAction').mockImplementationOnce((id) => settle(id, 0));
+    try {
+      await expect((broker as any).executeSerialized({ action: 'hang' }, 50)).rejects.toMatchObject({
+        message: 'Browser control request timed out',
+        diagnostics: { reason: 'timeout', expiredBudget: 'controlTimeoutMs',
+          settlementFailure: { reason: 'timeout' } },
+      });
+    } finally {
       jest.restoreAllMocks();
     }
   });

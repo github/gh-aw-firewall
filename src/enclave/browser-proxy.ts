@@ -75,11 +75,13 @@ export class BrowserForwardProxy {
           const { decision, status, durationMs, denyReason, failureStage } = entry;
           this.actionRecords++;
           this.firstHttpRecord ??= { decision, status, durationMs, denyReason };
-          if (decision === 'allowed' || entry.upstreamStatus !== undefined) this.actionResponses++;
           if (decision === 'error' || (decision === 'denied' && status >= 500)) {
             this.firstActionError ??= { actionId: entry.actionId, error: { status, denyReason, failureStage } };
           }
         }
+      },
+      recordUpstreamResponse: actionId => {
+        if (actionId && actionId === this.activeActionId) this.actionResponses++;
       },
       checkQuotaAndRate: (method, pathname) => this.checkQuotaAndRate(method, pathname),
       beginExchange: (actionId, cancel, progress) => this.beginExchange(actionId, cancel, progress),

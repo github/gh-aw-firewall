@@ -125,7 +125,10 @@ async function processHttpRequest(exchange: Exchange, progress: ExchangeProgress
     // The guest parses the AWF/1 deadline as integer milliseconds. Never extend the budget.
     const remaining = Math.floor(requestTimeoutMs - (performance.now() - started));
     if (remaining <= 0) throw new Error('timeout');
-    const upstreamResponse = await forwardToServer(ctx, method, path, upstreamHeaders, requestBody, remaining, signal, progress);
+    const upstreamResponse = await forwardToServer(
+      ctx, method, path, upstreamHeaders, requestBody, remaining, signal, progress,
+      () => ctx.recordUpstreamResponse?.(exchange.actionId),
+    );
     if (signal.aborted) return;
     const location = upstreamResponse.headers.location;
     const redirectDenied = (
