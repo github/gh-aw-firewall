@@ -49,9 +49,11 @@ WORKDIR /opt/awf/browser-runner
 COPY --from=build /usr/local/bin/node /usr/local/bin/node
 COPY --from=build /opt/awf/chrome-headless-shell-linux64 /opt/awf/chrome-headless-shell-linux64
 COPY --from=build /opt/awf/browser-runner ./
-COPY runner.js page-capture.js session.js steps.js ./
+COPY runner.js action-handlers.js http-transport.js page-capture.js session.js steps.js ./
 RUN /opt/awf/chrome-headless-shell-linux64/chrome-headless-shell --version \
     && node --check runner.js \
+    && node --check action-handlers.js \
+    && node --check http-transport.js \
     && node --check page-capture.js \
     && node --check session.js \
     && node --check steps.js \
