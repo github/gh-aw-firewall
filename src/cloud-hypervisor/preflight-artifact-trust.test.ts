@@ -10,6 +10,17 @@ import { config, dependencies, digest, manifest, mockedExeca, usePreflightTestSe
 
 jest.mock('execa');
 
+function makeLstatStub(parent: { mode: number; isSymbolicLink?: () => boolean }) {
+  return jest.fn(async (filePath: string) => ({
+    isFile: () => filePath !== '/opt',
+    isSymbolicLink: () => false,
+    mode: 0o100755,
+    size: 1,
+    uid: 0,
+    ...(filePath === '/opt' ? parent : {}),
+  }));
+}
+
 describe('Cloud Hypervisor preflight artifact trust', () => {
   usePreflightTestSetup();
 
@@ -587,52 +598,14 @@ describe('Cloud Hypervisor preflight artifact trust', () => {
     )).resolves.toMatchObject({ version: '53.0' });
   });
 
-  it('rejects writable or symlinked parent directories', async () => {
-    const lstat = jest.fn(async (filePath: string) => {
-      if (filePath === '/opt') {
-        return {
-          isFile: () => false,
-          isSymbolicLink: () => false,
-          mode: 0o040777,
-          size: 1,
-          uid: 0,
-        };
-      }
-      return {
-        isFile: () => true,
-        isSymbolicLink: () => false,
-        mode: 0o100755,
-        size: 1,
-        uid: 0,
-      };
-    });
+  it.each([
+    ['writable', { mode: 0o040777 }, /parent directory must not be group- or world-writable/],
+    ['symlinked', { mode: 0o040755, isSymbolicLink: () => true }, /parent directory must not be a symbolic link/],
+  ] as const)('rejects %s parent directories', async (_name, parent, error) => {
     await expect(runCloudHypervisorPreflight(
       config(),
-      dependencies({ lstat }),
-    )).rejects.toThrow(/parent directory must not be group- or world-writable/);
-
-    const symlinkParent = jest.fn(async (filePath: string) => {
-      if (filePath === '/opt') {
-        return {
-          isFile: () => false,
-          isSymbolicLink: () => true,
-          mode: 0o040755,
-          size: 1,
-          uid: 0,
-        };
-      }
-      return {
-        isFile: () => true,
-        isSymbolicLink: () => false,
-        mode: 0o100755,
-        size: 1,
-        uid: 0,
-      };
-    });
-    await expect(runCloudHypervisorPreflight(
-      config(),
-      dependencies({ lstat: symlinkParent }),
-    )).rejects.toThrow(/parent directory must not be a symbolic link/);
+      dependencies({ lstat: makeLstatStub(parent) }),
+    )).rejects.toThrow(error);
   });
 
   it('rejects user-controlled PATH tools', async () => {
