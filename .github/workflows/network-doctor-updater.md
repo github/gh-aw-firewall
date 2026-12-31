@@ -76,7 +76,8 @@ ports, subnet overlap and sidecar resolution.
 
 ## Batch PR review
 
-In one Bash script call read `/tmp/gh-aw/agent/network-batch.json` once. Its
+In one Bash script call, read `/tmp/gh-aw/agent/network-batch.json` once,
+verify the entire batch through the gateway and write the results. The batch
 `entries` include verified merge ancestry and first-parent file lists. Do not
 run `git merge-base`, `git diff` or jq projections over `candidates.json`.
 Require `snapshot` = `git rev-parse HEAD` = `origin/main` and
@@ -91,9 +92,13 @@ No retries or background loops. On denial or filtering (even partial), stop PR-c
 immediately. Do not request `get_files`, `get_diff` or `get_commit`. Keep `gh`
 unauthenticated; use the gateway also for issues and deduplication.
 
-Save responses by PR in one run-local JSONL file outside cache-memory and the
-workspace. Print only counts, cursors, PR numbers, verdicts and one redacted
-match per PR (≤120 characters), never full bodies or patches.
+In that same call, create `/tmp/gh-aw/agent/run/` and save each entry, verdict
+and available response by PR in one run-local JSONL file there (`prs.jsonl`).
+Print only counts and per-PR verdicts, never full bodies or patches.
+Do not reopen the batch or re-fetch any PR. For later evidence checks, reuse
+`/tmp/gh-aw/agent/run/prs.jsonl` with at most one redacted match per PR
+(≤120 characters). Group related source and test reads by path and reuse excerpts.
+
 Review integrated changes and tests in the frozen checkout with
 `git show --diff-merges=first-parent --no-ext-diff --no-textconv` for verified
 merges and squashes. Independently verify the entire range and PR association
@@ -111,6 +116,19 @@ filtering or bypassing the proxy. Suspected successful unauthorized egress
 belongs to restricted human/security review, not an ordinary public issue.
 Do not send test traffic, start containers, dump environments or publish URLs
 with credentials/query contents. Use only safe, read-only projections.
+
+## Final checks
+
+Before proposing or calling `noop`, run the shared checks in one Bash call:
+
+```bash
+npm run diagnostics:freshness || { rc=$?; [ "$rc" -eq 1 ] || exit "$rc"; }
+npm run diagnostics:validate && npm run diagnostics:render && npm run diagnostics:check
+```
+
+Review overdue network findings even on an empty batch. Correct errors or
+make warranted edits and rerun the combined checks before publishing. Keep
+generated changes outside `allowed-files` out of the proposal.
 
 Use GFM headings starting at `###`. Include expected policy versus defect,
 current-main code/tests and validation results alongside the shared report fields.

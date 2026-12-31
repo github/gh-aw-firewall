@@ -136,6 +136,17 @@ describe('shared diagnosis-maintenance contract', () => {
     expect(lock).toContain(`GH_AW_MCP_CLI_MOUNT_SERVERS: '["github","safeoutputs"]'`);
   });
 
+  it('reuses network batch evidence and groups the final checks in one shell block', () => {
+    const source = read('.github/workflows/network-doctor-updater.md');
+    expect(source).toContain('verify the entire batch through the gateway');
+    expect(source).toContain('Print only counts and per-PR verdicts');
+    expect(source).toContain('Do not reopen the batch or re-fetch any PR');
+    expect(source).toContain('/tmp/gh-aw/agent/run/prs.jsonl');
+    const checks = source.split('## Final checks')[1].split('```bash')[1].split('```')[0];
+    expect(checks).toContain('npm run diagnostics:freshness || { rc=$?; [ "$rc" -eq 1 ] || exit "$rc"; }');
+    expect(checks).toContain('npm run diagnostics:validate && npm run diagnostics:render && npm run diagnostics:check');
+  });
+
   it('reviews integrated network changes without requesting integrity-filtered PR patches', () => {
     const source = read('.github/workflows/network-doctor-updater.md');
     const lock = read('.github/workflows/network-doctor-updater.lock.yml');
