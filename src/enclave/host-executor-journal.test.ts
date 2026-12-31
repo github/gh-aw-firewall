@@ -561,7 +561,42 @@ describe('durable host executor journal', () => {
     expect(readRecord().state).toBe('cleaned');
   });
 
-  it.each(['same boot', 'replacement allocation', 'pending mount', 'nested mount'])(
+  it.each([
+    ['recorded', ''], ['recorded', ' \n '], ['current', ''], ['current', ' \n '],
+  ])('retains absent storage when the %s boot identity is %j', async (source, value) => {
+    const { resetStorage } = await aggregateStorageJournal();
+    resetStorage(601);
+    if (source === 'recorded') {
+      const record = readRecord();
+      record.bootId = value;
+      fs.writeFileSync(recordFile(), JSON.stringify(record));
+    } else bootId = value;
+    const original = fs.readFileSync(recordFile(), 'utf8');
+    await expect(reap()).rejects.toThrow(source === 'recorded'
+      ? 'Invalid resource recovery record' : 'Current boot identity is unavailable');
+    expect(fs.readFileSync(recordFile(), 'utf8')).toBe(original);
+    expect(fs.existsSync(plan.invocationHostDir)).toBe(true);
+    expect(dependencies.run).not.toHaveBeenCalled();
+    expect(dependencies.rm).not.toHaveBeenCalled();
+  });
+
+  it.each(['0:50', '0:51', '0:52', '0:53'])(
+    'recovers absent storage after reboot despite an unrelated mount reusing device %s', async (device) => {
+      const { resetStorage } = await aggregateStorageJournal(true, true);
+      bootId = 'different-kernel-boot';
+      resetStorage(601);
+      const unrelatedMount = `2000 1 ${device} / /unrelated-tmpfs rw - tmpfs tmpfs rw\n`;
+      mountInfo = unrelatedMount;
+      await reap();
+      expect(dependencies.run).not.toHaveBeenCalled();
+      expect(dependencies.rm).toHaveBeenCalledTimes(1);
+      expect(fs.existsSync(plan.invocationHostDir)).toBe(false);
+      expect(readRecord().state).toBe('cleaned');
+      expect(mountInfo).toBe(unrelatedMount);
+    },
+  );
+
+  it.each(['same boot', 'replacement allocation', 'pending mount', 'nested mount', 'nested invocation mount'])(
     'retains uncertain storage with a recreated parent: %s', async (scenario) => {
       const { resetStorage, storageRoot } = await aggregateStorageJournal(scenario !== 'pending mount');
       resetStorage(601, scenario === 'replacement allocation');
@@ -572,6 +607,9 @@ describe('durable host executor journal', () => {
       } else bootId = 'different-kernel-boot';
       if (scenario === 'nested mount') {
         mountInfo = `2000 1 0:60 / ${storageRoot}/other rw - tmpfs other rw\n`;
+      }
+      if (scenario === 'nested invocation mount') {
+        mountInfo = `2000 1 0:50 / ${plan.invocationHostDir}/other rw - tmpfs other rw\n`;
       }
       await expect(reap()).rejects.toThrow(/changed|uncommitted|Unrecorded/);
       expect(dependencies.run).not.toHaveBeenCalled();

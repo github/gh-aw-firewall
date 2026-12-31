@@ -253,6 +253,7 @@ export async function reapHostExecutorResources(
   const vmDependencies = resolveCleanupDependencies(overrides);
   const dependencies = { ...vmDependencies, rootDirectory: directory };
   const bootId = (await dependencies.readFile('/proc/sys/kernel/random/boot_id', 'utf8')).trim();
+  if (!bootId) throw new Error('Current boot identity is unavailable');
   for (const name of await dependencies.readdir(directory)) {
     if (!name.endsWith('.resources.json')) continue;
     const identifiers = name.slice(0, -'.resources.json'.length).split('-');

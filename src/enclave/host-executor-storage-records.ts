@@ -68,7 +68,7 @@ export function validateResourceRecord(record: ResourceRecord, file: string): vo
     path.basename(file) !== `${record.runId}-${record.invocationId}.resources.json` ||
     typeof record.root !== 'string' || !path.isAbsolute(record.root) || path.normalize(record.root) !== record.root ||
     record.directory !== path.join(record.root, record.entryId, record.invocationId) ||
-    !['pending', 'cleaned'].includes(record.state) || typeof record.bootId !== 'string' ||
+    !['pending', 'cleaned'].includes(record.state) || typeof record.bootId !== 'string' || !record.bootId.trim() ||
     (record.publicDebugRetentionPending !== undefined && typeof record.publicDebugRetentionPending !== 'boolean') ||
     typeof record.mountPending !== 'boolean' || typeof record.snapshotPending !== 'boolean' ||
     !Array.isArray(record.ancestors) || record.ancestors.length !== 2 ||
@@ -181,7 +181,8 @@ export async function storageAbsentAfterReboot(
   if (storage.mounts.length && !storage.mountedIdentity) {
     throw new Error('Mounted storage inode identity is uncommitted');
   }
-  assertNoUnrecordedStorageMounts(record, mounts);
+  // Device numbers may be reused after reboot; only current path conflicts are meaningful.
+  assertNoUnrecordedStorageMounts(record, mounts, false);
   // /run may have been recreated. Walk only safe ancestors and never follow a dangling symlink as absence.
   for (const ancestor of storage.ancestors) {
     if (!await pathExists(ancestor.path, dependencies.lstat)) return true;
@@ -230,12 +231,14 @@ export async function verifyStorageRecord(
   assertNoUnrecordedStorageMounts(record, current);
 }
 
-function assertNoUnrecordedStorageMounts(record: ResourceRecord, current: MountIdentity[]): void {
+function assertNoUnrecordedStorageMounts(
+  record: ResourceRecord, current: MountIdentity[], checkDeviceAliases = true,
+): void {
   const storage = record.storage!;
   if (current.some((mount) => (mount.mountPoint === storage.directory ||
     mount.mountPoint.startsWith(`${storage.directory}/`) ||
     mount.mountPoint.startsWith(`${record.directory}/`) ||
-    storage.mounts.some((known) => known.device === mount.device)) &&
+    (checkDeviceAliases && storage.mounts.some((known) => known.device === mount.device))) &&
     !storage.mounts.some((known) => sameMountIdentity(known, mount)))) {
     throw markHostPreflightError(new Error('Unrecorded invocation storage mount'), 'storage-mount-unrecorded');
   }
