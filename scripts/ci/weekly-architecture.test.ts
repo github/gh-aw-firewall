@@ -111,9 +111,15 @@ describe('weekly architecture candidate collector', () => {
     expect(boundarySymbols([{ path: 'src/group.js', text: `
 const path = require('node:path'), https = require('https');
 const result = buildResult(), handler = () => true;
+const { importedHelper } = require('./helpers');
 function buildResult() {}
 class Boundary {}
-` }])).toEqual(['result', 'handler', 'buildResult', 'Boundary']);
+module.exports = { createProductionRoutingController: importedHelper };
+exports.otherPublicName = importedHelper;
+` }])).toEqual([
+      'result', 'handler', 'buildResult', 'Boundary',
+      'createProductionRoutingController', 'otherPublicName',
+    ]);
   });
 
   it('finds short named functions with parameter-order drift, including arrows', () => {

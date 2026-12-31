@@ -169,9 +169,13 @@ async function scanPullRequests(graphql, listFiles, { owner, repo }, candidates)
   }
   const openNumbers = new Set(open.map(pr => pr.number));
   if (closed.some(pr => openNumbers.has(pr.number))) throw new Error('PR state changed during scan');
+  const openSnapshot = records
+    .map(([number, title, body, ...paths]) => [number, title, body, ...paths.sort()])
+    .sort(([a], [b]) => a - b);
   return {
     portfolioNumbers,
     history: closed.map(({ number, merged }) => ({ number, merged })),
+    openSnapshotDigest: snapshotDigest(openSnapshot),
     overlaps: findOverlaps(records.concat(closed.map(record)), candidates).map(({ key, issues }) => ({
       key, open: issues.filter(n => openNumbers.has(n)), closed: issues.filter(n => !openNumbers.has(n)),
     })),
