@@ -224,6 +224,13 @@ describe('containers/enclave/browser-runner/runner.js', () => {
 
       expect(runRes.status).toBe(200);
       expect(runRes.json.status).toBe('ok');
+      expect(runRes.json.observation.step_results).toEqual([
+        { index: 0, action: 'goto', ok: true },
+        { index: 1, action: 'fill', ok: true },
+        { index: 2, action: 'click', ok: true },
+        { index: 3, action: 'assert_dialog', ok: true },
+        { index: 4, action: 'snapshot', ok: true },
+      ]);
       expect(runRes.json.observation.path).toBe('/spa?q=1');
       expect(runRes.json.observation.dialogs).toEqual([
         { type: 'alert', message: 'xss-poc-1', url: '/spa?q=1' },
@@ -246,7 +253,9 @@ describe('containers/enclave/browser-runner/runner.js', () => {
       // Verify defense-in-depth route interceptor allows target origin and aborts off-origin URLs.
       const openRes = await postAction({ action: 'open', path: '/spa' });
       expect(openRes.status).toBe(200);
+      expect(openRes.json.status).toBe('ok');
       expect(openRes.json.session_id).toMatch(/^sess_/);
+      expect(openRes.json.observation.step_results).toEqual([{ index: 0, action: 'goto', ok: true }]);
       expect(await latestMock!.testRoute('http://127.0.0.1:8080/api')).toEqual({
         url: 'http://127.0.0.1:8080/api',
         outcome: 'continue',
@@ -262,6 +271,8 @@ describe('containers/enclave/browser-runner/runner.js', () => {
         session_id: openRes.json.session_id,
         step: { action: 'snapshot' },
       });
+      expect(stepRes.json.status).toBe('ok');
+      expect(stepRes.json.observation.step_results).toEqual([{ index: 0, action: 'snapshot', ok: true }]);
       expect(stepRes.json.observation.console_errors).toEqual(['console boom']);
       expect(stepRes.json.observation.page_errors).toEqual(['page boom']);
 
@@ -272,6 +283,62 @@ describe('containers/enclave/browser-runner/runner.js', () => {
       await app.shutdown();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       fs.rmSync(baseProfileDir, { recursive: true, force: true });
+    }
+  });
+
+  it('reports failed steps and stops a run before subsequent steps', async () => {
+    const mock = createMockPlaywrightSession();
+    const app = createBrowserRunnerApp({
+      targetOrigin: 'http://127.0.0.1:8080',
+      createBrowserSession: async () => ({ ...mock, close: mock.context.close }),
+    });
+    try {
+      const result = await app.dispatchAction({
+        action: 'run',
+        steps: [{ action: 'snapshot' }, { action: 'click' }, { action: 'snapshot' }],
+      });
+      expect(result.status).toBe('error');
+      expect(result.error).toBe('click requires selector or ref');
+      expect(result.observation.step_results).toEqual([
+        { index: 0, action: 'snapshot', ok: true },
+        { index: 1, action: 'click', ok: false, error: 'click requires selector or ref' },
+      ]);
+      expect(mock.isClosed()).toBe(true);
+
+      const opened = await app.dispatchAction({ action: 'open' });
+      const failed = await app.dispatchAction({
+        action: 'step', session_id: opened.session_id, step: { action: 'click' },
+      });
+      expect(failed.status).toBe('error');
+      expect(failed.error).toBe('click requires selector or ref');
+      expect(failed.observation.step_results).toEqual([
+        { index: 0, action: 'click', ok: false, error: 'click requires selector or ref' },
+      ]);
+    } finally {
+      await app.shutdown();
+    }
+  });
+
+  it('reports the open-specific timeout in the response and step result', async () => {
+    const mock = createMockPlaywrightSession();
+    mock.page.goto = async () => new Promise<void>(() => {});
+    const app = createBrowserRunnerApp({
+      targetOrigin: 'http://127.0.0.1:8080',
+      createBrowserSession: async () => ({ ...mock, close: mock.context.close }),
+    });
+    jest.useFakeTimers();
+    try {
+      const opening = app.dispatchAction({ action: 'open', path: '/slow', timeout_ms: 100 });
+      await jest.advanceTimersByTimeAsync(100);
+      const result = await opening;
+      expect(result.status).toBe('error');
+      expect(result.error).toBe('Browser open timed out');
+      expect(result.observation.step_results).toEqual([
+        { index: 0, action: 'goto', ok: false, error: 'Browser open timed out' },
+      ]);
+    } finally {
+      jest.useRealTimers();
+      await app.shutdown();
     }
   });
 
@@ -367,7 +434,10 @@ describe('containers/enclave/browser-runner/runner.js', () => {
         steps: [{ action: 'goto', path: '/slow' }],
       });
       expect(result.status).toBe('error');
-      expect(result.error).toContain('timed out');
+      expect(result.error).toBe('Browser step timed out');
+      expect(result.observation.step_results).toEqual([
+        { index: 0, action: 'goto', ok: false, error: 'Browser step timed out' },
+      ]);
     } finally {
       fs.rmSync(baseProfileDir, { recursive: true, force: true });
     }
