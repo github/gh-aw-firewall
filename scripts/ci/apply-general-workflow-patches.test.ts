@@ -539,11 +539,15 @@ describe('applyGeneralWorkflowPatches published AWF maintenance workflows', () =
     expect(applyGeneralWorkflowPatches(lock, `${workflow}.lock.yml`).content).toBe(lock);
   });
 
-  it('keeps the issue scan outside the agent and gates package PR publication on a fresh snapshot', () => {
+  it.each(['weekly-package-boundaries', 'weekly-proxy-typecheck'])('keeps the %s scan outside the agent and gates PR publication on a fresh snapshot', workflow => {
     const lock = fs.readFileSync(
-      path.join(__dirname, '../../.github/workflows/weekly-package-boundaries.lock.yml'),
+      path.join(__dirname, `../../.github/workflows/${workflow}.lock.yml`),
       'utf8',
     );
+    if (workflow === 'weekly-proxy-typecheck') {
+      expect(lock).toContain("readOverlapCandidates('types')");
+      expect(lock).not.toContain('CLI_PROXY_POLICY:');
+    }
     const prefix = '# gh-aw-manifest: ';
     const manifest = JSON.parse(lock.split('\n').find(line => line.startsWith(prefix))!.slice(prefix.length));
     expect(manifest.mcp_servers).toContainEqual({

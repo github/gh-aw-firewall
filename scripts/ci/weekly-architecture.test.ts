@@ -3,9 +3,23 @@ import fs from 'fs';
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
-import { boundaryContext, boundarySymbols, collectCandidates, isProductionSource, readArchitectureCandidates, writeBoundaryContext } from './weekly-architecture';
+import { boundaryContext, boundarySymbols, collectCandidates, isProductionSource, readArchitectureCandidates, readOverlapCandidates, writeBoundaryContext } from './weekly-architecture';
 
 describe('weekly architecture candidate collector', () => {
+  it('scans paths and symbols for only the first three ranked unchecked proxy modules', () => {
+    const paths = ['a', 'b', 'c', 'routing-d'].map(name => `containers/api-proxy/${name}.js`);
+    const files = jest.spyOn(childProcess, 'execFileSync').mockReturnValue(paths.join('\0'));
+    const read = jest.spyOn(fs, 'readFileSync').mockReturnValue('function routeRequest() {}');
+    try {
+      expect(readOverlapCandidates('types')).toEqual([paths[3], paths[0], paths[1]].map(file => ({
+        key: `types:${file}`, files: [file], symbols: ['routeRequest'],
+      })));
+    } finally {
+      read.mockRestore();
+      files.mockRestore();
+    }
+  });
+
   it('opens the workflow handoff directory only when boundary context is requested', () => {
     const files = jest.spyOn(childProcess, 'execFileSync').mockReturnValue('');
     const open = jest.spyOn(fs, 'openSync').mockImplementation(() => {

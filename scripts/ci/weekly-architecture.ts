@@ -372,7 +372,11 @@ export function boundarySymbols(inputs: SourceInput[]): string[] {
 }
 
 export function readBoundaryOverlapCandidates() {
-  return readArchitectureCandidates().boundaries.slice(0, 3).map(({ key, files }) => {
+  return readOverlapCandidates('boundaries');
+}
+
+export function readOverlapCandidates(family: 'boundaries' | 'types') {
+  return readArchitectureCandidates()[family].slice(0, 3).map(({ key, files }) => {
     const symbols = boundarySymbols(files.map(file => ({ path: file, text: readFileSync(file, 'utf8') })));
     return { key, files, symbols };
   });
