@@ -108,7 +108,11 @@ describe('diagnosis registry', () => {
     ['/usr/local/bin/runner-env missing after Copilot overlay', 'self-hosted', 'B43'],
     ['Could not move diagnostic awf-agent.log to audit dir: EXDEV', 'self-hosted', 'B44'],
     ['diagnostics/awf-agent.log missing from --audit-dir', 'self-hosted', 'B44'],
+    ['cat: /etc/hosts: Permission denied', 'self-hosted', 'B45'],
     ['Cloud Hypervisor stale cleanup is incomplete; retained recovery records: run.json: ENOENT', 'self-hosted', 'D18'],
+    ['Cloud Hypervisor VMM identity cleanup failed', 'self-hosted', 'D19'],
+    ['final ACL restoration also failed', 'self-hosted', 'D19'],
+    ['Recovery directory identity changed after a host reboot', 'self-hosted', 'D20'],
     ['401 from api.github.com release or attestation lookups', 'ghe-com', 'C11'],
     ['Release provenance lookup failed: HTTP 401 on tenant.ghe.com', 'ghe-com', 'C11'],
     ['Release provenance lookup failed: HTTP 401 on tenant.ghe.com', 'arc-dind', 'C11'],
@@ -159,7 +163,7 @@ describe('diagnosis registry', () => {
       expect(note).toContain('SSL_CERT_DIR');
       expect(note).not.toContain('/tmp/awf-lib/system-ca-certificates.crt');
     }
-    for (const id of ['A30', 'A31', 'A32', 'A33', 'B41', 'B42', 'B43', 'B44', 'C11', 'D17', 'D18']) {
+    for (const id of ['A30', 'A31', 'A32', 'A33', 'B41', 'B42', 'B43', 'B44', 'B45', 'C11', 'D17', 'D18', 'D19', 'D20']) {
       const row = catalog.split('\n').find((line) => line.startsWith(`| ${id} |`))!;
       expect(row).toBeDefined();
       expect(row.match(/(?<!\\)\|/g)).toHaveLength(7);
