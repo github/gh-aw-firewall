@@ -8,6 +8,7 @@ import { BrowserControlBroker } from './browser-control-listener';
 import { BrowserForwardProxy, validatePinnedProxyTarget } from './browser-proxy';
 import { MAX_HEADERS } from './browser-proxy-policy';
 import { HTTP_RECEIPT_SCHEMA, verifySignedHttpReceipt } from './http-receipt';
+import { connectServerVsock } from './server-vsock';
 
 const digest = 'sha256:' + 'a'.repeat(64);
 
@@ -264,6 +265,37 @@ describe('BrowserForwardProxy', () => {
     const settled = new Promise<void>(resolve => stream.once('close', () => resolve()));
     return { stream, settled };
   }
+
+  it('sends a positive whole-millisecond guest deadline before browser HTTP', async () => {
+    const socketPath = `./browser-vsock-${randomUUID()}.sock`;
+    let wire = '';
+    const relay = net.createServer(peer => {
+      peer.on('data', chunk => {
+        wire += chunk;
+        if (wire === 'CONNECT 5001\n') peer.write('OK 12345\n');
+        if (wire.includes('\r\n\r\n')) {
+          if (!/^CONNECT 5001\nAWF\/1 [1-9]\d*\n/.test(wire)) peer.end();
+          else peer.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok');
+        }
+      });
+    });
+    await new Promise<void>(resolve => relay.listen(socketPath, resolve));
+    const proxy = new BrowserForwardProxy({
+      runId: 'vsock', server: makeServerConfig(targetPort), browser: makeBrowserConfig(),
+      connect: ms => connectServerVsock(socketPath, ms),
+    });
+    try {
+      const port = await proxy.listenTcp();
+      const response = await sendProxyRequest(port, { path: '/', headers: { Host: `127.0.0.1:${targetPort}` } });
+      expect(response).toMatchObject({ status: 200, body: 'ok' });
+      expect(wire).toMatch(/^CONNECT 5001\nAWF\/1 [1-9]\d*\nGET \/ HTTP\/1.1\r\n/);
+      expect(Number(wire.split('\n')[1].split(' ')[1])).toBeLessThanOrEqual(5000);
+      expect(proxy.getReceipts()).toMatchObject([{ status: 200, path: '/' }]);
+    } finally {
+      await proxy.close();
+      await new Promise<void>(resolve => relay.close(() => resolve()));
+    }
+  });
 
   it('forwards pinned origin requests, signs Ed25519 receipts, and redacts sensitive headers in audit logs', async () => {
     const auditLogPath = join(tempDir, 'browser-http-audit.jsonl');

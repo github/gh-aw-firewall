@@ -119,7 +119,8 @@ async function processHttpRequest(exchange: Exchange): Promise<void> {
 
   try {
     if (signal.aborted) return;
-    const remaining = ctx.options.browser.requestTimeoutMs - (performance.now() - started);
+    // The guest parses the AWF/1 deadline as integer milliseconds. Never extend the budget.
+    const remaining = Math.floor(requestTimeoutMs - (performance.now() - started));
     if (remaining <= 0) throw new Error('timeout');
     const upstreamResponse = await forwardToServer(ctx, method, path, upstreamHeaders, requestBody, remaining, signal);
     if (signal.aborted) return;
