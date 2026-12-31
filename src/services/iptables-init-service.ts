@@ -87,6 +87,7 @@ export function buildIptablesInitService(params: IptablesInitServiceParams): any
       AWF_DOH_ENABLED: environment.AWF_DOH_ENABLED || '',
       AWF_DOH_PROXY_IP: environment.AWF_DOH_PROXY_IP || '',
       AWF_CLI_PROXY_IP: environment.AWF_CLI_PROXY_IP || '',
+      AWF_TESTCONTAINERS_PROXY_IP: environment.AWF_TESTCONTAINERS_PROXY_IP || '',
       AWF_SSL_BUMP_ENABLED: environment.AWF_SSL_BUMP_ENABLED || '',
       AWF_SSL_BUMP_INTERCEPT_PORT: environment.AWF_SSL_BUMP_INTERCEPT_PORT || '',
       AWF_HOST_GATEWAY_IP: hostGatewayIp || '',
