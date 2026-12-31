@@ -19,33 +19,18 @@ export function ceilLog2BigInt(n: bigint): number {
   return bits;
 }
 
-/**
- * Computes a schema's successful-outcome cardinality (number of
- * distinguishable valid values) as a `BigInt`, so it can never silently
- * overflow even for schemas near the configured bounds.
- */
-export function schemaCardinality(schema: FiniteSchemaNode): bigint {
-  switch (schema.type) {
-    case 'const':
-      return 1n;
-    case 'boolean':
-      return 2n;
-    case 'string':
-      throw new Error('free-form string schemas do not have finite cardinality');
-    case 'enum':
-      return BigInt(schema.values.length);
-    case 'integer':
-      return BigInt(schema.maximum) - BigInt(schema.minimum) + 1n;
-    case 'object':
-      return schema.fields.reduce((acc, field) => acc * schemaCardinality(field.schema), 1n);
-    case 'tuple':
-      return schema.items.reduce((acc, item) => acc * schemaCardinality(item), 1n);
-    case 'array':
-      return schemaCardinality(schema.items) ** BigInt(schema.length);
-    case 'union':
-      return schema.variants.reduce((acc, variant) => acc + schemaCardinality(variant.schema), 0n);
-  }
+interface CardinalityAlgebra {
+  multiply(left: bigint, right: bigint): bigint;
+  add(left: bigint, right: bigint): bigint;
+  power(base: bigint, exponent: number): bigint;
+  saturated?(value: bigint): boolean;
 }
+
+const exact: CardinalityAlgebra = {
+  multiply: (left, right) => left * right,
+  add: (left, right) => left + right,
+  power: (base, exponent) => base ** BigInt(exponent),
+};
 
 /**
  * Computes cardinality only up to a bounded, already-unaffordable result.
@@ -59,6 +44,20 @@ export function schemaCardinality(schema: FiniteSchemaNode): bigint {
 const MAX_EXACT_SCHEMA_CARDINALITY = 1n << 1024n;
 const CAPPED_SCHEMA_CARDINALITY = MAX_EXACT_SCHEMA_CARDINALITY + 1n;
 
+const capped: CardinalityAlgebra = {
+  multiply: cappedMultiply,
+  add(left, right) {
+    const total = left + right;
+    return isSaturated(total) ? CAPPED_SCHEMA_CARDINALITY : total;
+  },
+  power: cappedPower,
+  saturated: isSaturated,
+};
+
+function isSaturated(value: bigint): boolean {
+  return value > MAX_EXACT_SCHEMA_CARDINALITY;
+}
+
 function cappedMultiply(left: bigint, right: bigint): bigint {
   if (left === 0n || right === 0n) return 0n;
   if (left > MAX_EXACT_SCHEMA_CARDINALITY / right) return CAPPED_SCHEMA_CARDINALITY;
@@ -71,14 +70,23 @@ function cappedPower(base: bigint, exponent: number): bigint {
   let remaining = exponent;
   while (remaining > 0) {
     if ((remaining & 1) === 1) result = cappedMultiply(result, factor);
-    if (result > MAX_EXACT_SCHEMA_CARDINALITY) return result;
+    if (isSaturated(result)) return result;
     remaining = Math.floor(remaining / 2);
     if (remaining > 0) factor = cappedMultiply(factor, factor);
   }
   return result;
 }
 
+/** Number of distinguishable successful outcomes, without rounding or capping. */
+export function schemaCardinality(schema: FiniteSchemaNode): bigint {
+  return cardinality(schema, exact);
+}
+
 function cappedSchemaCardinality(schema: FiniteSchemaNode): bigint {
+  return cardinality(schema, capped);
+}
+
+function cardinality(schema: FiniteSchemaNode, ops: CardinalityAlgebra): bigint {
   switch (schema.type) {
     case 'const':
       return 1n;
@@ -92,21 +100,18 @@ function cappedSchemaCardinality(schema: FiniteSchemaNode): bigint {
       return BigInt(schema.maximum) - BigInt(schema.minimum) + 1n;
     case 'object':
       return schema.fields.reduce(
-        (acc, field) => cappedMultiply(acc, cappedSchemaCardinality(field.schema)),
+        (acc, field) => ops.multiply(acc, cardinality(field.schema, ops)),
         1n,
       );
     case 'tuple':
-      return schema.items.reduce(
-        (acc, item) => cappedMultiply(acc, cappedSchemaCardinality(item)),
-        1n,
-      );
+      return schema.items.reduce((acc, item) => ops.multiply(acc, cardinality(item, ops)), 1n);
     case 'array':
-      return cappedPower(cappedSchemaCardinality(schema.items), schema.length);
+      return ops.power(cardinality(schema.items, ops), schema.length);
     case 'union': {
       let total = 0n;
       for (const variant of schema.variants) {
-        total += cappedSchemaCardinality(variant.schema);
-        if (total > MAX_EXACT_SCHEMA_CARDINALITY) return CAPPED_SCHEMA_CARDINALITY;
+        total = ops.add(total, cardinality(variant.schema, ops));
+        if (ops.saturated?.(total)) return total;
       }
       return total;
     }
