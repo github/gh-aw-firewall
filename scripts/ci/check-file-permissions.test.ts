@@ -34,4 +34,25 @@ describe('cleanup operation checks', () => {
     ].sort());
     expect(findings.every(f => f.pattern === 'cleanup-op-unguarded')).toBe(true);
   });
+
+  it('checks log-directory modules, including nested files, but not guarded, test, or similarly named files', () => {
+    const sourceDir = getDir();
+    const logDir = path.join(sourceDir, 'log-directories');
+    fs.mkdirSync(path.join(logDir, 'nested'), { recursive: true });
+    fs.writeFileSync(path.join(logDir, 'host-owned.ts'), 'fs.chownSync(dir, uid, gid);\n');
+    fs.writeFileSync(path.join(logDir, 'nested', 'mcp-logs.ts'), 'fs.readdirSync(dir);\n');
+    fs.writeFileSync(path.join(logDir, 'guarded.ts'), 'try {\n  fs.chmodSync(dir, mode);\n} catch {}\n');
+    fs.writeFileSync(path.join(logDir, 'ignored.test.ts'), 'fs.chownSync(dir, uid, gid);\n');
+    fs.mkdirSync(path.join(sourceDir, 'log-directories-extra'));
+    fs.writeFileSync(path.join(sourceDir, 'log-directories-extra', 'unrelated.ts'), 'fs.chownSync(dir, uid, gid);\n');
+
+    const findings: Parameters<typeof checkCleanupOperationsErrorHandling>[0] = [];
+    checkCleanupOperationsErrorHandling(findings, sourceDir);
+
+    expect(findings.map(f => path.relative(sourceDir, path.resolve(f.file))).sort()).toEqual([
+      path.join('log-directories', 'host-owned.ts'),
+      path.join('log-directories', 'nested', 'mcp-logs.ts'),
+    ].sort());
+    expect(findings.every(f => f.pattern === 'cleanup-op-unguarded')).toBe(true);
+  });
 });

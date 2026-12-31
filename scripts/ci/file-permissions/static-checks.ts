@@ -239,7 +239,8 @@ export function checkCleanupOperationsErrorHandling(findings: Finding[], sourceD
 
     const basename = path.basename(filePath);
     if (!CLEANUP_FILES.includes(basename) &&
-        !path.relative(sourceDir, filePath).startsWith(`artifact-preservation${path.sep}`)) continue;
+        !path.relative(sourceDir, filePath).startsWith(`artifact-preservation${path.sep}`) &&
+        !path.relative(sourceDir, filePath).startsWith(`log-directories${path.sep}`)) continue;
 
     const content = fs.readFileSync(filePath, 'utf-8');
     const lines = content.split('\n');
