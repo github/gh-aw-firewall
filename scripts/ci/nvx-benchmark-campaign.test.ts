@@ -600,6 +600,9 @@ describe('NVX benchmark campaign evidence', () => {
     original.result.failureCategory = 'runner-preempted';
     expect(pending(original)).toContainEqual({ sampleId, attempt: 2, rerunOf: attemptId, rerunReason: 'runner-preempted' });
     expect(pending(retry, original)).toEqual(remaining);
+    const extraRetry = structuredClone(retry);
+    extraRetry.result.attemptId = `${attemptId}-extra`;
+    expectRejected([original, retry, extraRetry], 'duplicate reruns');
     expectRejected([retry], 'exactly one original');
     retry.result.rerunOf = 'another-attempt';
     expectRejected([original, retry], 'unauthorized rerun');

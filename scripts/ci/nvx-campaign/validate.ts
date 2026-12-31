@@ -12,6 +12,29 @@ import type {
   RunEvidence,
 } from './manifest';
 
+export function validateRetryChain<T extends RunEvidence | RecoveryEvidence>(
+  label: string,
+  attempts: T[],
+): { original: T; canRetry: boolean } {
+  const originals = attempts.filter((attempt) => attempt.rerunOf === undefined);
+  if (originals.length !== 1) {
+    throw new Error(`${label} must have exactly one original attempt`);
+  }
+  if (attempts.length > 2) throw new Error(`${label} has duplicate reruns`);
+
+  const original = originals[0];
+  const eligible =
+    !original.success &&
+    INFRASTRUCTURE_FAILURES.has(original.failureCategory) &&
+    original.assertionFailures.length === 0 &&
+    original.residue.length === 0;
+  const rerun = attempts.find((attempt) => attempt.rerunOf !== undefined);
+  if (rerun && (!eligible || rerun.rerunOf !== original.attemptId)) {
+    throw new Error(`${label} has an unauthorized rerun`);
+  }
+  return { original, canRetry: eligible && !rerun };
+}
+
 const RECOVERY_ASSERTIONS = [
   'processTreeGone',
   'mountsRestored',

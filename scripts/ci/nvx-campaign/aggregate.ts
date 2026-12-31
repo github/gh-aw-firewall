@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'util';
 import type { Thresholds } from '../nvx-promotion-evaluator';
 import { getRunnerImageFamily } from '../nvx-runner-baseline';
-import { EXECUTION_SAMPLE_COUNTS, INFRASTRUCTURE_FAILURES } from './constants';
+import { EXECUTION_SAMPLE_COUNTS } from './constants';
 import { createCampaignManifest } from './manifest';
 import type {
   CampaignManifest,
@@ -13,7 +13,7 @@ import type {
   SampleArtifact,
 } from './manifest';
 import { loadThresholds } from './report';
-import { validateRecovery, validateRun } from './validate';
+import { validateRecovery, validateRetryChain, validateRun } from './validate';
 
 function jsonEqual(left: unknown, right: unknown): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
@@ -145,43 +145,11 @@ export function aggregateCampaign(manifest: CampaignManifest, artifacts: SampleA
 
   const primaryRuns: RunEvidence[] = [];
   for (const [sampleId, sampleAttempts] of attempts) {
-    const primary = sampleAttempts.filter((attempt) => attempt.rerunOf === undefined);
-    if (primary.length !== 1) {
-      throw new Error(`sample ${sampleId} must have exactly one original attempt`);
-    }
-    for (const rerun of sampleAttempts.filter((attempt) => attempt.rerunOf !== undefined)) {
-      if (
-        rerun.rerunOf !== primary[0].attemptId ||
-        primary[0].success ||
-        !INFRASTRUCTURE_FAILURES.has(primary[0].failureCategory) ||
-        primary[0].assertionFailures.length > 0 ||
-        primary[0].residue.length > 0
-      ) {
-        throw new Error(`sample ${sampleId} has an unauthorized rerun`);
-      }
-    }
-    if (sampleAttempts.length > 2) throw new Error(`sample ${sampleId} has duplicate reruns`);
-    primaryRuns.push(primary[0]);
+    primaryRuns.push(validateRetryChain(`sample ${sampleId}`, sampleAttempts).original);
   }
   const primaryRecoveries: RecoveryEvidence[] = [];
   for (const [sampleId, sampleAttempts] of recoveryAttempts) {
-    const primary = sampleAttempts.filter((attempt) => attempt.rerunOf === undefined);
-    if (primary.length !== 1) {
-      throw new Error(`recovery sample ${sampleId} must have exactly one original attempt`);
-    }
-    for (const rerun of sampleAttempts.filter((attempt) => attempt.rerunOf !== undefined)) {
-      if (
-        rerun.rerunOf !== primary[0].attemptId ||
-        primary[0].success ||
-        !INFRASTRUCTURE_FAILURES.has(primary[0].failureCategory) ||
-        primary[0].assertionFailures.length > 0 ||
-        primary[0].residue.length > 0
-      ) {
-        throw new Error(`recovery sample ${sampleId} has an unauthorized rerun`);
-      }
-    }
-    if (sampleAttempts.length > 2) throw new Error(`recovery sample ${sampleId} has duplicate reruns`);
-    primaryRecoveries.push(primary[0]);
+    primaryRecoveries.push(validateRetryChain(`recovery sample ${sampleId}`, sampleAttempts).original);
   }
 
   const expectedSampleIds = [

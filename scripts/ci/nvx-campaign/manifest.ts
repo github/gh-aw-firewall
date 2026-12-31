@@ -2,9 +2,9 @@ import { createHash } from 'crypto';
 import { isDeepStrictEqual } from 'util';
 import type { BenchmarkResults, RecoveryResult, RunResult, Thresholds } from '../nvx-promotion-evaluator';
 import { getRunnerImageFamily } from '../nvx-runner-baseline';
-import { EXECUTION_SAMPLE_COUNTS, INFRASTRUCTURE_FAILURES } from './constants';
+import { EXECUTION_SAMPLE_COUNTS } from './constants';
 import { loadThresholds } from './report';
-import { validateRecovery, validateRun } from './validate';
+import { validateRecovery, validateRetryChain, validateRun } from './validate';
 
 export { RESOURCE_PROFILE_LIMITS } from './constants';
 
@@ -421,26 +421,13 @@ export function selectPendingCellSamples(
     rerunReason?: string;
   }> = [];
   for (const sampleId of cell.sampleIds) {
-    const values = attempts.get(sampleId) ?? [];
-    const originals = values.filter((attempt) => attempt.rerunOf === undefined);
-    const reruns = values.filter((attempt) => attempt.rerunOf !== undefined);
-    if (originals.length > 1 || reruns.length > 1 || values.length > 2) {
-      throw new Error(`sample ${sampleId} has duplicate or unbounded attempts`);
-    }
-    if (originals.length === 0) {
+    const values = attempts.get(sampleId);
+    if (!values) {
       pending.push({ sampleId, attempt: 1 });
       continue;
     }
-    const original = originals[0];
-    if (
-      original.success ||
-      original.assertionFailures.length > 0 ||
-      original.residue.length > 0 ||
-      !INFRASTRUCTURE_FAILURES.has(original.failureCategory)
-    ) {
-      continue;
-    }
-    if (allowInfrastructureRetry && reruns.length === 0) {
+    const { original, canRetry } = validateRetryChain(`sample ${sampleId}`, values);
+    if (allowInfrastructureRetry && canRetry) {
       pending.push({
         sampleId,
         attempt: 2,
