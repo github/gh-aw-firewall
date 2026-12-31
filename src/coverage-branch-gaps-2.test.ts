@@ -51,8 +51,8 @@ describe('squid/config-sections – sslBump URL-pattern deny-rule branches', () 
       patternsByProto: pbp,
     });
 
-    expect(result.sslBumpUrlAccessSection).toContain('allowed_domains_regex');
-    expect(result.sslBumpUrlAccessSection).not.toContain('http_access deny !CONNECT allowed_domains\n');
+    expect(result.sslBumpUrlAccessSection).toContain('http_access deny !CONNECT bumped_https allowed_domains_regex\n');
+    expect(result.sslBumpUrlAccessSection).not.toContain('http_access deny !CONNECT bumped_https allowed_domains\n');
   });
 
   it('emits empty deny string when neither plain domains nor patterns are configured', () => {
