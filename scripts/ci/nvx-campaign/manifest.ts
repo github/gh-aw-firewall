@@ -414,6 +414,9 @@ export function selectPendingCellSamples(
     values.push(result);
     attempts.set(result.sampleId, values);
   }
+  const chains = new Map(
+    [...attempts].map(([sampleId, values]) => [sampleId, validateRetryChain(`sample ${sampleId}`, values)]),
+  );
   const pending: Array<{
     sampleId: string;
     attempt: 1 | 2;
@@ -421,12 +424,12 @@ export function selectPendingCellSamples(
     rerunReason?: string;
   }> = [];
   for (const sampleId of cell.sampleIds) {
-    const values = attempts.get(sampleId);
-    if (!values) {
+    const chain = chains.get(sampleId);
+    if (!chain) {
       pending.push({ sampleId, attempt: 1 });
       continue;
     }
-    const { original, canRetry } = validateRetryChain(`sample ${sampleId}`, values);
+    const { original, canRetry } = chain;
     if (allowInfrastructureRetry && canRetry) {
       pending.push({
         sampleId,
