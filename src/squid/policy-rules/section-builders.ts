@@ -59,16 +59,6 @@ export function addPortSafetyRules(
     domains: [],
     description: 'Deny requests to ports not in Safe_ports ACL (only 80, 443, and user-specified ports allowed)',
   });
-  if (apiProxyIp) {
-    pushRule(state, {
-      id: 'allow-from-api-proxy-connect',
-      action: 'allow',
-      aclName: 'from_api_proxy CONNECT',
-      protocol: 'https',
-      domains: ['*'],
-      description: `Allow CONNECT requests from trusted API proxy ${apiProxyIp} on Safe_ports before non-TLS CONNECT is denied`,
-    });
-  }
   const { rules } = buildConnectPolicy({ apiProxyIp, apiProxyPorts, otlpEndpoints, blockedDomains, enableDlp });
   for (const rule of rules) {
     pushRule(state, { ...rule, protocol: 'https' });

@@ -26,6 +26,15 @@ export function buildConnectPolicy({
   const ports = [...new Set(collectors.map(({ endpoint }) => endpoint.port))];
   const rules: ConnectDecision[] = [];
   const customConnect = 'CONNECT otlp_https_connect_ports';
+  if (apiProxyIp) {
+    rules.push({
+      id: 'allow-from-api-proxy-connect',
+      action: 'allow',
+      aclName: 'from_api_proxy CONNECT',
+      domains: ['*'],
+      description: `Allow CONNECT requests from trusted API proxy ${apiProxyIp} on Safe_ports before non-TLS CONNECT is denied`,
+    });
+  }
   if (ports.length) {
     const { plainDomains, patterns } = parseBlockedDomains(blockedDomains);
     if (plainDomains.length) {

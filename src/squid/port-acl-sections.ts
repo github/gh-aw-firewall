@@ -65,7 +65,7 @@ acl Safe_ports port 443         # HTTPS`;
 # Access rules
 # Deny unsafe ports (only allow Safe_ports defined above)
 http_access deny !Safe_ports
-${apiProxyIp ? 'http_access allow from_api_proxy CONNECT\n' : ''}${connectRules}# Reject non-TLS tunnels: their HTTP Host header is invisible to domain ACLs.
+${connectRules}# Reject non-TLS tunnels: their HTTP Host header is invisible to domain ACLs.
 http_access deny CONNECT !SSL_ports`;
 }
 
