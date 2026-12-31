@@ -62,7 +62,8 @@ export class BrowserForwardProxy {
       trackSocket: socket => this.trackSocket(socket),
       recordAudit: entry => {
         this.audit.recordAudit(entry);
-        if (entry.actionId && entry.actionId === this.activeActionId && entry.decision === 'error') {
+        if (entry.actionId && entry.actionId === this.activeActionId
+          && (entry.decision === 'error' || (entry.decision === 'denied' && entry.status >= 500))) {
           const { status, denyReason, failureStage } = entry;
           this.firstActionError ??= { actionId: entry.actionId, error: { status, denyReason, failureStage } };
         }

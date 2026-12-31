@@ -6,7 +6,8 @@ import { createRequestAbortController, readBoundedJsonBody } from './http-json-b
 import { relay } from './server-container';
 import { dockerArgs, dockerEnv, type DockerTarget } from './server-docker-target';
 import {
-  type ServerHttpBroker, ServerHttpBrokerError, type ServerHttpBrokerErrorReason, type ServerHttpConnectResult,
+  type ServerHttpBroker, ServerHttpBrokerError, ServerHttpConnectError,
+  type ServerHttpBrokerErrorReason, type ServerHttpConnectResult,
 } from './server-http';
 
 const maxAdmissions = 16;
@@ -26,10 +27,13 @@ export function connect(
   // Node accepts a pair of Node streams; the type declaration only lists Web pairs.
   const pair = { readable: child.stdout, writable: child.stdin };
   const stream = Duplex.from(pair as unknown as Parameters<typeof Duplex.from>[0]);
+  let spawned = false;
+  child.once('spawn', () => { spawned = true; });
   const settled = new Promise<void>((resolve, reject) => {
     child.once('error', (error) => {
-      stream.destroy(error);
-      reject(error);
+      const failure = spawned ? error : new ServerHttpConnectError(error.message);
+      stream.destroy(failure);
+      reject(failure);
     });
     child.once('close', () => resolve());
   });

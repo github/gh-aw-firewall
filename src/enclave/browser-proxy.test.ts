@@ -3,11 +3,13 @@ import { createHash, randomUUID } from 'crypto';
 import * as http from 'http';
 import * as net from 'net';
 import { join } from 'path';
+import { setAwfDockerBinary } from '../docker-host';
 import type { EnclaveBrowserExecutorConfig, EnclaveServerExecutorConfig } from '../types/enclave-options';
 import { BrowserControlBroker } from './browser-control-listener';
 import { BrowserForwardProxy, validatePinnedProxyTarget } from './browser-proxy';
 import { MAX_HEADERS } from './browser-proxy-policy';
 import { HTTP_RECEIPT_SCHEMA, verifySignedHttpReceipt } from './http-receipt';
+import { connect as connectDocker } from './server-http-listener';
 import { connectServerVsock } from './server-vsock';
 
 const digest = 'sha256:' + 'a'.repeat(64);
@@ -295,6 +297,89 @@ describe('BrowserForwardProxy', () => {
       await proxy.close();
       await new Promise<void>(resolve => relay.close(() => resolve()));
     }
+  });
+
+  it.each(['missing', 'invalid', 'transport'] as const)(
+    'classifies %s vsock failures at the correct stage', async failure => {
+      const socketPath = `./browser-vsock-${randomUUID()}.sock`;
+      const auditLogPath = join(tempDir, 'vsock-audit.jsonl');
+      const relay = net.createServer(peer => {
+        peer.on('data', chunk => {
+          if (chunk.toString().startsWith('CONNECT ')) {
+            if (failure === 'invalid') peer.end('ERR\n');
+            else peer.write('OK 123\n');
+          } else if (failure === 'transport') peer.end();
+        });
+      });
+      if (failure !== 'missing') await new Promise<void>(resolve => relay.listen(socketPath, resolve));
+      const proxy = new BrowserForwardProxy({
+        runId: 'vsock-failure', server: makeServerConfig(targetPort), browser: makeBrowserConfig(),
+        connect: ms => connectServerVsock(socketPath, ms), auditLogPath,
+      });
+      try {
+        const port = await proxy.listenTcp();
+        proxy.setActiveActionId('act');
+        expect((await sendProxyRequest(port, { path: '/', headers: { Host: `127.0.0.1:${targetPort}` } })).status).toBe(502);
+        await proxy.settleAction('act', 1000);
+        expect(proxy.getSummary('act').firstActionError).toMatchObject({
+          status: 502, denyReason: 'upstream_failed', failureStage: failure === 'transport' ? 'transport' : 'connect',
+        });
+        expect(proxy.getReceipts('act')).toEqual([]);
+      } finally {
+        await proxy.close();
+        if (relay.listening) await new Promise<void>(resolve => relay.close(() => resolve()));
+      }
+      expect(JSON.parse(await fs.readFile(auditLogPath, 'utf8')).failureStage)
+        .toBe(failure === 'transport' ? 'transport' : 'connect');
+    },
+  );
+
+  it('classifies a failed Docker spawn as a connect failure', async () => {
+    const proxy = new BrowserForwardProxy({
+      runId: 'docker-failure', server: makeServerConfig(targetPort), browser: makeBrowserConfig(),
+      connect: ms => connectDocker('server', targetPort, ms, { endpoint: 'unix:///var/run/docker.sock' }),
+    });
+    setAwfDockerBinary(join(tempDir, 'missing-docker'));
+    try {
+      const port = await proxy.listenTcp();
+      proxy.setActiveActionId('act');
+      expect((await sendProxyRequest(port, { path: '/', headers: { Host: `127.0.0.1:${targetPort}` } })).status).toBe(502);
+      await proxy.settleAction('act', 1000);
+      expect(proxy.getSummary('act').firstActionError).toMatchObject({
+        status: 502, denyReason: 'upstream_failed', failureStage: 'connect',
+      });
+      expect(proxy.getReceipts('act')).toEqual([]);
+    } finally {
+      setAwfDockerBinary(undefined);
+      await proxy.close();
+    }
+  });
+
+  it('includes denied WebSocket connector failures in the action summary', async () => {
+    const auditLogPath = join(tempDir, 'ws-failure.jsonl');
+    const proxy = new BrowserForwardProxy({
+      runId: 'ws-failure', server: makeServerConfig(targetPort), browser: makeBrowserConfig(),
+      connect: () => { throw new Error('connector failed'); }, auditLogPath,
+    });
+    try {
+      const port = await proxy.listenTcp();
+      proxy.setActiveActionId('act');
+      const request = `GET /ws HTTP/1.1\r\nHost: 127.0.0.1:${targetPort}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n`;
+      const denied = request.replace(`Host: 127.0.0.1:${targetPort}`, 'Host: example.org');
+      expect(await rawHttpExchange(port, denied)).toContain('403 Forbidden');
+      expect(proxy.getSummary('act').firstActionError).toBeUndefined();
+      expect(await rawHttpExchange(port, request)).toContain('502 Bad Gateway');
+      expect(await rawHttpExchange(port, request)).toContain('502 Bad Gateway');
+      await proxy.settleAction('act', 1000);
+      expect(proxy.getSummary('act').firstActionError).toMatchObject({ status: 502, denyReason: 'upstream_failed' });
+      expect(proxy.getReceipts('act')).toEqual([]);
+      proxy.setActiveActionId('next');
+      expect(proxy.getSummary('next').firstActionError).toBeUndefined();
+    } finally { await proxy.close(); }
+    const records = (await fs.readFile(auditLogPath, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+    expect(records[1]).toMatchObject({
+      actionId: 'act', decision: 'denied', status: 502, denyReason: 'upstream_failed',
+    });
   });
 
   it('forwards pinned origin requests, signs Ed25519 receipts, and redacts sensitive headers in audit logs', async () => {

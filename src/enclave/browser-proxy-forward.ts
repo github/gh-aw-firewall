@@ -1,5 +1,6 @@
 import * as http from 'http';
 import { type BrowserProxyContext, MAX_HEADERS, MAX_HEADER_BYTES, type UpstreamFailureStage } from './browser-proxy-policy';
+import { ServerHttpConnectError } from './server-http';
 
 export class UpstreamFailure extends Error {
   constructor(readonly stage: UpstreamFailureStage) {
@@ -116,6 +117,7 @@ export function forwardToServer(
     req.on('error', (error: NodeJS.ErrnoException) => {
       if (responseComplete) return;
       if (error instanceof UpstreamFailure) finish(error);
+      else if (error instanceof ServerHttpConnectError) finish(new UpstreamFailure('connect'));
       else finish(new UpstreamFailure(error.code?.startsWith('HPE_') ? 'http_response' : 'transport'));
     });
     req.on('response', (res) => {
