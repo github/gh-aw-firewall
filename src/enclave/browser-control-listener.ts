@@ -363,7 +363,7 @@ export class BrowserControlBroker {
         };
     }
     const proxy = this.proxy.getActionDiagnostics();
-    const firstProxyError = priorError ?? (!runnerReason && proxy.firstActionError);
+    const firstProxyError = priorError ?? (runnerReason ? undefined : proxy.firstActionError);
     const outcome = firstProxyError
       ? { stage: firstProxyError.failureStage ?? 'proxy_request', reason: firstProxyError.denyReason }
       : runnerReason ? runnerOutcome

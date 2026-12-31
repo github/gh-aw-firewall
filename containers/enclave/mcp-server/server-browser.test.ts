@@ -18,7 +18,7 @@ const CAPABILITY = 'a'.repeat(64);
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { createProtectedAuditLog } = require('../../bounded-execution/protected-audit');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const fsNative = require('fs');
+const fsNative: typeof fs = require('fs');
 
 function postMcp(port: number, message: unknown): Promise<{ status: number; json: any }> {
   return new Promise((resolve, reject) => {

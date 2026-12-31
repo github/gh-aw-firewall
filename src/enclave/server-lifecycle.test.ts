@@ -103,6 +103,16 @@ function unixSocketTempRoot(): string {
   return tmp.length <= 20 ? tmp : '/tmp';
 }
 
+function readPrivateAudit(auditPath: string): string {
+  const fd = fs.openSync(auditPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    expect(fs.fstatSync(fd).mode & 0o777).toBe(0o600);
+    return fs.readFileSync(fd, 'utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 describe('server enclave lifecycle', () => {
   let workDir: string;
   let paths: ReturnType<typeof resolveEnclavePaths>;
@@ -334,8 +344,7 @@ describe('server enclave lifecycle', () => {
         await stopServerEnclave(config);
         expect(order).toEqual(['browser-stop', 'server-stop']);
         const audit = path.join(testPaths.auditDir, 'enclave-host-executor.jsonl');
-        expect(fs.statSync(audit).mode & 0o777).toBe(0o600);
-        const records = fs.readFileSync(audit, 'utf8').trim().split('\n').map(line => JSON.parse(line).detail);
+        const records = readPrivateAudit(audit).trim().split('\n').map(line => JSON.parse(line).detail);
         expect(records).toMatchObject([
           { browserRunId: metadata.browserRunId, stage: 'vm_boot', status: 'started' },
           { stage: 'vm_readiness', deadline: expect.any(Number) },
@@ -495,12 +504,9 @@ describe('server enclave lifecycle', () => {
         expect(audit).not.toContainEqual(expect.objectContaining({
           stage: 'cleanup', status: 'complete',
         }));
-        const exportedAudit = fs.readFileSync(
-          path.join(config.auditDir, 'enclave-host-executor.jsonl'), 'utf8',
-        );
+        const exportedAudit = readPrivateAudit(path.join(config.auditDir, 'enclave-host-executor.jsonl'));
         expect(exportedAudit).toContain('"stage":"vm_boot","status":"error","reason":"startup_failed"');
         expect(exportedAudit).toContain('"reason":"vm_cleanup_unconfirmed"');
-        expect(fs.statSync(path.join(config.auditDir, 'enclave-host-executor.jsonl')).mode & 0o777).toBe(0o600);
       } finally {
         killSpy.mockRestore();
       }

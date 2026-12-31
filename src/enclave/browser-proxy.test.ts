@@ -300,7 +300,7 @@ describe('BrowserForwardProxy', () => {
   });
 
   it('keeps the exchange in connect until vsock readiness, then marks transport', async () => {
-    const socketPath = join(tempDir, `browser-vsock-${randomUUID()}.sock`);
+    const socketPath = `./browser-vsock-${randomUUID()}.sock`;
     let wire = '';
     let peer: net.Socket | undefined;
     let connectReceived!: () => void;
