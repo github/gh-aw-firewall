@@ -1,10 +1,10 @@
 import type { SquidConfig } from '../types';
 import { assertSafeForSquidConfig } from './domain-acl';
+import { usesCustomConnect } from './connect-policy';
 
 export function buildOtlpAclSections(otlpEndpoints: SquidConfig['otlpEndpoints']): {
   aclLines: string[];
   accessRules: string;
-  connectAccessRules: string;
 } {
   const aclLines = (otlpEndpoints ?? []).flatMap((endpoint, index) => [
     `acl otlp_endpoint_${index}_host dstdomain ${assertSafeForSquidConfig(endpoint.hostname)}`,
@@ -17,17 +17,11 @@ export function buildOtlpAclSections(otlpEndpoints: SquidConfig['otlpEndpoints']
     aclLines.unshift('', '# Exact host and port ACLs for configured OTLP collectors');
   }
   const accessRules = (otlpEndpoints ?? [])
-    .map((endpoint, index) => endpoint.protocol === 'https' && endpoint.port !== 443
+    .map((endpoint, index) => usesCustomConnect(endpoint)
       ? ''
       : `http_access allow ${endpoint.protocol === 'http' ? '!CONNECT ' : 'CONNECT '}otlp_endpoint_${index}_host otlp_endpoint_${index}_port`)
     .filter(Boolean)
     .join('\n');
-  const connectAccessRules = (otlpEndpoints ?? [])
-    .map((endpoint, index) => endpoint.protocol === 'https' && endpoint.port !== 443
-      ? `http_access allow CONNECT otlp_endpoint_${index}_host otlp_endpoint_${index}_port`
-      : '')
-    .filter(Boolean)
-    .join('\n');
 
-  return { aclLines, accessRules, connectAccessRules };
+  return { aclLines, accessRules };
 }

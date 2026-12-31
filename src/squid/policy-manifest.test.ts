@@ -8,9 +8,49 @@
 
 import { generatePolicyManifest } from './policy-manifest';
 import { generateSquidConfig } from '../squid-config';
+import { buildConnectPolicy } from './connect-policy';
 
 describe('generatePolicyManifest - regex pattern rules', () => {
   const port = 3128;
+
+  it.each([
+    { apiProxyIp: undefined, apiProxyPorts: undefined },
+    { apiProxyIp: '172.30.0.30', apiProxyPorts: undefined },
+    { apiProxyIp: '172.30.0.30', apiProxyPorts: [10001] },
+  ])('projects the ordered CONNECT policy with sidecar settings $apiProxyIp / $apiProxyPorts', (sidecar) => {
+    const config = {
+      domains: ['example.com'],
+      port,
+      ...sidecar,
+      blockedDomains: ['blocked.example.com', '*.bad.example.com'],
+      enableDlp: true,
+      otlpEndpoints: [{ hostname: 'otel.example.com', port: 4318, protocol: 'https' as const }],
+    };
+    const decisions = buildConnectPolicy(config).rules;
+    expect(decisions.map(rule => rule.id)).toEqual([
+      ...(sidecar.apiProxyIp ? ['allow-from-api-proxy-connect'] : []),
+      'deny-otlp-connect-blocked-plain',
+      'deny-otlp-connect-blocked-regex',
+      'deny-otlp-connect-dlp',
+      'allow-otlp-https-connect-0',
+      ...(sidecar.apiProxyPorts ? ['allow-api-proxy-connect'] : []),
+      'deny-unconfigured-otlp-connect-ports',
+    ]);
+
+    const manifest = generatePolicyManifest(config).rules;
+    const first = manifest.findIndex(rule => rule.id === 'deny-unsafe-ports');
+    const last = manifest.findIndex(rule => rule.id === 'deny-connect-non-tls-ports');
+    expect(manifest.slice(first + 1, last)).toEqual(
+      decisions.map((rule, index) => ({ ...rule, protocol: 'https', order: manifest[first].order + index + 1 })),
+    );
+
+    const lines = generateSquidConfig(config).split('\n').filter(line => line.startsWith('http_access '));
+    const start = lines.indexOf('http_access deny !Safe_ports');
+    const end = lines.indexOf('http_access deny CONNECT !SSL_ports');
+    expect(lines.slice(start + 1, end)).toEqual(
+      decisions.map(rule => `http_access ${rule.action} ${rule.aclName}`),
+    );
+  });
 
   it('retains explicit IPs despite pruning and deduplicates normalized protocol entries', () => {
     const config = {

@@ -67,15 +67,18 @@ describe('Squid policy sections', () => {
   });
 
   it('places OTLP guards before exceptions and the final CONNECT denials', () => {
-    const rules = generatePortAclsAndRules(
-      false, undefined, undefined,
-      [{ hostname: 'otel.example.com', port: 4318, protocol: 'https' }],
-      undefined, 'http_access allow CONNECT collector', 'http_access deny CONNECT blocked',
-    );
+    const rules = generatePortAclsAndRules({
+      otlpEndpoints: [{ hostname: 'otel.example.com', port: 4318, protocol: 'https' }],
+      blockedDomains: ['blocked.example.com'],
+      apiProxyIp: '172.30.0.30',
+      apiProxyPorts: [10001],
+    });
     expect(rules.split('\n').filter(line => line.startsWith('http_access'))).toEqual([
       'http_access deny !Safe_ports',
-      'http_access deny CONNECT blocked',
-      'http_access allow CONNECT collector',
+      'http_access allow from_api_proxy CONNECT',
+      'http_access deny CONNECT otlp_https_connect_ports blocked_domains',
+      'http_access allow CONNECT otlp_endpoint_0_host otlp_endpoint_0_port',
+      'http_access allow CONNECT allow_api_proxy_ip api_proxy_connect_ports',
       'http_access deny CONNECT otlp_https_connect_ports',
       'http_access deny CONNECT !SSL_ports',
     ]);
@@ -316,10 +319,7 @@ describe('buildConfigSections', () => {
     it('allows only exact HTTPS OTLP endpoints before rejecting other non-TLS CONNECT', () => {
       const { portAclsAndRules } = buildWithDefaults({
         otlpEndpoints: [{ hostname: 'otel.example.com', port: 4318, protocol: 'https' }],
-        otlpConnectPolicyGuards:
-          'http_access deny CONNECT otlp_https_connect_ports blocked_domains',
-        otlpConnectAccessRules:
-          'http_access allow CONNECT otlp_endpoint_0_host otlp_endpoint_0_port',
+        blockedDomains: ['blocked.example.com'],
       });
       expect(portAclsAndRules).toContain('acl Safe_ports port 4318');
       expect(portAclsAndRules).toContain('acl SSL_ports port 4318');
