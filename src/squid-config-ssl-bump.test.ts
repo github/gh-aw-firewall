@@ -98,11 +98,11 @@ describe('generateSquidConfig', () => {
       );
     });
 
-    it('leaves plain HTTP to the domain allowlist while filtering bumped HTTPS paths', () => {
+    it('leaves plain HTTP to the domain allowlist while filtering bumped HTTPS paths for plain and wildcard domains', () => {
       const pattern = '^https://example\\.com/allowed$';
       const result = generateSquidConfig({
         ...sslBumpConfig,
-        domains: ['example.com'],
+        domains: ['example.com', '*.example.org'],
         blockedDomains: ['blocked.example.com'],
         urlPatterns: [pattern],
       });
@@ -110,12 +110,13 @@ describe('generateSquidConfig', () => {
       expect(result).toContain(`acl allowed_url_0 url_regex ${pattern}\n`);
       expect(result).toContain('acl bumped_https proto HTTPS\n');
       expect(result.split('\n').filter(line =>
-        /^http_access .* (blocked_domains|allowed_url_0|!?allowed_domains|localnet)$/.test(line)
+        /^http_access .* (blocked_domains|allowed_url_0|!?allowed_domains(?: !?allowed_domains_regex)?|localnet)$/.test(line)
       )).toEqual([
         'http_access allow allowed_url_0',
         'http_access deny !CONNECT bumped_https allowed_domains',
+        'http_access deny !CONNECT bumped_https allowed_domains_regex',
         'http_access deny blocked_domains',
-        'http_access deny !allowed_domains',
+        'http_access deny !allowed_domains !allowed_domains_regex',
         'http_access allow localnet',
       ]);
     });
