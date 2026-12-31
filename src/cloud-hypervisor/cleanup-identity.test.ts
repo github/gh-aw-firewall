@@ -1,6 +1,7 @@
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import {
+  type CleanupRecord,
   assertSafeProcessKey,
   assertSafeRecordPaths,
   decodeMountInfoPath,
@@ -13,6 +14,28 @@ import {
 } from './cleanup-identity';
 import { DurableCloudHypervisorCleanupRegistry } from './cleanup-registry';
 import { createCleanupRegistryTestHarness } from './cleanup-registry.test-utils';
+
+type VmmIdentity = NonNullable<CleanupRecord['vmmIdentity']>;
+
+const baseVmmIdentity = (aclPaths: VmmIdentity['aclPaths'] = ['/dev/kvm']): VmmIdentity => ({
+  state: 'live',
+  name: 'awfvmm-0123456789abcdef0123',
+  uid: 23001,
+  gid: 23002,
+  aclPaths,
+});
+
+const kvmAclBaselines = () => ({
+  '/dev/kvm': [
+    'user::rw-', 'user:22001:rw-',
+    'group::rw-', 'mask::rw-', 'other::---',
+  ],
+});
+
+const vmmIdentityWithBaseline = () => ({
+  ...baseVmmIdentity(),
+  aclBaselines: kvmAclBaselines(),
+});
 
 describe('cleanup identity primitives', () => {
   let harness: Awaited<ReturnType<typeof createCleanupRegistryTestHarness>>;
@@ -107,6 +130,24 @@ describe('cleanup identity primitives', () => {
       expect(() => assertSafeProcessKey('__proto__')).toThrow(/Unsafe cleanup process key/);
     });
 
+    async function createTestRecord(runId: string) {
+      const paths = harness.runPaths(runId);
+      const registry = new DurableCloudHypervisorCleanupRegistry(harness.dependencies());
+      await registry.create(paths, harness.networkPlan(paths.runId), process.execPath, '/usr/bin/ip');
+      const recordPath = path.join(harness.temporaryRoot, 'pending-cleanup', `${runId}.json`);
+      const record = JSON.parse(await fs.readFile(recordPath, 'utf8')) as CleanupRecord;
+      return { registry, recordPath, record };
+    }
+
+    it('accepts a temporary VMM UID present in the device ACL baseline', async () => {
+      const { record, recordPath } = await createTestRecord('valid-acl-temporary-uid');
+      record.vmmIdentity = {
+        ...vmmIdentityWithBaseline(),
+        aclTemporaryUids: { '/dev/kvm': [22001] },
+      };
+      expect(() => validateRecord(record, recordPath, path.dirname(recordPath))).not.toThrow();
+    });
+
     it('rejects malformed or cross-run recovery evidence', async () => {
       const cases: Array<[string, (record: Record<string, any>) => void, RegExp]> = [
         ['bad-version', (record) => { record.version = 2; }, /invalid cleanup record identity/],
@@ -141,11 +182,7 @@ describe('cleanup identity primitives', () => {
         }, /cleanup VMM identity is malformed/],
         ['bad-acl-baseline-path', (record) => {
           record.vmmIdentity = {
-            state: 'live',
-            name: 'awfvmm-0123456789abcdef0123',
-            uid: 23001,
-            gid: 23002,
-            aclPaths: ['/dev/kvm'],
+            ...baseVmmIdentity(),
             aclBaselines: {
               '/dev/net/tun': ['user::rw-', 'group::rw-', 'other::rw-'],
             },
@@ -153,21 +190,13 @@ describe('cleanup identity primitives', () => {
         }, /cleanup VMM identity is malformed/],
         ['bad-accessed-acl-path', (record) => {
           record.vmmIdentity = {
-            state: 'live',
-            name: 'awfvmm-0123456789abcdef0123',
-            uid: 23001,
-            gid: 23002,
-            aclPaths: [],
+            ...baseVmmIdentity([]),
             accessedAclPaths: ['/dev/other'],
           };
         }, /cleanup VMM identity is malformed/],
         ['bad-accessed-acl-baseline-path', (record) => {
           record.vmmIdentity = {
-            state: 'live',
-            name: 'awfvmm-0123456789abcdef0123',
-            uid: 23001,
-            gid: 23002,
-            aclPaths: [],
+            ...baseVmmIdentity([]),
             accessedAclPaths: ['/dev/kvm'],
             accessedAclBaselines: {
               '/dev/net/tun': ['user::rw-', 'group::rw-', 'other::---'],
@@ -176,49 +205,28 @@ describe('cleanup identity primitives', () => {
         }, /cleanup VMM identity is malformed/],
         ['bad-accessed-acl-temporary-uid', (record) => {
           record.vmmIdentity = {
-            state: 'live',
-            name: 'awfvmm-0123456789abcdef0123',
-            uid: 23001,
-            gid: 23002,
-            aclPaths: [],
+            ...baseVmmIdentity([]),
             accessedAclPaths: ['/dev/kvm'],
-            accessedAclBaselines: {
-              '/dev/kvm': [
-                'user::rw-', 'user:22001:rw-',
-                'group::rw-', 'mask::rw-', 'other::---',
-              ],
-            },
+            accessedAclBaselines: kvmAclBaselines(),
             accessedAclTemporaryUids: { '/dev/kvm': [22002] },
           };
         }, /cleanup VMM identity is malformed/],
         ['accessed-acl-temporary-list-without-baseline', (record) => {
           record.vmmIdentity = {
-            state: 'live',
-            name: 'awfvmm-0123456789abcdef0123',
-            uid: 23001,
-            gid: 23002,
-            aclPaths: [],
+            ...baseVmmIdentity([]),
             accessedAclPaths: ['/dev/kvm'],
             accessedAclTemporaryUids: { '/dev/kvm': [] },
           };
         }, /cleanup VMM identity is malformed/],
         ['pending-acl-not-accessed', (record) => {
           record.vmmIdentity = {
-            state: 'live',
-            name: 'awfvmm-0123456789abcdef0123',
-            uid: 23001,
-            gid: 23002,
-            aclPaths: ['/dev/kvm'],
+            ...baseVmmIdentity(),
             accessedAclPaths: ['/dev/net/tun'],
           };
         }, /cleanup VMM identity is malformed/],
         ['bad-acl-baseline-shape', (record) => {
           record.vmmIdentity = {
-            state: 'live',
-            name: 'awfvmm-0123456789abcdef0123',
-            uid: 23001,
-            gid: 23002,
-            aclPaths: ['/dev/kvm'],
+            ...baseVmmIdentity(),
             aclBaselines: {
               '/dev/kvm': ['user::rw-', 'group::rw-'],
             },
@@ -226,65 +234,25 @@ describe('cleanup identity primitives', () => {
         }, /cleanup VMM identity is malformed/],
         ['bad-acl-temporary-path', (record) => {
           record.vmmIdentity = {
-            state: 'live',
-            name: 'awfvmm-0123456789abcdef0123',
-            uid: 23001,
-            gid: 23002,
-            aclPaths: ['/dev/kvm'],
-            aclBaselines: {
-              '/dev/kvm': [
-                'user::rw-', 'user:22001:rw-',
-                'group::rw-', 'mask::rw-', 'other::---',
-              ],
-            },
+            ...vmmIdentityWithBaseline(),
             aclTemporaryUids: { '/dev/net/tun': [22001] },
           };
         }, /cleanup VMM identity is malformed/],
         ['bad-acl-temporary-list', (record) => {
           record.vmmIdentity = {
-            state: 'live',
-            name: 'awfvmm-0123456789abcdef0123',
-            uid: 23001,
-            gid: 23002,
-            aclPaths: ['/dev/kvm'],
-            aclBaselines: {
-              '/dev/kvm': [
-                'user::rw-', 'user:22001:rw-',
-                'group::rw-', 'mask::rw-', 'other::---',
-              ],
-            },
+            ...vmmIdentityWithBaseline(),
             aclTemporaryUids: { '/dev/kvm': '22001' },
           };
         }, /cleanup VMM identity is malformed/],
         ['duplicate-acl-temporary-uid', (record) => {
           record.vmmIdentity = {
-            state: 'live',
-            name: 'awfvmm-0123456789abcdef0123',
-            uid: 23001,
-            gid: 23002,
-            aclPaths: ['/dev/kvm'],
-            aclBaselines: {
-              '/dev/kvm': [
-                'user::rw-', 'user:22001:rw-',
-                'group::rw-', 'mask::rw-', 'other::---',
-              ],
-            },
+            ...vmmIdentityWithBaseline(),
             aclTemporaryUids: { '/dev/kvm': [22001, 22001] },
           };
         }, /cleanup VMM identity is malformed/],
         ['unmatched-acl-temporary-uid', (record) => {
           record.vmmIdentity = {
-            state: 'live',
-            name: 'awfvmm-0123456789abcdef0123',
-            uid: 23001,
-            gid: 23002,
-            aclPaths: ['/dev/kvm'],
-            aclBaselines: {
-              '/dev/kvm': [
-                'user::rw-', 'user:22001:rw-',
-                'group::rw-', 'mask::rw-', 'other::---',
-              ],
-            },
+            ...vmmIdentityWithBaseline(),
             aclTemporaryUids: { '/dev/kvm': [22002] },
           };
         }, /cleanup VMM identity is malformed/],
@@ -301,14 +269,10 @@ describe('cleanup identity primitives', () => {
       ];
 
       for (const [runId, mutate, expected] of cases) {
-        const registry = new DurableCloudHypervisorCleanupRegistry(harness.dependencies());
-        const paths = harness.runPaths(runId);
-        await registry.create(paths, harness.networkPlan(paths.runId), process.execPath, '/usr/bin/ip');
-        const recordPath = path.join(harness.temporaryRoot, 'pending-cleanup', `${runId}.json`);
-        const record = JSON.parse(await fs.readFile(recordPath, 'utf8')) as Record<string, any>;
+        const { registry, recordPath, record } = await createTestRecord(runId);
         mutate(record);
         await fs.writeFile(recordPath, `${JSON.stringify(record)}\n`, { mode: 0o600 });
-        expect(() => validateRecord(record as never, recordPath, path.dirname(recordPath))).toThrow(expected);
+        expect(() => validateRecord(record, recordPath, path.dirname(recordPath))).toThrow(expected);
         harness.state.ownerStartTime = '2000';
         await expect(registry.reapPending('/usr/bin/ip', '/usr/bin/umount')).rejects.toThrow(expected);
         harness.state.ownerStartTime = '1000';
