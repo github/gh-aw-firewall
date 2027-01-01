@@ -80,6 +80,19 @@ if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
   exit 1
 fi
 
+if [ -n "$AWF_CH_PREBUILT_HOST_BINARIES" ]; then
+  AWF_CH_PREBUILT_HOST_BINARIES=$(realpath -m -- "$AWF_CH_PREBUILT_HOST_BINARIES")
+  for cleanup_dir in "$OUTPUT" "$BUILD"; do
+    cleanup_path=$(realpath -m -- "$cleanup_dir")
+    case "$AWF_CH_PREBUILT_HOST_BINARIES" in
+      "$cleanup_path"|"${cleanup_path%/}/"*)
+        echo "AWF_CH_PREBUILT_HOST_BINARIES must be outside OUTPUT and BUILD" >&2
+        exit 1
+        ;;
+    esac
+  done
+fi
+
 required_tools="curl sha256sum tar make gcc ld mke2fs e2fsck go node docker sudo getcap setcap jq rustup pkg-config python3 unshare timeout mount"
 if [ "$AWF_CH_BUILD_STAGE" = host-binaries ]; then
   required_tools="curl sha256sum tar make gcc ld sudo jq rustup pkg-config"
