@@ -313,9 +313,12 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | B42 | runner | Packaged AWF mistakes its snapshot for a recursive mount | fixed | [`findings/runner/B42.json`](./findings/runner/B42.json) |
 | B43 | runner | Copilot shim overlay drops existing absolute symlinks | fixed | [`findings/runner/B43.json`](./findings/runner/B43.json) |
 | B44 | runner | Diagnostic logs lost when --audit-dir is on a different filesystem | fixed | [`findings/runner/B44.json`](./findings/runner/B44.json) |
+| B45 | runner | Generated chroot hosts file unreadable by the agent under restrictive umask | fixed | [`findings/runner/B45.json`](./findings/runner/B45.json) |
 | C11 | runner | GHE.com installs fail with 401 when public github.com release and attestation lookups carry an enterprise token | fixed | [`findings/runner/C11.json`](./findings/runner/C11.json) |
 | D17 | runner | Self-hosted Cloud Hypervisor / NVX run stops at the shared host preflight | workaround | [`findings/runner/D17.json`](./findings/runner/D17.json) |
 | D18 | runner | Concurrent Cloud Hypervisor startups race to recover a vanished record | fixed | [`findings/runner/D18.json`](./findings/runner/D18.json) |
+| D19 | runner | Cloud Hypervisor stale VMM account deletion failure leaves the runner without /dev/kvm access | fixed | [`findings/runner/D19.json`](./findings/runner/D19.json) |
+| D20 | runner | Pending Cloud Hypervisor enclave journal blocks startup after a host reboot | fixed | [`findings/runner/D20.json`](./findings/runner/D20.json) |
 | RT-001 | runtime | Alternative container runtime rejects the AWF agent container configuration | needs-evidence | [`findings/runtime/RT-001.json`](./findings/runtime/RT-001.json) |
 | RT-002 | runtime | Cloud Hypervisor enclave storage inherits shared mount propagation | fixed | [`findings/runtime/RT-002.json`](./findings/runtime/RT-002.json) |
 | RT-003 | runtime | Shared enclave rootfs exceeds the host verification storage ceiling | fixed | [`findings/runtime/RT-003.json`](./findings/runtime/RT-003.json) |
@@ -372,6 +375,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | CI-010 | ci | Codex enclave exits 0 but its shell tool fails in nested bubblewrap | fixed | [`findings/ci/CI-010.json`](./findings/ci/CI-010.json) |
 | CI-011 | ci | Daily primary-agent regression fails at the guest credential or Codex invocation contract | fixed | [`findings/ci/CI-011.json`](./findings/ci/CI-011.json) |
 | CI-012 | ci | Agentic workflow exits 0 without a terminal safe output, so completion is unconfirmed | fixed | [`findings/ci/CI-012.json`](./findings/ci/CI-012.json) |
+| CI-013 | ci | Agent build step fails with EROFS when it rebuilds the protected workspace AWF install | fixed | [`findings/ci/CI-013.json`](./findings/ci/CI-013.json) |
 | SEC-001 | security | Suspected isolation or credential-boundary regression must go to security review, not a bypass | needs-evidence | [`findings/security/SEC-001.json`](./findings/security/SEC-001.json) |
 
 ### Symptom lookup
@@ -427,6 +431,8 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | ENOENT: /usr/local/bin/runner-env | B43 | runner | fixed |
 | diagnostics/awf-agent.log missing from --audit-dir | B44 | runner | fixed |
 | Could not move diagnostic awf-agent.log to audit dir: EXDEV: cross-device link not permitted | B44 | runner | fixed |
+| cat: /etc/hosts: Permission denied | B45 | runner | fixed |
+| Pre-resolved allowlisted domains or internal service hosts do not resolve inside the agent | B45 | runner | fixed |
 | 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
 | Release provenance lookup failed | C11 | runner | fixed |
 | Self-hosted Cloud Hypervisor requires Ubuntu 24.04 | D17 | runner | workaround |
@@ -440,6 +446,11 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | Self-hosted microVM runtimes could not verify the shared runner/Docker filesystem | D17 | runner | workaround |
 | Cloud Hypervisor stale cleanup is incomplete; retained recovery records: | D18 | runner | fixed |
 | ENOENT reading or unlinking a pending-cleanup record | D18 | runner | fixed |
+| Cloud Hypervisor VMM identity cleanup failed | D19 | runner | fixed |
+| final ACL restoration also failed | D19 | runner | fixed |
+| Later Cloud Hypervisor starts fail /dev/kvm access checks after interrupted recovery | D19 | runner | fixed |
+| Recovery directory identity changed | D20 | runner | fixed |
+| Cloud Hypervisor enclave startup fails after a reboot and the old resource record stays pending | D20 | runner | fixed |
 | OCI runtime create failed | RT-001 | runtime | needs-evidence |
 | unknown capability reported by the container runtime at start | RT-001 | runtime | needs-evidence |
 | unsupported mount reported by the container runtime at start | RT-001 | runtime | needs-evidence |
@@ -597,6 +608,9 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | Failure classification: missing_terminal_safe_output with driver exit code 0 | CI-012 | ci | fixed |
 | Safe-output MCP calls observed: 0 although the agent finished with a text response | CI-012 | ci | fixed |
 | Scheduled optimizer run finishes with no issue, no noop and no report_incomplete | CI-012 | ci | fixed |
+| EROFS: read-only file system, rmdir <workspace>/node_modules/.bin during npm ci in an agent step | CI-013 | ci | fixed |
+| Smoke Codex agent reports incomplete after the Build AWF step fails, and the conclusion job fails the run | CI-013 | ci | fixed |
+| An agent-run npm ci or npm run build in the workspace cannot replace dist, node_modules, package.json or containers | CI-013 | ci | fixed |
 | The agent container can reach a domain that is not allowlisted | SEC-001 | security | needs-evidence |
 | A provider credential is observable inside the agent environment while the api-proxy is enabled | SEC-001 | security | needs-evidence |
 | Egress succeeds without a corresponding Squid access-log entry | SEC-001 | security | needs-evidence |

@@ -1,0 +1,32 @@
+{
+  "$schema": "../../schema.json",
+  "id": "B45",
+  "boundary": "runner",
+  "title": "Generated chroot hosts file unreadable by the agent under restrictive umask",
+  "symptoms": [
+    "cat: /etc/hosts: Permission denied",
+    "Pre-resolved allowlisted domains or internal service hosts do not resolve inside the agent"
+  ],
+  "conditions": [
+    "Non-sysroot Docker Compose chroot. Root or a wrapper user launches AWF with umask 0177 or similar; the non-root agent (default UID 1000) cannot read the owner's files. Static trace only; no container run."
+  ],
+  "affects": { "runner": "self-hosted", "runtime": "docker", "provider": "any", "authMode": "any" },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "fixed",
+  "rootCause": "generateHostsFileMount requested 0644 at creation, but umask 0177 reduced it to 0600. AWF reset permissions only on the staging directory, leaving the read-only hosts bind mount unreadable by the agent.",
+  "probe": {
+    "command": "umask",
+    "expect": "Check the AWF launcher's mask. A mask such as 0177 removes group and other read access. With --keep-containers, stat -c '%a %U' <workDir>/chroot-*/hosts should show 644 on a fixed build.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Upgrade to a build containing github/gh-aw-firewall#14169 (merged 2026-12-30; release not verified). Until then, use umask 022 for the AWF invocation only. Do not loosen the DNS allowlist.",
+  "references": [
+    { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/14148" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/14169" },
+    { "kind": "code", "ref": "src/services/agent-volumes/hosts-file.ts#L139" },
+    { "kind": "test", "ref": "src/services/agent-volumes/hosts-file-branches.test.ts#L226" }
+  ],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-31"
+}

@@ -1,0 +1,33 @@
+{
+  "$schema": "../../schema.json",
+  "id": "D19",
+  "boundary": "runner",
+  "title": "Cloud Hypervisor stale VMM account deletion failure leaves the runner without /dev/kvm access",
+  "symptoms": [
+    "Cloud Hypervisor VMM identity cleanup failed",
+    "final ACL restoration also failed",
+    "Later Cloud Hypervisor starts fail /dev/kvm access checks after interrupted recovery"
+  ],
+  "conditions": [
+    "Stale recovery removes the awfvmm-* account with userdel but groupdel fails. The runner's device ACL entry can remain missing until the next recovery attempt."
+  ],
+  "affects": { "runner": "self-hosted", "runtime": "cloud-hypervisor", "provider": "any", "authMode": "any" },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "fixed",
+  "rootCause": "An account or group deletion error skipped final device ACL restoration. CloudHypervisorVmmManager now reapplies retained targets under the device lock even on failure, preserves the deletion error and retains the record for retry. The combined error means restoration also failed.",
+  "probe": {
+    "command": "getfacl -p /dev/kvm",
+    "expect": "Look for the runner user's ACL entry. A missing entry after failed recovery points to this finding.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Upgrade to a build containing github/gh-aw-firewall#14199 (merged 2026-12-30; release not verified), then retry startup to complete recovery. Do not edit recovery records or ACLs by hand.",
+  "references": [
+    { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/14179" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/14199" },
+    { "kind": "code", "ref": "src/cloud-hypervisor/vmm-identity.ts#L228-L259" },
+    { "kind": "code", "ref": "src/cloud-hypervisor/vmm-identity-locks.ts#L119-L139" }
+  ],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-31"
+}

@@ -3,6 +3,7 @@ import * as http from 'http';
 import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
+import { Duplex } from 'stream';
 import type { EnclaveBrowserExecutorConfig, EnclaveServerExecutorConfig } from '../types/enclave-options';
 import {
   BrowserValidationError,
@@ -24,7 +25,12 @@ import {
 const SERVER_IMAGE = `ghcr.io/example/app@sha256:${'a'.repeat(64)}`;
 const BROWSER_IMAGE = `ghcr.io/example/browser@sha256:${'b'.repeat(64)}`;
 
-function unixPost(socketPath: string, reqPath: string, body: unknown): Promise<{ status: number; json: any }> {
+function unixPost(
+  socketPath: string,
+  reqPath: string,
+  body: unknown,
+  extraHeaders: Record<string, string> = {},
+): Promise<{ status: number; json: any }> {
   return new Promise((resolve, reject) => {
     const payload = JSON.stringify(body);
     const req = http.request({
@@ -34,6 +40,7 @@ function unixPost(socketPath: string, reqPath: string, body: unknown): Promise<{
       headers: {
         'content-type': 'application/json',
         'content-length': Buffer.byteLength(payload),
+        ...extraHeaders,
       },
     }, (res) => {
       const chunks: Buffer[] = [];
@@ -136,6 +143,8 @@ describe('BrowserControlBroker declarative /run and /session endpoints', () => {
   let controlSocket: http.Server;
   let socketPath: string;
   let guestInvocations = 0;
+  const actionAudit: Array<Record<string, unknown>> = [];
+  let broker: BrowserControlBroker;
 
   function makeBrowserConfig(receipts: boolean): EnclaveBrowserExecutorConfig {
     return {
@@ -225,6 +234,15 @@ describe('BrowserControlBroker declarative /run and /session endpoints', () => {
       const chunks: Buffer[] = [];
       for await (const c of req) chunks.push(c as Buffer);
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as any;
+      if (body.action === 'hang') return;
+      if (body.action === 'open' && (body.path === '/runner-error' || body.path === '/step-timeout')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          status: 'error', error: 'private runner detail',
+          ...(body.path === '/step-timeout' ? { error_code: 'step_timeout' } : {}),
+        }));
+        return;
+      }
       if (body.action === 'run') {
         const targetPath = body.steps[0]?.path || '/';
         await new Promise<void>((resolve, reject) => {
@@ -286,7 +304,7 @@ describe('BrowserControlBroker declarative /run and /session endpoints', () => {
     await new Promise<void>((resolve) => guestRunner.listen(0, '127.0.0.1', resolve));
     guestPort = (guestRunner.address() as net.AddressInfo).port;
 
-    const broker = new BrowserControlBroker(
+    broker = new BrowserControlBroker(
       makeBrowserConfig(true),
       (timeoutMs) => {
         const socket = net.createConnection({ host: '127.0.0.1', port: guestPort });
@@ -297,6 +315,7 @@ describe('BrowserControlBroker declarative /run and /session endpoints', () => {
         };
       },
       proxy,
+      (record) => actionAudit.push(record as Record<string, unknown>),
     );
     socketPath = path.join(tempDir, 'b.sock');
     controlSocket = browserControlListener(broker);
@@ -309,6 +328,118 @@ describe('BrowserControlBroker declarative /run and /session endpoints', () => {
     await new Promise<void>((resolve) => guestRunner.close(() => resolve()));
     await new Promise<void>((resolve) => targetServer.close(() => resolve()));
     fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('preserves a receipt-less settlement timeout through MCP without disclosing runner content', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { createBrowserHandlers } = require('../../containers/enclave/mcp-server/server-browser');
+    const handler = createBrowserHandlers(socketPath).enclave_browser_open;
+    const settle = proxy.settleAction.bind(proxy);
+    jest.spyOn(proxy, 'settleAction').mockImplementationOnce((id) => settle(id, 0));
+    const admissionId = '12345678-1234-4234-8234-123456789abc';
+    try {
+      const result = await handler.handle(
+        { path: '/private', timeout_ms: 30000 }, undefined, { admissionId },
+      );
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        status: 'error', reason: 'timeout', action_id: expect.any(String),
+        diagnostics: {
+          callerTimeoutMs: 30000, requestTimeoutMs: 5000, controlTimeoutMs: 35000,
+          settlementDeadline: expect.any(Number), proxyReached: false, httpAuditRecords: 0,
+          stage: 'action_settlement', reason: 'timeout', expiredBudget: 'requestTimeoutMs',
+        },
+      });
+      expect(result.structuredContent.browser_receipt).toBeUndefined();
+      expect(JSON.stringify(result)).not.toMatch(/private|sess_12345678|<p>open/);
+      expect(actionAudit.some((record) => record.actionId
+        && record.admissionId === admissionId)).toBe(true);
+    } finally {
+      handler.close();
+      jest.restoreAllMocks();
+    }
+  });
+
+  it('preserves a runner error when settlement also times out', async () => {
+    const settle = proxy.settleAction.bind(proxy);
+    jest.spyOn(proxy, 'settleAction').mockImplementationOnce((id) => settle(id, 0));
+    try {
+      const result = await unixPost(socketPath, '/session/open', { path: '/runner-error', timeout_ms: 30000 });
+      expect(result.status).toBe(502);
+      expect(result.json).toMatchObject({
+        reason: 'request_failed', message: 'Browser runner failed',
+        diagnostics: { stage: 'runner_response', reason: 'runner_error',
+          settlementFailure: { reason: 'timeout' } },
+      });
+      expect(JSON.stringify(result.json)).not.toContain('private runner detail');
+    } finally {
+      jest.restoreAllMocks();
+    }
+  });
+
+  it('attributes a runner step timeout to the step limit', async () => {
+    const result = await unixPost(socketPath, '/session/open', { path: '/step-timeout', timeout_ms: 60000 });
+    expect(result.json).toMatchObject({
+      status: 'error',
+      diagnostics: { stage: 'runner_response', reason: 'step_timeout', expiredBudget: 'stepTimeoutMs' },
+    });
+  });
+
+  it('retains the control budget when later settlement times out', async () => {
+    const settle = proxy.settleAction.bind(proxy);
+    jest.spyOn(proxy, 'settleAction').mockImplementationOnce((id) => settle(id, 0));
+    try {
+      await expect((broker as any).executeSerialized({ action: 'hang' }, 50)).rejects.toMatchObject({
+        message: 'Browser control request timed out',
+        diagnostics: { reason: 'timeout', expiredBudget: 'controlTimeoutMs',
+          settlementFailure: { reason: 'timeout' } },
+      });
+    } finally {
+      jest.restoreAllMocks();
+    }
+  });
+
+  it('waits for control transport readiness before recording runner_transport', async () => {
+    let resolveReady!: () => void;
+    const ready = new Promise<void>((resolve) => { resolveReady = resolve; });
+    const stages: string[] = [];
+    const abort = new AbortController();
+    const readinessBroker = new BrowserControlBroker(
+      makeBrowserConfig(true),
+      () => ({
+        stream: new Duplex({
+          read() {},
+          write(_chunk, _encoding, callback) { callback(); },
+        }),
+        ready,
+        settled: new Promise<void>(() => {}),
+      }),
+      proxy,
+    );
+    const sendControl = (readinessBroker as unknown as {
+      sendControl: (
+        method: 'GET' | 'POST',
+        route: string,
+        body: Buffer | undefined,
+        timeoutMs: number,
+        signal?: AbortSignal,
+        progress?: (stage: string) => void,
+      ) => Promise<{ status: number; body: Buffer }>;
+    }).sendControl.bind(readinessBroker);
+    const request = sendControl('GET', '/health', undefined, 1000, abort.signal, (stage) => stages.push(stage));
+
+    try {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(stages).not.toContain('runner_transport');
+      resolveReady();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(stages).toContain('runner_transport');
+      abort.abort();
+      await expect(request).rejects.toThrow('Browser action cancelled');
+    } finally {
+      resolveReady();
+      abort.abort();
+    }
   });
 
   it('correlates proxy HTTP receipts and signs awf-enclave-browser-receipt-v1 on POST /run', async () => {
