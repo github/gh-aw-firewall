@@ -376,6 +376,7 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | CI-011 | ci | Daily primary-agent regression fails at the guest credential or Codex invocation contract | fixed | [`findings/ci/CI-011.json`](./findings/ci/CI-011.json) |
 | CI-012 | ci | Agentic workflow exits 0 without a terminal safe output, so completion is unconfirmed | fixed | [`findings/ci/CI-012.json`](./findings/ci/CI-012.json) |
 | CI-013 | ci | Agent build step fails with EROFS when it rebuilds the protected workspace AWF install | fixed | [`findings/ci/CI-013.json`](./findings/ci/CI-013.json) |
+| CI-014 | ci | Stale generated model files block catalogue publication before artifact upload | workaround | [`findings/ci/CI-014.json`](./findings/ci/CI-014.json) |
 | SEC-001 | security | Suspected isolation or credential-boundary regression must go to security review, not a bypass | needs-evidence | [`findings/security/SEC-001.json`](./findings/security/SEC-001.json) |
 
 ### Symptom lookup
@@ -611,6 +612,8 @@ npm run diagnostics:freshness -- --as-of 2026-11-09 # reproducible UTC deadline 
 | EROFS: read-only file system, rmdir <workspace>/node_modules/.bin during npm ci in an agent step | CI-013 | ci | fixed |
 | Smoke Codex agent reports incomplete after the Build AWF step fails, and the conclusion job fails the run | CI-013 | ci | fixed |
 | An agent-run npm ci or npm run build in the workspace cannot replace dist, node_modules, package.json or containers | CI-013 | ci | fixed |
+| stale; run npm run models:generate | CI-014 | ci | workaround |
+| Publish model catalogue fails during offline validation before producing a snapshot | CI-014 | ci | workaround |
 | The agent container can reach a domain that is not allowlisted | SEC-001 | security | needs-evidence |
 | A provider credential is observable inside the agent environment while the api-proxy is enabled | SEC-001 | security | needs-evidence |
 | Egress succeeds without a corresponding Squid access-log entry | SEC-001 | security | needs-evidence |
