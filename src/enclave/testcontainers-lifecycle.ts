@@ -62,16 +62,21 @@ async function createInternalNetwork(
     networkName,
   ]), { env, timeout: 30_000 });
 
-  const inspected = await execa(getAwfDockerBinary(), dockerArgs(target, [
-    'network', 'inspect', networkName,
-    '--format', '{{(index .IPAM.Config 0).Gateway}}',
-  ]), { env, timeout: 15_000 });
+  try {
+    const inspected = await execa(getAwfDockerBinary(), dockerArgs(target, [
+      'network', 'inspect', networkName,
+      '--format', '{{(index .IPAM.Config 0).Gateway}}',
+    ]), { env, timeout: 15_000 });
 
-  const gatewayIp = inspected.stdout.trim();
-  if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(gatewayIp)) {
-    throw new Error(`Failed to resolve IPv4 gateway for internal network "${networkName}": "${gatewayIp}"`);
+    const gatewayIp = inspected.stdout.trim();
+    if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(gatewayIp)) {
+      throw new Error(`Failed to resolve IPv4 gateway for internal network "${networkName}": "${gatewayIp}"`);
+    }
+    return gatewayIp;
+  } catch (err) {
+    await cleanupFailedStart(target, runId, networkName);
+    throw err;
   }
-  return gatewayIp;
 }
 
 async function cleanupRunResources(target: DockerTarget, runId: string, networkName: string): Promise<void> {
@@ -111,6 +116,14 @@ async function cleanupRunResources(target: DockerTarget, runId: string, networkN
   }
 }
 
+async function cleanupFailedStart(target: DockerTarget, runId: string, networkName: string): Promise<void> {
+  try {
+    await cleanupRunResources(target, runId, networkName);
+  } catch (err) {
+    logger.warn('Testcontainers resource cleanup failed', err);
+  }
+}
+
 export async function startTestcontainersEnclave(
   config: WrapperConfig,
   paths: EnclavePaths,
@@ -143,7 +156,7 @@ export async function startTestcontainersEnclave(
   try {
     gatewayIp = await portProxy.start();
   } catch (err) {
-    await cleanupRunResources(target, runId, networkName);
+    await cleanupFailedStart(target, runId, networkName);
     throw err;
   }
   const workspaceDir = config.containerWorkDir || process.cwd();
@@ -160,8 +173,10 @@ export async function startTestcontainersEnclave(
     receiptsPath,
   });
 
+  let brokerStarted = false;
   try {
     await broker.start();
+    brokerStarted = true;
     fs.chmodSync(socketPath, 0o660);
     if (process.getuid?.() === 0) {
       const uid = Number.parseInt(getSafeHostUid(), 10);
@@ -169,8 +184,19 @@ export async function startTestcontainersEnclave(
       fs.chownSync(socketPath, uid, gid);
     }
   } catch (err) {
-    await portProxy.close();
-    await cleanupRunResources(target, runId, networkName);
+    if (brokerStarted) {
+      try {
+        await broker.stop();
+      } catch (stopErr) {
+        logger.warn('Testcontainers broker stop failed', stopErr);
+      }
+    }
+    try {
+      await portProxy.close();
+    } catch (closeErr) {
+      logger.warn('Testcontainers port proxy close failed', closeErr);
+    }
+    await cleanupFailedStart(target, runId, networkName);
     throw err;
   }
 

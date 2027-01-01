@@ -63,13 +63,14 @@ function ok(stdout = ''): { stdout: string } {
 }
 
 /** Routes execa calls by the docker subcommand they issue. */
-function mockDocker(overrides: { gateway?: string; failCreate?: boolean } = {}): void {
+function mockDocker(overrides: { gateway?: string; failCreate?: boolean; failInspect?: boolean } = {}): void {
   execaMock.mockImplementation(async (_bin: string, args: string[]) => {
     if (args[0] === 'network' && args[1] === 'create') {
       if (overrides.failCreate) throw new Error('create failed');
       return ok();
     }
     if (args[0] === 'network' && args[1] === 'inspect') {
+      if (overrides.failInspect) throw new Error('inspect failed');
       return ok(overrides.gateway ?? '172.31.0.1\n');
     }
     if (args[0] === 'ps') return ok('c1\nc2\n');
@@ -186,12 +187,22 @@ describe('startTestcontainersEnclave', () => {
       /Failed to resolve IPv4 gateway/,
     );
     expect(portProxy.start).not.toHaveBeenCalled();
+    expect(dockerCalls('network', 'rm')).toContainEqual(['network', 'rm', NETWORK]);
+    expect(getActiveTestcontainersRun(workDir)).toBeUndefined();
+  });
+
+  it('cleans up the network when inspection fails', async () => {
+    mockDocker({ failInspect: true });
+    await expect(startTestcontainersEnclave(config, paths)).rejects.toThrow('inspect failed');
+    expect(dockerCalls('network', 'rm')).toContainEqual(['network', 'rm', NETWORK]);
+    expect(portProxy.start).not.toHaveBeenCalled();
   });
 
   it('propagates network creation failure', async () => {
     mockDocker({ failCreate: true });
     await expect(startTestcontainersEnclave(config, paths)).rejects.toThrow('create failed');
     expect(portProxy.start).not.toHaveBeenCalled();
+    expect(dockerCalls('network', 'rm')).toHaveLength(0);
   });
 
   it('cleans up resources and rethrows when port proxy start fails', async () => {
@@ -212,6 +223,44 @@ describe('startTestcontainersEnclave', () => {
     expect(portProxy.close).toHaveBeenCalledTimes(1);
     expect(dockerCalls('rm')).toHaveLength(1);
     expect(getActiveTestcontainersRun(workDir)).toBeUndefined();
+  });
+
+  it('continues cleanup and preserves the broker error when proxy close fails', async () => {
+    const brokerError = new Error('broker boom');
+    const closeError = new Error('close failed');
+    broker.start.mockRejectedValue(brokerError);
+    portProxy.close.mockRejectedValue(closeError);
+
+    await expect(startTestcontainersEnclave(config, paths)).rejects.toBe(brokerError);
+    expect(logger.warn).toHaveBeenCalledWith('Testcontainers port proxy close failed', closeError);
+    expect(dockerCalls('rm')).toHaveLength(1);
+    expect(dockerCalls('volume', 'rm')).toHaveLength(1);
+    expect(dockerCalls('network', 'rm').map((a) => a[2])).toEqual(expect.arrayContaining(['n1', NETWORK]));
+    expect(getActiveTestcontainersRun(workDir)).toBeUndefined();
+  });
+
+  it('preserves the startup error if resource cleanup fails', async () => {
+    const proxyError = new Error('proxy boom');
+    const cleanupError = new Error('docker down');
+    portProxy.start.mockRejectedValue(proxyError);
+    execaMock.mockImplementation(async (_bin: string, args: string[]) => {
+      if (args[0] === 'network' && args[1] === 'inspect') return ok('172.31.0.1');
+      if (args[0] === 'ps') throw cleanupError;
+      return ok();
+    });
+
+    await expect(startTestcontainersEnclave(config, paths)).rejects.toBe(proxyError);
+    expect(logger.warn).toHaveBeenCalledWith('Testcontainers resource cleanup failed', cleanupError);
+  });
+
+  it('stops the broker if socket permissions cannot be set', async () => {
+    const chmodError = new Error('chmod failed');
+    (fs.chmodSync as jest.Mock).mockImplementationOnce(() => { throw chmodError; });
+
+    await expect(startTestcontainersEnclave(config, paths)).rejects.toBe(chmodError);
+    expect(broker.stop).toHaveBeenCalledTimes(1);
+    expect(portProxy.close).toHaveBeenCalledTimes(1);
+    expect(dockerCalls('network', 'rm')).toContainEqual(['network', 'rm', NETWORK]);
   });
 
   it('skips cleanup of containers and volumes when none match the run label', async () => {
