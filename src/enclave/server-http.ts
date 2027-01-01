@@ -45,6 +45,8 @@ export class ServerHttpConnectError extends Error {}
 
 export interface ServerHttpConnectResult {
   stream: Duplex;
+  /** Resolves once transport-specific handshakes allow request bytes to flow. */
+  ready?: Promise<void>;
   settled: Promise<void>;
 }
 

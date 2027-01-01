@@ -1,0 +1,39 @@
+{
+  "$schema": "../../schema.json",
+  "id": "CI-013",
+  "boundary": "ci",
+  "title": "Agent build step fails with EROFS when it rebuilds the protected workspace AWF install",
+  "symptoms": [
+    "EROFS: read-only file system, rmdir <workspace>/node_modules/.bin during npm ci in an agent step",
+    "Smoke Codex agent reports incomplete after the Build AWF step fails, and the conclusion job fails the run",
+    "An agent-run npm ci or npm run build in the workspace cannot replace dist, node_modules, package.json or containers"
+  ],
+  "conditions": [
+    "The workflow installs /usr/local/bin/awf as a wrapper that runs node <workspace>/dist/cli.js, so the running AWF binary lives in the checkout",
+    "hostExecutableRoots() treats <workspace>/dist, node_modules, package.json and containers as protected runtime roots whenever <workspace>/package.json exists, and protectHostExecutables() remounts them read-only inside the writable workspace bind",
+    "The failure is the intended protection working against a prompt step that rewrites those exact paths; it is not a sandbox, network or provider fault",
+    "Only the prompt body changed in the fix; the compiled lock records a new body_hash, so the failing and fixed revisions are distinguished by the Build AWF step text in the workflow source",
+    "The trusted pre-agent job still builds AWF with npm ci and npm run build before the agent starts; that job is outside the protected mount"
+  ],
+  "affects": { "runner": "github-hosted", "runtime": "any", "provider": "any", "authMode": "any" },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "fixed",
+  "rootCause": "Protected-executable mounts (since the host AWF install protection change) make the workspace dist, node_modules, package.json and containers read-only for the agent so it cannot tamper with the running AWF. The Smoke Codex prompt still asked the agent to run npm ci && npm run build in the workspace, which must delete and recreate node_modules and dist and therefore fails with EROFS. The prompt now copies the source, excluding node_modules, dist and .git, into /tmp/gh-aw/agent/awf-build and builds there, so the build check exercises a real build while the protection stays in place.",
+  "probe": {
+    "command": "grep -n -e 'Build AWF' -e 'awf-build' .github/workflows/smoke-codex.md",
+    "expect": "Source whose Build AWF step builds in /tmp/gh-aw/agent/awf-build carries the fix; a step that runs npm ci in the workspace is consistent with this cause when the failing step logged EROFS on a protected path. The probe reads only committed source. The behaviour is not asserted by a Smoke Codex workflow test, and a live Smoke Codex run after the fix was not verified. A different failing path or error code is unknown.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Keep agent build checks out of the workspace: build a scratch copy under /tmp/gh-aw/agent and leave the trusted pre-agent job to build the AWF install. Do not weaken the read-only protection, remove protected roots or make the workspace dist or node_modules writable to let the prompt pass. Edit the workflow .md, recompile with gh aw compile and run the post-processor; never hand-edit the .lock.yml. Hosted acceptance of a Smoke Codex run remains separate.",
+  "references": [
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/13863" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/12560" },
+    { "kind": "code", "ref": ".github/workflows/smoke-codex.md", "title": "Build AWF step builds in a scratch copy" },
+    { "kind": "code", "ref": "src/services/agent-volumes/host-executables.ts", "title": "hostExecutableRoots and protectHostExecutables" },
+    { "kind": "test", "ref": "src/services/agent-volumes/host-executable-roots.test.ts", "title": "checkout runtime artifacts are mounted read-only" }
+  ],
+  "related": ["CI-008", "RT-016"],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-06-30"
+}

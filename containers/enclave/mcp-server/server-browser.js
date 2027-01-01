@@ -17,6 +17,7 @@ const ERROR_REASONS = new Set([
   'response_too_large',
   'request_failed',
 ]);
+const UUID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 
 const STEP_SCHEMA = Object.freeze({
   type: 'object',
@@ -131,8 +132,9 @@ const browserTools = Object.freeze([
 
 const BROWSER_TOOL_NAMES = Object.freeze(browserTools.map((tool) => tool.name));
 
-function toolError(reason, message) {
+function toolError(reason, message, details) {
   const result = message ? { status: 'error', reason, message } : { status: 'error', reason };
+  if (details) Object.assign(result, details);
   return {
     content: [{ type: 'text', text: JSON.stringify(result) }],
     structuredContent: result,
@@ -157,11 +159,18 @@ const validateBrowserOpenRequest = mcpValidator((raw) => shared.validateBrowserO
 const validateBrowserActionRequest = mcpValidator(shared.validateBrowserSessionActionRequest);
 const validateBrowserCloseRequest = mcpValidator(shared.validateBrowserCloseRequest);
 
-async function forwardBrowserBroker(socketPath, routePath, payload, signal) {
+async function forwardBrowserBroker(socketPath, routePath, payload, signal, admissionId) {
   const http = require('node:http');
   const body = Buffer.from(JSON.stringify(payload), 'utf8');
   if (body.length > MAX_BROWSER_REQUEST_BYTES) {
     return toolError('invalid_request', 'Browser request exceeds maximum size');
+  }
+  const headers = {
+    'content-type': 'application/json',
+    'content-length': body.length,
+  };
+  if (typeof admissionId === 'string' && UUID_PATTERN.test(admissionId)) {
+    headers['x-awf-admission-id'] = admissionId;
   }
   const response = await new Promise((resolve, reject) => {
     const request = http.request({
@@ -170,10 +179,7 @@ async function forwardBrowserBroker(socketPath, routePath, payload, signal) {
       path: routePath,
       signal,
       agent: false,
-      headers: {
-        'content-type': 'application/json',
-        'content-length': body.length,
-      },
+      headers,
     }, resolve);
     request.on('error', reject);
     request.end(body);
@@ -192,7 +198,11 @@ async function forwardBrowserBroker(socketPath, routePath, payload, signal) {
     const reason = result.status === 'error' && ERROR_REASONS.has(result.reason)
       ? result.reason
       : 'request_failed';
-    return toolError(reason, typeof result.message === 'string' ? result.message.slice(0, 256) : undefined);
+    const details = result.status === 'error' && typeof result.action_id === 'string'
+      && /^[a-f0-9-]{36}$/.test(result.action_id) && isPlainObject(result.diagnostics)
+      && JSON.stringify(result.diagnostics).length <= 1024
+      ? { action_id: result.action_id, diagnostics: result.diagnostics } : undefined;
+    return toolError(reason, typeof result.message === 'string' ? result.message.slice(0, 256) : undefined, details);
   }
   return {
     content: [{ type: 'text', text }],
@@ -203,7 +213,7 @@ async function forwardBrowserBroker(socketPath, routePath, payload, signal) {
 
 function createEndpointHandler(socketPath, routePath, validator, shutdown) {
   return {
-    async handle(args, signal) {
+    async handle(args, signal, context) {
       const validated = validator(args);
       if (validated.error) {
         return toolError('invalid_request', validated.error);
@@ -213,15 +223,13 @@ function createEndpointHandler(socketPath, routePath, validator, shutdown) {
       try {
         const signals = [shutdown.signal, deadline];
         if (signal) signals.push(signal);
-        return await forwardBrowserBroker(socketPath, routePath, validated.value, AbortSignal.any(signals));
-      } catch {
-        return toolError(
-          signal?.aborted || shutdown.signal.aborted
-            ? 'cancelled'
-            : deadline.aborted
-              ? 'timeout'
-              : 'request_failed',
+        return await forwardBrowserBroker(
+          socketPath, routePath, validated.value, AbortSignal.any(signals), context?.admissionId,
         );
+      } catch {
+        if (signal?.aborted || shutdown.signal.aborted) return toolError('cancelled');
+        if (deadline.aborted) return toolError('timeout', undefined, { diagnostics: { stage: 'mcp_deadline', timeoutMs } });
+        return toolError('request_failed');
       }
     },
     close() {

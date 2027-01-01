@@ -1,0 +1,33 @@
+{
+  "$schema": "../../schema.json",
+  "id": "D20",
+  "boundary": "runner",
+  "title": "Pending Cloud Hypervisor enclave journal blocks startup after a host reboot",
+  "symptoms": [
+    "Recovery directory identity changed",
+    "Cloud Hypervisor enclave startup fails after a reboot and the old resource record stays pending"
+  ],
+  "conditions": [
+    "The host restarted after journaling storage but before VM creation. The allocation disappeared and the /run tmpfs storage parent is absent or has a new inode."
+  ],
+  "affects": { "runner": "self-hosted", "runtime": "cloud-hypervisor", "provider": "any", "authMode": "any" },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "fixed",
+  "rootCause": "reapHostExecutorResources verified the old storage-parent inode even after a boot ID change. Recovery now skips that check only when storageAbsentAfterReboot confirms the recorded allocation is gone and no conflicting mounts remain.",
+  "probe": {
+    "command": "ls -1 /run/awf-cloud-hypervisor /var/lib/awf-cloud-hypervisor/host-executor-journal",
+    "expect": "Names only: a *.resources.json journal with an absent or recreated enclave-storage parent is consistent with this failure but inconclusive. Do not read the records.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Upgrade to a build containing github/gh-aw-firewall#14250 (merged 2026-12-31; release not verified) and retry startup. Do not delete journal or storage paths manually.",
+  "references": [
+    { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/14243" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/14250" },
+    { "kind": "code", "ref": "src/enclave/host-executor-resource-journal.ts#L291-L293" },
+    { "kind": "code", "ref": "src/enclave/host-executor-storage-records.ts#L172-L192" },
+    { "kind": "test", "ref": "src/enclave/host-executor-journal.test.ts#L553-L600" }
+  ],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-03-31"
+}
