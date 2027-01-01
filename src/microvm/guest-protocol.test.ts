@@ -15,14 +15,25 @@ const ready: GuestProtocolFrame = {
   requestId: 'control',
   capabilities: { stdin: true, tty: false, resize: false },
 };
+const readyWire = Buffer.concat([
+  Buffer.from([0, 0, 0, 107]),
+  Buffer.from('{"version":1,"type":"ready","requestId":"control","capabilities":{"stdin":true,"tty":false,"resize":false}}', 'utf8'),
+]);
 
 describe('AWF guest protocol framing', () => {
-  it('frames and incrementally decodes typed messages', () => {
+  it('encodes a ready message in the guest wire format', () => {
     const encoded = encodeGuestFrame(ready);
+    const payload = encoded.subarray(4);
+    expect(payload.length).toBeLessThan(256);
+    expect(encoded.subarray(0, 4)).toEqual(Buffer.from([0, 0, 0, payload.length]));
+    expect(JSON.parse(payload.toString('utf8'))).toEqual(ready);
+  });
+
+  it('incrementally decodes a ready message in the guest wire format', () => {
     const decoder = new GuestFrameDecoder();
-    expect(decoder.push(encoded.subarray(0, 2))).toEqual([]);
-    expect(decoder.push(encoded.subarray(2, 7))).toEqual([]);
-    expect(decoder.push(encoded.subarray(7))).toEqual([ready]);
+    expect(decoder.push(readyWire.subarray(0, 2))).toEqual([]);
+    expect(decoder.push(readyWire.subarray(2, 7))).toEqual([]);
+    expect(decoder.push(readyWire.subarray(7))).toEqual([ready]);
     expect(() => decoder.finish()).not.toThrow();
   });
 
