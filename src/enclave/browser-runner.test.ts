@@ -333,11 +333,31 @@ describe('containers/enclave/browser-runner/runner.js', () => {
       const result = await opening;
       expect(result.status).toBe('error');
       expect(result.error).toBe('Browser open timed out');
+      expect(result.error_code).toBe('caller_timeout');
       expect(result.observation.step_results).toEqual([
-        { index: 0, action: 'goto', ok: false, error: 'Browser open timed out' },
+        { index: 0, action: 'goto', ok: false, error: 'Browser open timed out', error_code: 'caller_timeout' },
       ]);
     } finally {
       jest.useRealTimers();
+      await app.shutdown();
+    }
+  });
+
+  it('distinguishes a Playwright step timeout from the caller deadline', async () => {
+    const mock = createMockPlaywrightSession();
+    mock.page.goto = async () => {
+      const error = new Error('navigation timed out');
+      error.name = 'TimeoutError';
+      throw error;
+    };
+    const app = createBrowserRunnerApp({
+      targetOrigin: 'http://127.0.0.1:8080',
+      createBrowserSession: async () => ({ ...mock, close: mock.context.close }),
+    });
+    try {
+      const result = await app.dispatchAction({ action: 'open', path: '/slow', timeout_ms: 60000 });
+      expect(result).toMatchObject({ status: 'error', error_code: 'step_timeout' });
+    } finally {
       await app.shutdown();
     }
   });
@@ -435,8 +455,9 @@ describe('containers/enclave/browser-runner/runner.js', () => {
       });
       expect(result.status).toBe('error');
       expect(result.error).toBe('Browser step timed out');
+      expect(result.error_code).toBe('caller_timeout');
       expect(result.observation.step_results).toEqual([
-        { index: 0, action: 'goto', ok: false, error: 'Browser step timed out' },
+        { index: 0, action: 'goto', ok: false, error: 'Browser step timed out', error_code: 'caller_timeout' },
       ]);
     } finally {
       fs.rmSync(baseProfileDir, { recursive: true, force: true });

@@ -19,7 +19,11 @@ function withDeadline(promise, timeoutMs, message) {
   return Promise.race([
     promise,
     new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+      timer = setTimeout(() => {
+        const error = new Error(message);
+        error.code = 'caller_timeout';
+        reject(error);
+      }, timeoutMs);
     }),
   ]).finally(() => clearTimeout(timer));
 }
@@ -34,7 +38,9 @@ async function runStep(state, step, index, timeoutMs, assertions, operation = 's
     return { index, action: step.action, ok: true };
   } catch (err) {
     const error = err instanceof Error ? err.message : `Browser ${operation} failed`;
-    return { index, action: String(step?.action || 'unknown'), ok: false, error };
+    const errorCode = err?.code === 'caller_timeout' ? 'caller_timeout'
+      : err?.name === 'TimeoutError' || error === 'wait_for timed out' ? 'step_timeout' : undefined;
+    return { index, action: String(step?.action || 'unknown'), ok: false, error, ...(errorCode && { error_code: errorCode }) };
   }
 }
 
@@ -49,6 +55,7 @@ async function sessionResponse(state, step, timeoutMs, operation) {
     status: error ? 'error' : 'ok',
     session_id: state.id,
     ...(error ? { error } : {}),
+    ...(stepResults[0]?.error_code ? { error_code: stepResults[0].error_code } : {}),
     observation: await buildObservation(state, assertions, stepResults),
   };
 }
@@ -64,11 +71,13 @@ function createActionHandlers(sessionOptions, holder) {
     const assertions = [];
     const stepResults = [];
     let runError;
+    let errorCode;
     try {
       for (let i = 0; i < steps.length; i += 1) {
         const remainingMs = deadline - Date.now();
         if (remainingMs <= 0) {
           runError = 'Browser run timed out';
+          errorCode = 'caller_timeout';
           stepResults.push({ index: i, action: String(steps[i]?.action || 'unknown'), ok: false, error: runError });
           break;
         }
@@ -76,12 +85,14 @@ function createActionHandlers(sessionOptions, holder) {
         stepResults.push(result);
         if (!result.ok) {
           runError = result.error;
+          errorCode = result.error_code;
           break;
         }
       }
       return {
         status: runError ? 'error' : 'ok',
         ...(runError ? { error: runError } : {}),
+        ...(errorCode ? { error_code: errorCode } : {}),
         observation: await buildObservation(state, assertions, stepResults),
       };
     } finally {

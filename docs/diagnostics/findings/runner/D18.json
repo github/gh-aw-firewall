@@ -8,7 +8,8 @@
     "ENOENT reading or unlinking a pending-cleanup record"
   ],
   "conditions": [
-    "Concurrent startups on one self-hosted runner recover the same abandoned namespace-only run. Another startup already removed the cited record. Static trace only."
+    "Concurrent startups on one self-hosted runner recover the same abandoned namespace-only run. Another startup already removed the cited record. Static trace only.",
+    "Related cleanup case: after rootfs removal failed, a later stop() could complete the record with the image directory still on disk. The fix retains rootfsPreparer until removal succeeds."
   ],
   "affects": { "runner": "self-hosted", "runtime": "cloud-hypervisor", "provider": "any", "authMode": "any" },
   "versions": { "introduced": "unknown", "fixed": "unknown" },
@@ -24,6 +25,8 @@
   "references": [
     { "kind": "issue", "ref": "https://github.com/github/gh-aw-firewall/issues/13906" },
     { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/13932" },
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/14170" },
+    { "kind": "code", "ref": "src/cloud-hypervisor/manager-stop.ts#L96-L101" },
     { "kind": "code", "ref": "src/cloud-hypervisor/cleanup-registry.ts" },
     { "kind": "code", "ref": "src/cloud-hypervisor/cleanup-record-store.ts" }
   ],
