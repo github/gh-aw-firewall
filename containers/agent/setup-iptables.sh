@@ -315,7 +315,7 @@ allow_host_access_to_gateway() {
     local port_spec=""
     for port_spec in "${gw_ports[@]}"; do
       echo "[iptables]   Allow ${label} port $port_spec"
-      iptables -A OUTPUT -p tcp -d "$gw_ip" --dport "$port_spec" -j ACCEPT
+      iptables -A OUTPUT -p tcp -d "$gw_ip" --dport "${port_spec/-/:}" -j ACCEPT
     done
   fi
 }
@@ -422,7 +422,7 @@ configure_http_dnat() {
     local port_spec=""
     for port_spec in "${dnat_ports[@]}"; do
       echo "[iptables]   Redirect port $port_spec to Squid..."
-      iptables -t nat -A OUTPUT -p tcp --dport "$port_spec" -j DNAT --to-destination "${SQUID_IP}:${SQUID_PORT}"
+      iptables -t nat -A OUTPUT -p tcp --dport "${port_spec/-/:}" -j DNAT --to-destination "${SQUID_IP}:${SQUID_PORT}"
     done
   else
     echo "[iptables] No additional ports specified (only 80, 443 allowed)"

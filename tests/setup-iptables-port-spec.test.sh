@@ -258,6 +258,39 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# Host port rule arguments (no real iptables calls)
+# ---------------------------------------------------------------------------
+
+check_host_port_rules() {
+  eval "${IS_VALID_FUNC_DEF}"
+  eval "${SPLIT_SPECS_FUNC_DEF}"
+  eval "$(extract_func allow_host_access_to_gateway)"
+  eval "$(extract_func configure_http_dnat)"
+  local -a ports=()
+  iptables() {
+    while (( $# )); do
+      if [[ $1 == --dport ]]; then
+        ports+=("$2")
+        return
+      fi
+      shift
+    done
+  }
+  local rule
+  for rule in allow_host_access_to_gateway configure_http_dnat; do
+    ports=()
+    AWF_VALID_ALLOW_HOST_PORTS="3000-3010,8080,0,4000-3999" \
+      SQUID_IP=172.30.0.10 SQUID_PORT=3128 "$rule" 172.30.0.1 "host gateway" >/dev/null
+    if [[ ${ports[*]} == "80 443 3000:3010 8080" ]]; then
+      pass "$rule converts ranges, preserves single ports and skips invalid specs"
+    else
+      fail "$rule produced unexpected --dport arguments: ${ports[*]}"
+    fi
+  done
+}
+check_host_port_rules
+
+# ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
 
