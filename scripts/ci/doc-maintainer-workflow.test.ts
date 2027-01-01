@@ -75,12 +75,15 @@ describe('doc maintainer workflow optimization config', () => {
 
   it('compiles tool disabling into the lock workflow', () => {
     const lock = fs.readFileSync(lockPath, 'utf-8');
+    const { jobs } = yaml.load(lock) as {
+      jobs: { check_relevant_changes: { outputs: Record<string, string> } };
+    };
 
     expect(lock).toContain('# Weekly documentation review with a 7-day change gate and 48-hour agent context');
     expect(lock).toContain('GH_AW_MAX_TURNS: "60"');
     expect(lock).toContain("(needs.check_relevant_changes.outputs.has_changes == 'true' && needs.check_relevant_changes.outputs.skip_agent != 'true')");
     expect(lock).toContain('Build documentation maintainer context');
-    expect(lock).toContain('skip_agent: "${{ steps.check.outputs.skip_agent }}"');
+    expect(jobs.check_relevant_changes.outputs.skip_agent).toBe('${{ steps.check.outputs.skip_agent }}');
     expect(lock).toContain('--stat -- src/ containers/ scripts/ docs/ \'*.md\' | head -30');
     expect(lock).toContain('--since=\\"48 hours ago\\" --format=\\"=== Commit %H: %s ===\\" --stat -- src/ containers/ scripts/ docs/ \'*.md\' | head -20');
     expect(lock).toContain('head -3 > \\"$AFFECTED\\" || true');

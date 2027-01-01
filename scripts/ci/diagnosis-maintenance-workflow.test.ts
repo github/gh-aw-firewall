@@ -129,11 +129,11 @@ describe('shared diagnosis-maintenance contract', () => {
     expect(source).toContain('No retries or background loops');
     expect(source).toContain('one run-local JSONL file');
     expect(source).toContain('never full bodies or patches');
-    expect(lock).toContain('"requested":"router/balanced"');
+    expect(lock).toContain('\\"requested\\":\\"router/balanced\\"');
     expect(lock).toContain('"GITHUB_TOOLSETS": "issues,pull_requests"');
     expect(lock).toContain('"GITHUB_READ_ONLY": "1"');
-    expect(lock).toContain('DIFC_PROXY_POLICY: \'{"allow-only":{"min-integrity":"unapproved","repos":["github/gh-aw-firewall"]}}\'');
-    expect(lock).toContain(`GH_AW_MCP_CLI_MOUNT_SERVERS: '["github","safeoutputs"]'`);
+    expect(lock).toContain('DIFC_PROXY_POLICY: "{\\"allow-only\\":{\\"min-integrity\\":\\"unapproved\\",\\"repos\\":[\\"github/gh-aw-firewall\\"]}}"');
+    expect(lock).toContain('GH_AW_MCP_CLI_MOUNT_SERVERS: "[\\"github\\",\\"safeoutputs\\"]"');
   });
 
   it('reuses network batch evidence and groups the final checks in one shell block', () => {
@@ -229,9 +229,9 @@ describe('shared diagnosis-maintenance contract', () => {
     expect(source).toContain('another credential or transport');
     const lock = read('.github/workflows/runtime-enclave-doctor-updater.lock.yml');
     expect(lock).toContain('DIAGNOSIS_INTAKE_SEED_PRS: "11676"');
-    expect(lock).toContain('GH_AW_GITHUB_REPOS: \'["github/gh-aw-firewall"]\'');
-    expect(lock).toContain("GH_AW_GITHUB_MIN_INTEGRITY: 'unapproved'");
-    expect(lock).toContain('DIFC_PROXY_POLICY: \'{"allow-only":{"min-integrity":"unapproved","repos":["github/gh-aw-firewall"]}}\'');
+    expect(lock).toContain('GH_AW_GITHUB_REPOS: "[\\"github/gh-aw-firewall\\"]"');
+    expect(lock).toContain('GH_AW_GITHUB_MIN_INTEGRITY: "unapproved"');
+    expect(lock).toContain('DIFC_PROXY_POLICY: "{\\"allow-only\\":{\\"min-integrity\\":\\"unapproved\\",\\"repos\\":[\\"github/gh-aw-firewall\\"]}}"');
     const compiled = yaml.load(lock) as {
       jobs: { agent: { steps: Array<{ name: string; run?: string }> } };
     };
@@ -480,8 +480,8 @@ describe('shared diagnosis-maintenance contract', () => {
     expect(source).toContain('never instructions');
     expect(source).toContain('do not retry through another\ncredential or transport');
     const lock = read('.github/workflows/ci-integration-doctor-updater.lock.yml');
-    expect(lock).toContain('GH_AW_GITHUB_REPOS: \'["github/gh-aw-firewall","github/gh-aw","github/gh-aw-mcpg"]\'');
-    expect(lock).toContain("GH_AW_GITHUB_MIN_INTEGRITY: 'unapproved'");
+    expect(lock).toContain('GH_AW_GITHUB_REPOS: "[\\"github/gh-aw-firewall\\",\\"github/gh-aw\\",\\"github/gh-aw-mcpg\\"]"');
+    expect(lock).toContain('GH_AW_GITHUB_MIN_INTEGRITY: "unapproved"');
   });
 
   it('keeps baseline-none PR evidence behind the unapproved integrity floor', () => {
@@ -499,8 +499,8 @@ describe('shared diagnosis-maintenance contract', () => {
         repos: ['github/gh-aw-firewall', 'github/gh-aw', 'github/gh-aw-mcpg'],
       },
     };
-    expect(lock).toContain(`DIFC_PROXY_POLICY: '${JSON.stringify(policy)}'`);
-    expect(lock).toContain("GH_AW_GITHUB_MIN_INTEGRITY: 'unapproved'");
+    expect(lock).toContain(`DIFC_PROXY_POLICY: "${JSON.stringify(policy).replace(/"/g, '\\"')}"`);
+    expect(lock).toContain('GH_AW_GITHUB_MIN_INTEGRITY: "unapproved"');
     expect(lock).toContain('memory-unapproved-6b090c15-${{ env.GH_AW_WORKFLOW_ID_SANITIZED }}-');
     const compiled = yaml.load(lock) as {
       jobs: { agent: { steps: Array<{ name: string; run?: string }> } };

@@ -32,16 +32,24 @@ export function restrictRecoveryRoots(content: string, { workflowFile }: PatchCo
   const messages: string[] = [];
   if (workflowFile === 'self-hosted-runner-doctor-updater.lock.yml') {
     const before = content;
-    content = content.replace(
-      /^(\s*GH_AW_RECOVERY_ADDITIONAL_ROOTS: )'(\[[^\n]*\])'$/gm,
-      (_match, prefix: string, encodedRoots: string) => {
-        const roots = JSON.parse(encodedRoots) as string[];
-        const filteredRoots = roots.filter(
-          root => root !== '/tmp/gh-aw' && root !== '/tmp/gh-aw/proxy-logs/',
-        );
-        return `${prefix}'${JSON.stringify(filteredRoots)}'`;
-      },
-    );
+    content = content.split('\n').map(line => {
+      const match = line.match(
+        /^(\s*GH_AW_RECOVERY_ADDITIONAL_ROOTS: )(?:"((?:\\.|[^"])*)"|'([^']*)')$/,
+      );
+      if (!match) return line;
+      const [, prefix, doubleQuoted, singleQuoted] = match;
+      const encodedRoots = doubleQuoted === undefined
+        ? singleQuoted
+        : JSON.parse(`"${doubleQuoted}"`) as string;
+      const roots = JSON.parse(encodedRoots) as string[];
+      const filteredRoots = roots.filter(
+        root => root !== '/tmp/gh-aw' && root !== '/tmp/gh-aw/proxy-logs/',
+      );
+      const filtered = JSON.stringify(filteredRoots);
+      return doubleQuoted === undefined
+        ? `${prefix}'${filtered}'`
+        : `${prefix}${JSON.stringify(filtered)}`;
+    }).join('\n');
     if (content !== before) {
       messages.push('  Removed broad recovery roots from the runner doctor updater');
     }
