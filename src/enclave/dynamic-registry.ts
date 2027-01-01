@@ -19,99 +19,29 @@
  */
 
 import * as crypto from 'crypto';
-import {
-  CANONICAL_DYNAMIC_REPOSITORY_PATTERN,
-  type EnclaveDynamicPolicy,
-} from '../types/enclave-options';
+import type { EnclaveDynamicPolicy } from '../types/enclave-options';
 import { TIMING_BUCKETS_MS } from '../bounded-execution';
 import type { EnclaveInformationBudgetLedger } from './information-budget';
+import {
+  admissionKey,
+  invocationKeyOf,
+  isCanonicalDynamicSelector,
+  selectorAllowedByPolicy,
+} from './dynamic-registry-selectors';
+import {
+  CANONICAL_DENIAL_REASON,
+  type DefaultBranchResolver,
+  type DynamicAdmissionClock,
+  type DynamicAdmissionJitterSource,
+  type DynamicAdmissionOutcome,
+  type DynamicAdmissionRequest,
+  type DynamicAdmissionUsage,
+  type DynamicQuotaUsage,
+  type DynamicRepositoryRegistryOptions,
+} from './dynamic-registry-types';
 
-/** Single non-disclosing outcome returned for every admission failure. */
-export const CANONICAL_DENIAL_REASON = 'enclave dynamic repository admission denied';
-
-export type DynamicAdmissionOutcome =
-  | {
-    admitted: true;
-    repo: string;
-    /**
-     * Admitted default-branch SHA, when AWF resolved one through an
-     * already-authorized, repository-confined path *before* content exposure.
-     *
-     * ADR 0001 makes this optional and matches mcpg's optional
-     * `admitted_default_branch_sha`. When it is absent every repository read
-     * for the invocation is audited as a live read rather than a
-     * snapshot-consistent one; AWF never fabricates a SHA and never widens a
-     * token or tool in order to obtain one.
-     */
-    defaultBranchSha?: string;
-    /**
-     * Opaque handle for {@link DynamicRepositoryRegistry.commitUsage}. Equal
-     * to the idempotency key, so a retried admission settles the same charge.
-     */
-    usageHandle: string;
-  }
-  | { admitted: false; reason: typeof CANONICAL_DENIAL_REASON };
-
-export interface DynamicAdmissionRequest {
-  runId: string;
-  entryId: string;
-  invocationId: string;
-  /** Caller-supplied selector, validated for exact canonical form before matching. */
-  selector: string;
-}
-
-/** Actual per-invocation usage reported once an admitted invocation finishes. */
-export interface DynamicAdmissionUsage {
-  /** Response bytes the invocation actually emitted. */
-  outputBytes: number;
-  /** Wall-clock seconds the invocation actually consumed. */
-  executionSeconds: number;
-}
-
-/** Read-only view of an envelope's run-wide quota consumption. */
-export interface DynamicQuotaUsage {
-  invocations: { debited: number; reserved: number; limit: number };
-  outputBytes: { debited: number; reserved: number; limit: number };
-  executionSeconds: { debited: number; reserved: number; limit: number };
-}
-
-/**
- * Resolves the admitted repository's default-branch SHA. Injectable for tests.
- *
- * Returning `undefined` means "AWF has no already-authorized, repository-
- * confined way to resolve it", which is admitted as a live read rather than
- * denied. Returning an empty string, a non-string, or throwing is a resolution
- * *failure* and denies the admission.
- */
-export type DefaultBranchResolver = (repo: string) =>
-  Promise<string | undefined> | string | undefined;
-
-/**
- * Injectable elapsed-time source used only for admission timing normalization,
- * so tests can assert the fixed bucket exactly instead of racing real timers.
- * Policy expiry is always evaluated against the real wall clock.
- */
-export interface DynamicAdmissionClock {
-  nowMs(): number;
-  sleep(ms: number): Promise<void>;
-}
-
-/** Secret-independent jitter in `[0, 1000]` milliseconds. */
-export type DynamicAdmissionJitterSource = () => number;
-
-export interface DynamicRepositoryRegistryOptions {
-  policy: EnclaveDynamicPolicy;
-  resolveDefaultBranchSha: DefaultBranchResolver;
-  /**
-   * The live per-repository information ledger static executors already debit.
-   * Dynamic admission registers into this same ledger so an admitted
-   * repository cannot fork or refill a disclosure budget by switching
-   * admission modes.
-   */
-  ledger: EnclaveInformationBudgetLedger;
-  clock?: DynamicAdmissionClock;
-  jitter?: DynamicAdmissionJitterSource;
-}
+export * from './dynamic-registry-types';
+export { isCanonicalDynamicSelector };
 
 /** Raised when reported usage cannot be reconciled against a live reservation. */
 export class DynamicUsageAccountingError extends Error {
@@ -128,32 +58,6 @@ const DEFAULT_CLOCK: DynamicAdmissionClock = {
 
 /** Uniform, secret-independent jitter in `[0, 1000]` ms. */
 const DEFAULT_JITTER: DynamicAdmissionJitterSource = () => crypto.randomInt(0, 1001);
-
-/**
- * Whether a selector is the exact canonical UTF-8 byte sequence ADR 0001
- * requires: no trimming, case folding, Unicode normalization, URL decoding,
- * or alternate syntax before policy matching.
- */
-export function isCanonicalDynamicSelector(selector: string): boolean {
-  return typeof selector === 'string' && CANONICAL_DYNAMIC_REPOSITORY_PATTERN.test(selector);
-}
-
-function ownerOf(selector: string): string {
-  return selector.slice(0, selector.indexOf('/'));
-}
-
-function selectorAllowedByPolicy(policy: EnclaveDynamicPolicy, selector: string): boolean {
-  if (policy.allowedRepositories.includes(selector)) return true;
-  return policy.allowedOwners.includes(ownerOf(selector));
-}
-
-function invocationKeyOf(request: DynamicAdmissionRequest): string {
-  return [request.runId, request.entryId, request.invocationId].join('\u0000');
-}
-
-function admissionKey(request: DynamicAdmissionRequest): string {
-  return [invocationKeyOf(request), request.selector].join('\u0000');
-}
 
 /**
  * Resolves the fixed response-timing bucket (plus secret-independent random
