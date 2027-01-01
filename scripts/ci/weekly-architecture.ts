@@ -353,6 +353,15 @@ export function boundarySymbols(inputs: SourceInput[]): string[] {
   const symbols = new Set<string>();
   for (const input of inputs) {
     const source = ts.createSourceFile(input.path, input.text, ts.ScriptTarget.Latest);
+    const isModuleExports = (expression: ts.Expression) =>
+      ts.isPropertyAccessExpression(expression) &&
+      ts.isIdentifier(expression.expression) && expression.expression.text === 'module' &&
+      expression.name.text === 'exports';
+    const addExportName = (name: ts.PropertyName) => {
+      if (ts.isIdentifier(name) || ts.isStringLiteralLike(name) || ts.isNumericLiteral(name)) {
+        symbols.add(name.text);
+      }
+    };
     for (const statement of source.statements) {
       if (ts.isVariableStatement(statement)) {
         for (const declaration of statement.declarationList.declarations) {
@@ -365,6 +374,22 @@ export function boundarySymbols(inputs: SourceInput[]): string[] {
                  ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement) ||
                  ts.isEnumDeclaration(statement)) {
         if (statement.name) symbols.add(statement.name.text);
+      } else if (ts.isExpressionStatement(statement) && ts.isBinaryExpression(statement.expression) &&
+                 statement.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        const { left, right } = statement.expression;
+        if (ts.isPropertyAccessExpression(left) &&
+            ((ts.isIdentifier(left.expression) && left.expression.text === 'exports') ||
+             (ts.isPropertyAccessExpression(left.expression) && isModuleExports(left.expression)))) {
+          symbols.add(left.name.text);
+        } else if (isModuleExports(left) && ts.isObjectLiteralExpression(right)) {
+          for (const property of right.properties) {
+            if (ts.isShorthandPropertyAssignment(property) || ts.isPropertyAssignment(property) ||
+                ts.isMethodDeclaration(property) || ts.isGetAccessorDeclaration(property) ||
+                ts.isSetAccessorDeclaration(property)) {
+              addExportName(property.name);
+            }
+          }
+        }
       }
     }
   }
@@ -372,7 +397,11 @@ export function boundarySymbols(inputs: SourceInput[]): string[] {
 }
 
 export function readBoundaryOverlapCandidates() {
-  return readArchitectureCandidates().boundaries.slice(0, 3).map(({ key, files }) => {
+  return readOverlapCandidates('boundaries');
+}
+
+export function readOverlapCandidates(family: 'boundaries' | 'types') {
+  return readArchitectureCandidates()[family].slice(0, 3).map(({ key, files }) => {
     const symbols = boundarySymbols(files.map(file => ({ path: file, text: readFileSync(file, 'utf8') })));
     return { key, files, symbols };
   });

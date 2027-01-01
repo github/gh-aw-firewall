@@ -889,6 +889,145 @@ ignore:
       version: "7.5.22"
       type: npm
 
+  # Symlink/hardlink advisories in tar 7.5.22 (fixed in tar 8.0.0, HIGH):
+  #   Symlink containment escapes and linkpath-driven path-reservation DoS
+  #   (quadratic getDirs/OOM, self-relative linkpath deadlock).
+  #
+  #   Risk acceptance — NOT REACHABLE through npm's archive extraction:
+  #     npm 12.2.1's pacote extracts with a filter that drops every entry whose
+  #     type matches /Link$/ (pacote/lib/fetcher.js #tarxOptions), so link
+  #     entries are ignored before tar reserves or creates paths for them.
+  #
+  #   Same constraint as GHSA-25mm-r35j-6hgm: npm 12.2.3 still requires tar
+  #   ^7.5.22 and npm pack fails with tar 8. Delete these entries when the npm
+  #   pin moves to a release bundling tar >= 8.
+  - vulnerability: GHSA-343g-5v7x-x325
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+  - vulnerability: GHSA-3wwj-8j6r-q339
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+  - vulnerability: GHSA-4pf9-5fpx-xmr6
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+  - vulnerability: GHSA-5qxq-cgm8-6j7r
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+  - vulnerability: GHSA-6wwr-g865-f46r
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+  - vulnerability: GHSA-98v3-7xjr-fg83
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+  - vulnerability: GHSA-gvrf-jx37-rjv5
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+  - vulnerability: GHSA-hqgx-p3r3-2cfg
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+  - vulnerability: GHSA-jmj2-9c5q-vw73
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+  - vulnerability: GHSA-mhqm-9wj8-w7r4
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+  - vulnerability: GHSA-xm6h-2993-3ch9
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+
+  # PAX/header parsing and decompression advisories in tar 7.5.22 (HIGH;
+  # fixed in tar 8.0.0, except GHSA-7c32-79xj-j3jp in 8.0.2 and
+  # GHSA-ph3c-p786-j4rp in 7.5.24):
+  #   PAX newline/global-header field injection, size/framing and NUL-name
+  #   differentials, non-finite PAX size, zstd magic crash, unbounded
+  #   decompression buffering, and path-reservation memory exhaustion.
+  #
+  #   Risk acceptance — BOUNDED impact in a build-time CLI, accepted until npm
+  #   ships tar 8 support:
+  #     Reachable only when npm fetches an attacker-controlled package inside
+  #     the sandbox. Link entries are dropped (see above) and extraction stays
+  #     rooted in the package directory, so the Linux impact is an npm process
+  #     crash/hang or forged entries within that package's own directory. The
+  #     postinstall RCE in GHSA-mpg7-vg3p-wc3m requires Windows path handling;
+  #     these images are Linux-only. Installing an attacker-controlled package
+  #     already runs its lifecycle scripts, so these add no new privilege.
+  #
+  #   No official npm release bundles tar >= 7.5.24 or tar 8, and hand-patching
+  #   npm's bundled tar is not allowed (see GHSA-r292-9mhp-454m). Delete these
+  #   entries when the npm pin moves to a release bundling a fixed tar.
+  - vulnerability: GHSA-72fp-85cc-g945
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+  - vulnerability: GHSA-7c32-79xj-j3jp
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+  - vulnerability: GHSA-9239-v992-p74f
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+  - vulnerability: GHSA-9hmx-4f52-v64x
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+  - vulnerability: GHSA-ffhw-4r4q-5cwv
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+  - vulnerability: GHSA-mpg7-vg3p-wc3m
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+  - vulnerability: GHSA-ph3c-p786-j4rp
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+  - vulnerability: GHSA-qv2w-fc3h-pm27
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+  - vulnerability: GHSA-rgjp-p5j7-w36x
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+  - vulnerability: GHSA-wpwg-r92p-fjjh
+    package:
+      name: tar
+      version: "7.5.22"
+      type: npm
+
   # ── brace-expansion bundled inside the vendored npm CLI ──────────────────────
   #
   # GHSA-mh99-v99m-4gvg (brace-expansion <=5.0.7 -> 5.0.8, HIGH):

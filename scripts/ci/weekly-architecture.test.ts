@@ -3,9 +3,23 @@ import fs from 'fs';
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
-import { boundaryContext, boundarySymbols, collectCandidates, isProductionSource, readArchitectureCandidates, writeBoundaryContext } from './weekly-architecture';
+import { boundaryContext, boundarySymbols, collectCandidates, isProductionSource, readArchitectureCandidates, readOverlapCandidates, writeBoundaryContext } from './weekly-architecture';
 
 describe('weekly architecture candidate collector', () => {
+  it('scans paths and symbols for only the first three ranked unchecked proxy modules', () => {
+    const paths = ['a', 'b', 'c', 'routing-d'].map(name => `containers/api-proxy/${name}.js`);
+    const files = jest.spyOn(childProcess, 'execFileSync').mockReturnValue(paths.join('\0'));
+    const read = jest.spyOn(fs, 'readFileSync').mockReturnValue('function routeRequest() {}');
+    try {
+      expect(readOverlapCandidates('types')).toEqual([paths[3], paths[0], paths[1]].map(file => ({
+        key: `types:${file}`, files: [file], symbols: ['routeRequest'],
+      })));
+    } finally {
+      read.mockRestore();
+      files.mockRestore();
+    }
+  });
+
   it('opens the workflow handoff directory only when boundary context is requested', () => {
     const files = jest.spyOn(childProcess, 'execFileSync').mockReturnValue('');
     const open = jest.spyOn(fs, 'openSync').mockImplementation(() => {
@@ -97,9 +111,15 @@ describe('weekly architecture candidate collector', () => {
     expect(boundarySymbols([{ path: 'src/group.js', text: `
 const path = require('node:path'), https = require('https');
 const result = buildResult(), handler = () => true;
+const { importedHelper } = require('./helpers');
 function buildResult() {}
 class Boundary {}
-` }])).toEqual(['result', 'handler', 'buildResult', 'Boundary']);
+module.exports = { createProductionRoutingController: importedHelper };
+exports.otherPublicName = importedHelper;
+` }])).toEqual([
+      'result', 'handler', 'buildResult', 'Boundary',
+      'createProductionRoutingController', 'otherPublicName',
+    ]);
   });
 
   it('finds short named functions with parameter-order drift, including arrows', () => {
