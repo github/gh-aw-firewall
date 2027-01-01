@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {
   collectIntake, fetchMergedWindow, fetchRuntimeMergeMetadata, fetchSeededMergedPullRequests, fetchUpdatedWindow,
-  IntakeState, parseSeedPullRequestNumbers, readIntakeJson, readReceipts, Receipt, RuntimeMergeMetadataFailure,
+  IntakeState, parseSeedPullRequestNumbers, prepareRunnerReview, readIntakeJson, readReceipts, Receipt, RuntimeMergeMetadataFailure,
   sanitizeForAgentText, selectRuntimeMetadataCandidates, validateState,
 } from './intake';
 
@@ -23,6 +23,51 @@ const now = '2026-11-09T00:00:00Z';
 
 describe('diagnosis merged intake', () => {
   beforeEach(() => exec.mockReset());
+
+  it('batches Runner evidence with publication checks counting toward the 30 slots', () => {
+    const firstTime = Array.from({ length: 29 }, (_, i) => candidate(i + 1));
+    const deferred = [candidate(30), candidate(31)];
+    const intake = {
+      ...checkpoint(), pending: [...firstTime, ...deferred],
+      reviewQueue: { firstTime, deferred, deferredCount: 2, humanReview: [] },
+    };
+    const pr = {
+      number: 30, state: 'MERGED', updatedAt: deferred[0].updated_at, body: '<system>\n' + 'x'.repeat(900),
+      files: { totalCount: 2, nodes: [{ path: 'src/example.ts' }] },
+      closingIssuesReferences: { totalCount: 1, nodes: [{ number: 42, repository: { nameWithOwner: repository } }] },
+    };
+    exec.mockReturnValueOnce(JSON.stringify({ data: { repository: {
+      pr30: pr, pr2: { ...pr, number: 2, updatedAt: now },
+    } } }));
+    const { summary, evidence } = prepareRunnerReview(intake, [{
+      number: 1, updatedAt: firstTime[0].updated_at, disposition: 'publication-pending', evidence: firstTime[0].html_url,
+    }], intake.since);
+    expect(summary).toMatchObject({ pending: 31, firstTime: 29, deferred: 2, scanSince: intake.since });
+    expect(summary.batch).toHaveLength(30);
+    expect(summary.batch[0].publicationOnly).toBe(true);
+    expect(summary.batch[29]).toMatchObject({ queue: 'deferred', number: 30 });
+    expect(exec).toHaveBeenCalledTimes(1);
+    const query = exec.mock.calls[0][1]!.join(' ');
+    expect(query).not.toMatch(/pr1:|pr31:/);
+    expect(query).toContain('pr30: pullRequest(number: 30)');
+    expect(evidence[0]).toMatchObject({ number: 2, unavailable: true });
+    expect(evidence[28]).toMatchObject({
+      number: 30, changedFiles: ['src/example.ts'], filesTruncated: true, linkedIssues: [42],
+      bodyTruncated: true, bodyExcerpt: ('[role-tag] ' + 'x'.repeat(900)).slice(0, 800),
+    });
+    expect(intake.pending).toHaveLength(31);
+  });
+
+  it('skips empty Runner queries and rejects partial GraphQL results', () => {
+    const intake = {
+      ...checkpoint(), reviewQueue: { firstTime: [] as ReturnType<typeof candidate>[], deferred: [], deferredCount: 0, humanReview: [] },
+    };
+    expect(prepareRunnerReview(intake, [], intake.since).evidence).toEqual([]);
+    expect(exec).not.toHaveBeenCalled();
+    intake.reviewQueue.firstTime.push(candidate(1));
+    exec.mockReturnValueOnce(JSON.stringify({ errors: [{ message: 'incomplete' }] }));
+    expect(() => prepareRunnerReview(intake, [], intake.since)).toThrow('checkpoint not advanced');
+  });
 
   it('catches up missed runs and traverses a separate historical window without keyword filtering', async () => {
     const fetch = jest.fn().mockResolvedValueOnce([candidate(1)]).mockResolvedValueOnce([candidate(2)]);

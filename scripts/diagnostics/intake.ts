@@ -374,6 +374,11 @@ export function fetchRuntimeMergeMetadata(
   return metadata;
 }
 
+function reviewBatch(queue: ReviewQueue, limit: number): Candidate[] {
+  const firstTime = queue.firstTime.slice(0, limit);
+  return [...firstTime, ...queue.deferred.slice(0, limit - firstTime.length)];
+}
+
 export function selectRuntimeMetadataCandidates(queue: ReviewQueue, receipts: Receipt[], batchLimit?: number): Candidate[] {
   if (batchLimit !== undefined && (!Number.isInteger(batchLimit) || batchLimit < 1 || batchLimit > 50)) {
     throw new Error('Runtime metadata batch limit must be an integer from 1 to 50');
@@ -381,8 +386,7 @@ export function selectRuntimeMetadataCandidates(queue: ReviewQueue, receipts: Re
   const publicationPending = new Set(receipts.filter(receipt => receipt.disposition === 'publication-pending')
     .map(receipt => `${receipt.number}:${receipt.updatedAt}`));
   if (batchLimit !== undefined) {
-    const firstTime = queue.firstTime.slice(0, batchLimit);
-    return [...firstTime, ...queue.deferred.slice(0, batchLimit - firstTime.length)]
+    return reviewBatch(queue, batchLimit)
       .filter(candidate => !publicationPending.has(`${candidate.number}:${candidate.updated_at}`));
   }
   return [
@@ -390,6 +394,68 @@ export function selectRuntimeMetadataCandidates(queue: ReviewQueue, receipts: Re
       !publicationPending.has(`${candidate.number}:${candidate.updated_at}`)).slice(0, 50),
     ...queue.deferred.slice(0, DEFERRED_REVIEW_LIMIT),
   ];
+}
+
+interface RunnerPullRequest {
+  number: number;
+  state: string;
+  updatedAt: string;
+  body: string;
+  files: { totalCount: number; nodes: { path: string }[] };
+  closingIssuesReferences: { totalCount: number; nodes: { number: number; repository: { nameWithOwner: string } }[] };
+}
+
+export function prepareRunnerReview(intake: IntakeCollection, receipts: Receipt[], scanSince: string) {
+  const { repository, reviewQueue: queue } = intake;
+  const limit = 30;
+  const batch = reviewBatch(queue, limit);
+  const candidates = selectRuntimeMetadataCandidates(queue, receipts, limit);
+  const summary = {
+    scanSince, since: intake.since, updatedSince: intake.updatedSince, historyBefore: intake.historyBefore,
+    pending: intake.pending.length, firstTime: queue.firstTime.length, deferred: queue.deferredCount,
+    humanReview: queue.humanReview.length,
+    batch: batch.map(({ number, updated_at }, index) => ({
+      number, updatedAt: updated_at, queue: index < queue.firstTime.length ? 'firstTime' : 'deferred',
+      publicationOnly: !candidates.some(pr => pr.number === number),
+    })),
+  };
+  if (!candidates.length) return { summary, evidence: [] };
+
+  const [owner, name] = repository.split('/');
+  const fields = candidates.map(candidate => {
+    validateCandidate(candidate, repository);
+    return `pr${candidate.number}: pullRequest(number: ${candidate.number}) {
+      number state updatedAt body
+      files(first: 50) { totalCount nodes { path } }
+      closingIssuesReferences(first: 10) { totalCount nodes { number repository { nameWithOwner } } }
+    }`;
+  });
+  const query = `query($owner: String!, $name: String!) {
+    repository(owner: $owner, name: $name) { ${fields.join('\n')} }
+  }`;
+  const response = JSON.parse(execFileSync('gh', ['api', 'graphql', '-f', `owner=${owner}`,
+    '-f', `name=${name}`, '-f', `query=${query}`], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }));
+  if (response.errors?.length) throw new Error('Incomplete Runner PR evidence; checkpoint not advanced');
+  const prs: Record<string, RunnerPullRequest> = response.data.repository;
+  const evidence = candidates.map(({ number, title, updated_at: updatedAt }) => {
+    const pr = prs[`pr${number}`];
+    const key = { number, updatedAt, title: sanitizeForAgentText(title) };
+    if (pr?.number !== number || pr.state !== 'MERGED' || pr.updatedAt !== updatedAt ||
+        !pr.files || !pr.closingIssuesReferences) {
+      return { ...key, unavailable: true };
+    }
+    const issues = pr.closingIssuesReferences;
+    const body = sanitizeForAgentText(pr.body, 801);
+    return {
+      ...key, state: pr.state, bodyExcerpt: body.slice(0, 800), bodyTruncated: body.length > 800,
+      changedFiles: pr.files.nodes.map(file => sanitizeForAgentText(file.path)),
+      filesTruncated: pr.files.totalCount !== pr.files.nodes.length ||
+        pr.files.nodes.some(file => sanitizeForAgentText(file.path) !== file.path),
+      linkedIssues: issues.nodes.filter(issue => issue.repository.nameWithOwner === repository).map(issue => issue.number),
+      issuesTruncated: issues.totalCount !== issues.nodes.length,
+    };
+  });
+  return { summary, evidence };
 }
 
 function api<T>(args: string[]): T {
@@ -534,6 +600,11 @@ async function main(): Promise<void> {
   const runtimeMergeMetadata = process.env.DIAGNOSIS_INTAKE_RUNTIME_MERGE_METADATA === 'true'
     ? fetchRuntimeMergeMetadata(repository, selectRuntimeMetadataCandidates(collected.reviewQueue, receipts,
       metadataBatchLimit === undefined ? undefined : Number(metadataBatchLimit)), runtimeMergeMetadataFailures) : undefined;
+  if (process.env.DIAGNOSIS_RUNNER_REVIEW === 'true') {
+    const { summary, evidence } = prepareRunnerReview(collected, receipts, state.since);
+    fs.writeFileSync(path.join(outputDir, 'candidate-summary.json'), JSON.stringify(summary) + '\n');
+    fs.writeFileSync(path.join(outputDir, 'pr-evidence.json'), JSON.stringify(evidence) + '\n');
+  }
   fs.writeFileSync(path.join(outputDir, 'scan-since.txt'), `${state.since}\n`);
   const { reviewQueue, ...checkpointState } = collected;
   const safeForAgents = {
