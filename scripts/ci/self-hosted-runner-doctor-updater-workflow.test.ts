@@ -9,6 +9,19 @@ const lock = fs.readFileSync(path.join(workflowsDir, 'self-hosted-runner-doctor-
 const shared = fs.readFileSync(path.join(workflowsDir, 'shared/diagnosis-maintenance.md'), 'utf8');
 
 describe('runner doctor updater workflow config', () => {
+  it('uses the Runner-only evidence batch and a single proposal search', () => {
+    expect(lock).toContain('DIAGNOSIS_RUNNER_REVIEW: "true"');
+    expect(lock).toContain('COPILOT_MODEL: "claude-haiku-5.5"');
+    expect(lock).toContain("COPILOT_MODEL: ${{ vars.GH_AW_MODEL_DETECTION_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'detection' }}");
+    expect(source).toContain('/tmp/gh-aw/agent/candidate-summary.json');
+    expect(source).toContain('/tmp/gh-aw/agent/pr-evidence.json');
+    expect(source).toContain('30 total including publication checks');
+    expect(source).toContain('Verify only in listed changed');
+    expect(source.match(/`search_issues`/g)).toHaveLength(1);
+    expect(source).toContain('repo:${{ github.repository }} is:issue is:open label:runner-doctor');
+    expect(source).not.toContain('gh issue list');
+  });
+
   it('uses shared complete merged intake, not keyword-only candidate gating', () => {
     expect(source).toContain('name: Runner Doctor Updater');
     expect(source).toContain('schedule: daily');
