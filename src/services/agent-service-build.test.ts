@@ -7,6 +7,13 @@ import * as os from 'os';
 import { withInputPreflight } from '../input-preflight';
 import { harnessContext } from '../harness-observation';
 import { withDockerHarnessObservation } from '../docker-harness-observation';
+import { applyConfigFilePrecedence } from '../commands/preflight';
+import { validateOptions } from '../commands/validate-options';
+
+jest.mock('../network-subnet', () => ({
+  ...jest.requireActual('../network-subnet'),
+  assertNetworkSubnetUsable: jest.fn(),
+}));
 
 // Create mock functions (must remain per-file — jest.mock() is hoisted before imports)
 
@@ -332,6 +339,28 @@ describe('agent service', () => {
       expect(agent.memswap_limit).toBe('-1');
       expect(agent.pids_limit).toBe(1000);
       expect(agent.cpu_shares).toBe(1024);
+    });
+
+    it.each([
+      { source: 'default', args: [], memory: '6g', swap: '-1' },
+      { source: 'CLI', args: ['--memory-limit', '6g'], memory: '6g', swap: '6g' },
+      { source: 'config file', args: [], memory: '8g', swap: '8g' },
+    ])('sets agent swap for the $source memory limit', ({ source, args, memory, swap }) => {
+      if (source === 'config file') {
+        const file = path.join(mockConfig.workDir, 'awf.json');
+        fs.writeFileSync(file, JSON.stringify({ container: { memoryLimit: memory } }));
+        args = ['--config', file];
+      }
+      let options: Record<string, unknown> = {};
+      jest.isolateModules(() => {
+        const { program } = jest.requireActual<typeof import('../cli-options')>('../cli-options');
+        options = program.parse([...args, '--', 'echo', 'ok'], { from: 'user' }).opts();
+        withEnv({ AWF_CONFIG: undefined }, () =>
+          applyConfigFilePrecedence(options, program.getOptionValueSource.bind(program)));
+      });
+      const config = validateOptions(options, 'echo ok');
+      const { services } = generateDockerCompose({ ...config, workDir: mockConfig.workDir }, mockNetworkConfig);
+      expect(services.agent).toMatchObject({ mem_limit: memory, memswap_limit: swap });
     });
 
     it('should use custom memory limit when specified', () => {
