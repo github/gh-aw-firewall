@@ -425,8 +425,8 @@ describe('auth doctor updater workflow config', () => {
     }
 
     const lock = fs.readFileSync(lockPath, 'utf-8');
-    expect(lock).toContain('GH_AW_GITHUB_REPOS: \'["github/gh-aw-firewall","github/gh-aw","github/gh-aw-mcpg"]\'');
-    expect(lock).toContain("GH_AW_GITHUB_MIN_INTEGRITY: 'unapproved'");
+    expect(lock).toContain('GH_AW_GITHUB_REPOS: "[\\"github/gh-aw-firewall\\",\\"github/gh-aw\\",\\"github/gh-aw-mcpg\\"]"');
+    expect(lock).toContain('GH_AW_GITHUB_MIN_INTEGRITY: "unapproved"');
   });
 
   it('audits supported auth paths and keeps trust boundaries explicit', () => {
@@ -489,6 +489,6 @@ describe('auth doctor updater workflow config', () => {
     expect(lock).toContain('GH_AW_INFO_AGENT_RUNTIME: ""');
     expect(lock).not.toContain('--container-runtime cloud-hypervisor');
     expect(lock).toMatch(/memory-unapproved-[a-f0-9]+-\$\{\{ env\.GH_AW_WORKFLOW_ID_SANITIZED \}\}-/);
-    expect(lock).toMatch(/github\/gh-aw-actions\/setup@[a-f0-9]{40} # v1\.5\.6/);
+    expect(lock).toMatch(/github\/gh-aw-actions\/setup@[a-f0-9]{40} # v1\.5\.7/);
   });
 });

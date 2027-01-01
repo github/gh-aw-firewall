@@ -202,12 +202,12 @@ describe('Cloud Hypervisor Copilot agent enclave smoke', () => {
       'bash "${RUNNER_TEMP}/gh-aw/actions/install_awf_binary.sh" v0.28.62 ' +
       '--checksums-sha256 4a4d55b288c6146349cc3d3a5e0f492a5609127393a57f64ce59dcf7e8edd82b'
     );
-    expect(lock).toContain('"compiler_version":"v1.5.6"');
+    expect(lock).toContain('"compiler_version":"v1.5.7"');
     expect(lock).toContain(
-      'github/gh-aw-actions/setup@29b01478ccbdb65ea27177feaa565e847ff2c698',
+      'github/gh-aw-actions/setup@02143a4a506f066de7127bbe151c649bf983ff4e',
     );
     expect(lock).toContain('actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce');
-    expect(lock).toContain('ghcr.io/github/gh-aw-mcpg:v0.6.0@sha256:5eee4c6cbe6185ae729019e070470a82a915297bf8c8fb26702f79636185e630');
+    expect(lock).toContain('ghcr.io/github/gh-aw-mcpg:v0.6.1@sha256:148086295489201e68acc86fcf79a0fa5d4f8eb67a5c6c5115878bb8fe70ca40');
     expect(lock).toContain('ghcr.io/github/gh-aw-firewall/enclave-agent:0.28.62@');
     expect(lock).not.toContain('resolution_failures');
     expect(agentSteps.find(step => step.name === 'Download and verify cloud-hypervisor enclave artifacts')?.run)

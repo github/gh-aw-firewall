@@ -182,6 +182,14 @@ describe('standalone workflow patch domains', () => {
     const roots = 'GH_AW_RECOVERY_ADDITIONAL_ROOTS: \'["/tmp/gh-aw","/tmp/gh-aw/agent_output.json"]\'\n';
     expect(restrictRecoveryRoots(roots, context('C:\\repo\\self-hosted-runner-doctor-updater.lock.yml')).content)
       .toBe('GH_AW_RECOVERY_ADDITIONAL_ROOTS: \'["/tmp/gh-aw/agent_output.json"]\'\n');
+    const doubleQuotedRoots =
+      'GH_AW_RECOVERY_ADDITIONAL_ROOTS: "[\\"/tmp/gh-aw\\",\\"/tmp/gh-aw/proxy-logs/\\",\\"/tmp/gh-aw/agent_output.json\\"]"\n';
+    expect(restrictRecoveryRoots(
+      doubleQuotedRoots,
+      context('/repo/self-hosted-runner-doctor-updater.lock.yml'),
+    ).content).toBe(
+      'GH_AW_RECOVERY_ADDITIONAL_ROOTS: "[\\"/tmp/gh-aw/agent_output.json\\"]"\n',
+    );
   });
 
   it('hardens cache files before reuse and quarantines injection content idempotently', () => {
