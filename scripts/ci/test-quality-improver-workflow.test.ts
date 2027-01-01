@@ -26,16 +26,16 @@ describe('test quality improver duplicate checks', () => {
     expect(compiled?.run?.trimEnd()).toBe(context.run.trimEnd());
     const command = context.run.replace(/\\\n\s+/g, '');
     expect(command).toContain(
-      'gh pr list --repo "$REPO" --state open --limit 50 --json number,title,url,headRefName,body,changedFiles,files',
+      'gh pr list --repo "$REPO" --state open --limit 50 --json number,title,url,headRefName,changedFiles,files >',
     );
     expect(command).toContain(
-      'gh issue list --repo "$REPO" --state open --limit 50 --json number,title,url,body',
+      'gh issue list --repo "$REPO" --state open --limit 50 --json number,title,url >',
     );
   });
 
   it('checks candidates locally without requiring live GitHub searches', () => {
     expect(source).toContain('search `open-prs.json` and `open-issues.json` locally');
-    expect(source).toContain('Search titles and bodies in both snapshots and changed-file paths');
+    expect(source).toContain('Search titles in both snapshots and changed-file paths');
     expect(source).toContain('use `report_incomplete` rather than assuming there are no matches');
     expect(source).toContain('Do not run live GitHub searches');
     expect(source).not.toContain('with bounded `gh` queries');
@@ -66,13 +66,14 @@ if (scenario === kind + '-failure' || scenario === 'all-failure') {
   process.stdout.write('partial'); process.exit(1);
 }
 if (scenario === kind + '-invalid') { console.log('{}'); process.exit(0); }
-const item = { number: 1, title: 'Generic title', url: 'https://example.com/1', body: 'mentions targetSymbol' };
+const item = { number: 1, title: 'Mentions targetSymbol', url: 'https://example.com/1', body: 'Not in the snapshot' };
 if (kind === 'pr') {
   item.headRefName = 'branch';
   item.files = [{ path: 'src/affected.ts' }];
   item.changedFiles = scenario === 'pr-truncated-files' ? 2 : 1;
 }
-console.log(JSON.stringify([item]));
+const fields = args[args.indexOf('--json') + 1].split(',');
+console.log(JSON.stringify([Object.fromEntries(fields.map(field => [field, item[field]]))]));
 `, { mode: 0o755 });
       fs.writeFileSync(path.join(dir, 'git'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
       for (const kind of ['prs', 'issues']) {
@@ -97,7 +98,8 @@ console.log(JSON.stringify([item]));
           expect(fs.existsSync(snapshot)).toBe(false);
         } else {
           const [item] = JSON.parse(fs.readFileSync(snapshot, 'utf8'));
-          expect(item.body).toBe('mentions targetSymbol');
+          expect(item.title).toBe('Mentions targetSymbol');
+          expect(item).not.toHaveProperty('body');
           if (kind === 'prs') expect(item.files[0].path).toBe('src/affected.ts');
         }
       }

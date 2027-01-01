@@ -127,9 +127,10 @@ or invalid, use `report_incomplete`.
 
 For each candidate, search `open-prs.json` and `open-issues.json` locally for
 the affected files, symbols, and behavior, including work from the coverage
-improver. Search titles and bodies in both snapshots and changed-file paths in
-the PR snapshot. These snapshots (up to 50 each) are the required duplicate
-check, not proof that no other work exists. Do not run live GitHub searches.
+improver. Search titles in both snapshots and changed-file paths in the PR
+snapshot. The snapshots exclude PR and issue bodies. These snapshots (up to
+50 each) are the required duplicate check, not proof that no other work exists.
+Do not run live GitHub searches.
 Skip candidates with unresolved overlap. If either snapshot is missing or
 invalid, use `report_incomplete` rather than assuming there are no matches.
 
