@@ -58,13 +58,33 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 OUTPUT=${OUTPUT:-"$ROOT/release/cloud-hypervisor-test-x86_64"}
 BUILD=${BUILD:-"$ROOT/.build/cloud-hypervisor-test-x86_64"}
 JOBS=${JOBS:-$(getconf _NPROCESSORS_ONLN)}
+# The image-independent host binaries (virtiofsd and the guest kernel) dominate
+# build time. AWF_CH_BUILD_STAGE=host-binaries builds only those into $OUTPUT
+# with a pin-bound host-binaries.json, so CI can build them in parallel with the
+# guest images; AWF_CH_PREBUILT_HOST_BINARIES=<dir> then verifies and reuses them.
+AWF_CH_BUILD_STAGE=${AWF_CH_BUILD_STAGE:-all}
+AWF_CH_PREBUILT_HOST_BINARIES=${AWF_CH_PREBUILT_HOST_BINARIES:-}
+case "$AWF_CH_BUILD_STAGE" in
+  all) ;;
+  host-binaries)
+    if [ -n "$AWF_CH_PREBUILT_HOST_BINARIES" ]; then
+      echo "AWF_CH_PREBUILT_HOST_BINARIES cannot be used with AWF_CH_BUILD_STAGE=host-binaries" >&2
+      exit 1
+    fi
+    ;;
+  *) echo "unsupported AWF_CH_BUILD_STAGE: $AWF_CH_BUILD_STAGE" >&2; exit 1 ;;
+esac
 
 if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
   echo "Cloud Hypervisor test artifacts must be built on Linux x86_64 (GitHub-hosted Ubuntu runners only)" >&2
   exit 1
 fi
 
-for tool in curl sha256sum tar make gcc ld mke2fs e2fsck go node docker sudo getcap setcap jq rustup pkg-config python3 unshare timeout mount; do
+required_tools="curl sha256sum tar make gcc ld mke2fs e2fsck go node docker sudo getcap setcap jq rustup pkg-config python3 unshare timeout mount"
+if [ "$AWF_CH_BUILD_STAGE" = host-binaries ]; then
+  required_tools="curl sha256sum tar make gcc ld sudo jq rustup pkg-config"
+fi
+for tool in $required_tools; do
   command -v "$tool" >/dev/null || {
     echo "required build tool not found: $tool" >&2
     exit 1
@@ -115,93 +135,153 @@ download_verified() {
   mv -- "$partial" "$destination"
 }
 
-# Cloud Hypervisor ships a single statically-linked release binary — no
-# jailer-equivalent process and no archive/SHA256SUMS bundle to unpack.
-binary="$OUTPUT/cloud-hypervisor"
-download_verified \
-  "https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/v${CLOUD_HYPERVISOR_VERSION}/cloud-hypervisor-static" \
-  "$CLOUD_HYPERVISOR_BINARY_SHA256" \
-  "$binary"
-chmod 0755 "$binary"
+if [ "$AWF_CH_BUILD_STAGE" = all ]; then
+  # Cloud Hypervisor ships a single statically-linked release binary — no
+  # jailer-equivalent process and no archive/SHA256SUMS bundle to unpack.
+  binary="$OUTPUT/cloud-hypervisor"
+  download_verified \
+    "https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/v${CLOUD_HYPERVISOR_VERSION}/cloud-hypervisor-static" \
+    "$CLOUD_HYPERVISOR_BINARY_SHA256" \
+    "$binary"
+  chmod 0755 "$binary"
+fi
 
-for library in libcap-ng libseccomp; do
-  pkg-config --exists "$library" || {
-    echo "virtiofsd build requires the $library development package" >&2
+host_binaries_pins() {
+  jq -n \
+    --arg linuxVersion "$LINUX_VERSION" \
+    --arg linuxSha256 "$LINUX_SHA256" \
+    --arg kernelConfigSha256 "$KERNEL_CONFIG_SHA256" \
+    --arg virtiofsdVersion "$VIRTIOFSD_VERSION" \
+    --arg virtiofsdCrateSha256 "$VIRTIOFSD_CRATE_SHA256" \
+    --arg virtiofsdSourceCommit "$VIRTIOFSD_SOURCE_COMMIT" \
+    --arg virtiofsdRustToolchain "$VIRTIOFSD_RUST_TOOLCHAIN" \
+    --arg sourceDateEpoch "$SOURCE_DATE_EPOCH" \
+    '$ARGS.named'
+}
+
+if [ -n "$AWF_CH_PREBUILT_HOST_BINARIES" ]; then
+  prebuilt_dir=$AWF_CH_PREBUILT_HOST_BINARIES
+  prebuilt_metadata="$prebuilt_dir/host-binaries.json"
+  test -f "$prebuilt_metadata" || {
+    echo "prebuilt host binaries are missing host-binaries.json" >&2
     exit 1
   }
-done
-virtiofsd_crate="$BUILD/downloads/virtiofsd-${VIRTIOFSD_VERSION}.crate"
-download_verified \
-  "https://static.crates.io/crates/virtiofsd/virtiofsd-${VIRTIOFSD_VERSION}.crate" \
-  "$VIRTIOFSD_CRATE_SHA256" \
-  "$virtiofsd_crate"
-tar --extract --gzip --file "$virtiofsd_crate" --directory "$BUILD"
-virtiofsd_src="$BUILD/virtiofsd-${VIRTIOFSD_VERSION}"
-jq -er '.git.sha1' "$virtiofsd_src/.cargo_vcs_info.json" | grep -Fxq "$VIRTIOFSD_SOURCE_COMMIT" || {
-  echo "virtiofsd crate does not record upstream commit $VIRTIOFSD_SOURCE_COMMIT" >&2
-  exit 1
-}
-test -f "$virtiofsd_src/Cargo.lock" || {
-  echo "virtiofsd crate is missing its Cargo.lock" >&2
-  exit 1
-}
-virtiofsd_cargo_lock_sha256=$(sha256sum "$virtiofsd_src/Cargo.lock" | awk '{print $1}')
-rustup toolchain install "$VIRTIOFSD_RUST_TOOLCHAIN" --profile minimal --no-self-update
-virtiofsd_rustc_version=$(rustup run "$VIRTIOFSD_RUST_TOOLCHAIN" rustc --version)
-TIMEFORMAT='[timing] virtiofsd cargo build: %R s'
-time env \
-  CARGO_HOME="$BUILD/cargo-home" \
-  CARGO_TARGET_DIR="$BUILD/virtiofsd-target" \
-  CARGO_INCREMENTAL=0 \
-  SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
-  RUSTFLAGS="--remap-path-prefix=$virtiofsd_src=/virtiofsd --remap-path-prefix=$BUILD/cargo-home=/cargo" \
-  rustup run "$VIRTIOFSD_RUST_TOOLCHAIN" cargo build \
-    --manifest-path "$virtiofsd_src/Cargo.toml" \
-    --release \
-    --locked
-virtiofsd_built="$BUILD/virtiofsd-target/release/virtiofsd"
-"$virtiofsd_built" --version 2>&1 | grep -Eq "(^| )${VIRTIOFSD_VERSION}($| )"
-"$virtiofsd_built" --help 2>&1 | grep -Fq -- '--translate-uid'
-install -m 0755 "$virtiofsd_built" "$OUTPUT/virtiofsd"
-rm -rf "$BUILD/virtiofsd-target" "$BUILD/cargo-home" "$virtiofsd_src" "$virtiofsd_crate"
-report_disk virtiofsd
+  if [ "$(jq -cS '.pins' "$prebuilt_metadata")" != "$(host_binaries_pins | jq -cS .)" ]; then
+    echo "prebuilt host binaries were built from different pins" >&2
+    exit 1
+  fi
+  for prebuilt_file in virtiofsd vmlinux.bin kernel.config; do
+    expected=$(jq -er --arg file "$prebuilt_file" '.sha256[$file]' "$prebuilt_metadata")
+    printf '%s  %s\n' "$expected" "$prebuilt_dir/$prebuilt_file" | sha256sum --check --status || {
+      echo "prebuilt $prebuilt_file does not match host-binaries.json" >&2
+      exit 1
+    }
+  done
+  install -m 0755 "$prebuilt_dir/virtiofsd" "$OUTPUT/virtiofsd"
+  "$OUTPUT/virtiofsd" --version 2>&1 | grep -Eq "(^| )${VIRTIOFSD_VERSION}($| )"
+  "$OUTPUT/virtiofsd" --help 2>&1 | grep -Fq -- '--translate-uid'
+  install -m 0644 "$prebuilt_dir/vmlinux.bin" "$OUTPUT/vmlinux.bin"
+  install -m 0644 "$prebuilt_dir/kernel.config" "$OUTPUT/kernel.config"
+  grep -Fx 'CONFIG_VIRTIO_FS=y' "$OUTPUT/kernel.config"
+  virtiofsd_cargo_lock_sha256=$(jq -er '.virtiofsd.cargoLockSha256' "$prebuilt_metadata")
+  virtiofsd_rustc_version=$(jq -er '.virtiofsd.rustToolchain' "$prebuilt_metadata")
+  report_disk 'prebuilt host binaries'
+else
+  for library in libcap-ng libseccomp; do
+    pkg-config --exists "$library" || {
+      echo "virtiofsd build requires the $library development package" >&2
+      exit 1
+    }
+  done
+  virtiofsd_crate="$BUILD/downloads/virtiofsd-${VIRTIOFSD_VERSION}.crate"
+  download_verified \
+    "https://static.crates.io/crates/virtiofsd/virtiofsd-${VIRTIOFSD_VERSION}.crate" \
+    "$VIRTIOFSD_CRATE_SHA256" \
+    "$virtiofsd_crate"
+  tar --extract --gzip --file "$virtiofsd_crate" --directory "$BUILD"
+  virtiofsd_src="$BUILD/virtiofsd-${VIRTIOFSD_VERSION}"
+  jq -er '.git.sha1' "$virtiofsd_src/.cargo_vcs_info.json" | grep -Fxq "$VIRTIOFSD_SOURCE_COMMIT" || {
+    echo "virtiofsd crate does not record upstream commit $VIRTIOFSD_SOURCE_COMMIT" >&2
+    exit 1
+  }
+  test -f "$virtiofsd_src/Cargo.lock" || {
+    echo "virtiofsd crate is missing its Cargo.lock" >&2
+    exit 1
+  }
+  virtiofsd_cargo_lock_sha256=$(sha256sum "$virtiofsd_src/Cargo.lock" | awk '{print $1}')
+  rustup toolchain install "$VIRTIOFSD_RUST_TOOLCHAIN" --profile minimal --no-self-update
+  virtiofsd_rustc_version=$(rustup run "$VIRTIOFSD_RUST_TOOLCHAIN" rustc --version)
+  TIMEFORMAT='[timing] virtiofsd cargo build: %R s'
+  time env \
+    CARGO_HOME="$BUILD/cargo-home" \
+    CARGO_TARGET_DIR="$BUILD/virtiofsd-target" \
+    CARGO_INCREMENTAL=0 \
+    SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
+    RUSTFLAGS="--remap-path-prefix=$virtiofsd_src=/virtiofsd --remap-path-prefix=$BUILD/cargo-home=/cargo" \
+    rustup run "$VIRTIOFSD_RUST_TOOLCHAIN" cargo build \
+      --manifest-path "$virtiofsd_src/Cargo.toml" \
+      --release \
+      --locked
+  virtiofsd_built="$BUILD/virtiofsd-target/release/virtiofsd"
+  "$virtiofsd_built" --version 2>&1 | grep -Eq "(^| )${VIRTIOFSD_VERSION}($| )"
+  "$virtiofsd_built" --help 2>&1 | grep -Fq -- '--translate-uid'
+  install -m 0755 "$virtiofsd_built" "$OUTPUT/virtiofsd"
+  rm -rf "$BUILD/virtiofsd-target" "$BUILD/cargo-home" "$virtiofsd_src" "$virtiofsd_crate"
+  report_disk virtiofsd
 
-linux_tar="$BUILD/downloads/linux-${LINUX_VERSION}.tar.xz"
-kernel_config="$ROOT/guest/cloud-hypervisor/kernel.config"
-download_verified \
-  "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${LINUX_VERSION}.tar.xz" \
-  "$LINUX_SHA256" \
-  "$linux_tar"
-printf '%s  %s\n' "$KERNEL_CONFIG_SHA256" "$kernel_config" | sha256sum --check --status
-tar --extract --xz --file "$linux_tar" --directory "$BUILD"
-cp "$kernel_config" "$BUILD/linux-${LINUX_VERSION}/.config"
-"$BUILD/linux-${LINUX_VERSION}/scripts/config" \
-  --file "$BUILD/linux-${LINUX_VERSION}/.config" \
-  --enable FUSE_FS \
-  --enable VIRTIO_FS
-make -C "$BUILD/linux-${LINUX_VERSION}" \
-  ARCH=x86_64 \
-  KBUILD_BUILD_TIMESTAMP="@${SOURCE_DATE_EPOCH}" \
-  KBUILD_BUILD_USER=awf \
-  KBUILD_BUILD_HOST=github \
-  LOCALVERSION=-awf-cloud-hypervisor \
-  olddefconfig
-grep -Fx 'CONFIG_VIRTIO_FS=y' "$BUILD/linux-${LINUX_VERSION}/.config"
-TIMEFORMAT='[timing] kernel bzImage build: %R s'
-time make -C "$BUILD/linux-${LINUX_VERSION}" \
-  -j"$JOBS" \
-  ARCH=x86_64 \
-  KBUILD_BUILD_TIMESTAMP="@${SOURCE_DATE_EPOCH}" \
-  KBUILD_BUILD_USER=awf \
-  KBUILD_BUILD_HOST=github \
-  LOCALVERSION=-awf-cloud-hypervisor \
-  bzImage
-install -m 0644 \
-  "$BUILD/linux-${LINUX_VERSION}/arch/x86/boot/bzImage" \
-  "$OUTPUT/vmlinux.bin"
-install -m 0644 "$BUILD/linux-${LINUX_VERSION}/.config" "$OUTPUT/kernel.config"
-sudo rm -rf "$BUILD/linux-${LINUX_VERSION}" "$linux_tar"
-report_disk kernel
+  linux_tar="$BUILD/downloads/linux-${LINUX_VERSION}.tar.xz"
+  kernel_config="$ROOT/guest/cloud-hypervisor/kernel.config"
+  download_verified \
+    "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${LINUX_VERSION}.tar.xz" \
+    "$LINUX_SHA256" \
+    "$linux_tar"
+  printf '%s  %s\n' "$KERNEL_CONFIG_SHA256" "$kernel_config" | sha256sum --check --status
+  tar --extract --xz --file "$linux_tar" --directory "$BUILD"
+  cp "$kernel_config" "$BUILD/linux-${LINUX_VERSION}/.config"
+  "$BUILD/linux-${LINUX_VERSION}/scripts/config" \
+    --file "$BUILD/linux-${LINUX_VERSION}/.config" \
+    --enable FUSE_FS \
+    --enable VIRTIO_FS
+  make -C "$BUILD/linux-${LINUX_VERSION}" \
+    ARCH=x86_64 \
+    KBUILD_BUILD_TIMESTAMP="@${SOURCE_DATE_EPOCH}" \
+    KBUILD_BUILD_USER=awf \
+    KBUILD_BUILD_HOST=github \
+    LOCALVERSION=-awf-cloud-hypervisor \
+    olddefconfig
+  grep -Fx 'CONFIG_VIRTIO_FS=y' "$BUILD/linux-${LINUX_VERSION}/.config"
+  TIMEFORMAT='[timing] kernel bzImage build: %R s'
+  time make -C "$BUILD/linux-${LINUX_VERSION}" \
+    -j"$JOBS" \
+    ARCH=x86_64 \
+    KBUILD_BUILD_TIMESTAMP="@${SOURCE_DATE_EPOCH}" \
+    KBUILD_BUILD_USER=awf \
+    KBUILD_BUILD_HOST=github \
+    LOCALVERSION=-awf-cloud-hypervisor \
+    bzImage
+  install -m 0644 \
+    "$BUILD/linux-${LINUX_VERSION}/arch/x86/boot/bzImage" \
+    "$OUTPUT/vmlinux.bin"
+  install -m 0644 "$BUILD/linux-${LINUX_VERSION}/.config" "$OUTPUT/kernel.config"
+  sudo rm -rf "$BUILD/linux-${LINUX_VERSION}" "$linux_tar"
+  report_disk kernel
+fi
+
+if [ "$AWF_CH_BUILD_STAGE" = host-binaries ]; then
+  jq -n \
+    --argjson pins "$(host_binaries_pins)" \
+    --arg cargoLockSha256 "$virtiofsd_cargo_lock_sha256" \
+    --arg rustToolchain "$virtiofsd_rustc_version" \
+    --arg virtiofsd "$(sha256sum "$OUTPUT/virtiofsd" | awk '{print $1}')" \
+    --arg vmlinux "$(sha256sum "$OUTPUT/vmlinux.bin" | awk '{print $1}')" \
+    --arg config "$(sha256sum "$OUTPUT/kernel.config" | awk '{print $1}')" \
+    '{
+      pins: $pins,
+      virtiofsd: {cargoLockSha256: $cargoLockSha256, rustToolchain: $rustToolchain},
+      sha256: {virtiofsd: $virtiofsd, "vmlinux.bin": $vmlinux, "kernel.config": $config}
+    }' > "$OUTPUT/host-binaries.json"
+  exit 0
+fi
 
 # Build the VMM-neutral AWF guest supervisor.
 supervisor="$OUTPUT/awf-supervisor"
