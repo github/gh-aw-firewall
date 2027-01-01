@@ -238,6 +238,8 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 | EROFS: read-only file system, rmdir <workspace>/node_modules/.bin during npm ci in an agent step | CI-013 | ci | fixed |
 | Smoke Codex agent reports incomplete after the Build AWF step fails, and the conclusion job fails the run | CI-013 | ci | fixed |
 | An agent-run npm ci or npm run build in the workspace cannot replace dist, node_modules, package.json or containers | CI-013 | ci | fixed |
+| stale; run npm run models:generate | CI-014 | ci | workaround |
+| Publish model catalogue fails during offline validation before producing a snapshot | CI-014 | ci | workaround |
 | The agent container can reach a domain that is not allowlisted | SEC-001 | security | needs-evidence |
 | A provider credential is observable inside the agent environment while the api-proxy is enabled | SEC-001 | security | needs-evidence |
 | Egress succeeds without a corresponding Squid access-log entry | SEC-001 | security | needs-evidence |
@@ -1352,6 +1354,19 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 - **Related:** CI-008, RT-016
 - **Provenance:** pull-request: https://github.com/github/gh-aw-firewall/pull/13863 · pull-request: https://github.com/github/gh-aw-firewall/pull/12560 · code: Build AWF step builds in a scratch copy (.github/workflows/smoke-codex.md) · code: hostExecutableRoots and protectHostExecutables (src/services/agent-volumes/host-executables.ts) · test: checkout runtime artifacts are mounted read-only (src/services/agent-volumes/host-executable-roots.test.ts)
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-06-30
+
+### CI-014 — Stale generated model files block catalogue publication before artifact upload
+
+- **Boundary:** ci · **Status:** workaround
+- **Affects:** runner=github-hosted, runtime=any, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** stale; run npm run models:generate · Publish model catalogue fails during offline validation before producing a snapshot
+- **Discriminating conditions:** The build job for a main push reports a generated file path followed by the stale diagnostic · The checkout matches the event SHA. A checkout mismatch, artifact digest mismatch or data-branch push failure is a different diagnosis.
+- **Root cause:** A checked-in file differs from what the model compiler generates from the reviewed inputs at that commit. The producer checks these files before writing snapshots, so the dependent publish job cannot advance the catalogue pointer.
+- **Safe probe:** `npm run models:check` → In a clean checkout of the failing main SHA with dependencies installed, the check exits nonzero and names the same file with 'stale; run npm run models:generate'. A missing artifact alone does not establish this cause.
+- **Action:** Verify the canonical inputs, run npm run models:generate locally, review the generated diff and confirm npm run models:check passes. Submit the corrected files together through a reviewed PR. Retrying the unchanged SHA cannot repair stale files.
+- **Provenance:** pull-request: https://github.com/github/gh-aw-firewall/pull/10473 · code: .github/workflows/publish-model-catalogue.yml · code: scripts/model-information/build-publication.cjs · code: scripts/model-information/compile.cjs · test: scripts/model-information/publication.test.ts
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-04-01
 
 ## Boundary: security
 
