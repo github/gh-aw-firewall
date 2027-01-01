@@ -422,23 +422,28 @@ export function prepareRunnerReview(intake: IntakeCollection, receipts: Receipt[
   if (!candidates.length) return { summary, evidence: [] };
 
   const [owner, name] = repository.split('/');
-  const fields = candidates.map(candidate => {
+  const evidence = candidates.map(candidate => {
     validateCandidate(candidate, repository);
-    return `pr${candidate.number}: pullRequest(number: ${candidate.number}) {
-      number state updatedAt body
-      files(first: 50) { totalCount nodes { path } }
-      closingIssuesReferences(first: 10) { totalCount nodes { number repository { nameWithOwner } } }
+    const { number, title, updated_at: updatedAt } = candidate;
+    // The pinned GraphQL proxy rejects aliases on pull_request_read queries.
+    const query = `query($owner: String!, $name: String!) {
+      repository(owner: $owner, name: $name) {
+        pullRequest(number: ${number}) {
+          number state updatedAt body
+          files(first: 50) { totalCount nodes { path } }
+          closingIssuesReferences(first: 10) { totalCount nodes { number repository { nameWithOwner } } }
+        }
+      }
     }`;
-  });
-  const query = `query($owner: String!, $name: String!) {
-    repository(owner: $owner, name: $name) { ${fields.join('\n')} }
-  }`;
-  const response = JSON.parse(execFileSync('gh', ['api', 'graphql', '-f', `owner=${owner}`,
-    '-f', `name=${name}`, '-f', `query=${query}`], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }));
-  if (response.errors?.length) throw new Error('Incomplete Runner PR evidence; checkpoint not advanced');
-  const prs: Record<string, RunnerPullRequest> = response.data.repository;
-  const evidence = candidates.map(({ number, title, updated_at: updatedAt }) => {
-    const pr = prs[`pr${number}`];
+    const response: {
+      errors?: unknown[];
+      data?: { repository: { pullRequest: RunnerPullRequest | null } | null };
+    } = JSON.parse(execFileSync('gh', ['api', 'graphql', '-f', `owner=${owner}`,
+      '-f', `name=${name}`, '-f', `query=${query}`], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }));
+    if (response.errors?.length || !response.data?.repository) {
+      throw new Error('Incomplete Runner PR evidence; checkpoint not advanced');
+    }
+    const pr = response.data.repository.pullRequest;
     const key = { number, updatedAt, title: sanitizeForAgentText(title) };
     if (pr?.number !== number || pr.state !== 'MERGED' || pr.updatedAt !== updatedAt ||
         !pr.files || !pr.closingIssuesReferences) {

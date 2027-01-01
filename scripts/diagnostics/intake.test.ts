@@ -36,9 +36,18 @@ describe('diagnosis merged intake', () => {
       files: { totalCount: 2, nodes: [{ path: 'src/example.ts' }] },
       closingIssuesReferences: { totalCount: 1, nodes: [{ number: 42, repository: { nameWithOwner: repository } }] },
     };
-    exec.mockReturnValueOnce(JSON.stringify({ data: { repository: {
-      pr30: pr, pr2: { ...pr, number: 2, updatedAt: now },
-    } } }));
+    const requested: number[] = [];
+    exec.mockImplementation((_file, args) => {
+      const queryArg = args?.find(arg => arg.startsWith('query='));
+      const lookup = queryArg?.match(/repository\(owner: \$owner, name: \$name\)\s*\{\s*pullRequest\(number: (\d+)\)/);
+      if (!lookup || queryArg?.match(/\bpullRequest\s*\(/g)?.length !== 1) {
+        throw new Error('Expected one unaliased repository.pullRequest lookup');
+      }
+      const number = Number(lookup[1]);
+      requested.push(number);
+      const pullRequest = number === 30 ? pr : number === 2 ? { ...pr, number, updatedAt: now } : null;
+      return JSON.stringify({ data: { repository: { pullRequest } } });
+    });
     const { summary, evidence } = prepareRunnerReview(intake, [{
       number: 1, updatedAt: firstTime[0].updated_at, disposition: 'publication-pending', evidence: firstTime[0].html_url,
     }], intake.since);
@@ -46,11 +55,10 @@ describe('diagnosis merged intake', () => {
     expect(summary.batch).toHaveLength(30);
     expect(summary.batch[0].publicationOnly).toBe(true);
     expect(summary.batch[29]).toMatchObject({ queue: 'deferred', number: 30 });
-    expect(exec).toHaveBeenCalledTimes(1);
-    const query = exec.mock.calls[0][1]!.join(' ');
-    expect(query).not.toMatch(/pr1:|pr31:/);
-    expect(query).toContain('pr30: pullRequest(number: 30)');
+    expect(requested).toEqual(Array.from({ length: 29 }, (_, i) => i + 2));
+    expect(evidence.map(({ number }) => number)).toEqual(requested);
     expect(evidence[0]).toMatchObject({ number: 2, unavailable: true });
+    expect(evidence[1]).toMatchObject({ number: 3, unavailable: true });
     expect(evidence[28]).toMatchObject({
       number: 30, changedFiles: ['src/example.ts'], filesTruncated: true, linkedIssues: [42],
       bodyTruncated: true, bodyExcerpt: ('[role-tag] ' + 'x'.repeat(900)).slice(0, 800),
@@ -58,15 +66,19 @@ describe('diagnosis merged intake', () => {
     expect(intake.pending).toHaveLength(31);
   });
 
-  it('skips empty Runner queries and rejects partial GraphQL results', () => {
+  it('skips empty Runner queries and rejects partial GraphQL results after an earlier read', () => {
     const intake = {
       ...checkpoint(), reviewQueue: { firstTime: [] as ReturnType<typeof candidate>[], deferred: [], deferredCount: 0, humanReview: [] },
     };
     expect(prepareRunnerReview(intake, [], intake.since).evidence).toEqual([]);
     expect(exec).not.toHaveBeenCalled();
-    intake.reviewQueue.firstTime.push(candidate(1));
-    exec.mockReturnValueOnce(JSON.stringify({ errors: [{ message: 'incomplete' }] }));
+    intake.reviewQueue.firstTime.push(candidate(1), candidate(2), candidate(3));
+    exec.mockReturnValueOnce(JSON.stringify({ data: { repository: { pullRequest: null } } }));
+    exec.mockReturnValueOnce(JSON.stringify({
+      data: { repository: { pullRequest: null } }, errors: [{ message: 'incomplete' }],
+    }));
     expect(() => prepareRunnerReview(intake, [], intake.since)).toThrow('checkpoint not advanced');
+    expect(exec).toHaveBeenCalledTimes(2);
   });
 
   it('catches up missed runs and traverses a separate historical window without keyword filtering', async () => {
