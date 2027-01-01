@@ -235,6 +235,9 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 | Failure classification: missing_terminal_safe_output with driver exit code 0 | CI-012 | ci | fixed |
 | Safe-output MCP calls observed: 0 although the agent finished with a text response | CI-012 | ci | fixed |
 | Scheduled optimizer run finishes with no issue, no noop and no report_incomplete | CI-012 | ci | fixed |
+| EROFS: read-only file system, rmdir <workspace>/node_modules/.bin during npm ci in an agent step | CI-013 | ci | fixed |
+| Smoke Codex agent reports incomplete after the Build AWF step fails, and the conclusion job fails the run | CI-013 | ci | fixed |
+| An agent-run npm ci or npm run build in the workspace cannot replace dist, node_modules, package.json or containers | CI-013 | ci | fixed |
 | The agent container can reach a domain that is not allowlisted | SEC-001 | security | needs-evidence |
 | A provider credential is observable inside the agent environment while the api-proxy is enabled | SEC-001 | security | needs-evidence |
 | Egress succeeds without a corresponding Squid access-log entry | SEC-001 | security | needs-evidence |
@@ -1335,6 +1338,20 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 - **Related:** CI-001, CI-005
 - **Provenance:** issue: Daily Claude Token Optimization Advisor finished without a terminal safe output (https://github.com/github/gh-aw-firewall/issues/11523) · pull-request: Require terminal output from Claude token optimizer (https://github.com/github/gh-aw-firewall/pull/11535) · code: safe-outputs.noop and terminal-output contract (.github/workflows/claude-token-optimizer.md) · test: claude-token-optimizer reports successful no-issue exits with noop (scripts/ci/smoke-copilot-workflow.test.ts)
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-02-17
+
+### CI-013 — Agent build step fails with EROFS when it rebuilds the protected workspace AWF install
+
+- **Boundary:** ci · **Status:** fixed
+- **Affects:** runner=github-hosted, runtime=any, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** EROFS: read-only file system, rmdir <workspace>/node_modules/.bin during npm ci in an agent step · Smoke Codex agent reports incomplete after the Build AWF step fails, and the conclusion job fails the run · An agent-run npm ci or npm run build in the workspace cannot replace dist, node_modules, package.json or containers
+- **Discriminating conditions:** The workflow installs /usr/local/bin/awf as a wrapper that runs node <workspace>/dist/cli.js, so the running AWF binary lives in the checkout · hostExecutableRoots() treats <workspace>/dist, node_modules, package.json and containers as protected runtime roots whenever <workspace>/package.json exists, and protectHostExecutables() remounts them read-only inside the writable workspace bind · The failure is the intended protection working against a prompt step that rewrites those exact paths; it is not a sandbox, network or provider fault · Only the prompt body changed in the fix; the compiled lock records a new body_hash, so the failing and fixed revisions are distinguished by the Build AWF step text in the workflow source · The trusted pre-agent job still builds AWF with npm ci and npm run build before the agent starts; that job is outside the protected mount
+- **Root cause:** Protected-executable mounts (since the host AWF install protection change) make the workspace dist, node_modules, package.json and containers read-only for the agent so it cannot tamper with the running AWF. The Smoke Codex prompt still asked the agent to run npm ci && npm run build in the workspace, which must delete and recreate node_modules and dist and therefore fails with EROFS. The prompt now copies the source, excluding node_modules, dist and .git, into /tmp/gh-aw/agent/awf-build and builds there, so the build check exercises a real build while the protection stays in place.
+- **Safe probe:** `grep -n -e 'Build AWF' -e 'awf-build' .github/workflows/smoke-codex.md` → Source whose Build AWF step builds in /tmp/gh-aw/agent/awf-build carries the fix; a step that runs npm ci in the workspace is consistent with this cause when the failing step logged EROFS on a protected path. The probe reads only committed source. The behaviour is not asserted by a Smoke Codex workflow test, and a live Smoke Codex run after the fix was not verified. A different failing path or error code is unknown.
+- **Action:** Keep agent build checks out of the workspace: build a scratch copy under /tmp/gh-aw/agent and leave the trusted pre-agent job to build the AWF install. Do not weaken the read-only protection, remove protected roots or make the workspace dist or node_modules writable to let the prompt pass. Edit the workflow .md, recompile with gh aw compile and run the post-processor; never hand-edit the .lock.yml. Hosted acceptance of a Smoke Codex run remains separate.
+- **Related:** CI-008, RT-016
+- **Provenance:** pull-request: https://github.com/github/gh-aw-firewall/pull/13863 · pull-request: https://github.com/github/gh-aw-firewall/pull/12560 · code: Build AWF step builds in a scratch copy (.github/workflows/smoke-codex.md) · code: hostExecutableRoots and protectHostExecutables (src/services/agent-volumes/host-executables.ts) · test: checkout runtime artifacts are mounted read-only (src/services/agent-volumes/host-executable-roots.test.ts)
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-06-30
 
 ## Boundary: security
 
