@@ -58,6 +58,8 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 | ENOENT: /usr/local/bin/runner-env | B43 | runner | fixed |
 | diagnostics/awf-agent.log missing from --audit-dir | B44 | runner | fixed |
 | Could not move diagnostic awf-agent.log to audit dir: EXDEV: cross-device link not permitted | B44 | runner | fixed |
+| cat: /etc/hosts: Permission denied | B45 | runner | fixed |
+| Pre-resolved allowlisted domains or internal service hosts do not resolve inside the agent | B45 | runner | fixed |
 | 401 from api.github.com release or attestation lookups | C11 | runner | fixed |
 | Release provenance lookup failed | C11 | runner | fixed |
 | Self-hosted Cloud Hypervisor requires Ubuntu 24.04 | D17 | runner | workaround |
@@ -71,6 +73,11 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 | Self-hosted microVM runtimes could not verify the shared runner/Docker filesystem | D17 | runner | workaround |
 | Cloud Hypervisor stale cleanup is incomplete; retained recovery records: | D18 | runner | fixed |
 | ENOENT reading or unlinking a pending-cleanup record | D18 | runner | fixed |
+| Cloud Hypervisor VMM identity cleanup failed | D19 | runner | fixed |
+| final ACL restoration also failed | D19 | runner | fixed |
+| Later Cloud Hypervisor starts fail /dev/kvm access checks after interrupted recovery | D19 | runner | fixed |
+| Recovery directory identity changed | D20 | runner | fixed |
+| Cloud Hypervisor enclave startup fails after a reboot and the old resource record stays pending | D20 | runner | fixed |
 | OCI runtime create failed | RT-001 | runtime | needs-evidence |
 | unknown capability reported by the container runtime at start | RT-001 | runtime | needs-evidence |
 | unsupported mount reported by the container runtime at start | RT-001 | runtime | needs-evidence |
@@ -460,6 +467,19 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 - **Provenance:** issue: https://github.com/github/gh-aw-firewall/issues/14112 · pull-request: https://github.com/github/gh-aw-firewall/pull/14129 · code: src/artifact-preservation/audit.ts#L39-L58 · test: src/docker-manager-cleanup.test.ts#L282
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
 
+### B45 — Generated chroot hosts file unreadable by the agent under restrictive umask
+
+- **Boundary:** runner · **Status:** fixed
+- **Affects:** runner=self-hosted, runtime=docker, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** cat: /etc/hosts: Permission denied · Pre-resolved allowlisted domains or internal service hosts do not resolve inside the agent
+- **Discriminating conditions:** Non-sysroot Docker Compose chroot. Root or a wrapper user launches AWF with umask 0177 or similar; the non-root agent (default UID 1000) cannot read the owner's files. Static trace only; no container run.
+- **Root cause:** generateHostsFileMount requested 0644 at creation, but umask 0177 reduced it to 0600. AWF reset permissions only on the staging directory, leaving the read-only hosts bind mount unreadable by the agent.
+- **Safe probe:** `umask` → Check the AWF launcher's mask. A mask such as 0177 removes group and other read access. With --keep-containers, stat -c '%a %U' <workDir>/chroot-*/hosts should show 644 on a fixed build.
+- **Action:** Upgrade to a build containing github/gh-aw-firewall#14169 (merged 2026-12-30; release not verified). Until then, use umask 022 for the AWF invocation only. Do not loosen the DNS allowlist.
+- **Provenance:** issue: https://github.com/github/gh-aw-firewall/issues/14148 · pull-request: https://github.com/github/gh-aw-firewall/pull/14169 · code: src/services/agent-volumes/hosts-file.ts#L139 · test: src/services/agent-volumes/hosts-file-branches.test.ts#L226
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
+
 ### C11 — GHE.com installs fail with 401 when public github.com release and attestation lookups carry an enterprise token
 
 - **Boundary:** runner · **Status:** fixed
@@ -493,11 +513,37 @@ Match the narrowest finding ID. When nothing matches, say so and request the sma
 - **Affects:** runner=self-hosted, runtime=cloud-hypervisor, provider=any, auth=any
 - **Versions:** introduced=unknown, fixed=unknown
 - **Symptoms:** Cloud Hypervisor stale cleanup is incomplete; retained recovery records: · ENOENT reading or unlinking a pending-cleanup record
-- **Discriminating conditions:** Concurrent startups on one self-hosted runner recover the same abandoned namespace-only run. Another startup already removed the cited record. Static trace only.
+- **Discriminating conditions:** Concurrent startups on one self-hosted runner recover the same abandoned namespace-only run. Another startup already removed the cited record. Static trace only. · Related cleanup case: after rootfs removal failed, a later stop() could complete the record with the image directory still on disk. The fix retains rootfsPreparer until removal succeeds.
 - **Root cause:** reapPending treated a vanished record on read as a failure and passed a stale pre-claim snapshot to reapRecord, which could attempt a second unlink.
 - **Safe probe:** `find /run/awf-cloud-hypervisor/pending-cleanup -maxdepth 1 -type f -name '*.json' -print` → Inconclusive: listing filenames under the default runtime state root cannot prove a race. Do not read or delete records.
 - **Action:** Retry startup once without concurrent starts. Upgrade to a build containing github/gh-aw-firewall#13932 (merged 2026-12-26; release not verified). Recovery treats ENOENT on record read as completed cleanup and rechecks the record and owner after claiming it.
-- **Provenance:** issue: https://github.com/github/gh-aw-firewall/issues/13906 · pull-request: https://github.com/github/gh-aw-firewall/pull/13932 · code: src/cloud-hypervisor/cleanup-registry.ts · code: src/cloud-hypervisor/cleanup-record-store.ts
+- **Provenance:** issue: https://github.com/github/gh-aw-firewall/issues/13906 · pull-request: https://github.com/github/gh-aw-firewall/pull/13932 · pull-request: https://github.com/github/gh-aw-firewall/pull/14170 · code: src/cloud-hypervisor/manager-stop.ts#L96-L101 · code: src/cloud-hypervisor/cleanup-registry.ts · code: src/cloud-hypervisor/cleanup-record-store.ts
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
+
+### D19 — Cloud Hypervisor stale VMM account deletion failure leaves the runner without /dev/kvm access
+
+- **Boundary:** runner · **Status:** fixed
+- **Affects:** runner=self-hosted, runtime=cloud-hypervisor, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** Cloud Hypervisor VMM identity cleanup failed · final ACL restoration also failed · Later Cloud Hypervisor starts fail /dev/kvm access checks after interrupted recovery
+- **Discriminating conditions:** Stale recovery removes the awfvmm-* account with userdel but groupdel fails. The runner's device ACL entry can remain missing until the next recovery attempt.
+- **Root cause:** An account or group deletion error skipped final device ACL restoration. CloudHypervisorVmmManager now reapplies retained targets under the device lock even on failure, preserves the deletion error and retains the record for retry. The combined error means restoration also failed.
+- **Safe probe:** `getfacl -p /dev/kvm` → Look for the runner user's ACL entry. A missing entry after failed recovery points to this finding.
+- **Action:** Upgrade to a build containing github/gh-aw-firewall#14199 (merged 2026-12-30; release not verified), then retry startup to complete recovery. Do not edit recovery records or ACLs by hand.
+- **Provenance:** issue: https://github.com/github/gh-aw-firewall/issues/14179 · pull-request: https://github.com/github/gh-aw-firewall/pull/14199 · code: src/cloud-hypervisor/vmm-identity.ts#L228-L259 · code: src/cloud-hypervisor/vmm-identity-locks.ts#L119-L139
+- **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
+
+### D20 — Pending Cloud Hypervisor enclave journal blocks startup after a host reboot
+
+- **Boundary:** runner · **Status:** fixed
+- **Affects:** runner=self-hosted, runtime=cloud-hypervisor, provider=any, auth=any
+- **Versions:** introduced=unknown, fixed=unknown
+- **Symptoms:** Recovery directory identity changed · Cloud Hypervisor enclave startup fails after a reboot and the old resource record stays pending
+- **Discriminating conditions:** The host restarted after journaling storage but before VM creation. The allocation disappeared and the /run tmpfs storage parent is absent or has a new inode.
+- **Root cause:** reapHostExecutorResources verified the old storage-parent inode even after a boot ID change. Recovery now skips that check only when storageAbsentAfterReboot confirms the recorded allocation is gone and no conflicting mounts remain.
+- **Safe probe:** `ls -1 /run/awf-cloud-hypervisor /var/lib/awf-cloud-hypervisor/host-executor-journal` → Names only: a *.resources.json journal with an absent or recreated enclave-storage parent is consistent with this failure but inconclusive. Do not read the records.
+- **Action:** Upgrade to a build containing github/gh-aw-firewall#14250 (merged 2026-12-31; release not verified) and retry startup. Do not delete journal or storage paths manually.
+- **Provenance:** issue: https://github.com/github/gh-aw-firewall/issues/14243 · pull-request: https://github.com/github/gh-aw-firewall/pull/14250 · code: src/enclave/host-executor-resource-journal.ts#L291-L293 · code: src/enclave/host-executor-storage-records.ts#L172-L192 · test: src/enclave/host-executor-journal.test.ts#L553-L600
 - **Owner:** @github/gh-aw-firewall-maintainers · **Review by:** 2027-03-31
 
 ## Boundary: runtime
