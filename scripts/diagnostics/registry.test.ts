@@ -572,6 +572,11 @@ describe('diagnosis routing fixtures', () => {
       expected: 'CI-001',
     },
     {
+      name: 'stale model catalogue projection before publication',
+      query: { text: 'containers/api-proxy/model-information.pricing.generated.json: stale; run npm run models:generate' },
+      expected: 'CI-014',
+    },
+    {
       name: 'alternative runtime failure',
       query: { text: 'OCI runtime create failed with runsc' },
       expected: 'RT-001',

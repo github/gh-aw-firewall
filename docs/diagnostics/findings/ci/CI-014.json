@@ -1,0 +1,35 @@
+{
+  "$schema": "../../schema.json",
+  "id": "CI-014",
+  "boundary": "ci",
+  "title": "Stale generated model files block catalogue publication before artifact upload",
+  "symptoms": [
+    "stale; run npm run models:generate",
+    "Publish model catalogue fails during offline validation before producing a snapshot"
+  ],
+  "conditions": [
+    "The build job for a main push reports a generated file path followed by the stale diagnostic",
+    "The checkout matches the event SHA. A checkout mismatch, artifact digest mismatch or data-branch push failure is a different diagnosis."
+  ],
+  "affects": { "runner": "github-hosted", "runtime": "any", "provider": "any", "authMode": "any" },
+  "versions": { "introduced": "unknown", "fixed": "unknown" },
+  "status": "workaround",
+  "rootCause": "A checked-in file differs from what the model compiler generates from the reviewed inputs at that commit. The producer checks these files before writing snapshots, so the dependent publish job cannot advance the catalogue pointer.",
+  "probe": {
+    "command": "npm run models:check",
+    "expect": "In a clean checkout of the failing main SHA with dependencies installed, the check exits nonzero and names the same file with 'stale; run npm run models:generate'. A missing artifact alone does not establish this cause.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Verify the canonical inputs, run npm run models:generate locally, review the generated diff and confirm npm run models:check passes. Submit the corrected files together through a reviewed PR. Retrying the unchanged SHA cannot repair stale files.",
+  "references": [
+    { "kind": "pull-request", "ref": "https://github.com/github/gh-aw-firewall/pull/10473" },
+    { "kind": "code", "ref": ".github/workflows/publish-model-catalogue.yml" },
+    { "kind": "code", "ref": "scripts/model-information/build-publication.cjs" },
+    { "kind": "code", "ref": "scripts/model-information/compile.cjs" },
+    { "kind": "test", "ref": "scripts/model-information/publication.test.ts" }
+  ],
+  "related": [],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-04-01"
+}
