@@ -34,6 +34,7 @@ network:
 safe-outputs:
   threat-detection:
     enabled: true
+    model: ${{ vars.GH_AW_MODEL_DETECTION_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'detection' }}
   create-issue:
     title-prefix: "🩺 Runner Doctor Update"
     labels: [runner-doctor, automated]
