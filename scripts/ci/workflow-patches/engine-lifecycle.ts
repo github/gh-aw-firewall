@@ -136,7 +136,7 @@ export function configureCopilotToolsAndModel(content: string, { workflowPath }:
       return updated;
     }).join('\n');
   }
-  if (/(?:^|[/\\])(?:auth-doctor-updater|weekly-package-boundaries)\.lock\.yml$/.test(workflowPath) && content.includes('"GITHUB_TOOLSETS":')) {
+  if (/(?:^|[/\\])(?:auth-doctor-updater|weekly-package-boundaries|weekly-proxy-typecheck)\.lock\.yml$/.test(workflowPath) && content.includes('"GITHUB_TOOLSETS":')) {
     const manifestLine = content.split('\n').find(line => line.startsWith('# gh-aw-manifest: '));
     const manifest = manifestLine && JSON.parse(manifestLine.slice('# gh-aw-manifest: '.length));
     const tools: string[] | undefined = manifest?.mcp_servers?.find(
