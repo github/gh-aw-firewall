@@ -8,11 +8,31 @@ export function connectServerVsock(
   guestPort = 5001,
 ): ServerHttpConnectResult {
   const socket = createConnection({ path: socketPath, allowHalfOpen: true });
-  let ready = false;
+  let handshakeReady = false;
   let connected = false;
   let line = '';
   let failure: Error | undefined;
   let timer: NodeJS.Timeout | undefined;
+  let readySettled = false;
+  let resolveReady!: () => void;
+  let rejectReady!: (error: Error) => void;
+  const ready = new Promise<void>((resolve, reject) => {
+    resolveReady = resolve;
+    rejectReady = reject;
+  });
+  const markReady = (): void => {
+    if (readySettled) return;
+    readySettled = true;
+    resolveReady();
+  };
+  const failReadiness = (error: Error): void => {
+    if (readySettled) return;
+    readySettled = true;
+    rejectReady(error);
+  };
+  // Some callers only observe stream errors and settlement. Keep readiness
+  // rejection handled even when a caller does not await the promise.
+  void ready.catch(() => undefined);
   // Duplex serializes writes, so only one write (or final) can await the handshake.
   let pending: ((error?: Error) => void) | undefined;
   const stream = new Duplex({
@@ -21,15 +41,16 @@ export function connectServerVsock(
       socket.resume();
     },
     write(chunk, _encoding, callback) {
-      if (ready) socket.write(chunk, callback);
+      if (handshakeReady) socket.write(chunk, callback);
       else pending = error => error ? callback(error) : socket.write(chunk, callback);
     },
     final(callback) {
-      if (ready) socket.end(callback);
+      if (handshakeReady) socket.end(callback);
       else pending = error => error ? callback(error) : socket.end(callback);
     },
     destroy(error, callback) {
       failure = error ?? undefined;
+      failReadiness(error ?? new Error('Server vsock closed before readiness'));
       socket.destroy();
       pending?.(error ?? new Error('Server vsock closed'));
       pending = undefined;
@@ -41,6 +62,7 @@ export function connectServerVsock(
   const settled = new Promise<void>((resolve, reject) => {
     socket.once('close', () => {
       clearTimeout(timer);
+      failReadiness(failure ?? new ServerHttpConnectError('Server vsock closed before readiness'));
       if (failure) reject(failure);
       else resolve();
     });
@@ -50,11 +72,11 @@ export function connectServerVsock(
     ? new Error('Server vsock transport failed')
     : new ServerHttpConnectError('Server vsock transport failed')));
   socket.once('end', () => {
-    if (ready) stream.push(null);
+    if (handshakeReady) stream.push(null);
     else stream.destroy(new ServerHttpConnectError('Incomplete server vsock handshake'));
   });
   socket.on('data', (chunk: Buffer) => {
-    if (!ready) {
+    if (!handshakeReady) {
       // Cloud Hypervisor returns the assigned u32 peer port, not the guest port.
       const lf = chunk.indexOf(10);
       const length = lf === -1 ? chunk.length : lf;
@@ -68,10 +90,11 @@ export function connectServerVsock(
         stream.destroy(new ServerHttpConnectError('Invalid server vsock handshake'));
         return;
       }
-      ready = true;
+      handshakeReady = true;
       clearTimeout(timer);
       const releasePending = () => {
         connected = true;
+        markReady();
         pending?.();
         pending = undefined;
       };
@@ -92,9 +115,9 @@ export function connectServerVsock(
   });
   // Let the broker register its overall deadline first so it reports `timeout`.
   queueMicrotask(() => {
-    if (!stream.destroyed && !ready) {
+    if (!stream.destroyed && !handshakeReady) {
       timer = setTimeout(() => stream.destroy(new ServerHttpConnectError('Server vsock handshake timed out')), timeoutMs);
     }
   });
-  return { stream, settled };
+  return { stream, ready, settled };
 }

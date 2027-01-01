@@ -155,7 +155,13 @@ For a missing tool after the Copilot shim overlay (B43), compare absolute symlin
 
 If `diagnostics/awf-agent.log` is missing after a command failed with `--diagnostic-logs` and `--audit-dir` (B44), ask the operator to run `stat -c '%d %n' "<audit-dir>" "<awf-work-dir-parent>"` on the runner with the actual paths. This read-only check compares device numbers. Different numbers confirm different filesystems; matching numbers do not rule out separate bind mounts.
 
-For concurrent Cloud Hypervisor cleanup failures (D18), a vanished record is inconclusive. Retry startup once without competing starts; do not read or delete recovery records.
+For an unreadable chroot `/etc/hosts` (B45), check `umask` as the AWF launcher. With `--keep-containers`, check the staged file mode (`644` on fixed builds) before investigating DNS. Do not loosen the allowlist.
+
+For concurrent Cloud Hypervisor cleanup failures (D18), a vanished record is inconclusive. Retry startup once without competing starts; do not read or delete recovery records. With github/gh-aw-firewall#14170, failed rootfs removal retains the record for retry.
+
+For lost `/dev/kvm` access after VMM cleanup (D19), check the runner user's entry with `getfacl -p /dev/kvm`. Retry startup on a fixed build rather than editing ACLs or recovery records.
+
+For a post-reboot enclave storage identity mismatch (D20), ask for filenames only from the journal and runtime directories. A journal alone is inconclusive. Do not delete journals or storage paths.
 
 ### 3. Match symptom → failure mode
 
@@ -171,7 +177,10 @@ Prefer the narrowest match. Examples:
 - `recursive mount: /snapshot/` → B42 (not B41)
 - `/usr/local/bin/<tool>` missing after the Copilot overlay with absolute symlinks → B43
 - `Could not move diagnostic ... to audit dir: EXDEV` → B44
+- `Permission denied` reading `/etc/hosts` in the agent under umask `0177` → B45
 - `Cloud Hypervisor stale cleanup is incomplete` with `ENOENT` during concurrent startup → D18
+- `Cloud Hypervisor VMM identity cleanup failed` or `final ACL restoration also failed` → D19
+- `Recovery directory identity changed` after a host reboot → D20
 - split filesystem / missing bind-mounted files → A1 or A3
 - `capsh` / musl / `node: command not found` in DinD chroot → A4, A8
 - `mkdirat ... : read-only file system` during chroot agent startup → A12

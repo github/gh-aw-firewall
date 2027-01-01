@@ -299,6 +299,104 @@ describe('BrowserForwardProxy', () => {
     }
   });
 
+  it('keeps the exchange in connect until vsock readiness, then marks transport', async () => {
+    const socketPath = `./browser-vsock-${randomUUID()}.sock`;
+    let wire = '';
+    let peer: net.Socket | undefined;
+    let connectReceived!: () => void;
+    let requestReceived!: () => void;
+    const connected = new Promise<void>(resolve => { connectReceived = resolve; });
+    const requestStarted = new Promise<void>(resolve => { requestReceived = resolve; });
+    const relay = net.createServer(socket => {
+      peer = socket;
+      socket.on('data', chunk => {
+        wire += chunk.toString();
+        if (wire.includes('CONNECT 5001\n')) connectReceived();
+        if (wire.includes('GET / HTTP/1.1\r\n')) requestReceived();
+      });
+    });
+    await new Promise<void>(resolve => relay.listen(socketPath, resolve));
+    const proxy = new BrowserForwardProxy({
+      runId: 'vsock-readiness', server: makeServerConfig(targetPort), browser: makeBrowserConfig(),
+      connect: ms => connectServerVsock(socketPath, ms),
+    });
+    try {
+      const port = await proxy.listenTcp();
+      proxy.setActiveActionId('act');
+      const response = sendProxyRequest(port, { path: '/', headers: { Host: `127.0.0.1:${targetPort}` } });
+      await connected;
+      expect(proxy.getActiveAction()).toMatchObject({
+        serverResponses: 0, pending: 1, pendingStage: 'connect',
+      });
+      peer!.write('OK 12345\n');
+      await requestStarted;
+      expect(wire).toMatch(/^CONNECT 5001\nAWF\/1 [1-9]\d*\nGET \/ HTTP\/1\.1\r\n/);
+      expect(proxy.getActiveAction()).toMatchObject({ pending: 1, pendingStage: 'transport' });
+      peer!.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok');
+      expect(await response).toMatchObject({ status: 200, body: 'ok' });
+      await proxy.settleAction('act', 1000);
+    } finally {
+      peer?.destroy();
+      await proxy.close();
+      await new Promise<void>(resolve => relay.close(() => resolve()));
+      await fs.rm(socketPath, { force: true });
+    }
+  });
+
+  it('counts an upstream response as soon as its headers arrive', async () => {
+    let releaseSettlement!: () => void;
+    const proxy = new BrowserForwardProxy({
+      runId: 'headers-count', server: makeServerConfig(targetPort),
+      browser: makeBrowserConfig({ requestTimeoutMs: 1000 }),
+      connect: () => ({
+        ...connectTarget(),
+        settled: new Promise<void>(resolve => { releaseSettlement = resolve; }),
+      }),
+    });
+    const port = await proxy.listenTcp();
+    try {
+      proxy.setActiveActionId('act');
+      let responseSettled = false;
+      const responsePending = sendProxyRequest(port, {
+        path: '/hello', headers: { Host: `127.0.0.1:${targetPort}` },
+      }).then(response => {
+        responseSettled = true;
+        return response;
+      });
+      await new Promise<void>((resolve, reject) => {
+        let finished = false;
+        const deadline = setTimeout(() => {
+          finished = true;
+          reject(new Error('Upstream response headers were not counted'));
+        }, 500);
+        const poll = (): void => {
+          if (finished) return;
+          const action = proxy.getActiveAction();
+          if (action?.serverResponses === 1 && action.pendingStage === 'relay_settlement') {
+            finished = true;
+            clearTimeout(deadline);
+            resolve();
+          } else {
+            setTimeout(poll, 5);
+          }
+        };
+        poll();
+      });
+      expect(responseSettled).toBe(false);
+      expect(proxy.getActionDiagnostics().httpAuditRecords).toBe(0);
+      releaseSettlement();
+      const response = await responsePending;
+      expect(response.status).toBe(200);
+      await proxy.settleAction('act', 1000);
+      expect(proxy.getActionDiagnostics()).toMatchObject({
+        serverResponses: 1, httpAuditRecords: 1,
+      });
+    } finally {
+      releaseSettlement?.();
+      await proxy.close();
+    }
+  });
+
   it.each(['missing', 'invalid', 'transport'] as const)(
     'classifies %s vsock failures at the correct stage', async failure => {
       const socketPath = `./browser-vsock-${randomUUID()}.sock`;
@@ -632,7 +730,7 @@ describe('BrowserForwardProxy', () => {
     } finally { await proxy.close(); }
     expect(proxy.getReceipts()).toEqual([]);
     expect(JSON.parse(await fs.readFile(auditLogPath, 'utf8'))).toMatchObject({
-      decision: 'error', denyReason: 'timeout', status: 504, requestBytes: 0,
+      decision: 'error', denyReason: 'timeout', status: 504, requestBytes: 0, failureStage: 'request_upload',
     });
   });
 
@@ -656,7 +754,7 @@ describe('BrowserForwardProxy', () => {
       expect(proxy.getReceipts()).toHaveLength(0);
     } finally { await proxy.close(); }
     expect(JSON.parse(await fs.readFile(auditLogPath, 'utf8'))).toMatchObject({
-      decision: 'error', denyReason: 'timeout', status: 504, requestBytes: 0,
+      decision: 'error', denyReason: 'timeout', status: 504, requestBytes: 0, failureStage: 'relay_settlement',
     });
   });
 
@@ -711,8 +809,14 @@ describe('BrowserForwardProxy', () => {
       }).catch(() => undefined);
       await started;
       await expect(proxy.settleAction('cancelled', 30)).rejects.toThrow('settlement timed out');
+      expect(proxy.getActionDiagnostics()).toMatchObject({
+        proxyReached: true, httpAuditRecords: 0,
+        settlementFailure: { stage: 'action_settlement', pending: 1,
+          pendingStage: phase === 'forwarding' ? 'transport' : 'relay_settlement' },
+      });
       expect(upstream.destroyed).toBe(true);
       proxy.setActiveActionId('next');
+      expect(proxy.getActionDiagnostics()).toMatchObject({ proxyReached: false, settlementFailure: undefined });
       releaseSettlement();
       await pending;
       const next = await sendProxyRequest(port, { path: '/hello', headers: { Host: `127.0.0.1:${targetPort}` } });
@@ -747,6 +851,7 @@ describe('BrowserForwardProxy', () => {
       socket.write(`GET /cap-request HTTP/1.1\r\nHost: 127.0.0.1:${targetPort}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`);
       await handshake;
       await expect(proxy.settleAction('cancelled', 30)).rejects.toThrow('settlement timed out');
+      expect(proxy.getActionDiagnostics().settlementFailure?.pendingStage).toBe('websocket');
       expect(upstream.destroyed).toBe(true);
       if (!upstream.closed) await new Promise<void>(resolve => upstream.once('close', () => resolve()));
       expect(proxy.getReceipts('cancelled')).toEqual([]);
@@ -785,6 +890,7 @@ describe('BrowserForwardProxy', () => {
       socket.write(`POST /echo HTTP/1.1\r\nHost: 127.0.0.1:${targetPort}\r\nContent-Length: 10\r\n\r\nx`);
       await new Promise(resolve => setTimeout(resolve, 30));
       await expect(proxy.settleAction('stalled', 30)).rejects.toThrow('settlement timed out');
+      expect(proxy.getActionDiagnostics().settlementFailure?.pendingStage).toBe('request_upload');
       socket.destroy();
     } finally { await proxy.close(); }
   });
@@ -836,10 +942,11 @@ describe('BrowserForwardProxy', () => {
     });
     await new Promise<void>(resolve => control.listen(0, '127.0.0.1', resolve));
     const controlPort = (control.address() as net.AddressInfo).port;
+    const events: object[] = [];
     const broker = new BrowserControlBroker(makeBrowserConfig({ requestTimeoutMs: 80 }), () => {
       const stream = net.connect(controlPort, '127.0.0.1');
       return { stream, settled: new Promise<void>(resolve => stream.once('close', resolve)) };
-    }, proxy);
+    }, proxy, event => events.push(event));
     const settleAction = proxy.settleAction.bind(proxy);
     let settlementFailure: unknown;
     proxy.settleAction = async (actionId, timeoutMs) => {
@@ -852,6 +959,14 @@ describe('BrowserForwardProxy', () => {
     };
     try {
       await expect(broker.execute({})).rejects.toThrow('Browser control request failed');
+      const { actionId } = events[0] as { actionId: string };
+      expect(events).toMatchObject([
+        { actionId, stage: 'admission' },
+        { actionId, stage: 'runner_transport', reason: 'request_failed' },
+        { actionId, stage: 'runner_transport', reason: 'request_failed', proxyReached: true,
+          settlementFailure: { stage: 'action_settlement', pendingStage: 'request_upload' } },
+      ]);
+      expect(JSON.stringify(events)).not.toContain('/echo');
       expect(settlementFailure).toBeInstanceOf(Error);
       expect((settlementFailure as Error).message).toContain('settlement timed out');
       await sendProxyRequest(port, { path: '/hello', headers: { Host: `127.0.0.1:${targetPort}` } });
