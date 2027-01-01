@@ -198,8 +198,18 @@ if [ -n "$AWF_CH_PREBUILT_HOST_BINARIES" ]; then
   install -m 0644 "$prebuilt_dir/vmlinux.bin" "$OUTPUT/vmlinux.bin"
   install -m 0644 "$prebuilt_dir/kernel.config" "$OUTPUT/kernel.config"
   grep -Fx 'CONFIG_VIRTIO_FS=y' "$OUTPUT/kernel.config"
-  virtiofsd_cargo_lock_sha256=$(jq -er '.virtiofsd.cargoLockSha256' "$prebuilt_metadata")
-  virtiofsd_rustc_version=$(jq -er '.virtiofsd.rustToolchain' "$prebuilt_metadata")
+  virtiofsd_cargo_lock_sha256=$(jq -er \
+    '.virtiofsd.cargoLockSha256 | select(type == "string") | select(length == 64 and test("^[0-9a-f]{64}$"))' \
+    "$prebuilt_metadata") || {
+    echo "prebuilt host-binaries.json has an invalid virtiofsd Cargo.lock SHA-256" >&2
+    exit 1
+  }
+  virtiofsd_rustc_version=$(jq -er --arg prefix "rustc $VIRTIOFSD_RUST_TOOLCHAIN " \
+    '.virtiofsd.rustToolchain | select(type == "string") | select(startswith($prefix)) | select(test("[^A-Za-z0-9 .()+-]") | not)' \
+    "$prebuilt_metadata") || {
+    echo "prebuilt host-binaries.json records an unexpected virtiofsd rustc version" >&2
+    exit 1
+  }
   report_disk 'prebuilt host binaries'
 else
   for library in libcap-ng libseccomp; do
