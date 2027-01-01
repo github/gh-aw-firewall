@@ -184,7 +184,9 @@ if [ -n "$AWF_CH_PREBUILT_HOST_BINARIES" ]; then
     exit 1
   fi
   for prebuilt_file in virtiofsd vmlinux.bin kernel.config; do
-    expected=$(jq -er --arg file "$prebuilt_file" '.sha256[$file]' "$prebuilt_metadata")
+    expected=$(jq -er --arg file "$prebuilt_file" \
+      '.sha256[$file] | select(type == "string") | select(length == 64 and test("^[0-9a-fA-F]{64}$"))' \
+      "$prebuilt_metadata")
     printf '%s  %s\n' "$expected" "$prebuilt_dir/$prebuilt_file" | sha256sum --check --status || {
       echo "prebuilt $prebuilt_file does not match host-binaries.json" >&2
       exit 1
