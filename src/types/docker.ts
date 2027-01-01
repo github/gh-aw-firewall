@@ -289,11 +289,11 @@ interface DockerService {
   /**
    * Total memory limit including swap
    *
-   * Set equal to mem_limit to disable swap usage.
+   * Set equal to mem_limit to disable swap usage, or use numeric -1 for unlimited swap.
    *
    * @example '4g'
    */
-  memswap_limit?: string;
+  memswap_limit?: string | -1;
 
   /**
    * Maximum number of PIDs (processes) in the container

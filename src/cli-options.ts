@@ -305,8 +305,7 @@ program
   )
   .option(
     '--memory-limit <limit>',
-    'Memory limit for the agent container (e.g., 4g, 6g, 8g, 512m). Default: 6g',
-    '6g'
+    'Memory limit for the agent container (e.g., 4g, 6g, 8g, 512m). Default: 6g with unlimited swap. Setting a limit disables swap.'
   )
   .option(
     '--pids-limit <limit>',
