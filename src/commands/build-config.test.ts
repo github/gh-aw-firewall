@@ -9,6 +9,21 @@ import { collectResolvedRuntimeImages, resetRuntimeImageLedger } from '../image-
 describe('buildConfig', () => {
   useBuildConfigEnv();
 
+  it('builds only the runtime section configured by a memory option', () => {
+    const inputs = makeInputs();
+    const cloud = buildConfig({
+      ...inputs, options: { ...inputs.options, cloudHypervisorMemoryMib: '1536' },
+    }, {});
+    expect(cloud.cloudHypervisor?.memoryMib).toBe(1536);
+    expect(cloud.nvx).toBeUndefined();
+
+    const nvx = buildConfig({
+      ...inputs, options: { ...inputs.options, nvxMemoryMib: '2048' },
+    }, {});
+    expect(nvx.nvx?.memoryMib).toBe(2048);
+    expect(nvx.cloudHypervisor).toBeUndefined();
+  });
+
   it('maps an advisory deadline to the proxy without setting a hard timeout', () => {
     const inputs = makeInputs();
     const mapped = mapAwfFileConfigToCliOptions({
