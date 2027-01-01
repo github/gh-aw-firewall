@@ -264,11 +264,19 @@ ${command}
     const lock = yaml.load(fs.readFileSync(workflowPath, 'utf8')) as {
       jobs: { agent: { steps: Step[] } };
     };
-    const execute = lock.jobs.agent.steps.find(step => step.name === `Execute ${engine} CLI`)!.run!;
+    const launch = lock.jobs.agent.steps.find(step => step.name === `Execute ${engine} CLI`)!;
+    const execute = launch.run!;
     const invocation = execute.split('\n').find(line => line.includes('awf --config '))!
       .replace(/^.*?awf --config /, 'awf --config ')
-      .replace(/\$\{\{ job\.services\['(?:postgres|redis)'\]\.ports\['(5432|6379)'\] \}\}/g, '$1')
       .trim().replace(/\\$/, '');
+    const servicePorts = new Map([
+      ["${{ job.services['postgres'].ports['5432'] }}", '5432'],
+      ["${{ job.services['redis'].ports['6379'] }}", '6379'],
+    ]);
+    const servicePortEnv = Object.fromEntries(Object.entries(launch.env ?? {}).flatMap(([name, expression]) => {
+      const port = servicePorts.get(String(expression));
+      return port ? [[name, port]] : [];
+    }));
     const configs = execute.split('\n').filter(line => line.startsWith("printf '%s\\n' ") && line.endsWith('/awf-config.json"'));
     expect(configs.length).toBeGreaterThan(0);
     fs.mkdirSync(path.join(directory, 'gh-aw'));
@@ -289,6 +297,7 @@ ${command}
           PATH: process.env.PATH, RUNNER_TEMP: directory, GITHUB_WORKSPACE: root,
           AWF_SMOKE_IMAGE_TAG: 'run-12345-2',
           GH_AW_MODEL_ROUTING: config.experimental?.modelRouting ? '1' : '0',
+          ...servicePortEnv,
         },
         encoding: 'utf8',
         timeout: 5000,
@@ -296,6 +305,9 @@ ${command}
       expect(invocationResult.error).toBeUndefined();
       expect(invocationResult.status).toBe(0);
       const args = invocationResult.stdout.split('\0').filter(Boolean);
+      if (workflow === 'services') {
+        expect(args[args.indexOf('--allow-host-service-ports') + 1]).toBe('5432,6379');
+      }
       const skipPull = args.includes('--skip-pull');
       expect(validateSkipPullWithBuildLocal(skipPull, config.container.buildLocal)).toEqual({ valid: true });
       expect(skipPull).toBe(!config.experimental?.modelRouting);

@@ -9,7 +9,7 @@ const sampler = join(workflows, 'shared/code-health-explore.cjs');
 
 describe.each(['architecture', 'contracts'])('Code Health %s', review => {
   const lock = readFileSync(join(workflows, `code-health-${review}.lock.yml`), 'utf8');
-  type Step = { name?: string; run?: string; uses?: string; with?: Record<string, string> };
+  type Step = { name?: string; run?: string; uses?: string; with?: Record<string, string>; env?: Record<string, string> };
   const { jobs } = load(lock) as { jobs: Record<string, { steps: Step[] }> };
 
   it('keeps scan failures out of the findings queue', () => {
@@ -27,7 +27,10 @@ describe.each(['architecture', 'contracts'])('Code Health %s', review => {
     expect(prefix).not.toContain('CACHE_MEMORY_DATE');
     expect(restore.key).toBe(prefix + '${{ github.run_id }}');
     expect(save.key).toBe(restore.key);
-    expect(lock).toContain('--mount "${{ github.workspace }}:${{ github.workspace }}:ro"');
+    const launch = jobs.agent.steps.find(step => step.name === 'Execute GitHub Copilot CLI');
+    const readOnlyMounts = [...(launch?.run ?? '').matchAll(/--mount "\$\{(\w+)\}:\$\{(\w+)\}:ro"/g)];
+    expect(readOnlyMounts.map(([, source, destination]) => [launch?.env?.[source], launch?.env?.[destination]]))
+      .toContainEqual(['${{ github.workspace }}', '${{ github.workspace }}']);
   });
 
   it('quarantines a complete multiline filename', () => {

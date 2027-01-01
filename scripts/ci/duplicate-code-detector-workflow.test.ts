@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import * as yaml from 'js-yaml';
 
 const workflowsDir = path.resolve(__dirname, '../../.github/workflows');
 const sourcePath = path.join(workflowsDir, 'duplicate-code-detector.md');
@@ -61,8 +62,12 @@ describe('duplicate code detector workflow optimization config', () => {
 
   it('compiles lock workflow with pre-steps and github-only allowed domains', () => {
     const lock = fs.readFileSync(lockPath, 'utf-8');
+    const { jobs } = yaml.load(lock) as {
+      jobs: { activation: { steps: { id?: string; env?: Record<string, string> }[] } };
+    };
+    const runInfo = jobs.activation.steps.find(step => step.id === 'generate_aw_info');
 
-    expect(lock).toContain(`GH_AW_INFO_ALLOWED_DOMAINS: '["github"]'`);
+    expect(runInfo?.env?.GH_AW_INFO_ALLOWED_DOMAINS).toBe(JSON.stringify(['github']));
     expect(lock).toContain('prepare_analysis:');
     expect(lock).toContain('All top jscpd findings match locations in open duplicate-code issues');
     expect(lock).toContain('- name: Install jscpd');
@@ -77,6 +82,5 @@ describe('duplicate code detector workflow optimization config', () => {
     expect(lock).not.toContain('github_mcp_tools_with_safeoutputs_prompt.md');
     expect(lock).not.toContain('GITHUB_TOOLSETS');
     expect(lock).not.toContain('ghcr.io/github/github-mcp-server');
-    expect(lock).not.toContain(`GH_AW_INFO_ALLOWED_DOMAINS: '["node","github"]'`);
   });
 });
