@@ -31,11 +31,48 @@ it('projects open file and symbol matches, trusted portfolio numbers and only 20
   ]);
   expect(graphql.mock.calls[0][1].active).toContain('is:open author:app/copilot-swe-agent');
   const closed = Array.from({ length: 20 }, (_, i) => i + 1000);
-  expect(report).toEqual({
+  expect(report.openSnapshotDigest).toMatch(/^[a-f0-9]{64}$/);
+  expect({
+    portfolioNumbers: report.portfolioNumbers,
+    history: report.history,
+    overlaps: report.overlaps,
+  }).toEqual({
     portfolioNumbers: [3],
     history: closed.map(number => ({ number, merged: false })),
     overlaps: [{ key: 'extract:src/pkg', open: [1, 2], closed }],
   });
+});
+
+it('detects newly opened or changed PRs and changed files before publication', async () => {
+  const scan = (nodes: object[], files: object[]) =>
+    scanPullRequests(
+      jest.fn().mockResolvedValueOnce(prSnapshot()).mockResolvedValueOnce(openPage(nodes)),
+      jest.fn().mockResolvedValue({ data: files }),
+      repo,
+      [],
+    );
+  const first = await scan(
+    [{ ...issue(1, 'Open PR', 'Body'), changedFiles: 1 }],
+    [{ filename: 'containers/api-proxy/routing.js' }],
+  );
+  const changedFile = await scan(
+    [{ ...issue(1, 'Open PR', 'Body'), changedFiles: 1 }],
+    [{ filename: 'containers/api-proxy/other.js' }],
+  );
+  const changedBody = await scan(
+    [{ ...issue(1, 'Open PR', 'Updated body'), changedFiles: 1 }],
+    [{ filename: 'containers/api-proxy/routing.js' }],
+  );
+  const opened = await scan(
+    [
+      { ...issue(1, 'Open PR', 'Body'), changedFiles: 1 },
+      { ...issue(2, 'New PR'), changedFiles: 0 },
+    ],
+    [{ filename: 'containers/api-proxy/routing.js' }],
+  );
+  expect(changedFile.openSnapshotDigest).not.toBe(first.openSnapshotDigest);
+  expect(changedBody.openSnapshotDigest).not.toBe(first.openSnapshotDigest);
+  expect(opened.openSnapshotDigest).not.toBe(first.openSnapshotDigest);
 });
 
 it('rejects truncated open PR, file and history results', async () => {
