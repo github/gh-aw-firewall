@@ -72,6 +72,21 @@ describe('squid service', () => {
       expect(squid.entrypoint[2]).toContain(`install -m 600 -o proxy -g proxy ${SQUID_CA_KEY_SOURCE}`);
     });
 
+    it('uses the prebuilt Squid image when SSL Bump is enabled', () => {
+      const sslConfig = {
+        caFiles: { certPath: '/host/ca.pem', keyPath: '/host/ca-key.pem', derPath: '/host/ca.der' },
+        sslDbPath: '/host/ssl_db',
+      };
+      const result = generateDockerCompose(
+        { ...mockConfig, sslBump: true, buildLocal: false },
+        mockNetworkConfig, sslConfig, 'http_port 3128\n',
+      );
+      const squid = result.services['squid-proxy'];
+
+      expect(squid.image).toContain('/squid:');
+      expect(squid.build).toBeUndefined();
+    });
+
     it('should set stop_grace_period on squid service', () => {
       const result = generateDockerCompose(mockConfig, mockNetworkConfig);
       const squid = result.services['squid-proxy'] as any;
