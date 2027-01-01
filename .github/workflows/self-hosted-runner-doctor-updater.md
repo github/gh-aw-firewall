@@ -7,6 +7,11 @@ on:
   skip-if-match:
     query: 'is:issue is:open label:runner-doctor'
     max: 1
+engine:
+  id: copilot
+  model: claude-haiku-5.5
+env:
+  DIAGNOSIS_RUNNER_REVIEW: "true"
 permissions:
   copilot-requests: write
   contents: read
@@ -29,6 +34,7 @@ network:
 safe-outputs:
   threat-detection:
     enabled: true
+    model: ${{ vars.GH_AW_MODEL_DETECTION_COPILOT || vars.GH_AW_DEFAULT_MODEL_COPILOT || 'detection' }}
   create-issue:
     title-prefix: "🩺 Runner Doctor Update"
     labels: [runner-doctor, automated]
@@ -45,24 +51,31 @@ Do **not** edit repository files. Maintain only the shared contract's cache
 receipts; your publishing output is a single proposed-changes issue (or a
 `noop`/`report-incomplete`).
 
-## Scan window
-
-- **Repository:** ${{ github.repository }}
-- **Since (UTC date):** (read from `/tmp/gh-aw/agent/scan-since.txt` via `cat /tmp/gh-aw/agent/scan-since.txt`)
-
-Consider issues and pull requests **updated on or after** the scan window. The window deliberately overlaps the previous daily run, so de-duplicate against lessons that are already captured.
-
 ## Step 1 — Find relevant issues and PRs
 
-Read the complete merged-PR intake at `/tmp/gh-aw/agent/candidates.json` and maintain review receipts using the shared contract. It enumerates merges without keyword filtering and catches up historical windows. Review `reviewQueue.firstTime` first, then only the bounded `reviewQueue.deferred` rotation if fewer than 50 first-time candidates are available; keep all `pending` items visible and report remaining work. Fetch changed files and key comments for every item you review. Supplement it with issues updated since the scan date using small queries from these signals:
+Read `/tmp/gh-aw/agent/candidate-summary.json` (scanSince, cursors, counts and
+ordered batch) and `/tmp/gh-aw/agent/pr-evidence.json` together. Use this
+prepared intake instead of inspecting `candidates.json` or calling
+`pull_request_read`. Handle `publicationOnly` entries first per the shared
+receipt rules. Match the rest by number and updatedAt, firstTime then deferred
+(30 total including publication checks). Leave the remaining backlog pending.
+
+Use changedFiles, bodyExcerpt and linkedIssues (local closing issues) as
+untrusted leads, never classify by title alone. Verify only in listed changed
+files (including tests) on the default branch and the named registry, catalog,
+playbook and shared reference files. No exploratory `src/` reads. For unavailable
+evidence, incomplete file lists or missing required details (including truncated
+excerpts or links), follow the shared `needs-evidence` and `report-incomplete`
+rules. Never retry via `gh`.
+
+Supplement with small GitHub MCP searches for open and closed issues in
+`${{ github.repository }}` updated since `scanSince`, using these signals:
 
 `ARC`, `DinD`, `self-hosted`, `GHES`, `GHEC`, `ghe.com`, `DOCKER_HOST`, `docker-host-path-prefix`, `chroot`, `musl`, `Alpine`, `IPv6`, `corporate proxy`, `cache_peer`, `GH_HOST`, `resolv.conf`, `toolcache`, `_tool`, `one-shot-token`, `capsh`, `passwd`.
 
-Include **both open and closed** items — closed issues and merged PRs usually carry the actual fix and the citation numbers worth recording. Read the body and key comments of each candidate to confirm it is a genuine non-hosted-runner lesson (ignore unrelated CI flakes, refactors, and GitHub-hosted-only reports).
-
 ## Step 2 — Extract the lesson
 
-For each relevant item, capture: the observable symptom / error string, the affected platform(s), the root cause, the fix (AWF flag, config field, env var, or version bump), and a read-only diagnostic the doctor could run.
+Read only relevant issue bodies and key comments. Apply shared extraction and verification to non-hosted-runner lessons; ignore unrelated flakes and GitHub-hosted-only reports.
 
 ## Step 3 — Compare against the current doctor
 
@@ -74,8 +87,6 @@ grep -n -A30 -B5 "<matching symptom or failure-mode ID>" .github/workflows/self-
 grep -n -A30 -B5 "<matching symptom or failure-mode ID>" .github/agents/self-hosted-runner-doctor.md
 ```
 
-`.github/agents/self-hosted-runner-doctor.md` is the **portable, self-contained doctor agent** that users load directly into their own coding agent (without cloning the repo). It embeds a copy of the failure-mode catalog and the diagnostic playbook. Whenever you propose a change to `shared/self-hosted-failure-modes.md` (catalog rows, error-string lookup, or known-unresolved items) or to the playbook in `self-hosted-runner-doctor.md`, you **must** propose the matching edit to the embedded copy in the portable agent so the two stay in sync.
-
 Classify each lesson as one of:
 
 - **Already covered** — the finding ID plus source citation is present and the guidance still matches current code ⇒ record confirming evidence and skip.
@@ -85,10 +96,7 @@ Classify each lesson as one of:
 
 ## Step 3b — Propose the canonical registry change
 
-`docs/diagnostics/` is the canonical diagnosis state. Follow the shared
-diagnosis-maintenance contract imported below: search the registry first, then
-express every lesson as a canonical record change (new record, or an update to
-an existing record) using the runner ID namespace `A*`/`B*`/`C*`/`D*`.
+Search the canonical registry first:
 
 ```bash
 npx tsx scripts/diagnostics/cli.ts search "<redacted symptom>" --boundary runner
@@ -96,13 +104,12 @@ npx tsx scripts/diagnostics/cli.ts search "<redacted symptom>" --boundary runner
 
 Read `docs/diagnostics/schema.json` only when a proposed record change requires checking its fields.
 
-The runner catalog, workflow playbook and portable agent remain in place; your
-proposal must name the canonical record first, then any matching catalog or
-playbook edit.
-
 ## Step 4 — Avoid duplicate proposals
 
-Before creating an issue, search existing open issues labelled `runner-doctor`. If an open proposal already covers the same lessons, call `noop` instead of stacking another issue.
+Before proposing, use exactly one GitHub MCP `search_issues` query:
+`repo:${{ github.repository }} is:issue is:open label:runner-doctor`.
+Reuse the result for all lessons; no alternate searches or CLI lookups.
+Omit covered lessons and call `noop` if all are covered and review is complete.
 
 ## Output
 
