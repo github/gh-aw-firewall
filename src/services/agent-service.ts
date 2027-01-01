@@ -92,7 +92,8 @@ function buildAgentSecurityConfig(config: WrapperConfig): any {
     // with swap unlimited so the kernel can use swap as a pressure valve
     // instead of immediately OOM-killing the agent process.
     mem_limit: config.memoryLimit || '6g',
-    memswap_limit: config.memoryLimit ? config.memoryLimit : '-1',  // Disable swap when user specifies limit
+    // Compose requires the unlimited-swap sentinel to be a YAML integer.
+    memswap_limit: config.memoryLimit ?? -1,
     // Default 1000 matches the historical hardcoded ceiling; configurable via
     // --pids-limit / container.pidsLimit for JVM-heavy builds (javac, Android
     // manifest merger) that spawn many threads and hit "unable to create native

@@ -71,7 +71,7 @@ describe('buildAgentSecurityConfig', () => {
   it('uses default 6g memory limit when memoryLimit is not set', () => {
     const result = buildAgentSecurityConfig(baseSecurityConfig);
     expect(result.mem_limit).toBe('6g');
-    expect(result.memswap_limit).toBe('-1');
+    expect(result.memswap_limit).toBe(-1);
   });
 
   it('uses configured memoryLimit and disables swap when memoryLimit is set', () => {
