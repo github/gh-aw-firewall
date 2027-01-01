@@ -186,8 +186,8 @@ export function validateLogAndLimits(options: ValidatorOptions): LogAndLimitsRes
   // --- Resource limits -----------------------------------------------------
 
   // Validate memory limit
-  const memoryLimit = parseMemoryLimit(options.memoryLimit as string);
-  if (memoryLimit.error) {
+  const memoryLimit = options.memoryLimit === undefined ? undefined : parseMemoryLimit(options.memoryLimit as string);
+  if (memoryLimit?.error) {
     logger.error(memoryLimit.error);
     process.exit(1);
   }
@@ -216,7 +216,7 @@ export function validateLogAndLimits(options: ValidatorOptions): LogAndLimitsRes
     logLevel,
     ...modelMultiplierOptions,
     ...runLimits,
-    memoryLimit: memoryLimit.value,
+    memoryLimit: memoryLimit?.value,
     pidsLimit: pidsLimit.value,
     agentImage: agentImageResult.agentImage,
   };
