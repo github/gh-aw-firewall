@@ -37,13 +37,12 @@ describe('Protocol Support', () => {
             allowDomains: [domain],
             sslBump: true,
             allowUrls: ['https://gist.github.com/robots.txt'],
-            // SSL Bump builds the Squid image locally on a cold runner.
-            timeout: 900000,
+            timeout: 120000,
           }
         );
 
         expect(result).toSucceed();
-      }, 930000
+      }, 150000
     );
 
     test('should allow HTTPS to allowed domain', async () => {
