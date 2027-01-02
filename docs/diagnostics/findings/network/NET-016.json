@@ -1,0 +1,69 @@
+{
+  "$schema": "../../schema.json",
+  "id": "NET-016",
+  "boundary": "network",
+  "title": "Protocol-prefixed IPv4 allowlist entry is denied as a raw IP",
+  "symptoms": [
+    "TCP_DENIED / 403 for a connection to an IPv4 address that was listed as https://<ip> or http://<ip> in --allow-domains, while the same address listed bare is allowed",
+    "An https://-prefixed IPv4 entry is refused at CONNECT and never reaches the TLS SNI guard IP splice"
+  ],
+  "conditions": [
+    "The entry is an IPv4 literal with an explicit http:// or https:// prefix in --allow-domains or network.allowDomains; bare IPv4 entries are not affected",
+    "The AWF build predates github/gh-aw-firewall#14037, so the raw-IP exception was generated from the unparsed strings and the prefixed entry matched no exception; affected release range unknown",
+    "A request using the opposite protocol to a prefixed entry, or to an IP not in the allowlist, is expected policy denial and not this defect"
+  ],
+  "affects": {
+    "runner": "any",
+    "runtime": "docker",
+    "provider": "any",
+    "authMode": "any"
+  },
+  "versions": {
+    "introduced": "unknown",
+    "fixed": "unknown"
+  },
+  "status": "fixed",
+  "rootCause": "The raw-IP exceptions (allow_ip_* ACLs) were built from the original allowlist strings and tested against an anchored IPv4 expression, so a protocol-prefixed entry produced no exception and the blanket dst_ipv4 deny matched it first, while the TLS SNI guard already used the parsed protocol groups. Current main builds the exceptions from the parsed protocol groups (allowedIpEntries), scopes them to CONNECT for https:// and to non-CONNECT for http://, applies blocklist and DLP guards, and handles bumped HTTPS and --allow-urls under full SSL Bump; the policy manifest uses the same entries. Verified from the merged diff and generated-configuration tests only; the release containing it is unknown.",
+  "probe": {
+    "command": "grep -nE '^(acl allow_ip_|http_access (allow|deny) .*(allow_ip_|dst_ipv4))' path/to/squid.conf",
+    "expect": "On a fixed build, a prefixed IPv4 entry has an 'acl allow_ip_<ip> dst -n <ip>' line and an http_access allow line (CONNECT for https://, !CONNECT for http://) before 'http_access deny dst_ipv4'. Absence of any allow_ip_ line for a prefixed entry indicates this defect. Inspects emitted configuration only; no traffic is sent and no credentials or environment are read. Redact paths before sharing.",
+    "readOnly": true,
+    "secretSafe": true
+  },
+  "action": "Upgrade to a build containing github/gh-aw-firewall#14037 (merged on main 2026-12-28; release not verified). Until then, list the IPv4 address without a protocol prefix, accepting that it then covers both HTTP and HTTPS. Keep the allowlist limited to the required address and add no wildcards or extra ports.",
+  "references": [
+    {
+      "kind": "issue",
+      "ref": "https://github.com/github/gh-aw-firewall/issues/14018",
+      "title": "Protocol-prefixed IPv4 allowlist entries are denied before TLS access"
+    },
+    {
+      "kind": "pull-request",
+      "ref": "https://github.com/github/gh-aw-firewall/pull/14037",
+      "title": "Honor protocol prefixes in Squid IPv4 allowlist rules"
+    },
+    {
+      "kind": "code",
+      "ref": "src/squid/domain-acl.ts",
+      "title": "allowedIpEntries() derives IPv4 exceptions from parsed protocol groups"
+    },
+    {
+      "kind": "code",
+      "ref": "src/squid/port-acl-sections.ts",
+      "title": "generateAllowedIpSection() emits protocol-scoped allow_ip_* rules before the raw-IP deny"
+    },
+    {
+      "kind": "test",
+      "ref": "src/squid-config-core.test.ts",
+      "title": "Raw IP Address Allow Rules: protocol isolation, guards and URL policies"
+    },
+    {
+      "kind": "doc",
+      "ref": "docs/usage.md",
+      "title": "Protocol prefixes for --allow-domains"
+    }
+  ],
+  "related": ["NET-001", "NET-008", "NET-015"],
+  "owner": "@github/gh-aw-firewall-maintainers",
+  "reviewBy": "2027-12-31"
+}
