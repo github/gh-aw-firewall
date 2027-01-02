@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { spawn, spawnSync } from 'child_process';
+import { execFileSync, spawn, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -115,15 +115,34 @@ describe('daily agent/runtime regression workflow', () => {
       .toBe(step('build', 'Upload shared AWF build').with?.name);
   });
 
-  it('packages the MCP modules needed to load the KVM server test without a checkout', () => {
+  it('loads the KVM server test from the shared build without a checkout', () => {
     const build = step('build', 'Build and package shared images and CLI').run!;
     const archive = build.replace(/\\\n/g, ' ').split('\n').find(line => line.includes('tar -czf "$output/awf.tar.gz"'));
-    expect(archive?.split(/\s+/)).toEqual(expect.arrayContaining([
+    const entries = archive?.split(/\s+/) ?? [];
+    expect(entries).toEqual(expect.arrayContaining([
       'containers/bounded-execution/browser-validation.js',
+      'containers/bounded-execution/protected-audit.js',
       'containers/enclave/mcp-server/server-browser.js',
       'containers/enclave/mcp-server/server-http.js',
       'containers/enclave/mcp-server/tool-call-budget.js',
     ]));
+
+    const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'awf-kvm-'));
+    try {
+      fs.cpSync(path.join(root, 'dist'), path.join(staging, 'dist'), { recursive: true });
+      fs.symlinkSync(path.join(root, 'node_modules'), path.join(staging, 'node_modules'), 'dir');
+      for (const entry of entries.filter(entry => entry.startsWith('containers/'))) {
+        fs.cpSync(path.join(root, entry), path.join(staging, entry));
+      }
+      const script = 'tests/integration/enclave-server-kvm.cjs';
+      fs.cpSync(path.join(root, script), path.join(staging, script));
+      // Load all top-level imports but never launch a VM in the unit suite.
+      execFileSync(process.execPath, [
+        '--test-name-pattern=(?!)', script, staging, `localhost:5000/awf/server@sha256:${'a'.repeat(64)}`,
+      ], { cwd: staging, stdio: 'pipe' });
+    } finally {
+      fs.rmSync(staging, { recursive: true, force: true });
+    }
   });
 
   it('builds the Cloud Hypervisor guest from source and shares one pinned NVX guest', () => {
