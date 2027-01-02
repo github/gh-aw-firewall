@@ -119,16 +119,19 @@ describe('shared diagnosis-maintenance contract', () => {
   it('bounds network review and keeps PR metadata and issue reads behind the gateway', () => {
     const source = read('.github/workflows/network-doctor-updater.md');
     const lock = read('.github/workflows/network-doctor-updater.lock.yml');
-    expect(source).toContain('one Bash script call');
-    expect(source).toContain('`/tmp/gh-aw/agent/network-batch.json` once');
+    expect(source).toContain('scripts/diagnostics/network-review.ts /tmp/gh-aw/agent --gateway');
+    expect(lock.indexOf('Start MCP Gateway')).toBeGreaterThan(lock.indexOf('Summarize network merges'));
     expect(source).not.toContain('/tmp/gh-aw/agent/candidates.json');
-    expect(source).toContain('`status == "ready"`');
+    expect(source).toContain('review deltas only for `verified`');
     expect(source).toContain('≤120 characters');
     expect(source).not.toContain('--help');
-    expect(source).toContain('one `get` per distinct PR');
-    expect(source).toContain('No retries or background loops');
-    expect(source).toContain('one run-local JSONL file');
-    expect(source).toContain('never full bodies or patches');
+    expect(source).toContain('Never print full bodies or patches');
+    expect(lock.match(/# --allow-tool github.*/g)).toEqual([
+      '# --allow-tool github(issue_read)',
+      '# --allow-tool github(pull_request_read)',
+      '# --allow-tool github(search_issues)',
+      '# --allow-tool github(search_pull_requests)',
+    ]);
     expect(lock).toContain('\\"requested\\":\\"router/balanced\\"');
     expect(lock).toContain('"GITHUB_TOOLSETS": "issues,pull_requests"');
     expect(lock).toContain('"GITHUB_READ_ONLY": "1"');
@@ -138,19 +141,19 @@ describe('shared diagnosis-maintenance contract', () => {
 
   it('reuses network batch evidence and groups the final checks in one shell block', () => {
     const source = read('.github/workflows/network-doctor-updater.md');
-    expect(source).toContain('verify the entire batch through the gateway');
-    expect(source).toContain('Print only counts and per-PR verdicts');
-    expect(source).toContain('Do not reopen the batch or re-fetch any PR');
+    expect(source).toContain('Never retry, refetch PRs or refs');
+    expect(source).toContain('leave `not-attempted` pending');
     expect(source).toContain('/tmp/gh-aw/agent/run/prs.jsonl');
-    expect(source).toContain('save one batch-metadata\nrow, even for an empty batch, followed by each entry');
-    const metadata = source.split('The metadata row')[1].split('coverage and backlog reporting.')[0];
-    for (const field of ['snapshot', 'since', 'updatedSince', 'historyBefore', 'historyFloor',
-      'scanSince', 'pending', 'firstTime', 'deferred', 'humanReview']) {
-      expect(metadata).toContain(`\`${field}\``);
-    }
     const checks = source.split('## Final checks')[1].split('```bash')[1].split('```')[0];
-    expect(checks).toContain('npm run diagnostics:freshness || { rc=$?; [ "$rc" -eq 1 ] || exit "$rc"; }');
-    expect(checks).toContain('npm run diagnostics:validate && npm run diagnostics:render && npm run diagnostics:check');
+    expect(checks.trim()).toMatch(/^set -e\n/);
+    expect(checks).toContain('diagnostics:freshness > "$summary" || { rc=$?; [ "$rc" -eq 1 ] || exit "$rc"; }');
+    expect(checks).toContain('select(.boundary == "network")');
+    expect(checks.match(/diagnostics:\w+/g)).toEqual([
+      'diagnostics:freshness', 'diagnostics:validate', 'diagnostics:render', 'diagnostics:check',
+    ]);
+    expect(source).toContain('npm run lint && npm run build');
+    expect(source).toContain('Run `git commit` alone');
+    expect(source).toContain('Never bypass hooks');
   });
 
   it('reviews integrated network changes without requesting integrity-filtered PR patches', () => {
@@ -172,12 +175,10 @@ describe('shared diagnosis-maintenance contract', () => {
     expect(lock.indexOf(step)).toBeGreaterThan(lock.indexOf('Collect merged PR intake'));
     expect(lock.indexOf(step)).toBeLessThan(lock.indexOf('Preserve unclassified diagnosis intake'));
     expect(lock).toContain('fetch-depth: 1000');
-    expect(source).toContain('Do not request `get_files`, `get_diff`');
+    expect(source).toContain('Never retry, refetch PRs or refs, or request patches via MCP');
     expect(source).not.toContain('each required `get_files` page');
-    expect(source).toContain('verified merge ancestry and first-parent file lists');
-    expect(source).toContain('run `git merge-base`, `git diff` or jq projections over `candidates.json`');
     expect(source).toContain('`git show --diff-merges=first-parent --no-ext-diff --no-textconv`');
-    expect(source).toContain('stop PR-content reads');
+    expect(source).toMatch(/stop\s+PR-content reads/);
     expect(source).toContain('`needs-evidence`');
   });
 
