@@ -149,13 +149,13 @@ export function buildSquidService(params: SquidServiceParams): any {
     logger.debug('Host access enabled: host.docker.internal will resolve to host gateway');
   }
 
-  // Use GHCR image or build locally
-  // For SSL Bump, we always build locally to include OpenSSL tools
+  // Use GHCR image or build locally. The published image already includes
+  // OpenSSL and security_file_certgen, so SSL Bump does not force a local build.
   assignImageSource(squidService, {
-    useGHCR: useGHCR && !config.sslBump,
+    useGHCR,
     registry, imageName: 'squid', parsedTag, projectRoot, containerDir: 'squid',
   });
-  if (useGHCR && !config.sslBump && resolveImage) squidService.image = resolveImage('squid');
+  if (useGHCR && resolveImage) squidService.image = resolveImage('squid');
 
   return squidService;
 }
