@@ -31,6 +31,7 @@ model: router/balanced
 tools:
   github:
     toolsets: [issues, pull_requests]
+    allowed: [pull_request_read, search_pull_requests, issue_read, search_issues]
     allowed-repos: [github/gh-aw-firewall]
     min-integrity: unapproved
   bash: true
@@ -76,32 +77,20 @@ ports, subnet overlap and sidecar resolution.
 
 ## Batch PR review
 
-In one Bash script call, read `/tmp/gh-aw/agent/network-batch.json` once,
-verify the entire batch through the gateway and write the results. The batch
-`entries` include verified merge ancestry and first-parent file lists. Do not
-run `git merge-base`, `git diff` or jq projections over `candidates.json`.
-Require `snapshot` = `git rev-parse HEAD` = `origin/main` and
-`${{ github.event.repository.default_branch }}` = `main`; otherwise stop and
-call `report-incomplete`. Never fetch history or refs.
+Require `${{ github.event.repository.default_branch }}` = `main`. Run once:
 
-Handle publication receipts first, even for missing metadata. For remaining
-entries require `status == "ready"` and complete gateway metadata/body matching
-number, `updated_at`, `merge_commit_sha`, merged state and `github/gh-aw-firewall:main`;
-otherwise `needs-evidence`. Use sequential `github pull_request_read`, one `get` per distinct PR.
-No retries or background loops. On denial or filtering (even partial), stop PR-content reads
-immediately. Do not request `get_files`, `get_diff` or `get_commit`. Keep `gh`
-unauthenticated; use the gateway also for issues and deduplication.
+```bash
+./node_modules/.bin/tsx scripts/diagnostics/network-review.ts /tmp/gh-aw/agent --gateway
+```
 
-In that same call, create `/tmp/gh-aw/agent/run/` and save one batch-metadata
-row, even for an empty batch, followed by each entry, verdict and available
-response by PR in one run-local JSONL file there (`prs.jsonl`). The metadata row
-must retain `snapshot`, `since`, `updatedSince`, `historyBefore`, `historyFloor`,
-`scanSince`, `pending`, `firstTime`, `deferred` and `humanReview`; reuse it for
-coverage and backlog reporting.
-Print only counts and per-PR verdicts, never full bodies or patches.
-Do not reopen the batch or re-fetch any PR. For later evidence checks, reuse
-`/tmp/gh-aw/agent/run/prs.jsonl` with at most one redacted match per PR
-(≤120 characters). Group related source and test reads by path and reuse excerpts.
+On failure or wrong branch stop and call `report-incomplete`. Use only the
+printed coverage and verdicts for triage. Handle `publication-only` first;
+review deltas only for `verified`. Record `needs-evidence`, copy any
+`deferredAttemptedAt` and leave `not-attempted` pending. On `stopped`, stop
+PR-content reads. Never retry, refetch PRs or refs, or request patches via MCP.
+Keep `gh` unauthenticated; use the gateway for issues and deduplication.
+For evidence only, group file lists and redacted body matches (≤120 characters
+per PR) from `/tmp/gh-aw/agent/run/prs.jsonl`. Never print full bodies or patches.
 
 Review integrated changes and tests in the frozen checkout with
 `git show --diff-merges=first-parent --no-ext-diff --no-textconv` for verified
@@ -126,13 +115,21 @@ with credentials/query contents. Use only safe, read-only projections.
 Before proposing or calling `noop`, run the shared checks in one Bash call:
 
 ```bash
-npm run diagnostics:freshness || { rc=$?; [ "$rc" -eq 1 ] || exit "$rc"; }
-npm run diagnostics:validate && npm run diagnostics:render && npm run diagnostics:check
+set -e
+summary=/tmp/gh-aw/agent/run/freshness.json
+npm run --silent diagnostics:freshness > "$summary" || { rc=$?; [ "$rc" -eq 1 ] || exit "$rc"; }
+jq -ce '{overdue: (.overdue | length), network: [.overdue[] | select(.boundary == "network").id]}' "$summary"
+npm run --silent diagnostics:validate
+npm run --silent diagnostics:render >/dev/null
+npm run --silent diagnostics:check
 ```
 
 Review overdue network findings even on an empty batch. Correct errors or
 make warranted edits and rerun the combined checks before publishing. Keep
-generated changes outside `allowed-files` out of the proposal.
+generated changes outside `allowed-files` out of the proposal. Before committing,
+run `npm run lint && npm run build` (summarize logs). Use a conventional commit
+subject. Run `git commit` alone; fix failures before checking `git status`.
+Never bypass hooks.
 
 Use GFM headings starting at `###`. Include expected policy versus defect,
 current-main code/tests and validation results alongside the shared report fields.

@@ -74,7 +74,8 @@ it('prepares a bounded network batch without changing the full intake', () => {
     const run = (count: number) => {
       const reviewQueue = { firstTime: pending.slice(0, count), deferred: pending.slice(count),
         deferredCount: pending.length - count, humanReview: [] };
-      const original = JSON.stringify({ repository: 'github/gh-aw-firewall', pending, reviewQueue, runtimeMergeMetadata });
+      const original = JSON.stringify({ repository: 'github/gh-aw-firewall', pending, reviewQueue, runtimeMergeMetadata,
+        since: updated_at, updatedSince: updated_at, historyBefore: updated_at, historyFloor: updated_at });
       fs.writeFileSync(file, original);
       execFileSync(path.resolve(__dirname, '../../node_modules/.bin/tsx'),
         [path.join(__dirname, 'network-review.ts'), cwd], { cwd });
@@ -107,7 +108,10 @@ it('prepares a bounded network batch without changing the full intake', () => {
     gateway();
     const rows = fs.readFileSync(path.join(cwd, 'run/prs.jsonl'), 'utf8').trim().split('\n');
     expect(rows).toHaveLength(1);
-    expect(JSON.parse(rows[0])).toMatchObject({ snapshot, pending: 0, firstTime: 0, deferred: 0, humanReview: 0 });
+    expect(JSON.parse(rows[0])).toEqual({ repository: 'github/gh-aw-firewall', snapshot,
+      since: updated_at, updatedSince: updated_at, historyBefore: updated_at, historyFloor: updated_at,
+      scanSince: '2026-01-01T00:00:00Z', pending: 0, firstTime: 0, deferred: 0, humanReview: 0 });
+    expect(gateway).toThrow('EEXIST');
   } finally {
     fs.rmSync(cwd, { recursive: true, force: true });
   }
