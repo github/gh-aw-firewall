@@ -244,7 +244,7 @@ describe('Cloud Hypervisor enclave rootfs artifacts', () => {
         expect(lastUse(consumer, at)).toBeGreaterThanOrEqual(0);
         expect(lines.slice(at + 1).some((line) => line.includes(consumer))).toBe(false);
       }
-      expect(lines[at + 1]).toMatch(/^report_disk /);
+      expect(lines[at + 1]).toMatch(/^\s*report_disk /);
     }
     // Outputs and archive encoding are unchanged; only intermediates are removed.
     const build = lines.join('\n');

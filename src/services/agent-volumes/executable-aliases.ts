@@ -49,7 +49,8 @@ function* files(
       try {
         entries = fs.readdirSync(root);
       } catch (error) {
-        if (['EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) return;
+        // A directory can disappear between lstat and readdir.
+        if (['ENOENT', 'EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) return;
         throw error;
       }
       for (const entry of entries) {

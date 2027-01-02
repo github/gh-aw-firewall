@@ -146,7 +146,9 @@ describe('parallel release build contracts', () => {
     expect(needs(workflow.jobs['build-cloud-hypervisor-test-artifacts'])).toEqual([
       'bump-version', 'build-enclave-agent', 'build-cloud-hypervisor-guest-base',
       'build-cloud-hypervisor-primary', 'build-cloud-hypervisor-enclave',
+      'build-cloud-hypervisor-host-binaries',
     ]);
+    expect(needs(workflow.jobs['build-cloud-hypervisor-host-binaries'])).toEqual(['bump-version']);
     expect(needs(workflow.jobs['build-nvx-test-artifacts'])).toEqual(['bump-version']);
   });
 
