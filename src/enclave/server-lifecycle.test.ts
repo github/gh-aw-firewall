@@ -14,6 +14,8 @@ import {
 import { normalizeEnclavesConfig } from '../parsers/enclave-parser';
 import { makeCloudHypervisorEnclaves } from './server.test-utils';
 import * as serverVm from './server-cloud-hypervisor';
+import { BrowserControlBroker } from './browser-control-listener';
+import { preserveHostExecutorAudit } from './server-run-audit';
 import { assertCloudHypervisorEnclaveLifecycleReady } from './cloud-hypervisor-lifecycle';
 
 const containerId = 'a'.repeat(64);
@@ -462,6 +464,24 @@ describe('server enclave lifecycle', () => {
       }
     });
 
+    it('exports a single readiness timeout after browser boot and stops both VMs', async () => {
+      config.enclaves = makeCloudHypervisorEnclaves();
+      config.auditDir = path.join(workDir, 'exported-audit');
+      const server = { connect: jest.fn(), stop: jest.fn(async () => undefined) };
+      const browser = { connect: jest.fn(), stop: jest.fn(async () => undefined), vsockSocketPath: 'unused' };
+      jest.spyOn(serverVm, 'startServerVm').mockResolvedValue(server);
+      jest.spyOn(serverVm, 'startBrowserVm').mockResolvedValue(browser);
+      jest.spyOn(BrowserControlBroker.prototype, 'healthy').mockRejectedValue(new Error('probe timed out'));
+
+      await expect(startServerEnclave(config, paths)).rejects.toThrow('probe timed out');
+      expect(browser.stop).toHaveBeenCalledTimes(1);
+      expect(server.stop).toHaveBeenCalledTimes(1);
+      const audit = readPrivateAudit(path.join(config.auditDir, 'enclave-host-executor.jsonl'));
+      const errors = audit.trim().split('\n').map(line => JSON.parse(line).detail)
+        .filter(detail => detail.status === 'error');
+      expect(errors).toEqual([expect.objectContaining({ stage: 'vm_readiness', reason: 'timeout' })]);
+    });
+
     it('retains recovery state when browser VM startup rejects without a handle', async () => {
       const tools = { ip: '/trusted/ip', umount: '/trusted/umount' } as CloudHypervisorNonDockerHostToolPaths;
       const serverVmHandle = { connect: jest.fn(), stop: jest.fn(async () => undefined) };
@@ -511,6 +531,19 @@ describe('server enclave lifecycle', () => {
         killSpy.mockRestore();
       }
     });
+  });
+
+  it('preserves repeated audit events without duplicating them on retry', () => {
+    config.auditDir = path.join(workDir, 'exported-audit');
+    const source = path.join(workDir, 'source.jsonl');
+    const destination = path.join(config.auditDir, 'enclave-host-executor.jsonl');
+    const event = '{"stage":"vm_boot"}\n';
+    fs.writeFileSync(source, event, { mode: 0o600 });
+    preserveHostExecutorAudit(config, source);
+    fs.appendFileSync(source, event);
+    preserveHostExecutorAudit(config, source);
+    preserveHostExecutorAudit(config, source);
+    expect(readPrivateAudit(destination)).toBe(event.repeat(2));
   });
 
   it('persists expiry metadata, pins the selected local endpoint, and runs a watchdog before create', async () => {
