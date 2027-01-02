@@ -153,6 +153,31 @@ describe('host executable filesystem aliases', () => {
     expect(executableAliases([cache], [runtime], [])).toEqual([path.join(cache, 'alias.js')]);
   });
 
+  it('still finds hard links when a writable directory disappears during traversal', () => {
+    const runtime = path.join(directory, 'runtime');
+    const writable = path.join(directory, 'writable');
+    const disappearing = path.join(writable, 'temporary');
+    const bundle = path.join(runtime, 'bundle.js');
+    const alias = path.join(writable, 'alias.js');
+    fs.mkdirSync(runtime);
+    fs.mkdirSync(disappearing, { recursive: true });
+    fs.writeFileSync(bundle, 'bundle');
+    fs.linkSync(bundle, alias);
+
+    const originalReaddirSync = fs.readdirSync;
+    const readdirSpy = jest.spyOn(jest.requireActual<typeof fs>('fs'), 'readdirSync')
+      .mockImplementation((root, ...args) => {
+        if (root === disappearing) fs.rmdirSync(disappearing);
+        return originalReaddirSync(root, ...args);
+      });
+    try {
+      expect(executableAliases([writable], [runtime], [])).toEqual([alias]);
+      expect(readdirSpy).toHaveBeenCalledWith(disappearing);
+    } finally {
+      readdirSpy.mockRestore();
+    }
+  });
+
   it('continues past protected directories that cannot be read', () => {
     const inaccessible = path.join(directory, 'inaccessible');
     const runtime = path.join(directory, 'runtime');
